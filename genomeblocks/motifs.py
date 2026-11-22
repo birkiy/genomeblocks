@@ -1,11 +1,9 @@
 """Motifs: scanning, enrichment and archetypes.
 
-Scanning reads each locus window (centre ± ``r``) from a FASTA (path, dict or
-open pyfaidx / pysam / Biopython handle — the fasta backend) and scores a
-motif library (JASPAR / TRANSFAC / uniprobe / MEME file, Biopython motifs, or
-plain matrices — see :func:`~genomeblocks.load_motifs`) with the motifs
-backend: lightmotif by default (MOODS when only it is installed, as in the bioconda package), Biopython on request, all scoring
-the same log-odds matrices so they report the same hits.
+Scanning reads each locus window (centre ± ``r``) from a FASTA (path,
+``{chrom: str}`` dict or FASTA source) and scores a motif library (JASPAR /
+TRANSFAC / uniprobe / MEME file, Biopython motifs, or plain matrices — see
+:func:`~genomeblocks.load_motifs`) with lightmotif.
 
 Results line up with the loci: row ``i`` of a matrix or cube is locus ``i``.
 Windows that run off a chromosome end, sit on a chromosome missing from the
@@ -27,11 +25,11 @@ from .backends.motifs import Block, Library, load_motifs, write_meme  # noqa: F4
 
 # ── shared setup ───────────────────────────────────────────────────────────
 
-def _windows(loci, fasta, r: int, backend_fasta=None):
+def _windows(loci, fasta, r: int):
     """(Loci, upper-case window sequences, valid mask): windows are centre ± r."""
     from .interop import as_loci
     L = as_loci(loci)
-    seqs = L.sequences(fasta, r=r, upper=True, backend=backend_fasta)
+    seqs = L.sequences(fasta, r=r, upper=True)
     valid = np.fromiter((len(q) == 2 * r for q in seqs), bool, len(seqs))
     if not valid.all():
         seqs = [q if ok else "" for q, ok in zip(seqs, valid)]
@@ -41,8 +39,7 @@ def _windows(loci, fasta, r: int, backend_fasta=None):
 def _thresholds(lib: Library, threshold, pvalue):
     """Per-motif score cutoffs: ``threshold`` (scalar or one per motif) or, with
     ``pvalue``, the score each motif reaches with that probability under a
-    uniform background (exact score distribution on a 0.001-bit grid, the
-    same whichever engine scans)."""
+    uniform background (exact score distribution on a 0.001-bit grid)."""
     if pvalue is None:
         return np.broadcast_to(np.asarray(threshold, np.float64), (len(lib),)).copy()
     from .backends.motifs import threshold_from_pvalue
@@ -60,19 +57,17 @@ def _workers(workers, n_motifs, n_seqs):
 _STATE: dict = {}
 
 
-def _init(seqs, mats, thr, both, backend):
-    _STATE.update(block=Block(seqs, backend), mats=mats, thr=thr, both=both)
+def _init(seqs, mats, thr, both):
+    _STATE.update(block=Block(seqs), mats=mats, thr=thr, both=both)
 
 
 def _counts_task(idx):
     st = _STATE
     blk = st["block"]
-    if blk.backend == "moods":
-        return idx, blk.moods_counts([st["mats"][i] for i in idx], st["thr"][idx], st["both"])
     return idx, np.column_stack([blk.counts(st["mats"][i], st["thr"][i], st["both"]) for i in idx])
 
 
-def _count_matrix(seqs, lib, thr, both, backend, workers, verbose, desc):
+def _count_matrix(seqs, lib, thr, both, workers, verbose, desc):
     """(windows x motifs) hit counts, motifs spread over a process pool."""
     from tqdm import tqdm
     mats = [lib.logodds(i) for i in range(len(lib))]
@@ -82,7 +77,7 @@ def _count_matrix(seqs, lib, thr, both, backend, workers, verbose, desc):
     chunk = max(1, n_m // (workers * 4)) if workers > 1 else max(1, min(64, n_m))
     batches = [np.arange(k, min(k + chunk, n_m)) for k in range(0, n_m, chunk)]
     if workers == 1:
-        _init(seqs, mats, thr, both, backend)
+        _init(seqs, mats, thr, both)
         it = map(_counts_task, batches)
         if verbose:
             it = tqdm(it, total=len(batches), desc=desc)
@@ -92,7 +87,7 @@ def _count_matrix(seqs, lib, thr, both, backend, workers, verbose, desc):
         return out
     from concurrent.futures import ProcessPoolExecutor
     with ProcessPoolExecutor(max_workers=workers, initializer=_init,
-                             initargs=(seqs, mats, thr, both, backend)) as ex:
+                             initargs=(seqs, mats, thr, both)) as ex:
         it = ex.map(_counts_task, batches)
         if verbose:
             it = tqdm(it, total=len(batches), desc=desc)
@@ -111,24 +106,22 @@ def _report(verbose, valid, tag):
 
 def scan_motifs(loci, fasta, motifs, *, format: str = "jaspar", r: int = 250, threshold=13.0,
                 pvalue: Optional[float] = None, norm: bool = True, both_strands: bool = False,
-                backend: Optional[str] = None, verbose: bool = True) -> Dict[str, float]:
+                verbose: bool = True) -> Dict[str, float]:
     """Total hits of every motif over all windows (divided by motif width when ``norm``)."""
     M = scan_motifs_matrix(loci, fasta, motifs, format=format, r=r, threshold=threshold, pvalue=pvalue,
-                           norm=norm, both_strands=both_strands, backend=backend, workers=1, verbose=verbose)
+                           norm=norm, both_strands=both_strands, workers=1, verbose=verbose)
     return {k: float(v) for k, v in M.sum(axis=0).items()}
 
 
 def scan_motifs_matrix(loci, fasta, motifs, *, format: str = "jaspar", r: int = 250, threshold=13.0,
                        pvalue: Optional[float] = None, norm: bool = True, both_strands: bool = False,
-                       workers: Optional[int] = None, backend: Optional[str] = None,
-                       fasta_backend: Optional[str] = None, verbose: bool = True):
+                       workers: Optional[int] = None, verbose: bool = True):
     """Hits of every motif in every window: a DataFrame (one row per locus, index
     = uid, in the loci's order; one column per motif).
 
     Args:
         loci: anything :func:`~genomeblocks.as_loci` takes.
-        fasta: FASTA path, ``{chrom: str}`` dict, or an open pyfaidx / pysam /
-            Biopython handle.
+        fasta: FASTA path, ``{chrom: str}`` dict, or a FASTA source.
         motifs: a motif file (``format`` = 'jaspar', 'jaspar16', 'transfac',
             'uniprobe', 'meme'), a Library, Biopython motifs, or matrices.
         r: half-window around each locus centre (windows are 2r bp).
@@ -137,14 +130,13 @@ def scan_motifs_matrix(loci, fasta, motifs, *, format: str = "jaspar", r: int = 
         norm: divide counts by motif width.
         both_strands: also count reverse-strand matches.
         workers: processes over motifs (None = half the cores; small jobs stay serial).
-        backend: 'lightmotif' (default when installed), 'moods' or 'biopython' — the same hits.
     """
     import pandas as pd
     lib = load_motifs(motifs, format=format)
-    L, seqs, valid = _windows(loci, fasta, r, fasta_backend)
+    L, seqs, valid = _windows(loci, fasta, r)
     _report(verbose, valid, "motifs")
     thr = _thresholds(lib, threshold, pvalue)
-    counts = _count_matrix(seqs, lib, thr, both_strands, backend, workers, verbose, "[motifs]")
+    counts = _count_matrix(seqs, lib, thr, both_strands, workers, verbose, "[motifs]")
     vals = counts / lib.widths[None, :] if norm else counts
     return pd.DataFrame(vals, index=pd.Index(L.uid, name="uid"), columns=lib.names)
 
@@ -154,7 +146,7 @@ def scan_motifs_matrix_masked(loci, fasta, motifs, anchors: List[str], *, format
                               anchor_threshold: Optional[float] = None,
                               norm: bool = True, both_strands: bool = False, skip_anchors: bool = True,
                               seed: Optional[int] = None, workers: Optional[int] = None,
-                              backend: Optional[str] = None, verbose: bool = True):
+                              verbose: bool = True):
     """:func:`scan_motifs_matrix` after hiding the matches of ``anchors`` motifs.
 
     Every match of a motif whose name contains one of ``anchors``
@@ -176,7 +168,7 @@ def scan_motifs_matrix_masked(loci, fasta, motifs, anchors: List[str], *, format
     _report(verbose, valid, "mask")
     thr_all = _thresholds(lib, threshold, pvalue)           # one cutoff per library motif
     a_thr = thr_all if anchor_threshold is None else np.full(len(lib), float(anchor_threshold))
-    blk = Block(seqs, backend)
+    blk = Block(seqs)
     rng = np.random.default_rng(seed)
     bases = np.frombuffer(b"ACGT", np.uint8)
     masked = [bytearray(q.encode("ascii")) for q in seqs]
@@ -193,7 +185,7 @@ def scan_motifs_matrix_masked(loci, fasta, motifs, anchors: List[str], *, format
     keep = [i for i in range(len(lib)) if not (skip_anchors and i in set(anchor_idx))]
     sub = lib.take(keep)
     thr = np.asarray(thr_all, np.float64)[keep]
-    counts = _count_matrix(masked, sub, thr, both_strands, backend, workers, verbose, "[scan]")
+    counts = _count_matrix(masked, sub, thr, both_strands, workers, verbose, "[scan]")
     vals = counts / sub.widths[None, :] if norm else counts
     return pd.DataFrame(vals, index=pd.Index(L.uid, name="uid"), columns=sub.names)
 
@@ -217,15 +209,15 @@ def _profile_task(idx):
     return out
 
 
-def _init_profile(seqs, mats, thr, both, backend, n_bins, L, norm):
-    _init(seqs, mats, thr, both, backend)
+def _init_profile(seqs, mats, thr, both, n_bins, L, norm):
+    _init(seqs, mats, thr, both)
     _STATE.update(n_bins=n_bins, L=L, norm=norm)
 
 
 def scan_motifs_profile(loci, fasta, motifs, select=None, *, format: str = "jaspar", match: str = "substring",
                         r: int = 500, n_bins: int = 100, threshold=13.0, pvalue: Optional[float] = None,
                         both_strands: bool = True, smooth: float = 1.0, norm: bool = False,
-                        workers: Optional[int] = None, backend: Optional[str] = None, verbose: bool = True):
+                        workers: Optional[int] = None, verbose: bool = True):
     """Where the motif hits fall in each window: a ``(rows, motifs, bins)`` cube —
     the layout of a signal cube, so ``signal_draw.plot_heatmap`` (or
     :func:`~genomeblocks.plot_motif_heatmap`) draws it like one.
@@ -257,7 +249,7 @@ def scan_motifs_profile(loci, fasta, motifs, select=None, *, format: str = "jasp
     workers = _workers(workers, len(lib) * 4, len(seqs))
     batches = [list(range(k, min(k + 1, len(lib)))) for k in range(len(lib))]
     M = np.zeros((len(Lc), len(lib), n_bins), np.float32)
-    args = (seqs, mats, thr, both_strands, backend, n_bins, 2 * r, norm)
+    args = (seqs, mats, thr, both_strands, n_bins, 2 * r, norm)
     if workers == 1:
         _init_profile(*args)
         for b in batches:

@@ -37,10 +37,6 @@ def _open_bam(path: str):
     return _pysam().AlignmentFile(path, "rb")
 
 
-def _open_fasta(path: str):
-    return _pysam().FastaFile(path)
-
-
 def _resolve_contig(names, chrom: str) -> str:
     """Return the contig name present in ``names`` matching ``chrom``.
 
@@ -98,22 +94,24 @@ def reference_seq(fasta: Union[str, "object"], chrom: str, start: int,
     """Uppercased reference bases over ``[start, end)``.
 
     Shorter than ``end - start`` only near a contig edge; the drawer pads with
-    ``N`` in that case. ``fasta`` may be a path or an open ``pysam.FastaFile``.
+    ``N`` in that case. ``fasta`` may be a path, a ``{chrom: str}`` dict or a
+    FASTA source (``backends.fasta.open_fasta``); a source opened here is closed.
     """
-    opened = isinstance(fasta, str)
-    h = _open_fasta(fasta) if opened else fasta
+    from .backends.fasta import open_fasta
+    src = open_fasta(fasta)
     try:
-        contig = _resolve_contig(h.references, chrom)
-        clen = h.get_reference_length(contig)
+        sizes = src.sizes()
+        contig = _resolve_contig(sizes, chrom)
+        clen = sizes[contig]
         lo, hi = max(0, start), min(end, clen)
         if hi <= lo:
             return ""
         pre = "N" * (lo - start)
         post = "N" * (end - hi)
-        return pre + h.fetch(contig, lo, hi).upper() + post
+        return pre + src.fetch(contig, lo, hi).upper() + post
     finally:
-        if opened:
-            h.close()
+        if src is not fasta:
+            src.close()
 
 
 def coverage(bam: Union[str, "object"], region, *, min_baseq: int = 15

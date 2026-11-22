@@ -6,7 +6,7 @@ import pytest
 import genomeblocks as gb
 from genomeblocks import Genome, Loci, as_loci
 
-from conftest import installed_backends, random_loci, brute_pairs
+from conftest import random_loci, brute_pairs
 
 
 # ── construction ──────────────────────────────────────────────────────────────
@@ -18,13 +18,6 @@ def test_make_bed_reads_header_lines_once(bed_path):
     assert L.strand.tolist() == ["+", "-", "+", ".", "-", "+", "+"]
     assert L.cols["name"].tolist() == ["p1", "p2", "p3", "p4", "p5", "p6", "p7"]
     assert L.cols["score"].tolist() == [10.0, 20.0, 30.0, 40.0, 50.0, 60.0, 70.0]
-
-
-@pytest.mark.parametrize("backend", installed_backends("tables"))
-def test_make_same_on_every_table_backend(bed_path, backend):
-    a = Loci.make(bed_path, keep=True, backend=backend)
-    b = Loci.make(bed_path, keep=True)
-    assert a.equals(b, cols=True)
 
 
 def test_make_keep_list_and_hash_in_field(tmp_path):
@@ -88,21 +81,20 @@ def test_null_coordinates_raise():
         Genome().encode([None])
 
 
-# ── set algebra against brute force, every backend ────────────────────────────
+# ── set algebra against brute force ───────────────────────────────────────────
 
-@pytest.mark.parametrize("backend", installed_backends("intervals"))
 @pytest.mark.parametrize("seed", [0, 1, 2])
-def test_overlaps_match_brute_force(backend, seed):
+def test_overlaps_match_brute_force(seed):
     rng = np.random.default_rng(seed)
     q, r = random_loci(rng, 60), random_loci(rng, 50)          # different Genomes, zero-length rows
-    qi, ri = q.overlap_pairs(r, backend=backend)
+    qi, ri = q.overlap_pairs(r)
     assert list(zip(qi.tolist(), ri.tolist())) == brute_pairs(q, r)
-    ri2, qi2 = r.overlap_pairs(q, backend=backend)
+    ri2, qi2 = r.overlap_pairs(q)
     assert sorted(zip(qi2.tolist(), ri2.tolist())) == brute_pairs(q, r)      # symmetric
     want = np.zeros(len(q), bool)
     want[[i for i, _ in brute_pairs(q, r)]] = True
-    assert (q.overlap_any(r, backend=backend) == want).all()
-    assert q.intersect(r, backend=backend).equals(q.take(want))
+    assert (q.overlap_any(r) == want).all()
+    assert q.intersect(r).equals(q.take(want))
     assert (q - r).equals(q.take(~want))
 
 
@@ -176,26 +168,14 @@ def test_hichip_coverage_matches_per_base_depth():
     assert seen == sorted(seen)
 
 
-@pytest.mark.parametrize("backend", installed_backends("intervals"))
-def test_zero_length_rule_is_uniform(backend):
+def test_zero_length_rule_is_uniform():
     r = as_loci([("chr1", 5, 15)])
     inside, at_start = as_loci([("chr1", 10, 10)]), as_loci([("chr1", 5, 5)])
-    assert inside.overlap_pairs(r, backend=backend)[0].tolist() == [0]
-    assert r.overlap_pairs(inside, backend=backend)[0].tolist() == [0]
-    assert at_start.overlap_pairs(r, backend=backend)[0].tolist() == []
-    assert r.overlap_rows("chr1", 10, 10, backend=backend).tolist() == [0]
-    assert r.overlap_rows("chr1", 5, 5, backend=backend).tolist() == []
-
-
-@pytest.mark.parametrize("backend", [b for b in installed_backends("intervals") if b in ("genomeblocks", "bioframe", "pyranges", "bedtools")])
-def test_merge_and_nearest_match_default(backend):
-    rng = np.random.default_rng(3)
-    q, r = random_loci(rng, 80), random_loci(rng, 70)
-    m0, m1 = q.merge(), q.merge(backend=backend)
-    assert m0.equals(m1)
-    _, d0 = q.nearest(r)
-    _, d1 = q.nearest(r, backend=backend)
-    assert (d0 == d1).all()
+    assert inside.overlap_pairs(r)[0].tolist() == [0]
+    assert r.overlap_pairs(inside)[0].tolist() == [0]
+    assert at_start.overlap_pairs(r)[0].tolist() == []
+    assert r.overlap_rows("chr1", 10, 10).tolist() == [0]
+    assert r.overlap_rows("chr1", 5, 5).tolist() == []
 
 
 def test_merge_fuses_book_ended_and_keeps_first_strand():

@@ -2,13 +2,12 @@
 
 Plain matplotlib on top of the tables: the CREs of a region become nodes
 (optionally merged when closer than ``merge_distance``), the edges among
-them become lines, and the positions come from the graph backend's layout
-(:func:`genomeblocks.backends.graph.layout_edges`) — graph-tool when
-installed, else scipy's spectral layout, or igraph / networkx on request::
+them become lines, and the positions come from graph-tool's layout
+(:func:`genomeblocks.backends.graph.layout_edges`)::
 
     A.draw("chr8:127.5-128.5 Mb")
     A.draw(("chr8", 127_500_000, 128_500_000), layout="genomic", merge_distance=5_000,
-           vertex_size_by="strength", vertex_color="annot", backend="networkx")
+           vertex_size_by="strength", vertex_color="annot")
 
 Kept separate from ``architecture.py`` so the graph object stays free of
 matplotlib; everything here is imported lazily.
@@ -37,7 +36,7 @@ def _arc(x0, x1, n=40):
     return np.column_stack([c + r * np.cos(th), r * np.sin(th)])
 
 
-def draw(A, region, *, layout: str = "spring", backend: Optional[str] = None, merge_distance: Optional[int] = None,
+def draw(A, region, *, layout: str = "spring", merge_distance: Optional[int] = None,
          vertex_size_by=None, edge_width_by: str = "w", vertex_size_range: Tuple[float, float] = (40, 400),
          edge_width_range: Tuple[float, float] = (0.6, 4.0), vertex_color=None, cmap: str = "viridis",
          edge_color: str = "#b8b8b8", figsize: Tuple[float, float] = (8, 6), show_labels: bool = True,
@@ -48,10 +47,9 @@ def draw(A, region, *, layout: str = "spring", backend: Optional[str] = None, me
     Args:
         A: the Architecture.
         region: ``'chr1:1,000-2,000'``, ``'chr8:127.5-128.5 Mb'``, ``(chrom, start, end)`` or a Locus.
-        layout: ``'spring'`` (the graph backend's force-directed or spectral
-            layout), ``'circular'``, or ``'genomic'`` (nodes on a line at their
+        layout: ``'spring'`` (graph-tool's force-directed layout),
+            ``'circular'``, or ``'genomic'`` (nodes on a line at their
             genomic position, edges as arcs — a browser-like view).
-        backend: graph backend for the spring layout (``None`` = default).
         merge_distance: merge CREs whose centres are within this many bp into
             one node (edge weights and size values are summed).
         vertex_size_by: a vertex column name or an array (one value per Loci
@@ -162,7 +160,7 @@ def draw(A, region, *, layout: str = "spring", backend: Optional[str] = None, me
         else:
             labels = [f"{chrom}:{node_start[c]:,}-{node_end[c]:,}" for c in range(m)]
 
-    pos = layout_edges(m, es, et, kind=layout, backend=backend, seed=seed, x=x)
+    pos = layout_edges(m, es, et, kind=layout, seed=seed, x=x)
     if ax is None:
         _, ax = plt.subplots(figsize=figsize)
     if layout == "genomic":

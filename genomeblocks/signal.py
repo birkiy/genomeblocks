@@ -4,9 +4,8 @@
 
 Row ``i`` of the cube is row ``i`` of the loci (rows on chromosomes a
 bigWig lacks stay 0), so it lines up with every other table built from
-them. Files are read through the bigwig backend: pybigtools by default,
-pyBigWig or the pure-Python reader on request (``backend=``); open
-pyBigWig / pybigtools handles are accepted as tracks too.
+them. Files are read with pybigtools; open pybigtools readers are accepted
+as tracks too.
 
 Convert a cube with :func:`genomeblocks.interop.cube_to_xarray`,
 ``cube_to_anndata`` or ``cube_to_pandas``.
@@ -47,8 +46,7 @@ def _windows(starts, ends, sizes, n_bins, flank, span):
     """Per row: (left, right, first bin, number of bins) of the window to read
     and whether the chromosome is in the file. Windows are not clipped: the
     bigwig handles bin a window that leaves the chromosome over the full grid
-    (bases outside have no data), so edge bins keep the signal they have and
-    every backend agrees."""
+    (bases outside have no data), so edge bins keep the signal they have."""
     if span:
         L, R = starts.astype(np.int64), ends.astype(np.int64)
     else:
@@ -75,7 +73,7 @@ def _extract(cube, handles, chroms, starts, ends, t_lo, l_lo, l_hi, n_bins, flan
 
 
 def _mp_worker(paths, shm_name, shape, dtype_str, chroms, starts_b, ends_b, t_lo, t_hi, l_lo, l_hi,
-               n_bins, flank, agg, span, exact, backend):
+               n_bins, flank, agg, span, exact):
     """Process-pool worker: attach the shared cube, extract, detach."""
     from multiprocessing import shared_memory
     from .backends.bigwig import open_bigwig
@@ -84,7 +82,7 @@ def _mp_worker(paths, shm_name, shape, dtype_str, chroms, starts_b, ends_b, t_lo
     shm = shared_memory.SharedMemory(name=shm_name)
     try:
         cube = np.ndarray(shape, dtype=np.dtype(dtype_str), buffer=shm.buf)
-        hs = [open_bigwig(p, backend=backend) for p in paths[t_lo:t_hi]]
+        hs = [open_bigwig(p) for p in paths[t_lo:t_hi]]
         try:
             _extract(cube, hs, np.asarray(chroms, dtype=object), starts, ends, t_lo, l_lo, l_hi,
                      n_bins, flank, agg, span, exact)
@@ -105,13 +103,13 @@ def _tracks(bigwigs) -> list:
 
 def signal(loci, bigwigs, *, n_bins: int = 200, flank: int = 3_000, agg: str = "mean",
            dtype=np.float32, progress: bool = True, workers: Optional[int] = 1, span: bool = False,
-           verbose: bool = True, backend: Optional[str] = None, exact: bool = True) -> np.ndarray:
+           verbose: bool = True, exact: bool = True) -> np.ndarray:
     """bigWig signal of every locus: a ``(rows, tracks, bins)`` array.
 
     Args:
         loci: anything :func:`~genomeblocks.as_loci` takes.
-        bigwigs: one bigWig or several (paths, open pyBigWig / pybigtools
-            handles, or a ``{name: path}`` dict — tracks in its order).
+        bigwigs: one bigWig or several (paths, open pybigtools handles, or a
+            ``{name: path}`` dict — tracks in its order).
         n_bins: bins per locus.
         flank: bp each side of the locus centre (ignored with ``span=True``).
         agg: 'mean' | 'min' | 'max' | 'sum' | 'std' | 'coverage'.
@@ -119,11 +117,9 @@ def signal(loci, bigwigs, *, n_bins: int = 200, flank: int = 3_000, agg: str = "
         workers: 1 (default) reads sequentially — one native call per region
             and track; >1 uses that many processes writing into a shared-memory
             cube (needs paths); ``None`` = half the cores.
-        backend: 'pybigtools' (default), 'pybigwig' or 'python'.
-        exact: base-accurate binning (default); False lets pybigtools /
-            pyBigWig use zoom levels (~3x faster, approximate).
+        exact: base-accurate binning (default); False lets pybigtools use
+            zoom levels (~3x faster, approximate).
     """
-    from .backends import resolve
     from .backends.bigwig import open_bigwig
     from .interop import as_loci
     L = as_loci(loci)
@@ -144,15 +140,14 @@ def signal(loci, bigwigs, *, n_bins: int = 200, flank: int = 3_000, agg: str = "
     if workers > 1 and not paths:
         raise ValueError("workers > 1 needs bigWig paths (open handles cannot be shared between "
                          "processes); pass the file paths, or workers=1.")
-    name = resolve("bigwig", backend) if paths or backend else "handle"
     if verbose:
         print(f"[INFO] Extracting {n_tracks} bigwigs for {n_loci} loci into {n_bins} bins (span={span}, "
-              f"agg='{agg}', backend='{name}', exact={exact}, workers={workers}).")
+              f"agg='{agg}', exact={exact}, workers={workers}).")
     chroms = L.chroms
     starts, ends = L.starts, L.ends
     cube = np.zeros((n_loci, n_tracks, n_bins), dtype=dtype)
     if workers <= 1:
-        hs = [open_bigwig(t, backend=backend) for t in tracks]
+        hs = [open_bigwig(t) for t in tracks]
         try:
             from tqdm import tqdm
             step = 512
@@ -167,11 +162,11 @@ def signal(loci, bigwigs, *, n_bins: int = 200, flank: int = 3_000, agg: str = "
                 h.close()
     else:
         _run_multiprocess(cube, [str(t) for t in tracks], chroms, starts, ends, n_bins, flank, agg, span,
-                          exact, resolve("bigwig", backend), workers, progress)
+                          exact, workers, progress)
     return cube
 
 
-def _run_multiprocess(cube, paths, chroms, starts, ends, n_bins, flank, agg, span, exact, backend,
+def _run_multiprocess(cube, paths, chroms, starts, ends, n_bins, flank, agg, span, exact,
                       workers, progress):
     from concurrent.futures import ProcessPoolExecutor, as_completed
     from multiprocessing import shared_memory
@@ -186,7 +181,7 @@ def _run_multiprocess(cube, paths, chroms, starts, ends, n_bins, flank, agg, spa
         sb, eb = starts.tobytes(), ends.tobytes()
         chrom_list = chroms.tolist()
         tasks = [(paths, shm.name, cube.shape, cube.dtype.name, chrom_list, sb, eb, t_lo, t_hi, l_lo, l_hi,
-                  n_bins, flank, agg, span, exact, backend)
+                  n_bins, flank, agg, span, exact)
                  for t_lo, t_hi in _even_ranges(n_tracks, t_splits)
                  for l_lo, l_hi in _even_ranges(n_loci, l_per_t)]
         bar = tqdm(total=len(tasks), dynamic_ncols=True, desc="chunks", disable=not progress)

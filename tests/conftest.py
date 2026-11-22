@@ -2,9 +2,7 @@
 
 Everything is synthetic — tiny files written into ``tmp_path`` and small
 in-memory tables — so the suite runs in seconds and needs no genome, bigWig
-or ChIP-Atlas data. Backend parity tests run over the engines installed in
-the environment (``installed_backends``); the conda-only ones (graph-tool,
-cgranges, bedtools) are skipped when absent.
+or ChIP-Atlas data.
 """
 from __future__ import annotations
 
@@ -15,13 +13,7 @@ import pytest
 
 os.environ.setdefault("MPLBACKEND", "Agg")
 
-import genomeblocks as gb  # noqa: E402
 from genomeblocks import Loci, as_loci  # noqa: E402
-
-
-def installed_backends(family):
-    """The backends of ``family`` that can run here."""
-    return [b for b in gb.backends.families()[family] if gb.backends.installed(family, b)]
 
 
 def requires(module):

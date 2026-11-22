@@ -87,7 +87,7 @@ class Locus:
 
     def sequence(s, fasta, r=None) -> str:
         """The bases of this locus (or ``center ± r``) from a FASTA path, a
-        ``{chrom: str}`` dict, or an open pyfaidx / pysam / Biopython handle."""
+        ``{chrom: str}`` dict, or a FASTA source."""
         from .backends.fasta import open_fasta
         a, b = (s.center - r, s.center + r) if r is not None else (s.start, s.end)
         return open_fasta(fasta).fetch(s.chrom, max(0, a), b)

@@ -9,10 +9,10 @@
                .normalize().annotate(genes))
 
 Tables built from one another share a :class:`Genome` and join on the row
-number. Heavy work runs through swappable backends (``gb.backends()`` lists
-them; ``backend=`` on a call or :func:`use_backend` picks one), and every
-table converts to and from pandas, polars, Arrow, bioframe, pyranges,
-pybedtools, AnnData, Biopython and friends (:mod:`genomeblocks.interop`).
+number. Heavy work runs on one engine per family (the numpy interval
+kernels, pybigtools, lightmotif, polars, graph-tool), and every table
+converts to and from pandas, polars, Arrow, bioframe, pyranges, pybedtools,
+AnnData, Biopython and friends (:mod:`genomeblocks.interop`).
 
 Names are imported on first use, so ``import genomeblocks`` stays light.
 """
@@ -31,9 +31,6 @@ _EXPORTS: Dict[str, tuple] = {
     "Architecture": (".architecture", "Architecture"),
     "Atlas": (".atlas", "Atlas"),
     "Expression": (".expression", "Expression"),
-    # backends
-    "backends": (".backends", None),          # the module; calling it lists the backends
-    "use_backend": (".backends", "use_backend"),
     # interop
     "as_loci": (".interop", "as_loci"),
     "read_fasta": (".backends.fasta", "read_fasta"),
@@ -62,8 +59,7 @@ __all__ = sorted(_EXPORTS)
 def __getattr__(name: str):
     if name in _EXPORTS:
         module, attr = _EXPORTS[name]
-        mod = import_module(module, __name__)
-        value = mod if attr is None else getattr(mod, attr)
+        value = getattr(import_module(module, __name__), attr)
         globals()[name] = value
         return value
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

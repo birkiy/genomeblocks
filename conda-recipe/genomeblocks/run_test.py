@@ -4,11 +4,9 @@ import importlib.util
 import numpy as np
 
 import genomeblocks as gb
-from genomeblocks.backends import resolve
 
 # lightmotif is not on conda: the package must work without it
 assert importlib.util.find_spec("lightmotif") is None, "lightmotif should not be needed"
-assert resolve("motifs") == "moods", resolve("motifs")
 
 # intervals: set algebra on the default (numpy) engine
 a = gb.Loci.from_records([("chr1", 100, 200), ("chr1", 500, 900), ("chr2", 10, 50)])
@@ -27,4 +25,3 @@ M = L.scan_motifs_matrix(fasta, {"SITE": site}, r=50, threshold=10.0, norm=False
 assert M.iloc[0, 0] >= 1 and M.iloc[1, 0] == 0, M
 P = L.scan_motifs_matrix(fasta, {"SITE": site}, r=50, pvalue=1e-4, norm=False, verbose=False)
 assert P.iloc[0, 0] >= 1, P
-print("genomeblocks", gb.__version__, "ok:", resolve("motifs"), "scans the motifs")
