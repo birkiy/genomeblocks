@@ -9,7 +9,7 @@ import pandas as pd
 import pytest
 
 import genomeblocks as gb
-from conftest import (RNASEQ_GENES, RNASEQ_SAMPLES, RNASEQ_TX, installed_backends, requires, rnaseq_gene_counts,
+from conftest import (RNASEQ_GENES, RNASEQ_SAMPLES, RNASEQ_TX, requires, rnaseq_gene_counts,
                       rnaseq_matrices)
 from genomeblocks import Expression
 from genomeblocks.expression import sample_name, sniff_format
@@ -125,19 +125,6 @@ def test_every_format_holds_the_same_numbers(rnaseq_dir, genes):
     assert len(E) == 5 and "ERCC-00002" in E
     E = Expression.make([str(d / f"salmon/{s}/quant.sf") for s in RNASEQ_SAMPLES[::-1]], verbose=False)
     assert E.sample_names == RNASEQ_SAMPLES[::-1]
-
-
-@pytest.mark.parametrize("backend", installed_backends("tables"))
-def test_parsers_agree(rnaseq_dir, genes, backend):
-    ref = Expression.make(str(rnaseq_dir / "salmon/*/quant.sf"), genes=genes, verbose=False)
-    E = Expression.make(str(rnaseq_dir / "salmon/*/quant.sf"), genes=genes, verbose=False, backend=backend)
-    for k in ref.layers:
-        np.testing.assert_array_equal(E.layers[k], ref.layers[k])
-    for src in ("counts.featureCounts.txt", "star/*.ReadsPerGene.out.tab", "htseq/*.counts.txt", "by_name.csv"):
-        a = Expression.make(str(rnaseq_dir / src), verbose=False)
-        b = Expression.make(str(rnaseq_dir / src), verbose=False, backend=backend)
-        np.testing.assert_array_equal(a.counts, b.counts)
-        assert a.ids.tolist() == b.ids.tolist() and a.sample_names == b.sample_names
 
 
 def test_featurecounts_star_htseq_details(rnaseq_dir, genes, capsys):

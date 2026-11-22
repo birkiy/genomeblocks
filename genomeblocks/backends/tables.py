@@ -1,19 +1,16 @@
-"""Table backends: parsing tab-separated text (BED, BEDPE, narrowPeak, ...)
-with polars (the default when installed) or pandas.
+"""Parsing tab-separated text (BED, BEDPE, narrowPeak, ...) with polars.
 
-Both return the same thing: a dict of numpy columns, positions as int64 and
-everything else as strings (object arrays), so callers never touch the frame
-library. Leading ``#`` / ``track`` / ``browser`` lines are skipped and
-``.gz`` files are read directly.
+The result is a dict of numpy columns, positions as int64 and everything
+else as strings (object arrays), so callers never touch the frame library.
+Leading ``#`` / ``track`` / ``browser`` lines are skipped and ``.gz`` files
+are read directly.
 """
 from __future__ import annotations
 
 import gzip
-from typing import Dict, Optional, Sequence
+from typing import Dict, Sequence
 
 import numpy as np
-
-from . import resolve
 
 
 def _open_text(path):
@@ -53,8 +50,8 @@ def _parse_error(path, exc, column=None) -> ValueError:
         f"Loci.from_frame(pandas.read_csv(path, sep='\\t')) or as_loci(path) for .tsv / .csv")
 
 
-def read_columns(path, columns: Sequence[int], *, ints: Sequence[int] = (), floats: Sequence[int] = (),
-                 backend: Optional[str] = None) -> Dict[int, np.ndarray]:
+def read_columns(path, columns: Sequence[int], *, ints: Sequence[int] = (),
+                 floats: Sequence[int] = ()) -> Dict[int, np.ndarray]:
     """Columns ``columns`` (0-based) of a headerless TSV as numpy arrays.
 
     Columns in ``ints`` become int64, in ``floats`` float64, the rest strings.
@@ -63,46 +60,28 @@ def read_columns(path, columns: Sequence[int], *, ints: Sequence[int] = (), floa
     """
     skip, ncol = sniff(path)
     columns = [c for c in columns if c < max(ncol, 1)]
-    b = resolve("tables", backend)
     if ncol == 0 or not columns:
         return {c: np.zeros(0, np.int64 if c in ints else (np.float64 if c in floats else object))
                 for c in columns}
-    if b == "polars":
-        import polars as pl
-        order = sorted(set(columns))                 # polars returns columns in file order
-        names = {c: f"c{c}" for c in order}
-        try:
-            df = pl.read_csv(path, separator="\t", has_header=False, skip_rows=skip, columns=order,
-                             infer_schema_length=0, quote_char=None, truncate_ragged_lines=True)
-            df.columns = [names[c] for c in order]   # by position: polars' default names differ by version
-        except Exception as e:                       # noqa: BLE001 — polars has many error classes
-            raise _parse_error(path, e) from None
-        out = {}
-        for c in columns:
-            s = df[names[c]]
-            if c in ints:
-                try:
-                    out[c] = s.cast(pl.Int64).to_numpy()
-                except Exception as e:               # noqa: BLE001
-                    raise _parse_error(path, e, column=c) from None
-            elif c in floats:
-                out[c] = s.cast(pl.Float64, strict=False).to_numpy()
-            else:
-                out[c] = s.to_numpy().astype(object)
-        return out
-    import pandas as pd
-    dtypes = {c: (np.int64 if c in ints else str) for c in columns}
+    import polars as pl
+    order = sorted(set(columns))                     # polars returns columns in file order
+    names = {c: f"c{c}" for c in order}
     try:
-        df = pd.read_csv(path, sep="\t", header=None, skiprows=skip, usecols=list(columns), dtype=dtypes,
-                         quoting=3, engine="c")
-    except (ValueError, TypeError) as e:
+        df = pl.read_csv(path, separator="\t", has_header=False, skip_rows=skip, columns=order,
+                         infer_schema_length=0, quote_char=None, truncate_ragged_lines=True)
+        df.columns = [names[c] for c in order]       # by position: polars' default names differ by version
+    except Exception as e:                           # noqa: BLE001 — polars has many error classes
         raise _parse_error(path, e) from None
     out = {}
     for c in columns:
+        s = df[names[c]]
         if c in ints:
-            out[c] = df[c].to_numpy(np.int64)
+            try:
+                out[c] = s.cast(pl.Int64).to_numpy()
+            except Exception as e:                   # noqa: BLE001
+                raise _parse_error(path, e, column=c) from None
         elif c in floats:
-            out[c] = pd.to_numeric(df[c], errors="coerce").to_numpy(np.float64)
+            out[c] = s.cast(pl.Float64, strict=False).to_numpy()
         else:
-            out[c] = df[c].to_numpy(object)
+            out[c] = s.to_numpy().astype(object)
     return out

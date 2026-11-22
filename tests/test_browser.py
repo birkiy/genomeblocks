@@ -18,8 +18,8 @@ def test_detect_track_types(genes, pairs, cre, bw_path, bedpe_path, bed_path):
     assert _detect_track_type([bw_path, bw_path]) == "bw" and _detect_track_type("x.bam") == "bam"
     assert _detect_track_type(cre) == "bed" and _detect_track_type(cre.to_pandas()) == "bed"
     assert _detect_track_type(bed_path) == "bed" and _detect_track_type("chr1:1-2") == "bed"
-    import pyBigWig
-    assert _detect_track_type(pyBigWig.open(bw_path)) == "bw"
+    import pybigtools
+    assert _detect_track_type(pybigtools.open(bw_path)) == "bw"
 
 
 def test_browser_draws_every_track_kind(genes, pairs, cre, bw_path, bw2_path, bedpe_path, bed_path):
@@ -27,7 +27,7 @@ def test_browser_draws_every_track_kind(genes, pairs, cre, bw_path, bw2_path, be
                                             "frame": cre.to_pandas(), "bed": bed_path, "loops": pairs,
                                             "loops file": bedpe_path, "genes": genes,
                                             "regions": ["chr1:500-700", "chr1:3000-3500"]},
-                           bw_share=[["ATAC", "ATAC x2"]], backend="python")
+                           bw_share=[["ATAC", "ATAC x2"]])
     assert set(axes) >= {"ATAC", "genes", "_axis"} and len(fig.axes) == len(axes)
     assert axes["ATAC"].get_ylim() == axes["ATAC x2"].get_ylim()        # shared scale
     from matplotlib.collections import LineCollection, PatchCollection

@@ -16,7 +16,7 @@ genomeblocks function uses on its inputs — and every table converts back out:
     pybedtools           ``Loci.from_bedtool(bt)``               ``L.to_bedtool()``
     cgranges             —                                       ``L.to_cgranges()``
     AnnData (scATAC)     ``Loci.from_anndata(adata)``            ``L.to_anndata(X)``
-    Biopython            FASTA handles everywhere                ``L.to_seqrecords(fasta)``
+    Biopython            —                                       ``L.to_seqrecords(fasta)``
     xarray               —                                       ``cube_to_xarray(S, L)``
     ===================  =====================================  ===================================
 
@@ -533,10 +533,9 @@ def windows(L, r: Optional[int] = None):
     return c - r, c + r
 
 
-def sequences(L, fasta, r: Optional[int] = None, *, strand: bool = False, upper: bool = False,
-              backend: Optional[str] = None) -> list:
+def sequences(L, fasta, r: Optional[int] = None, *, strand: bool = False, upper: bool = False) -> list:
     from .backends.fasta import open_fasta
-    src = open_fasta(fasta, backend=backend)
+    src = open_fasta(fasta)
     a, b = windows(L, r)
     sizes = src.sizes()
     names = L.genome.names

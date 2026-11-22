@@ -7,7 +7,7 @@ import pytest
 from genomeblocks import Genes, Loci, as_loci
 from genomeblocks.genes import LABELS, tss_base
 
-from conftest import GTF, installed_backends
+from conftest import GTF
 
 
 def test_tables_are_zero_based_half_open(genes):
@@ -21,14 +21,6 @@ def test_tables_are_zero_based_half_open(genes):
     assert set(F.cols["exon_number"].tolist()) == {1, 2, 3}
 
 
-@pytest.mark.parametrize("backend", installed_backends("tables"))
-def test_parsers_agree(gtf_path, backend):
-    a = Genes.make(gtf_path, backend=backend)
-    b = Genes.make(gtf_path)
-    for t in ("genes", "transcripts", "features"):
-        assert getattr(a, t).equals(getattr(b, t), cols=True), t
-
-
 def test_gff3_and_ensembl_spellings(tmp_path, genes):
     gff = """##gff-version 3
 chr1\tx\tgene\t1001\t5000\t.\t+\t.\tID=gene:G1;Name=GENE_A;biotype=protein_coding
@@ -40,11 +32,10 @@ chr1\tx\tCDS\t1101\t1200\t.\t+\t.\tParent=transcript:T1
 """
     p = tmp_path / "e.gff3"
     p.write_text(gff)
-    for backend in installed_backends("tables"):
-        g = Genes.make(str(p), backend=backend)
-        assert g.genes.to_records() == [("chr1", 1000, 5000, "+")]
-        assert g.features.cols["exon_number"].tolist()[:2] == [1, 2]      # rank= read as exon number
-        assert g.counts()["UTR"] == 1
+    g = Genes.make(str(p))
+    assert g.genes.to_records() == [("chr1", 1000, 5000, "+")]
+    assert g.features.cols["exon_number"].tolist()[:2] == [1, 2]          # rank= read as exon number
+    assert g.counts()["UTR"] == 1
     # lower-case Ensembl UTRs in the GTF fixture were counted
     assert genes.counts()["UTR"] == 2
 
@@ -52,9 +43,8 @@ chr1\tx\tCDS\t1101\t1200\t.\t+\t.\tParent=transcript:T1
 def test_duplicate_gene_id_keeps_the_first_record(tmp_path):
     p = tmp_path / "dup.gtf"
     p.write_text(GTF + 'chr1\tx\tgene\t20001\t21000\t.\t+\t.\tgene_id "G1"; gene_name "GENE_A_ALT";\n')
-    for backend in installed_backends("tables"):
-        g = Genes.make(str(p), backend=backend)
-        assert g.genes.to_records()[0] == ("chr1", 1000, 5000, "+") and len(g.genes) == 3
+    g = Genes.make(str(p))
+    assert g.genes.to_records()[0] == ("chr1", 1000, 5000, "+") and len(g.genes) == 3
 
 
 def test_ucsc_layouts(tmp_path):
@@ -114,17 +104,6 @@ def test_annotation(genes, cre, gtf_path):
     assert tss.to_records()[0] == ("chr1", 1000, 1001, "+") and len(tss) == 2
     assert genes.find("gene_")[0].gene_name == "GENE_A" if genes.find("gene_") else True
     assert genes.rows(["GENE_A", "G2"]).tolist() == [0, 1]
-
-
-@pytest.mark.parametrize("backend", installed_backends("intervals"))
-def test_annotation_same_on_every_interval_backend(genes, cre, backend):
-    from genomeblocks.backends.intervals import _NEAREST
-    assert (genes.labels(cre, backend=backend) == genes.labels(cre)).all()
-    if backend in _NEAREST:
-        assert (genes.nearest_tss(cre, backend=backend)[1] == genes.nearest_tss(cre)[1]).all()
-    else:
-        with pytest.raises(NotImplementedError, match="no nearest"):
-            genes.nearest_tss(cre, backend=backend)
 
 
 def test_select_isoforms(genes, bw_path, tmp_path, gtf_path):

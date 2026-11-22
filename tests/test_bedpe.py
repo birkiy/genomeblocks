@@ -7,8 +7,6 @@ import pytest
 from genomeblocks import Pairs, as_loci
 from genomeblocks.bedpe import _detect_pairs_format, as_pairs, count_pairs, count_pairs_2d, read_pairs_chunks
 
-from conftest import installed_backends
-
 
 def test_make_and_columns(pairs):
     assert len(pairs) == 4 and pairs.is_cis.tolist() == [True, True, False, True]
@@ -19,11 +17,10 @@ def test_make_and_columns(pairs):
     assert pairs.shape == (4, 10)
 
 
-@pytest.mark.parametrize("backend", installed_backends("tables"))
-def test_header_lines_and_backends(tmp_path, backend):
+def test_header_lines(tmp_path):
     p = tmp_path / "h.bedpe"
     p.write_text("#c1\ts1\te1\tc2\ts2\te2\nchr1\t100\t200\tchr1\t1000\t1100\nchr1\t300\t400\tchr2\t500\t600\n")
-    P = Pairs.make(str(p), backend=backend)
+    P = Pairs.make(str(p))
     assert len(P) == 2 and P.cols == {}
     with pytest.raises(ValueError, match="at least 6"):
         (tmp_path / "x.bedpe").write_text("chr1\t1\t2\n")
@@ -49,8 +46,7 @@ def test_filters_and_overlaps(pairs, cre):
     m1, m2 = pairs.anchors_overlap(as_loci([("chr1", 900, 1100)]))
     assert m1.tolist() == [True, False, True, False] and not m2.any()
     assert len(pairs.overlapping(cre.to_pandas(), both=True)) == 4
-    for backend in installed_backends("intervals"):
-        assert (pairs.anchors_overlap(cre, backend=backend)[0] == m1 | True).all()
+    assert (pairs.anchors_overlap(cre)[0] == m1 | True).all()
     assert pairs[0][0].uid == "chr1:900-1100(+)" and pairs["score"][0] == 5
     d = pairs.describe()["value"]
     assert len(pairs.head(2)) == 2 and d["trans"] == 1 and d["pairs"] == 4

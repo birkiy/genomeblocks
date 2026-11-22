@@ -33,7 +33,5 @@ jobs:
           # crashes (SIGILL) on another, so build it here, bypassing the restored pip cache.
           python -m pip install --no-cache-dir MOODS-python
           python -m pip install -e ".[${{ matrix.extras }}]"
-      - name: Backends available
-        run: python -c "import genomeblocks as gb; print(gb.backends().to_string())"
       - name: Test
         run: pytest -q

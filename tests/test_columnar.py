@@ -53,16 +53,3 @@ def test_no_hidden_global_state(cre):
     assert "chrZ" not in cre.genome                                   # separate tables, separate Genomes
     b = cre.intersect(a)
     assert len(b) == 0
-    with gb.use_backend(intervals="genomeblocks"):
-        pass
-    from genomeblocks.backends import _scoped
-    assert not _scoped
-
-
-def test_backend_differences_do_not_leak(cre):
-    other = gb.as_loci([("chr1", 1000, 1050), ("chr2", 0, 10_000), ("chr1", 2000, 2000)])
-    results = {b: cre.overlap_pairs(other, backend=b) for b in gb.backends.families()["intervals"]
-               if gb.backends.installed("intervals", b)}
-    ref = results["genomeblocks"]
-    for b, (qi, ri) in results.items():
-        assert qi.tolist() == ref[0].tolist() and ri.tolist() == ref[1].tolist(), b

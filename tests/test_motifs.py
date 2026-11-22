@@ -1,16 +1,11 @@
-"""Motif libraries, scanning engines, the FASTA backends and motif statistics."""
+"""Motif libraries, scanning, the FASTA sources and motif statistics."""
 import numpy as np
 import pytest
 
 import genomeblocks as gb
 from genomeblocks import as_loci, motifs as gm
-from genomeblocks.backends.fasta import open_fasta, read_fasta
+from genomeblocks.backends.fasta import MemorySource, open_fasta, read_fasta
 from genomeblocks.backends.motifs import load_motifs
-
-from conftest import installed_backends
-
-MOTIF_BACKENDS = installed_backends("motifs")
-FASTA_BACKENDS = installed_backends("fasta")
 
 
 # ── libraries ─────────────────────────────────────────────────────────────────
@@ -58,16 +53,12 @@ def test_library_as_a_table(jaspar_path):
 
 # ── scanning ──────────────────────────────────────────────────────────────────
 
-@pytest.mark.parametrize("backend", MOTIF_BACKENDS)
-def test_engines_find_the_planted_sites(fasta_path, jaspar_path, backend):
+def test_scan_finds_the_planted_sites(fasta_path, jaspar_path):
     L = as_loci([("chr1", 950, 1050), ("chr1", 4950, 5050), ("chr1", 7000, 7100)])
-    M = gm.scan_motifs_matrix(L, fasta_path, jaspar_path, r=50, threshold=7.0, norm=False, backend=backend,
-                              verbose=False)
+    M = gm.scan_motifs_matrix(L, fasta_path, jaspar_path, r=50, threshold=7.0, norm=False, verbose=False)
     assert list(M.columns) == ["M1", "M2"] and list(M.index) == L.uid.tolist()
     assert M.iloc[0, 0] >= 3 and M.iloc[1, 1] >= 3                   # ACGT x3 at 1000, GGAA x3 at 5000
-    ref = gm.scan_motifs_matrix(L, fasta_path, jaspar_path, r=50, threshold=7.0, norm=False, verbose=False)
-    assert M.equals(ref)                                             # every engine, same hits
-    M2 = gm.scan_motifs_matrix(L, fasta_path, jaspar_path, r=50, pvalue=0.01, norm=False, backend=backend,
+    M2 = gm.scan_motifs_matrix(L, fasta_path, jaspar_path, r=50, pvalue=0.01, norm=False,
                                both_strands=True, verbose=False)              # 4-mers: p >= 1/256 per site
     assert M2.shape == (3, 2) and (M2.to_numpy() >= M.to_numpy()).all()
 
@@ -121,12 +112,12 @@ def test_motif_distances_and_archetypes(jaspar_path):
     assert "".join("ACGT"[k] for k in pfm.argmax(0)) == "ACGT"           # the archetype of ACGT with itself
 
 
-# ── FASTA backends ────────────────────────────────────────────────────────────
+# ── FASTA sources ─────────────────────────────────────────────────────────────
 
-@pytest.mark.parametrize("backend", FASTA_BACKENDS)
-def test_fasta_backends_agree(fasta_path, backend):
+@pytest.mark.parametrize("kind", ["indexed", "memory"])
+def test_fasta_sources_agree(fasta_path, kind):
     seqs = read_fasta(fasta_path)
-    src = open_fasta(fasta_path, backend=backend) if backend != "memory" else open_fasta(seqs)
+    src = open_fasta(fasta_path) if kind == "indexed" else open_fasta(seqs)
     assert src.sizes() == {"chr1": 20_000, "chr2": 8_000}
     want = [seqs["chr1"][1000:1012], seqs["chr2"][100:160], seqs["chr1"][19_990:20_000]]
     got = src.fetch_many(np.array(["chr1", "chr2", "chr1"], dtype=object), np.array([1000, 100, 19_990]),
@@ -140,7 +131,7 @@ def test_uneven_fasta_lines(tmp_path):
     p.write_text(">c1\nACGTACGT\nACG\nACGTACGT\n")
     with pytest.raises(ValueError, match="uneven"):
         open_fasta(str(p))
-    assert open_fasta(str(p), backend="memory").sizes() == {"c1": 19}
+    assert MemorySource(str(p)).sizes() == {"c1": 19}
 
 
 # ── no lightmotif needed: parsers, log-odds and p-value cutoffs of our own ───
@@ -193,51 +184,9 @@ def test_pvalue_threshold_is_exact():
             assert np.mean(scores >= t + 6 * 5e-4) <= p
 
 
-def test_pvalue_threshold_matches_moods():
-    MOODS_tools = pytest.importorskip("MOODS.tools")
-    from genomeblocks.backends.motifs import logodds_matrix, threshold_from_pvalue
-    rng = np.random.default_rng(2)
-    for w in (8, 12, 20):
-        lo = logodds_matrix(rng.integers(0, 40, (w, 4)))
-        for p in (1e-3, 1e-4, 1e-5):
-            ours = threshold_from_pvalue(lo, p)
-            if p < 4.0 ** -w:                       # unreachable: no window is that rare, no hit
-                assert ours == float("inf")
-                continue
-            theirs = MOODS_tools.threshold_from_p(lo.T.tolist(), [0.25] * 4, p)
-            assert abs(ours - theirs) < 0.01
-
-
-def test_auto_motif_engine():
-    """lightmotif when installed (faster, the same hits), else MOODS."""
-    import importlib.util
-    if importlib.util.find_spec("lightmotif"):
-        assert gb.backends.resolve("motifs") == "lightmotif"
-    else:
-        pytest.importorskip("MOODS.scan")
-        assert gb.backends.resolve("motifs") == "moods"
-
-
 def test_unreachable_pvalue_gives_no_hits():
-    """A 6-mer cannot reach p = 1e-4 (its rarest score has p = 4^-6): no hit on any engine."""
+    """A 6-mer cannot reach p = 1e-4 (its rarest score has p = 4^-6): no hit."""
     from genomeblocks.backends.motifs import logodds_matrix, threshold_from_pvalue
     lo = logodds_matrix(np.diag([20] * 4)[[0, 1, 2, 3, 0, 1]])
     assert threshold_from_pvalue(lo, 1e-4) == float("inf")
     assert np.isfinite(threshold_from_pvalue(lo, 1e-3))
-
-
-def test_motifs_work_without_lightmotif(monkeypatch, fasta_path, jaspar_path):
-    """The conda package has no lightmotif: loading, p-value cutoffs and scanning
-    must not import it."""
-    pytest.importorskip("MOODS.scan")
-    import sys
-    from genomeblocks import backends
-    monkeypatch.setitem(sys.modules, "lightmotif", None)             # `import lightmotif` now fails
-    monkeypatch.setattr(backends, "_installed_cache", {})
-    assert not backends.installed("motifs", "lightmotif")
-    assert backends.resolve("motifs") == "moods"
-    L = as_loci([("chr1", 950, 1050), ("chr1", 4950, 5050)])
-    M = gm.scan_motifs_matrix(L, fasta_path, jaspar_path, r=50, pvalue=0.01, norm=False, verbose=False)
-    assert M.iloc[0, 0] >= 3 and M.iloc[1, 1] >= 3
-    with pytest.raises(ImportError, match="lightmotif"):
-        backends.resolve("motifs", "lightmotif")

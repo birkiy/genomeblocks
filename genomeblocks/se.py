@@ -12,7 +12,7 @@ SEs and hubs are cut the same way.
 """
 from __future__ import annotations
 
-from typing import Optional, Tuple
+from typing import Tuple
 
 import numpy as np
 
@@ -41,19 +41,18 @@ def knee(values) -> Tuple[int, np.ndarray]:
     return m - i, order
 
 
-def stitch_peaks(peaks, stitch: int = 12_500, *, backend: Optional[str] = None) -> Loci:
+def stitch_peaks(peaks, stitch: int = 12_500) -> Loci:
     """ROSE stitching: peaks whose gap is at most ``stitch`` bp form one region
     running from the first peak's start to the last peak's end (genome order).
 
-    ``peaks`` is anything :func:`~genomeblocks.as_loci` takes; ``backend``
-    picks the interval engine."""
+    ``peaks`` is anything :func:`~genomeblocks.as_loci` takes."""
     from .backends.intervals import overlap_pairs
     from .interop import as_loci
     peaks = as_loci(peaks)
     if not len(peaks):
         return Loci(genome=peaks.genome, is_sorted=True)
-    clusters = peaks.slop(stitch // 2).merge(backend=backend)
-    ci, pi = overlap_pairs(clusters, peaks, backend=backend)      # peak -> its cluster
+    clusters = peaks.slop(stitch // 2).merge()
+    ci, pi = overlap_pairs(clusters, peaks)                       # peak -> its cluster
     starts = np.full(len(clusters), np.iinfo(np.int64).max, np.int64)
     ends = np.full(len(clusters), -1, np.int64)
     np.minimum.at(starts, ci, peaks.starts[pi])
@@ -63,15 +62,15 @@ def stitch_peaks(peaks, stitch: int = 12_500, *, backend: Optional[str] = None) 
 
 
 def call_se(peaks, bigwigs, *, stitch: int = 12_500, workers: int = 1, verbose: bool = False,
-            return_all: bool = False, backend: Optional[str] = None, **signal_kw):
+            return_all: bool = False, **signal_kw):
     """ROSE with genomeblocks: stitch peaks, score each region by its summed
     signal (averaged over ``bigwigs``), keep the stitched regions above the
     slope-1 knee.
 
     ``peaks``: anything :func:`~genomeblocks.as_loci` takes. ``bigwigs``: one
     or several bigWig paths / open handles / a ``{name: path}`` dict (what
-    :meth:`Loci.signal` takes; extra keywords such as ``backend=`` for the
-    bigWig engine go to it; ``agg`` is fixed to ``'sum'``).
+    :meth:`Loci.signal` takes; extra keywords go to it; ``agg`` is fixed to
+    ``'sum'``).
 
     Returns the SEs in genome order with columns ``n_peaks``, ``score`` and
     ``rank`` (1 = strongest). ``return_all=True`` also returns every stitched
@@ -86,7 +85,7 @@ def call_se(peaks, bigwigs, *, stitch: int = 12_500, workers: int = 1, verbose: 
     signal_kw.setdefault("progress", False)
     signal_kw.setdefault("verbose", False)
     signal_kw.setdefault("dtype", np.float64)
-    cube = st.signal(bigwigs, span=True, n_bins=1, agg="sum", workers=workers, backend=backend, **signal_kw)
+    cube = st.signal(bigwigs, span=True, n_bins=1, agg="sum", workers=workers, **signal_kw)
     score = np.nan_to_num(cube[:, :, 0]).mean(1)
     cut, order = knee(score)
     keep = order[:cut]

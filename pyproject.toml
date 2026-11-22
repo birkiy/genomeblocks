@@ -23,10 +23,8 @@ classifiers = [
     "Programming Language :: Python :: 3.13",
     "Topic :: Scientific/Engineering :: Bio-Informatics"
 ]
-# The default install is pure pip: every default backend is here, except a
-# motif engine (see the `motifs` / `lightmotif` extras; the conda package
-# ships MOODS). Heavy modules are imported lazily, so `import genomeblocks`
-# stays light.
+# One engine per family, every one required. Heavy modules are imported
+# lazily, so `import genomeblocks` stays light.
 dependencies = [
     "numpy",
     "pandas>=2.0",
@@ -34,14 +32,16 @@ dependencies = [
     "narwhals>=1.0",
     "scipy",
     "matplotlib",
-    "pybigtools>=0.2",
-    "cooler",
     "tqdm",
+    "polars",
+    "pybigtools>=0.2.5",
+    "cooler",
+    "lightmotif",
 ]
-# NOTE: `cgranges` (fast C interval index) and `graph-tool` are conda-only and
-# optional: `conda install -c bioconda cgranges` / `conda install -c conda-forge
-# graph-tool`. genomeblocks' own numpy interval kernel and scipy graph backend
-# are the pip defaults; the conda engines are picked up as extra backends.
+# NOTE: graph-tool (the graph engine) is required too but has no pip
+# distribution: install it from conda-forge (`conda install -c conda-forge
+# graph-tool`; no Windows build). Install genomeblocks with conda
+# (conda-forge + bioconda) to get every requirement.
 
 [project.urls]
 Homepage = "https://birkiy.github.io/genomeblocks/"
