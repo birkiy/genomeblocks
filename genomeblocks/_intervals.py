@@ -1,62 +1,521 @@
-"""Vectorised interval kernels on the genome-wide axis.
+"""Vectorised interval kernels on the genome axis.
 
-Every chromosome is laid end to end on one axis (``code * STRIDE + pos``), so
-an operation over the whole genome is a handful of numpy calls — no
-per-chromosome or per-interval Python loop. All inputs share one Genome, so
-codes are directly comparable.
+Every chromosome is laid end to end on one axis (``key * STRIDE + pos``), so an
+operation over the whole genome is a handful of numpy calls, with no Python
+loop over chromosomes or rows. Intervals are half-open: ``[s, e)`` and
+``[s2, e2)`` overlap when ``s < e2 and s2 < e``, so a zero-length row ``[p, p)``
+overlaps ``[s, e)`` only when ``s < p < e``.
+
+Pair listing, counting, ``nearest`` and single windows run on
+:class:`IntervalForm`, what a table keeps for interval work: its start order,
+its axis columns in that order, whether it is nested, and its :class:`Layers`.
+Pairs come from the rank kernel, as runs on layers or by two cases
+(:func:`pair_plan` picks the form); every form lists each pair once and never
+a candidate that does not overlap.
 """
 from __future__ import annotations
 
 import numpy as np
 
-STRIDE = np.int64(1) << 40          # > any chromosome length (1.1e12)
+STRIDE_BITS = 40
+STRIDE = np.int64(1) << STRIDE_BITS          # > any chromosome length (1.1e12)
+_I64 = np.int64
 
 
 def gpos(codes, pos):
     return np.asarray(codes, np.int64) * STRIDE + np.asarray(pos, np.int64)
 
 
-def overlaps_any(qc, qs, qe, rc, rs, re_):
-    """mask[i] = query i overlaps at least one reference interval (half-open).
+# ── helpers ──────────────────────────────────────────────────────────────────
 
-    Sort the references by start, keep a running max of their ends; a query
-    [s, e) overlaps iff the largest end among references starting before e
-    exceeds s. Works for references of any length. O((n+m) log m).
+def _no_pairs():
+    return np.zeros(0, _I64), np.zeros(0, _I64)
+
+
+def _index_dtype(*sizes):
+    """int32 indices for scipy's compiled passes when every size fits, else int64."""
+    return np.int32 if max(sizes) < 2**31 - 1 else _I64
+
+
+def _readonly(*arrays):
+    for a in arrays:
+        if a is not None:
+            a.flags.writeable = False
+
+
+def _by_row(x, order):
+    """x given per position in start order -> per row."""
+    out = np.empty_like(x)
+    out[order] = x
+    return out
+
+
+def _runs_of(lo, cnt, dtype):
+    """CSR of the runs [lo[i], lo[i] + cnt[i]): (ptr, idx), idx in ``dtype``."""
+    ptr = np.zeros(len(cnt) + 1, dtype)
+    np.cumsum(cnt, out=ptr[1:])
+    idx = np.arange(ptr[-1], dtype=dtype)
+    idx += np.repeat((lo - ptr[:-1]).astype(dtype, copy=False), cnt)
+    return ptr, idx
+
+
+def _rank(hay, needles, side, block=2048):
+    """``np.searchsorted(hay, needles, side)`` for nearly ascending needles (a column in start order),
+    block by block: each block of needles searches only the stretch of ``hay`` between its smallest
+    and largest needle, which stays in cache."""
+    n = len(needles)
+    if n < 4 * block or len(hay) < 4 * block:
+        return np.searchsorted(hay, needles, side)
+    cut = np.arange(0, n, block)
+    lo = np.searchsorted(hay, np.minimum.reduceat(needles, cut), "left").tolist()
+    hi = np.searchsorted(hay, np.maximum.reduceat(needles, cut), "right").tolist()
+    out = np.empty(n, np.intp)
+    for s, l, h in zip(cut.tolist(), lo, hi):
+        np.add(hay[l:h].searchsorted(needles[s:s + block], side), l, out=out[s:s + block])
+    return out
+
+
+def _tocsc(n_row, n_col, ptr, idx, data):
+    """CSR -> CSC of an n_row x n_col pattern: one counting pass, no comparison sort; the
+    indices of each output row come out ascending. (indptr, indices, data)."""
+    from scipy.sparse import csr_array
+    t = csr_array((data, idx, ptr), shape=(n_row, n_col)).tocsc()
+    return t.indptr, t.indices, t.data
+
+
+def _plus(n_row, n_col, p1, i1, x1, p2, i2, x2):
+    """Merge of two CSR patterns with sorted rows and no common entry: (ptr, idx), each row ascending."""
+    from scipy.sparse import csr_array
+    t = csr_array((x1, i1, p1), shape=(n_row, n_col)) + csr_array((x2, i2, p2), shape=(n_row, n_col))
+    return t.indptr, t.indices
+
+
+def _flip(ptr, idx, n_col):
+    """CSR over one table -> CSR over the other table (one counting pass)."""
+    bp, bi, _ = _tocsc(len(ptr) - 1, n_col, ptr, idx, np.zeros(len(idx), np.int8))
+    return bp, bi
+
+
+def _expand(ptr, idx):
+    """CSR -> (row, column) pairs, int64."""
+    return np.repeat(np.arange(len(ptr) - 1), np.diff(ptr)), idx.astype(_I64, copy=False)
+
+
+def _sorted_pairs(i, j, m):
+    """(i, j) sorted by (i, j), j < m: one sort of a packed key."""
+    if not len(i):
+        return _no_pairs()
+    bits = max((m - 1).bit_length(), 1)
+    if int(i.max()).bit_length() + bits > 63:
+        o = np.lexsort((j, i))
+        return i[o], j[o]
+    key = i << bits
+    key |= j
+    key.sort()
+    return key >> bits, key & ((1 << bits) - 1)
+
+
+def _zero_at(gs, ge, points):
+    """Number of zero-length rows at each point (rows in start order)."""
+    zs = gs[ge == gs]
+    if not len(zs):
+        return None
+    return np.searchsorted(zs, points, "right") - np.searchsorted(zs, points, "left")
+
+
+# ── the rank kernel ──────────────────────────────────────────────────────────
+
+def _runs(xgs, xge, ygs, yge, xo=None, wide=True):
+    """y has one layer: the rows of y overlapping x are the ranks [#(y.end <= x.start), #(y.start < x.end)).
+
+    CSR over x (over the rows of x, ``xo[k]`` the row of rank k, when ``xo`` is given), ranks of y
+    ascending per row; int64 indices when ``wide``, else the narrowest that fits."""
+    lo = _rank(yge, xgs, "right")
+    cnt = _rank(ygs, xge, "left")
+    cnt -= lo
+    np.maximum(cnt, 0, out=cnt)
+    if xo is not None:
+        lo, cnt = _by_row(lo, xo), _by_row(cnt, xo)
+    dtype = _I64 if wide else _index_dtype(len(xgs), len(ygs), int(cnt.sum()))
+    return _runs_of(lo, cnt, dtype)
+
+
+def _two_cases(xgs, xge, ygs, yge, xo=None, wide=True):
+    """Any nesting. A pair overlaps exactly when the row that starts later starts inside the other.
+
+    Case 1, y starts inside x: ranks [a, b) of y, after the zero-length rows of y at x.start (they
+    lead their ties and do not overlap x). Case 2, x starts inside y: listed from y's side as ranks
+    [c, d) of x, then regrouped by x in one counting pass. Per row of x the case-2 ranks lie below
+    ``a`` and the case-1 ranks start at ``a``, so the joined row is in rank order. CSR over x (its
+    rows when ``xo`` is given)."""
+    n, m = len(xgs), len(ygs)
+    a = _rank(ygs, xgs, "left")
+    n1 = _rank(ygs, xge, "left")
+    z = _zero_at(ygs, yge, xgs)
+    if z is not None:
+        a += z
+    n1 -= a
+    np.maximum(n1, 0, out=n1)
+    c = np.cumsum(np.bincount(a, minlength=m + 1)[:m])         # c[j] = #(x ranks with a <= j) = #(x.start <= y.start)
+    len2 = _rank(xgs, yge, "left")                               # d[j] = #(x.start < y.end)
+    len2 -= c
+    np.maximum(len2, 0, out=len2)
+    n_1, n_2 = int(n1.sum()), int(len2.sum())
+    J = _index_dtype(n, m, n_1 + n_2)
+    ptr2, idx2 = _runs_of(c, len2, J)                            # case 2: x ranks, grouped by y
+    if xo is not None:
+        idx2 = xo[idx2].astype(J, copy=False)
+        a, n1 = _by_row(a, xo), _by_row(n1, xo)
+    bp, bi, bx = _tocsc(m, n, ptr2, idx2, np.ones(n_2, np.int8))
+    if n_1 + n_2 >= 4 * n:                                       # long rows: one compiled merge per row
+        p1, i1 = _runs_of(a, n1, J)
+        cp, ci = _plus(n, m, bp, bi, bx, p1, i1, np.ones(n_1, np.int8))
+        return cp, (ci.astype(_I64) if wide else ci)
+    n2 = np.diff(bp).astype(_I64)                                # short rows: case 1 as runs, case 2 placed in front
+    dtype = _I64 if wide else J
+    ptr, idx = _runs_of(a - n2, n1 + n2, dtype)
+    pos2 = np.arange(n_2)
+    pos2 += np.repeat(ptr[:-1] - bp[:-1], n2)
+    idx[pos2] = bi
+    return ptr, idx
+
+
+# ── what a table keeps ───────────────────────────────────────────────────────
+
+def _in_start_order(gs, ge):
+    """Rows by (axis start, axis end), checked in one pass over the start steps."""
+    if len(gs) < 2:
+        return True
+    step = np.diff(gs)
+    if step.min() < 0:
+        return False
+    tie = np.flatnonzero(step == 0)
+    return not len(tie) or bool((ge[tie + 1] >= ge[tie]).all())
+
+
+def _start_order(code, starts, gs, ge):
+    """Positions of the rows by (chromosome, start, end, row), with the axis columns in that order:
+    one sort of a packed (chromosome, start, row) key, then rows that share a start put in end
+    order; np.lexsort when the key does not fit in 63 bits."""
+    n = len(gs)
+    sb, cb, rb = int(starts.max()).bit_length(), int(code.max()).bit_length(), (n - 1).bit_length()
+    if sb + cb + rb > 63:
+        order = np.lexsort((ge, gs))
+        return order, gs[order], ge[order]
+    order = code << sb
+    order |= starts
+    order <<= rb
+    order |= np.arange(n)
+    order.sort()
+    order &= (1 << rb) - 1
+    s, e = gs[order], ge[order]
+    tie = np.flatnonzero(s[1:] == s[:-1])
+    if len(tie) and bool((e[tie + 1] < e[tie]).any()):
+        slots = np.zeros(n, bool)
+        slots[tie] = slots[tie + 1] = True
+        slots = np.flatnonzero(slots)
+        rows = order[slots]
+        rows = rows[np.lexsort((ge[rows], s[slots]))]
+        order[slots] = rows
+        e[slots] = ge[rows]
+    return order, s, e
+
+
+class IntervalForm:
+    """What a table keeps for interval work.
+
+    ``order``: the row of each position in start order (rows by chromosome, start, end, row), or
+    None when the rows already are in start order. ``gs`` / ``ge``: axis starts and ends in start
+    order. ``nested``: some row ends before an earlier row ends. ``layers``: built on first use.
+    Held arrays are read-only; arrays returned by the methods are new.
     """
-    if len(rs) == 0:
-        return np.zeros(len(qs), bool)
-    bs, be = gpos(rc, rs), gpos(rc, re_)
-    o = np.argsort(bs, kind="stable")
-    bs, run_max = bs[o], np.maximum.accumulate(be[o])
-    k = np.searchsorted(bs, gpos(qc, qe), side="left")
-    hit = k > 0
-    hit[hit] = run_max[k[hit] - 1] > gpos(qc, qs)[hit]
-    return hit
+
+    __slots__ = ("n", "order", "gs", "ge", "nested", "_layers")
+
+    def __init__(self, n, order, gs, ge, nested):
+        self.n, self.order, self.gs, self.ge, self.nested = n, order, gs, ge, nested
+        self._layers = None
+
+    @classmethod
+    def build(cls, chrom, starts, ends, *, is_sorted: bool | None = None) -> "IntervalForm":
+        """Form of the rows ``(chrom, starts, ends)``; ``chrom`` is an integer key per row (the
+        chromosome's rank). ``is_sorted=True`` is trusted, ``None`` is checked, ``False`` sorts."""
+        code = np.asarray(chrom, _I64)
+        starts = np.asarray(starts, _I64)
+        gs = code << STRIDE_BITS
+        ge = gs + np.asarray(ends, _I64)
+        gs += starts
+        n, order = len(gs), None
+        if is_sorted is None:
+            is_sorted = _in_start_order(gs, ge)
+        if not is_sorted and n > 1:
+            order, gs, ge = _start_order(code, starts, gs, ge)
+            if bool((order[1:] > order[:-1]).all()):
+                order = None
+        nested = n > 1 and bool((ge[1:] < ge[:-1]).any())
+        _readonly(order, gs, ge)
+        return cls(n, order, gs, ge, nested)
+
+    @property
+    def layers(self) -> "Layers":
+        if self._layers is None:
+            self._layers = Layers(self.gs, self.ge)
+        return self._layers
+
+    def _to_rows(self, x):
+        return x if self.order is None else _by_row(x, self.order)
+
+    def pairs(self, other: "IntervalForm"):
+        """(rows of self, rows of other) of every overlapping pair, sorted by (self row, other row)."""
+        n, m = self.n, other.n
+        if n == 0 or m == 0:
+            return _no_pairs()
+        plan = pair_plan(self, other)
+        if plan == "layers of other":
+            blocks = other.layers._pairs(self.gs, self.ge)
+            if not blocks:
+                return _no_pairs()
+            i, j = (np.concatenate(x) for x in zip(*blocks))
+            if len(blocks) == 1 and self.order is None and other.order is None:
+                return i, j
+        elif plan == "layers of self":
+            blocks = self.layers._pairs(other.gs, other.ge)
+            if not blocks:
+                return _no_pairs()
+            j, i = (np.concatenate(x) for x in zip(*blocks))
+        else:
+            resort = other.order is not None                     # other rows: one sort of the pairs at the end
+            so = None if resort else self.order                  # else self's groups are written in row order
+            if plan in ("runs on other", "two cases"):
+                kernel = _runs if plan == "runs on other" else _two_cases
+                ptr, idx = kernel(self.gs, self.ge, other.gs, other.ge, so, wide=True)
+                if not resort:
+                    return _expand(ptr, idx)
+                i, j = _expand(ptr, idx)
+            else:                                                # other asks: CSR over other, then flipped
+                kernel = _runs if plan == "runs on self" else _two_cases
+                ptr, idx = kernel(other.gs, other.ge, self.gs, self.ge, None, wide=resort)
+                if not resort:
+                    if so is not None:
+                        idx = so[idx].astype(idx.dtype, copy=False)
+                    return _expand(*_flip(ptr, idx, n))
+                j, i = _expand(ptr, idx)
+        if self.order is not None:
+            i = self.order[i]
+        if other.order is not None:
+            j = other.order[j]
+        return _sorted_pairs(i, j, m)
+
+    def count(self, other: "IntervalForm") -> np.ndarray:
+        """Number of rows of other overlapping each row of self: #(o.start < end) - #(o.end <= start),
+        plus, for a zero-length row [p, p), the zero-length rows of other at p (counted in the second
+        term, not in the first)."""
+        if self.n == 0 or other.n == 0:
+            return np.zeros(self.n, _I64)
+        ends = np.sort(other.ge) if other.nested else other.ge
+        cnt = _rank(other.gs, self.ge, "left")
+        cnt -= _rank(ends, self.gs, "right")
+        zero = np.flatnonzero(self.gs == self.ge)
+        if len(zero):
+            z = _zero_at(other.gs, other.ge, self.gs[zero])
+            if z is not None:
+                cnt[zero] += z
+        return self._to_rows(cnt)
+
+    def any(self, other: "IntervalForm") -> np.ndarray:
+        """Whether each row of self overlaps a row of other: the largest end among the rows of other
+        that start before the row's end passes its start (running maximum)."""
+        if self.n == 0 or other.n == 0:
+            return np.zeros(self.n, bool)
+        reach = np.empty(other.n + 1, _I64)
+        reach[0] = -1
+        if other.nested:
+            np.maximum.accumulate(other.ge, out=reach[1:])
+        else:
+            reach[1:] = other.ge
+        hit = reach[_rank(other.gs, self.ge, "left")] > self.gs
+        return self._to_rows(hit)
+
+    def nearest(self, other: "IntervalForm"):
+        """(row of other, distance) per row of self.
+
+        An overlap has distance 0: the overlapping row with the lowest start, then the lowest row.
+        Else the left neighbour (largest end <= start; then lowest start, then lowest row) or the
+        right one (lowest start >= end; then lowest row), the smaller gap winning and the left one a
+        tie. Nothing on the chromosome: (-1, -1)."""
+        n, m = self.n, other.n
+        rows, dist = np.full(n, -1, _I64), np.full(n, -1, _I64)
+        if n == 0 or m == 0:
+            return rows, dist
+        qs, qe, gs, ge = self.gs, self.ge, other.gs, other.ge
+        reach = np.maximum.accumulate(ge) if other.nested else ge
+        i = _rank(reach, qs, "right")                            # first position whose reach passes q.s
+        k0 = _rank(gs, qs, "left")
+        k1 = k0.copy()                                           # past the zero-length rows at q.s
+        z = _zero_at(gs, ge, qs)
+        if z is not None:
+            k1 += z
+        k2 = _rank(gs, qe, "left")                               # first start at or after q.e
+        if other.order is None:                                  # rows sharing a start: lowest row = lowest position
+            lowest = None
+        else:                                                    # lowest row from each position to the end of its start group
+            first = np.empty(m, bool)
+            first[0] = True
+            np.not_equal(gs[1:], gs[:-1], out=first[1:])
+            group = np.cumsum(first)
+            shift = (group[-1] + 1 - group) * m
+            lowest = np.minimum.accumulate((other.order - shift)[::-1])[::-1] + shift
+        # overlaps: a row starting before q.s that reaches past it, else the first one starting inside q
+        inside = i < k0
+        ov = inside | (k1 < k2)
+        pos = np.where(inside, i, k1)[ov]
+        rows[ov] = pos if lowest is None else lowest[pos]
+        dist[ov] = 0
+        # neighbours: positions [0, k1) all end at or before q.s; the first position of their largest end
+        # has the lowest start, then the lowest row
+        q = np.flatnonzero(~ov)
+        if len(q):
+            base = (qs[q] >> STRIDE_BITS) << STRIDE_BITS
+            kl, kr = k1[q] - 1, k2[q]
+            left = running_argmax(ge)[np.maximum(kl, 0)]
+            has_l = (kl >= 0) & (ge[left] >= base)
+            right = np.minimum(kr, m - 1)
+            has_r = (kr < m) & (gs[right] < base + STRIDE)
+            dl = qs[q] - ge[left]
+            dr = gs[right] - qe[q]
+            use_l = has_l & (~has_r | (dl <= dr))
+            use_r = has_r & ~use_l
+            if other.order is not None:
+                left, right = other.order[left], lowest[right]
+            rows[q[use_l]], dist[q[use_l]] = left[use_l], dl[use_l]
+            rows[q[use_r]], dist[q[use_r]] = right[use_r], dr[use_r]
+        return self._to_rows(rows), self._to_rows(dist)
+
+    def window(self, chrom: int, start: int, end: int) -> np.ndarray:
+        """Rows overlapping one region, ascending (read from the layers)."""
+        base = int(chrom) << STRIDE_BITS
+        hits = self.layers._hits(base + int(start), base + int(end))
+        if not hits:
+            return np.zeros(0, _I64)
+        if self.order is None:
+            return hits[0].copy() if len(hits) == 1 else np.sort(np.concatenate(hits))
+        out = self.order[hits[0] if len(hits) == 1 else np.concatenate(hits)]
+        out.sort()
+        return out
 
 
-def overlap_pairs(qc, qs, qe, rc, rs, re_):
-    """All (query, reference) index pairs that overlap (half-open).
+def pair_plan(a: IntervalForm, b: IntervalForm) -> str:
+    """The form ``a.pairs(b)`` takes.
 
-    References are sorted once; a reference can only overlap [s, e) if it
-    starts in (s - maxlen, e), so each query's candidates are one
-    searchsorted range. Returns (qi, ri) sorted by qi.
-    """
-    if len(qs) == 0 or len(rs) == 0:
-        return np.zeros(0, np.int64), np.zeros(0, np.int64)
-    rg = gpos(rc, rs)
-    o = np.argsort(rg, kind="stable")
-    rg_s, rend_s = rg[o], gpos(rc, re_)[o]
-    maxlen = max(int((np.asarray(re_) - np.asarray(rs)).max()), 0)
-    qgs, qge = gpos(qc, qs), gpos(qc, qe)
-    lo = np.searchsorted(rg_s, qgs - maxlen, side="right")
-    hi = np.searchsorted(rg_s, qge, side="left")
-    n = np.maximum(hi - lo, 0)
-    qi = np.repeat(np.arange(len(qs)), n)
-    start = np.repeat(lo - np.concatenate([[0], np.cumsum(n)[:-1]]), n)
-    k = start + np.arange(n.sum())
-    keep = rend_s[k] > qgs[qi]
-    return qi[keep], o[k[keep]]
+    A nested table with at least 8 times the rows of the other is read by its layers, the smaller
+    table asking. Otherwise the cheapest form that applies, counted in bisected values (n = a.n,
+    m = b.n; (n + m) / 4 for the counting pass that puts pairs listed from b's side back in a's
+    order); ties go to the earlier form."""
+    n, m = a.n, b.n
+    if b.nested and m >= 8 * n:
+        return "layers of other"
+    if a.nested and n >= 8 * m:
+        return "layers of self"
+    plans = (("runs on other", 8 * n, not b.nested),             # costs times 4
+             ("runs on self", 8 * m + n + m, not a.nested),
+             ("two cases", 8 * n + 4 * m, True),
+             ("two cases, other asks", 8 * m + 4 * n + n + m, True))
+    best = min((cost, k) for k, (_, cost, ok) in enumerate(plans) if ok)
+    return plans[best[1]][0]
 
+
+class Layers:
+    """The kept layers of one table, as positions in its start order.
+
+    Layer 0 holds the rows that end at or after every earlier row; layer 1 is the same rule on the
+    rows left; and so on for ``N_LAYERS`` layers; ``rest`` holds the rows nested deeper. Inside a
+    layer starts and ends both ascend, so the rows overlapping [s, e) are one run,
+    [#(ends <= s), #(starts < e)); every row of layer k + 1 lies inside a row of layer k, so a
+    lookup stops at the first layer with no hit. ``rest`` is scanned from the first row whose
+    running maximum of ends passes s, with a filter."""
+
+    N_LAYERS = 4
+    __slots__ = ("ranks", "rest", "_cols", "_rest")
+
+    def __init__(self, gs, ge):
+        self.ranks, self._cols = [], []
+        pos, s, e = np.arange(len(gs)), gs, ge
+        while len(pos) and len(self.ranks) < self.N_LAYERS:
+            top = np.empty(len(e), bool)
+            top[0] = True
+            np.greater_equal(e[1:], np.maximum.accumulate(e[:-1]), out=top[1:])
+            if top.all():
+                self.ranks.append(pos)
+                self._cols.append((s, e))
+                pos = pos[:0]
+                break
+            self.ranks.append(pos[top])
+            self._cols.append((s[top], e[top]))
+            keep = ~top
+            pos, s, e = pos[keep], s[keep], e[keep]
+        self.rest = pos
+        self._rest = (s, e, np.maximum.accumulate(e)) if len(pos) else None
+        _readonly(self.rest, *self.ranks, *(x for cols in self._cols for x in cols),
+                  *(self._rest or ()))
+
+    def _hits(self, s, e):
+        """Positions overlapping [s, e), one array per block that answers."""
+        out = []
+        for rank, (S, E) in zip(self.ranks, self._cols):
+            lo, hi = E.searchsorted(s, "right"), S.searchsorted(e, "left")
+            if hi <= lo:
+                return out
+            out.append(rank[lo:hi])
+        if self._rest is not None:
+            S, E, reach = self._rest
+            lo, hi = reach.searchsorted(s, "right"), S.searchsorted(e, "left")
+            if hi > lo:
+                k = np.flatnonzero(E[lo:hi] > s)
+                if len(k):
+                    out.append(self.rest[k + lo])
+        return out
+
+    def query(self, s: int, e: int) -> np.ndarray:
+        """Positions in start order overlapping the axis window [s, e), ascending."""
+        hits = self._hits(s, e)
+        if not hits:
+            return np.zeros(0, _I64)
+        return hits[0].copy() if len(hits) == 1 else np.sort(np.concatenate(hits))
+
+    def _pairs(self, qs, qe):
+        """(index into qs, position) per block that answers; in a block, by (index, position).
+        A window drops out at its first layer with no hit."""
+        act = np.arange(len(qs))
+        out = []
+        blocks = [(rank, S, E, E) for rank, (S, E) in zip(self.ranks, self._cols)]
+        if self._rest is not None:
+            blocks.append((self.rest, *self._rest))
+        for b, (rank, S, E, reach) in enumerate(blocks):
+            lo = np.searchsorted(reach, qs, "right")
+            cnt = np.searchsorted(S, qe, "left")
+            cnt -= lo
+            hit = cnt > 0
+            if not hit.all():
+                if not hit.any():
+                    break
+                act, qs, qe, lo, cnt = act[hit], qs[hit], qe[hit], lo[hit], cnt[hit]
+            ptr, idx = _runs_of(lo, cnt, _I64)
+            q = np.repeat(act, cnt)
+            if b == len(self.ranks):                             # the remainder: filter
+                ok = E[idx] > np.repeat(qs, cnt)
+                q, idx = q[ok], idx[ok]
+            out.append((q, rank[idx]))
+        return out
+
+    def pairs(self, qs, qe):
+        """(index into qs, position in start order) of every overlap of many axis windows; order unspecified."""
+        blocks = self._pairs(np.asarray(qs, _I64), np.asarray(qe, _I64))
+        if not blocks:
+            return _no_pairs()
+        return tuple(np.concatenate(x) for x in zip(*blocks))
+
+
+# ── kernels on raw columns ───────────────────────────────────────────────────
 
 def merge(codes, starts, ends):
     """bedtools-merge semantics: overlapping or book-ended intervals fuse.
@@ -78,24 +537,6 @@ def merge(codes, starts, ends):
     last = np.append(first[1:], len(gs)) - 1
     c = np.asarray(codes)[o][first]
     return c, gs[first] - c * STRIDE, run_end[last] - c * STRIDE, o[first]
-
-
-def count_overlaps(qc, qs, qe, rc, rs, re_):
-    """n[i] = number of reference intervals overlapping query i (half-open).
-
-    A reference [s, e) overlaps [a, b) iff s < b and e > a; every reference
-    ending at or before a also starts before b, so the count is
-    #(starts < b) - #(ends <= a) — two searchsorted calls. The rule also
-    gives genomeblocks' zero-length behaviour ([p, p) overlaps [s, e) iff
-    s < p < e). Chromosomes are apart on the genome axis, so references on
-    other chromosomes cancel out.
-    """
-    if len(rs) == 0 or len(qs) == 0:
-        return np.zeros(len(qs), np.int64)
-    rs_s = np.sort(gpos(rc, rs))
-    re_s = np.sort(gpos(rc, re_))
-    return (np.searchsorted(rs_s, gpos(qc, qe), side="left")
-            - np.searchsorted(re_s, gpos(qc, qs), side="right")).astype(np.int64)
 
 
 def _merged_axis(codes, starts, ends):
@@ -203,85 +644,41 @@ def running_argmax(a: np.ndarray) -> np.ndarray:
     return np.maximum.accumulate(idx)
 
 
+# ── v2 array-level entry points ──────────────────────────────────────────────
+
+# transitional: removed when Loci keeps forms (wave 2)
+def overlap_pairs(qc, qs, qe, rc, rs, re_):
+    """(query row, reference row) of every overlapping pair, sorted by (query row, reference row)."""
+    return IntervalForm.build(qc, qs, qe).pairs(IntervalForm.build(rc, rs, re_))
+
+
+# transitional: removed when Loci keeps forms (wave 2)
+def overlaps_any(qc, qs, qe, rc, rs, re_):
+    """mask[i] = query i overlaps at least one reference interval."""
+    return IntervalForm.build(qc, qs, qe).any(IntervalForm.build(rc, rs, re_))
+
+
+# transitional: removed when Loci keeps forms (wave 2)
+def count_overlaps(qc, qs, qe, rc, rs, re_):
+    """n[i] = number of reference intervals overlapping query i."""
+    return IntervalForm.build(qc, qs, qe).count(IntervalForm.build(rc, rs, re_))
+
+
+# transitional: removed when Loci keeps forms (wave 2)
 def nearest(qc, qs, qe, rc, rs, re_):
-    """(row in the reference, distance) of the nearest reference interval per query.
-
-    Overlaps have distance 0 (the overlapping interval with the lowest start
-    wins); otherwise the closer of the left and right neighbour, the left one
-    on a tie. Distance is the gap in bases: book-ended intervals are 0 apart.
-    Queries with nothing on their chromosome get (-1, -1).
-    """
-    qc, qs, qe = np.asarray(qc), np.asarray(qs, np.int64), np.asarray(qe, np.int64)
-    rc, rs, re_ = np.asarray(rc), np.asarray(rs, np.int64), np.asarray(re_, np.int64)
-    n = len(qs)
-    best = np.full(n, -1, np.int64)
-    dist = np.full(n, np.iinfo(np.int64).max, np.int64)
-    if n == 0 or len(rs) == 0:
-        return best, np.full(n, -1, np.int64)
-    og = gpos(rc, rs)
-    order = np.lexsort((rs, np.asarray(rc, np.int64)))
-    og, oe = og[order], gpos(rc, re_)[order]
-    oc = np.asarray(rc)[order]
-    gqs, gqe = gpos(qc, qs), gpos(qc, qe)
-    # left: the interval with the largest end among those starting before q.end
-    k = np.searchsorted(og, gqe, side="left")
-    run_max = np.maximum.accumulate(oe)
-    arg_max = running_argmax(oe)
-    has = k > 0
-    j = np.where(has, arg_max[np.maximum(k - 1, 0)], -1)
-    same = has & (oc[np.maximum(j, 0)] == qc)
-    d_left = np.where(same, np.maximum(gqs - run_max[np.maximum(k - 1, 0)], 0), dist)
-    # overlaps: distance 0, the overlapping interval with the lowest start wins
-    pq, pr_ = overlap_pairs(qc, qs, qe, rc, rs, re_)
-    ov = np.zeros(n, bool)
-    if len(pq):
-        srt = np.lexsort((pr_, rs[pr_], pq))
-        pq, pr_ = pq[srt], pr_[srt]
-        firstq = np.r_[True, pq[1:] != pq[:-1]]
-        best[pq[firstq]] = pr_[firstq]
-        dist[pq[firstq]] = 0
-        ov[pq[firstq]] = True
-    # right: the first interval starting at or after q.end
-    ok2 = k < len(og)
-    j2 = np.where(ok2, np.minimum(k, len(og) - 1), 0)
-    same2 = ok2 & (oc[j2] == qc)
-    d_right = np.where(same2, og[j2] - gqe, dist)
-    use_left = ~ov & same & (d_left <= d_right)
-    use_right = ~ov & same2 & ~use_left
-    best[use_left] = order[j[use_left]]
-    dist[use_left] = d_left[use_left]
-    best[use_right] = order[j2[use_right]]
-    dist[use_right] = d_right[use_right]
-    dist[best < 0] = -1
-    return best, dist
+    """(reference row, distance) of the nearest reference interval per query (IntervalForm.nearest)."""
+    return IntervalForm.build(qc, qs, qe).nearest(IntervalForm.build(rc, rs, re_))
 
 
+# transitional: removed when Loci keeps forms (wave 2)
 class PointIndex:
-    """Single-window lookups on the genome axis in O(log n + k).
+    """Single-window lookups through the kept layers of one table."""
 
-    Rows are sorted by start once; a running maximum of their ends bounds
-    the scan on the left (no interval before the first position whose
-    running max exceeds the query start can reach it). Built lazily by
-    ``Loci`` and cached until the rows change.
-    """
-
-    __slots__ = ("order", "gs", "ge", "run")
+    __slots__ = ("form",)
 
     def __init__(self, codes, starts, ends):
-        gs, ge = gpos(codes, starts), gpos(codes, ends)
-        self.order = np.argsort(gs, kind="stable")
-        self.gs, self.ge = gs[self.order], ge[self.order]
-        self.run = np.maximum.accumulate(self.ge) if len(self.ge) else self.ge
+        self.form = IntervalForm.build(codes, starts, ends)
 
     def query(self, code: int, start: int, end: int) -> np.ndarray:
-        """Rows (sorted) overlapping [start, end) on chromosome ``code``."""
-        if not len(self.gs):
-            return np.zeros(0, np.int64)
-        qs = np.int64(code) * STRIDE + np.int64(start)
-        qe = np.int64(code) * STRIDE + np.int64(end)
-        lo = int(np.searchsorted(self.run, qs, side="right"))
-        hi = int(np.searchsorted(self.gs, qe, side="left"))
-        if hi <= lo:
-            return np.zeros(0, np.int64)
-        k = np.flatnonzero(self.ge[lo:hi] > qs) + lo
-        return np.sort(self.order[k])
+        """Rows (ascending) overlapping [start, end) on chromosome ``code``."""
+        return self.form.window(code, start, end)

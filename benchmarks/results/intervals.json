@@ -1,0 +1,473 @@
+{
+ "bench": "intervals",
+ "env": {
+  "cpu": "Intel(R) Xeon(R) Gold 6130 CPU @ 2.10GHz",
+  "cores": 64,
+  "mem_gb": 811.27798784,
+  "python": "3.12.12",
+  "platform": "Linux-5.15.0-113-generic-x86_64-with-glibc2.35",
+  "versions": {
+   "genomeblocks": "2.0.1",
+   "numpy": "2.3.4",
+   "scipy": "1.16.3",
+   "pandas": "2.3.3",
+   "polars": "1.44.2",
+   "pyarrow": "21.0.0",
+   "narwhals": "2.10.2",
+   "pybigtools": "0.2.5",
+   "pyBigWig": "0.3.24",
+   "cgranges": "installed",
+   "ncls": "installed",
+   "pyranges": "0.1.4",
+   "bioframe": "0.8.0",
+   "pybedtools": "0.12.0",
+   "lightmotif": "0.10.0",
+   "Bio": "1.86",
+   "MOODS": "installed",
+   "graph_tool": "2.98 (commit c96a6bf3, )",
+   "igraph": "0.11.9",
+   "networkx": "3.6.1",
+   "bedtools": "v2.31.1"
+  }
+ },
+ "meta": {
+  "ruranges": true,
+  "real_tables": true
+ },
+ "rows": [
+  {
+   "part": "pairs",
+   "case": "1M x 1M benchmark peaks",
+   "plan": "two cases",
+   "plan_shuffled": "two cases",
+   "rows": [
+    1000000,
+    1000000
+   ],
+   "pairs": 1557455,
+   "seconds": 0.20700278505682945,
+   "kept": 0.18477610126137733,
+   "shuffled": 0.29869211465120316,
+   "shuffled_kept": 0.21248434856534004,
+   "ruranges_sorted": 0.22156992927193642,
+   "ruranges_no_sort": 0.1721053682267666,
+   "ruranges_no_sort_in_order": true,
+   "ruranges_shuffled": 0.21607786417007446,
+   "check": "ruranges",
+   "prototype": [
+    0.206,
+    0.184
+   ],
+   "identical": true
+  },
+  {
+   "part": "pairs",
+   "case": "dense 1M x 5 kb vs 1M x 10 kb",
+   "plan": "runs on other",
+   "plan_shuffled": "runs on other",
+   "rows": [
+    1000000,
+    1000000
+   ],
+   "pairs": 4947799,
+   "seconds": 0.15870925411581993,
+   "kept": 0.1269240900874138,
+   "shuffled": 0.37618377432227135,
+   "shuffled_kept": 0.27833081409335136,
+   "ruranges_sorted": 0.45188701525330544,
+   "ruranges_no_sort": 0.25233665108680725,
+   "ruranges_no_sort_in_order": true,
+   "ruranges_shuffled": 0.4508984386920929,
+   "check": "ruranges",
+   "prototype": [
+    0.16,
+    0.128
+   ],
+   "identical": true
+  },
+  {
+   "part": "pairs",
+   "case": "1M peaks x (980k peaks + 20k TADs)",
+   "plan": "two cases",
+   "plan_shuffled": "two cases",
+   "rows": [
+    1000000,
+    1000000
+   ],
+   "pairs": 7578647,
+   "seconds": 0.2745191305875778,
+   "kept": 0.24178951606154442,
+   "shuffled": 0.5747231096029282,
+   "shuffled_kept": 0.48378391191363335,
+   "ruranges_sorted": 0.6070859357714653,
+   "ruranges_no_sort": 0.3234309144318104,
+   "ruranges_no_sort_in_order": true,
+   "ruranges_shuffled": 0.6057317741215229,
+   "check": "ruranges",
+   "prototype": [
+    0.299,
+    0.28
+   ],
+   "identical": true
+  },
+  {
+   "part": "pairs",
+   "case": "100k peaks x (1M peaks + one 100 Mb row)",
+   "plan": "layers of other",
+   "plan_shuffled": "layers of other",
+   "rows": [
+    100000,
+    1000001
+   ],
+   "pairs": 34627,
+   "seconds": 0.04591843858361244,
+   "kept": 0.016960490494966507,
+   "shuffled": 0.0797831192612648,
+   "shuffled_kept": 0.017381422221660614,
+   "ruranges_sorted": 0.07430937513709068,
+   "ruranges_no_sort": 0.07654361426830292,
+   "ruranges_no_sort_in_order": true,
+   "ruranges_shuffled": 0.07399380207061768,
+   "check": "ruranges",
+   "prototype": [
+    0.056,
+    0.047
+   ],
+   "identical": true
+  },
+  {
+   "part": "pairs",
+   "case": "200k peaks x 124k gene bodies",
+   "plan": "two cases",
+   "plan_shuffled": "two cases",
+   "rows": [
+    200000,
+    124175
+   ],
+   "pairs": 342124,
+   "seconds": 0.034485530108213425,
+   "kept": 0.031651146709918976,
+   "shuffled": 0.0481436550617218,
+   "shuffled_kept": 0.03701237216591835,
+   "ruranges_sorted": 0.02839791402220726,
+   "ruranges_no_sort": 0.02042461186647415,
+   "ruranges_no_sort_in_order": true,
+   "ruranges_shuffled": 0.028680484741926193,
+   "check": "ruranges",
+   "prototype": [
+    0.033,
+    0.031
+   ],
+   "identical": true
+  },
+  {
+   "part": "pairs",
+   "case": "1M x 1M rows of 1 kb - 2.4 Mb",
+   "plan": "two cases",
+   "plan_shuffled": "two cases",
+   "rows": [
+    1000000,
+    1000000
+   ],
+   "pairs": 27009458,
+   "seconds": 0.6804025731980801,
+   "kept": 0.6622402220964432,
+   "shuffled": 1.6465506255626678,
+   "shuffled_kept": 1.5467854477465153,
+   "ruranges_sorted": 1.7405298575758934,
+   "ruranges_no_sort": 0.692647647112608,
+   "ruranges_no_sort_in_order": true,
+   "ruranges_shuffled": 1.7857825309038162,
+   "check": "ruranges",
+   "prototype": [
+    0.668,
+    0.649
+   ],
+   "identical": true
+  },
+  {
+   "part": "pairs",
+   "case": "150k CREs x 111k windows +-5 Mb",
+   "plan": "runs on other",
+   "plan_shuffled": "runs on other",
+   "rows": [
+    150000,
+    111391
+   ],
+   "pairs": 54120286,
+   "seconds": 0.491701640188694,
+   "kept": 0.4898800477385521,
+   "shuffled": 2.355591792613268,
+   "shuffled_kept": 2.346781302243471,
+   "ruranges_sorted": 2.9590980522334576,
+   "ruranges_no_sort": 1.0353027395904064,
+   "ruranges_no_sort_in_order": true,
+   "ruranges_shuffled": 3.2143777906894684,
+   "check": "ruranges",
+   "prototype": [
+    0.499,
+    0.496
+   ],
+   "identical": true
+  },
+  {
+   "part": "pairs",
+   "case": "10M x 10M short peaks",
+   "plan": "two cases",
+   "plan_shuffled": "two cases",
+   "rows": [
+    10000000,
+    10000000
+   ],
+   "pairs": 31549562,
+   "seconds": 3.011768851429224,
+   "kept": 2.6532412581145763,
+   "shuffled": 5.100707910954952,
+   "shuffled_kept": 3.681411650031805,
+   "ruranges_sorted": 4.443345259875059,
+   "ruranges_no_sort": 2.9563821740448475,
+   "ruranges_no_sort_in_order": true,
+   "ruranges_shuffled": 4.4645669385790825,
+   "check": "ruranges",
+   "prototype": [
+    2.96,
+    2.65
+   ],
+   "identical": true
+  },
+  {
+   "part": "windows",
+   "case": "window 5,000 bp on 1M peaks",
+   "layers": 4,
+   "rest": 15,
+   "layer_build_s": 0.026627574115991592,
+   "median_us": 8.430331945419312,
+   "p99_us": 18.33215355873108,
+   "prototype_us": 9.0,
+   "identical": true
+  },
+  {
+   "part": "windows",
+   "case": "window 600,000 bp on 1M peaks",
+   "layers": 4,
+   "rest": 15,
+   "layer_build_s": 0.026627574115991592,
+   "median_us": 17.30397343635559,
+   "p99_us": 29.880553483963013,
+   "prototype_us": 16.5,
+   "identical": true
+  },
+  {
+   "part": "layers",
+   "case": "20k peaks x 7.7M peaks of 500 tracks (synthetic)",
+   "plan": "layers of other",
+   "rows": [
+    20000,
+    7700000
+   ],
+   "pairs": 48450,
+   "seconds": 0.02201913297176361,
+   "layers": 4,
+   "rest": 999,
+   "layer_build_s": 0.4090641103684902,
+   "ruranges_no_sort": 0.8177108690142632,
+   "identical": true,
+   "check": "ruranges"
+  },
+  {
+   "part": "real",
+   "case": "1M peaks x GENCODE genes",
+   "plan": "layers of self",
+   "plan_shuffled": "layers of self",
+   "rows": [
+    999990,
+    62051
+   ],
+   "pairs": 679672,
+   "seconds": 0.06914321333169937,
+   "kept": 0.031661275774240494,
+   "shuffled": 0.10553216934204102,
+   "shuffled_kept": 0.0339241623878479,
+   "ruranges_sorted": 0.09732659161090851,
+   "ruranges_no_sort": 0.07766064256429672,
+   "ruranges_no_sort_in_order": true,
+   "ruranges_shuffled": 0.09336879849433899,
+   "check": "ruranges",
+   "prototype": [
+    0.072,
+    0.059
+   ],
+   "identical": true
+  },
+  {
+   "part": "real",
+   "case": "1M peaks x GENCODE transcripts",
+   "plan": "two cases, other asks",
+   "plan_shuffled": "two cases, other asks",
+   "rows": [
+    999990,
+    243768
+   ],
+   "pairs": 3232001,
+   "seconds": 0.12446923926472664,
+   "kept": 0.11454853788018227,
+   "shuffled": 0.20937729999423027,
+   "shuffled_kept": 0.1507137380540371,
+   "ruranges_sorted": 0.23045945167541504,
+   "ruranges_no_sort": 0.13571438193321228,
+   "ruranges_no_sort_in_order": true,
+   "ruranges_shuffled": 0.251030832529068,
+   "check": "ruranges",
+   "prototype": [
+    0.142,
+    0.123
+   ],
+   "identical": true
+  },
+  {
+   "part": "real",
+   "case": "1M peaks x 7.1M MboI fragments",
+   "plan": "runs on other",
+   "plan_shuffled": "runs on other",
+   "rows": [
+    999990,
+    7138168
+   ],
+   "pairs": 2134408,
+   "seconds": 0.2551625967025757,
+   "kept": 0.12624483928084373,
+   "shuffled": 0.7058459892868996,
+   "shuffled_kept": 0.17377743124961853,
+   "ruranges_sorted": 0.9547695778310299,
+   "ruranges_no_sort": 0.879727516323328,
+   "ruranges_no_sort_in_order": true,
+   "ruranges_shuffled": 0.953648503869772,
+   "check": "ruranges",
+   "prototype": [
+    0.253,
+    0.126
+   ],
+   "identical": true
+  },
+  {
+   "part": "real",
+   "case": "7.1M MboI fragments x 1M peaks",
+   "plan": "runs on self",
+   "plan_shuffled": "runs on self",
+   "rows": [
+    7138168,
+    999990
+   ],
+   "pairs": 2134408,
+   "seconds": 0.3447248190641403,
+   "kept": 0.2163645327091217,
+   "shuffled": 0.7077686451375484,
+   "shuffled_kept": 0.17161448299884796,
+   "ruranges_sorted": 0.949753426015377,
+   "ruranges_no_sort": 0.8756822347640991,
+   "ruranges_no_sort_in_order": true,
+   "ruranges_shuffled": 0.9453130774199963,
+   "check": "ruranges",
+   "prototype": [
+    0.351,
+    0.245
+   ],
+   "identical": true
+  },
+  {
+   "part": "real",
+   "case": "atlas query 20k x atlas 7.7M",
+   "plan": "layers of other",
+   "rows": [
+    20000,
+    7704965
+   ],
+   "pairs": 354268,
+   "seconds": 0.02922363206744194,
+   "layers": 4,
+   "rest": 136,
+   "layer_build_s": 0.257784865796566,
+   "ruranges_no_sort": 0.7760995030403137,
+   "identical": true,
+   "check": "ruranges",
+   "prototype": 0.0287
+  },
+  {
+   "part": "choices",
+   "case": "scipy passes: 1M x 1M benchmark peaks",
+   "plan": "two cases",
+   "seconds": 0.18248321488499641,
+   "private_functions": 0.18108012899756432,
+   "public_over_private": 1.0077484254909659,
+   "identical": true
+  },
+  {
+   "part": "choices",
+   "case": "scipy passes: 1M peaks x (980k peaks + 20k TADs)",
+   "plan": "two cases",
+   "seconds": 0.24330856278538704,
+   "private_functions": 0.2350914515554905,
+   "public_over_private": 1.0349528286780645,
+   "identical": true
+  },
+  {
+   "part": "choices",
+   "case": "scipy passes: 200k peaks x 124k gene bodies",
+   "plan": "two cases",
+   "seconds": 0.03161618486046791,
+   "private_functions": 0.030895467847585678,
+   "public_over_private": 1.0233275966700908,
+   "identical": true
+  },
+  {
+   "part": "choices",
+   "case": "scipy passes: 1M x 1M rows of 1 kb - 2.4 Mb",
+   "plan": "two cases",
+   "seconds": 0.6559823267161846,
+   "private_functions": 0.6401875354349613,
+   "public_over_private": 1.0246721318472591,
+   "identical": true
+  },
+  {
+   "part": "choices",
+   "case": "scipy passes: 10M x 10M short peaks",
+   "plan": "two cases",
+   "seconds": 2.6022321730852127,
+   "private_functions": 2.557987190783024,
+   "public_over_private": 1.017296795879828,
+   "identical": true
+  },
+  {
+   "part": "choices",
+   "case": "bisect 10M needles in start order, starts in starts",
+   "seconds": 0.26955367997288704,
+   "searchsorted": 0.37031565606594086,
+   "identical": true
+  },
+  {
+   "part": "choices",
+   "case": "bisect 10M needles in start order, ends in starts",
+   "seconds": 0.34176549315452576,
+   "searchsorted": 0.4375539757311344,
+   "identical": true
+  },
+  {
+   "part": "choices",
+   "case": "scipy passes: 1M peaks x GENCODE transcripts",
+   "plan": "two cases, other asks",
+   "seconds": 0.1024012640118599,
+   "private_functions": 0.09867788478732109,
+   "public_over_private": 1.0377326615032714,
+   "identical": true
+  },
+  {
+   "part": "choices",
+   "case": "scipy passes: 7.1M MboI fragments x 1M peaks",
+   "plan": "runs on self",
+   "seconds": 0.21672535315155983,
+   "private_functions": 0.21475401148200035,
+   "public_over_private": 1.0091795336252647,
+   "identical": true
+  }
+ ]
+}
