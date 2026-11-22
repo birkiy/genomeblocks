@@ -2,21 +2,24 @@
 
     h = open_bigwig("signal.bw")                   # path or an open pybigtools reader
     h.chroms()                                     # {chrom: size}
-    h.stats_array(chrom, start, end, n_bins=100, stat="mean", exact=True, missing=0.0)
+    h.summary()                                    # header mean, max, bases covered, zoom levels
+    h.stats_array(chrom, start, end, n_bins=100, stat="mean", missing=0.0)
     h.values(chrom, start, end)                    # per base, NaN where no data
     h.close()
 
 ``stat`` is one of mean, min, max, sum, std (population), coverage. Bin ``b``
-of a window of ``n`` bases is ``[floor(n*b/n_bins), floor(n*(b+1)/n_bins))``,
-and bins outside the chromosome are ``missing``. An already-open pybigtools
-reader is accepted too, so signal extraction works on files a caller has
-opened elsewhere.
+of a window of ``n`` bases is ``[start + floor(n*b/n_bins), start + floor(n*(b+1)/n_bins))``
+on every path, every statistic is base-exact (zoom levels are never read),
+and bins without data are ``missing``. An already-open pybigtools reader is
+accepted too, so signal extraction works on files a caller has opened
+elsewhere.
 """
 from __future__ import annotations
 
 import numpy as np
 
 _NATIVE = {"mean", "min", "max"}
+_STATS = _NATIVE | {"sum", "std", "coverage", "cov"}
 _FILL_KW = None
 
 
@@ -35,17 +38,19 @@ def _fill_kwarg(h) -> str:
 
 
 def _reduce(vals, n_bins, stat, missing):
-    """Bin per-base values (NaN = no data) for stats pybigtools lacks natively.
+    """Bin per-base values (NaN = no data) by the documented bin rule.
 
-    Bin ``b`` covers bases ``[floor(n*b/n_bins), floor(n*(b+1)/n_bins))`` — the
-    integer edges pybigtools uses — so every stat bins alike, whatever the
-    bin size. ``std`` is the population standard deviation;
-    ``coverage`` is the fraction of the bin's bases with data; a bin without
-    data is ``missing``.
+    Bin ``b`` covers bases ``[floor(n*b/n_bins), floor(n*(b+1)/n_bins))``, so
+    every base lies in exactly one bin. pybigtools bins this way only when
+    ``n_bins`` divides ``n``: otherwise it keeps in bin ``b`` only the bases
+    wholly inside the real-valued ``[n*b/n_bins, n*(b+1)/n_bins)`` and drops
+    those on a boundary, so such windows are binned here. ``std`` is the
+    population standard deviation; ``coverage`` is the fraction of the bin's
+    bases with data; a bin without data is ``missing``.
     """
     n = vals.size
-    if n == 0 or n_bins <= 0:
-        return np.full(max(n_bins, 1), missing, dtype=np.float64)
+    if n == 0:
+        return np.full(n_bins, missing, dtype=np.float64)
     edges = (np.arange(n_bins + 1, dtype=np.int64) * n) // n_bins
     lo, hi = edges[:-1], edges[1:]
     width = hi - lo
@@ -66,13 +71,11 @@ def _reduce(vals, n_bins, stat, missing):
             out = np.sqrt(np.maximum((cs2[hi] - cs2[lo]) / k - m * m, 0.0))
         elif stat in ("coverage", "cov"):
             out = k / width
-        elif stat in ("min", "max"):
+        else:                                                  # min / max
             fill = np.inf if stat == "min" else -np.inf
             w = np.where(finite, vals, fill)
             red = np.minimum.reduceat if stat == "min" else np.maximum.reduceat
             out = red(w, np.minimum(lo, n - 1))
-        else:
-            raise ValueError(f"unknown stat {stat!r}; use mean, min, max, sum, std or coverage")
     out = np.asarray(out, np.float64)
     return np.where((k > 0) & (width > 0) & np.isfinite(out), out, missing)
 
@@ -80,8 +83,10 @@ def _reduce(vals, n_bins, stat, missing):
 class PyBigToolsHandle:
     """pybigtools: one FFI call per region does I/O, decompression and binning.
 
-    Windows that leave the chromosome (or name one the file lacks) take a
-    clipped, padded path: ``missing`` per bin, NaN per base."""
+    The native binned call runs only where pybigtools' bins equal the bin rule
+    (window inside the chromosome, ``n_bins`` dividing its length); every
+    other window, and every statistic pybigtools lacks, is binned from
+    NaN-padded per-base values: ``missing`` per bin, NaN per base."""
     __slots__ = ("_h", "_own", "_sizes")
 
     def __init__(self, src):
@@ -98,24 +103,39 @@ class PyBigToolsHandle:
             self._sizes = dict(self._h.chroms())
         return self._sizes
 
+    def summary(self):
+        """Mean, maximum, bases covered and zoom-level count from the file header
+        (written from the full-resolution data, so exact; no data block is read)."""
+        info = self._h.info()
+        s = info["summary"]
+        return {"mean": float(s["mean"]), "max": float(s["max"]),
+                "n_bases_covered": int(s["basesCovered"]), "n_zoom_levels": int(info["zoomLevels"])}
+
     def _inside(self, chrom, start, end):
         size = self.chroms().get(chrom)
         return size is not None and 0 <= start and end <= size
 
-    def stats_array(self, chrom, start, end, *, n_bins=1, stat="mean", exact=True, missing=0.0):
-        start, end = int(start), int(end)
-        if self._inside(chrom, start, end) and n_bins <= end - start:
-            return self._stats(chrom, start, end, n_bins, stat, exact, missing)
-        return _reduce(self.values(chrom, start, end), n_bins, stat, missing)   # edges / tiny windows
+    def stats_array(self, chrom, start, end, *, n_bins=1, stat="mean", missing=0.0):
+        start, end, n_bins = int(start), int(end), int(n_bins)
+        if n_bins < 1:
+            raise ValueError(f"n_bins must be at least 1, got {n_bins}")
+        if stat not in _STATS:
+            raise ValueError(f"unknown stat {stat!r}; use mean, min, max, sum, std or coverage")
+        n = end - start
+        if stat in _NATIVE and n > 0 and n % n_bins == 0 and self._inside(chrom, start, end):
+            return np.asarray(self._h.values(chrom, start, end, bins=n_bins, summary=stat,
+                                             exact=True, **{_FILL_KW: missing}), np.float64)
+        return _reduce(self.values(chrom, start, end), n_bins, stat, missing)
 
     def values(self, chrom, start, end):
         start, end = int(start), int(end)
-        n = max(end - start, 0)
+        if start > end:
+            raise ValueError(f"start {start} is past end {end}")
         if self._inside(chrom, start, end):
             return self._values(chrom, start, end)
-        out = np.full(n, np.nan)
+        out = np.full(end - start, np.nan)
         size = self.chroms().get(chrom)
-        if size is not None and n:
+        if size is not None:
             a, b = max(start, 0), min(end, size)
             if b > a:
                 out[a - start:b - start] = self._values(chrom, a, b)
@@ -124,12 +144,6 @@ class PyBigToolsHandle:
     def close(self):
         if self._own:
             self._h.close()
-
-    def _stats(self, chrom, start, end, n_bins, stat, exact, missing):
-        if stat in _NATIVE:
-            return np.asarray(self._h.values(chrom, start, end, bins=n_bins, summary=stat,
-                                             exact=exact, **{_FILL_KW: missing}), np.float64)
-        return _reduce(self._values(chrom, start, end), n_bins, stat, missing)
 
     def _values(self, chrom, start, end):
         return np.asarray(self._h.values(chrom, start, end, **{_FILL_KW: np.nan}), np.float64)

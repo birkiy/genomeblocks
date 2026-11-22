@@ -1,0 +1,383 @@
+{
+ "bench": "bigwig_handle",
+ "env": {
+  "cpu": "Intel(R) Xeon(R) Gold 6130 CPU @ 2.10GHz",
+  "cores": 64,
+  "mem_gb": 811.27798784,
+  "python": "3.12.12",
+  "platform": "Linux-5.15.0-113-generic-x86_64-with-glibc2.35",
+  "versions": {
+   "genomeblocks": "2.0.1",
+   "numpy": "2.3.4",
+   "scipy": "1.16.3",
+   "pandas": "2.3.3",
+   "polars": "1.44.2",
+   "pyarrow": "21.0.0",
+   "narwhals": "2.10.2",
+   "pybigtools": "0.2.5",
+   "pyBigWig": "0.3.24",
+   "cgranges": "installed",
+   "ncls": "installed",
+   "pyranges": "0.1.4",
+   "bioframe": "0.8.0",
+   "pybedtools": "0.12.0",
+   "lightmotif": "0.10.0",
+   "Bio": "1.86",
+   "MOODS": "installed",
+   "graph_tool": "2.98 (commit c96a6bf3, )",
+   "igraph": "0.11.9",
+   "networkx": "3.6.1",
+   "bedtools": "v2.31.1"
+  }
+ },
+ "meta": {
+  "bigwig": "SRX23002834.bw",
+  "n_windows": 2000,
+  "n_bins": 100,
+  "stat": "mean"
+ },
+ "rows": [
+  {
+   "length": 500,
+   "n_bins": 100,
+   "stat": "mean",
+   "impl": "stats_array",
+   "path": "native",
+   "n_windows": 2000,
+   "us_per_window": 10.198254138231277,
+   "native_max_abs_diff": 0.0,
+   "native_nan_bins": 0,
+   "seconds": 0.020396508276462555,
+   "runs": [
+    0.02064116671681404,
+    0.020396508276462555,
+    0.020431939512491226,
+    0.020306602120399475,
+    0.020305637270212173
+   ]
+  },
+  {
+   "length": 500,
+   "n_bins": 100,
+   "stat": "mean",
+   "impl": "native",
+   "path": "native",
+   "n_windows": 2000,
+   "us_per_window": 9.33544710278511,
+   "native_max_abs_diff": 0.0,
+   "native_nan_bins": 0,
+   "seconds": 0.01867089420557022,
+   "runs": [
+    0.018550775945186615,
+    0.018686838448047638,
+    0.018731847405433655,
+    0.018528331071138382,
+    0.01867089420557022
+   ]
+  },
+  {
+   "length": 500,
+   "n_bins": 100,
+   "stat": "mean",
+   "impl": "per_base",
+   "path": "native",
+   "n_windows": 2000,
+   "us_per_window": 59.571582823991776,
+   "native_max_abs_diff": 0.0,
+   "native_nan_bins": 0,
+   "seconds": 0.11914316564798355,
+   "runs": [
+    0.1290520317852497,
+    0.12411642074584961,
+    0.11914316564798355,
+    0.1186232641339302,
+    0.11843094974756241
+   ]
+  },
+  {
+   "length": 501,
+   "n_bins": 100,
+   "stat": "mean",
+   "impl": "stats_array",
+   "path": "per-base",
+   "n_windows": 2000,
+   "us_per_window": 62.34250217676162,
+   "native_max_abs_diff": 0.14500999450683594,
+   "native_nan_bins": 310,
+   "seconds": 0.12468500435352325,
+   "runs": [
+    0.12490872293710709,
+    0.12468500435352325,
+    0.12503943219780922,
+    0.1244191974401474,
+    0.12435192987322807
+   ]
+  },
+  {
+   "length": 501,
+   "n_bins": 100,
+   "stat": "mean",
+   "impl": "native",
+   "path": "per-base",
+   "n_windows": 2000,
+   "us_per_window": 9.334482252597809,
+   "native_max_abs_diff": 0.14500999450683594,
+   "native_nan_bins": 310,
+   "seconds": 0.018668964505195618,
+   "runs": [
+    0.018745843321084976,
+    0.0186317078769207,
+    0.018668964505195618,
+    0.018707796931266785,
+    0.01861010491847992
+   ]
+  },
+  {
+   "length": 501,
+   "n_bins": 100,
+   "stat": "mean",
+   "impl": "per_base",
+   "path": "per-base",
+   "n_windows": 2000,
+   "us_per_window": 61.010004952549934,
+   "native_max_abs_diff": 0.14500999450683594,
+   "native_nan_bins": 310,
+   "seconds": 0.12202000990509987,
+   "runs": [
+    0.1219124086201191,
+    0.12168195098638535,
+    0.12213393300771713,
+    0.12202000990509987,
+    0.12240250408649445
+   ]
+  },
+  {
+   "length": 2000,
+   "n_bins": 100,
+   "stat": "mean",
+   "impl": "stats_array",
+   "path": "native",
+   "n_windows": 2000,
+   "us_per_window": 11.008204892277718,
+   "native_max_abs_diff": 0.0,
+   "native_nan_bins": 0,
+   "seconds": 0.022016409784555435,
+   "runs": [
+    0.022121522575616837,
+    0.022016409784555435,
+    0.022044412791728973,
+    0.021920096129179,
+    0.021991439163684845
+   ]
+  },
+  {
+   "length": 2000,
+   "n_bins": 100,
+   "stat": "mean",
+   "impl": "native",
+   "path": "native",
+   "n_windows": 2000,
+   "us_per_window": 10.142628103494644,
+   "native_max_abs_diff": 0.0,
+   "native_nan_bins": 0,
+   "seconds": 0.02028525620698929,
+   "runs": [
+    0.020270735025405884,
+    0.020378824323415756,
+    0.020280875265598297,
+    0.020286984741687775,
+    0.02028525620698929
+   ]
+  },
+  {
+   "length": 2000,
+   "n_bins": 100,
+   "stat": "mean",
+   "impl": "per_base",
+   "path": "native",
+   "n_windows": 2000,
+   "us_per_window": 80.19980415701866,
+   "native_max_abs_diff": 0.0,
+   "native_nan_bins": 0,
+   "seconds": 0.16039960831403732,
+   "runs": [
+    0.1602366827428341,
+    0.16464436799287796,
+    0.16916778311133385,
+    0.15998215228319168,
+    0.16039960831403732
+   ]
+  },
+  {
+   "length": 2001,
+   "n_bins": 100,
+   "stat": "mean",
+   "impl": "stats_array",
+   "path": "per-base",
+   "n_windows": 2000,
+   "us_per_window": 81.5772321075201,
+   "native_max_abs_diff": 0.058003898710012436,
+   "native_nan_bins": 289,
+   "seconds": 0.1631544642150402,
+   "runs": [
+    0.16266340762376785,
+    0.16265111416578293,
+    0.1631544642150402,
+    0.16347216069698334,
+    0.16803332790732384
+   ]
+  },
+  {
+   "length": 2001,
+   "n_bins": 100,
+   "stat": "mean",
+   "impl": "native",
+   "path": "per-base",
+   "n_windows": 2000,
+   "us_per_window": 10.093338787555695,
+   "native_max_abs_diff": 0.058003898710012436,
+   "native_nan_bins": 289,
+   "seconds": 0.02018667757511139,
+   "runs": [
+    0.020544350147247314,
+    0.020357832312583923,
+    0.020127352327108383,
+    0.020176731050014496,
+    0.02018667757511139
+   ]
+  },
+  {
+   "length": 2001,
+   "n_bins": 100,
+   "stat": "mean",
+   "impl": "per_base",
+   "path": "per-base",
+   "n_windows": 2000,
+   "us_per_window": 80.16305603086948,
+   "native_max_abs_diff": 0.058003898710012436,
+   "native_nan_bins": 289,
+   "seconds": 0.16032611206173897,
+   "runs": [
+    0.16032611206173897,
+    0.1600331999361515,
+    0.16053234785795212,
+    0.15974434092640877,
+    0.1624244786798954
+   ]
+  },
+  {
+   "length": 10000,
+   "n_bins": 100,
+   "stat": "mean",
+   "impl": "stats_array",
+   "path": "native",
+   "n_windows": 2000,
+   "us_per_window": 15.347020700573923,
+   "native_max_abs_diff": 0.0,
+   "native_nan_bins": 0,
+   "seconds": 0.030694041401147842,
+   "runs": [
+    0.030707936733961105,
+    0.03070695325732231,
+    0.030694041401147842,
+    0.030575815588235855,
+    0.030537091195583344
+   ]
+  },
+  {
+   "length": 10000,
+   "n_bins": 100,
+   "stat": "mean",
+   "impl": "native",
+   "path": "native",
+   "n_windows": 2000,
+   "us_per_window": 14.435017481446266,
+   "native_max_abs_diff": 0.0,
+   "native_nan_bins": 0,
+   "seconds": 0.028870034962892532,
+   "runs": [
+    0.029270227998495102,
+    0.028840988874435425,
+    0.028870034962892532,
+    0.028949838131666183,
+    0.02884318307042122
+   ]
+  },
+  {
+   "length": 10000,
+   "n_bins": 100,
+   "stat": "mean",
+   "impl": "per_base",
+   "path": "native",
+   "n_windows": 2000,
+   "us_per_window": 179.96858060359955,
+   "native_max_abs_diff": 0.0,
+   "native_nan_bins": 0,
+   "seconds": 0.3599371612071991,
+   "runs": [
+    0.35960935056209564,
+    0.35943586751818657,
+    0.3599371612071991,
+    0.36016845703125,
+    0.37383753806352615
+   ]
+  },
+  {
+   "length": 10001,
+   "n_bins": 100,
+   "stat": "mean",
+   "impl": "stats_array",
+   "path": "per-base",
+   "n_windows": 2000,
+   "us_per_window": 183.17535147070885,
+   "native_max_abs_diff": 0.14500999450683594,
+   "native_nan_bins": 164,
+   "seconds": 0.3663507029414177,
+   "runs": [
+    0.36682742834091187,
+    0.3661646284162998,
+    0.3663507029414177,
+    0.3661002479493618,
+    0.3699660524725914
+   ]
+  },
+  {
+   "length": 10001,
+   "n_bins": 100,
+   "stat": "mean",
+   "impl": "native",
+   "path": "per-base",
+   "n_windows": 2000,
+   "us_per_window": 14.525467529892921,
+   "native_max_abs_diff": 0.14500999450683594,
+   "native_nan_bins": 164,
+   "seconds": 0.029050935059785843,
+   "runs": [
+    0.02913697436451912,
+    0.029037754982709885,
+    0.029050935059785843,
+    0.029111474752426147,
+    0.02901552990078926
+   ]
+  },
+  {
+   "length": 10001,
+   "n_bins": 100,
+   "stat": "mean",
+   "impl": "per_base",
+   "path": "per-base",
+   "n_windows": 2000,
+   "us_per_window": 181.62876181304455,
+   "native_max_abs_diff": 0.14500999450683594,
+   "native_nan_bins": 164,
+   "seconds": 0.3632575236260891,
+   "runs": [
+    0.3635128289461136,
+    0.36282842606306076,
+    0.3632575236260891,
+    0.36347734183073044,
+    0.3629794530570507
+   ]
+  }
+ ]
+}

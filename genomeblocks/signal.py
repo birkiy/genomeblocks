@@ -58,7 +58,7 @@ def _windows(starts, ends, sizes, n_bins, flank, span):
     return L, R, pre, core, ok
 
 
-def _extract(cube, handles, chroms, starts, ends, t_lo, l_lo, l_hi, n_bins, flank, agg, span, exact):
+def _extract(cube, handles, chroms, starts, ends, t_lo, l_lo, l_hi, n_bins, flank, agg, span):
     """Fill cube[l_lo:l_hi, t_lo:t_lo + len(handles), :]."""
     for off, h in enumerate(handles):
         sizes_d = h.chroms()
@@ -69,11 +69,11 @@ def _extract(cube, handles, chroms, starts, ends, t_lo, l_lo, l_hi, n_bins, flan
         stats = h.stats_array
         for r, c, a, b, p, k in zip(rows[ok].tolist(), chroms[l_lo:l_hi][ok].tolist(), L[ok].tolist(),
                                     R[ok].tolist(), pre[ok].tolist(), core[ok].tolist()):
-            cube[r, t, p:p + k] = stats(c, a, b, n_bins=k, stat=agg, exact=exact, missing=0.0)
+            cube[r, t, p:p + k] = stats(c, a, b, n_bins=k, stat=agg, missing=0.0)
 
 
 def _mp_worker(paths, shm_name, shape, dtype_str, chroms, starts_b, ends_b, t_lo, t_hi, l_lo, l_hi,
-               n_bins, flank, agg, span, exact):
+               n_bins, flank, agg, span):
     """Process-pool worker: attach the shared cube, extract, detach."""
     from multiprocessing import shared_memory
     from .backends.bigwig import open_bigwig
@@ -85,7 +85,7 @@ def _mp_worker(paths, shm_name, shape, dtype_str, chroms, starts_b, ends_b, t_lo
         hs = [open_bigwig(p) for p in paths[t_lo:t_hi]]
         try:
             _extract(cube, hs, np.asarray(chroms, dtype=object), starts, ends, t_lo, l_lo, l_hi,
-                     n_bins, flank, agg, span, exact)
+                     n_bins, flank, agg, span)
         finally:
             for h in hs:
                 h.close()
@@ -103,7 +103,7 @@ def _tracks(bigwigs) -> list:
 
 def signal(loci, bigwigs, *, n_bins: int = 200, flank: int = 3_000, agg: str = "mean",
            dtype=np.float32, progress: bool = True, workers: Optional[int] = 1, span: bool = False,
-           verbose: bool = True, exact: bool = True) -> np.ndarray:
+           verbose: bool = True) -> np.ndarray:
     """bigWig signal of every locus: a ``(rows, tracks, bins)`` array.
 
     Args:
@@ -117,8 +117,6 @@ def signal(loci, bigwigs, *, n_bins: int = 200, flank: int = 3_000, agg: str = "
         workers: 1 (default) reads sequentially — one native call per region
             and track; >1 uses that many processes writing into a shared-memory
             cube (needs paths); ``None`` = half the cores.
-        exact: base-accurate binning (default); False lets pybigtools use
-            zoom levels (~3x faster, approximate).
     """
     from .backends.bigwig import open_bigwig
     from .interop import as_loci
@@ -142,7 +140,7 @@ def signal(loci, bigwigs, *, n_bins: int = 200, flank: int = 3_000, agg: str = "
                          "processes); pass the file paths, or workers=1.")
     if verbose:
         print(f"[INFO] Extracting {n_tracks} bigwigs for {n_loci} loci into {n_bins} bins (span={span}, "
-              f"agg='{agg}', exact={exact}, workers={workers}).")
+              f"agg='{agg}', workers={workers}).")
     chroms = L.chroms
     starts, ends = L.starts, L.ends
     cube = np.zeros((n_loci, n_tracks, n_bins), dtype=dtype)
@@ -154,7 +152,7 @@ def signal(loci, bigwigs, *, n_bins: int = 200, flank: int = 3_000, agg: str = "
             bar = tqdm(total=n_loci * n_tracks, dynamic_ncols=True, disable=not progress)
             for lo in range(0, n_loci, step):
                 hi = min(n_loci, lo + step)
-                _extract(cube, hs, chroms, starts, ends, 0, lo, hi, n_bins, flank, agg, span, exact)
+                _extract(cube, hs, chroms, starts, ends, 0, lo, hi, n_bins, flank, agg, span)
                 bar.update((hi - lo) * n_tracks)
             bar.close()
         finally:
@@ -162,11 +160,11 @@ def signal(loci, bigwigs, *, n_bins: int = 200, flank: int = 3_000, agg: str = "
                 h.close()
     else:
         _run_multiprocess(cube, [str(t) for t in tracks], chroms, starts, ends, n_bins, flank, agg, span,
-                          exact, workers, progress)
+                          workers, progress)
     return cube
 
 
-def _run_multiprocess(cube, paths, chroms, starts, ends, n_bins, flank, agg, span, exact,
+def _run_multiprocess(cube, paths, chroms, starts, ends, n_bins, flank, agg, span,
                       workers, progress):
     from concurrent.futures import ProcessPoolExecutor, as_completed
     from multiprocessing import shared_memory
@@ -181,7 +179,7 @@ def _run_multiprocess(cube, paths, chroms, starts, ends, n_bins, flank, agg, spa
         sb, eb = starts.tobytes(), ends.tobytes()
         chrom_list = chroms.tolist()
         tasks = [(paths, shm.name, cube.shape, cube.dtype.name, chrom_list, sb, eb, t_lo, t_hi, l_lo, l_hi,
-                  n_bins, flank, agg, span, exact)
+                  n_bins, flank, agg, span)
                  for t_lo, t_hi in _even_ranges(n_tracks, t_splits)
                  for l_lo, l_hi in _even_ranges(n_loci, l_per_t)]
         bar = tqdm(total=len(tasks), dynamic_ncols=True, desc="chunks", disable=not progress)

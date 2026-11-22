@@ -12,11 +12,12 @@ a :class:`MemorySource`, which also wraps a ``{chrom: str}`` dict as is.
 """
 from __future__ import annotations
 
+import os
 from typing import Dict, List
 
 
-def read_fasta(path: str) -> Dict[str, str]:
-    """Every record of a FASTA (plain, .gz or .bgz) as ``{name: sequence}``."""
+def read_fasta(path: str | os.PathLike) -> dict[str, str]:
+    """Every record of a FASTA (plain, .gz or .bgz in any case) as ``{name: sequence}``."""
     import gzip
     out, name, chunks = {}, None, []
     op = gzip.open if str(path).lower().endswith((".gz", ".bgz")) else open
@@ -31,6 +32,10 @@ def read_fasta(path: str) -> Dict[str, str]:
     if name is not None:
         out[name] = "".join(chunks)
     return out
+
+
+def _bad_window(start, end):
+    raise ValueError(f"window [{start}, {end}) needs 0 <= start <= end")
 
 
 class _Source:
@@ -54,10 +59,9 @@ class IndexedSource(_Source):
 
     def __init__(self, src):
         import mmap
-        import os
         path = str(src)
-        if path.endswith(".gz"):
-            raise ValueError("a gzip FASTA cannot be indexed")
+        if path.lower().endswith((".gz", ".bgz")):
+            raise ValueError("a gzip FASTA cannot be indexed; open it with MemorySource")
         fai = path + ".fai"
         if os.path.exists(fai) and os.path.getmtime(fai) >= os.path.getmtime(path):
             self.index = _read_fai(fai)
@@ -76,8 +80,11 @@ class IndexedSource(_Source):
         return {k: v[0] for k, v in self.index.items()}
 
     def fetch(self, chrom, start, end):
+        start, end = int(start), int(end)
+        if start < 0 or start > end:
+            _bad_window(start, end)
         n, off, lb, lw = self.index[chrom]
-        start, end = max(0, int(start)), min(int(end), n)
+        end = min(end, n)
         if end <= start:
             return ""
         a = off + (start // lb) * lw + start % lb
@@ -130,7 +137,14 @@ def _build_fai(path):
 
 class MemorySource(_Source):
     def __init__(self, src):
-        self.d = read_fasta(str(src)) if isinstance(src, str) or hasattr(src, "__fspath__") else src
+        if isinstance(src, str) or hasattr(src, "__fspath__"):
+            src = read_fasta(str(src))
+        else:
+            for k in src.keys():                          # shared, not copied: check the values once
+                if not isinstance(src[k], str):
+                    raise TypeError(f"a FASTA mapping holds str sequences; {k!r} holds "
+                                    f"{type(src[k]).__name__}")
+        self.d = src
         self._sizes = None
 
     def sizes(self):
@@ -139,12 +153,15 @@ class MemorySource(_Source):
         return self._sizes
 
     def fetch(self, chrom, start, end):
+        if start < 0 or start > end:
+            _bad_window(start, end)
         return self.d[chrom][start:end]
 
     def fetch_many(self, chroms, starts, ends):
         d = self.d
-        return [d[c][s:e] for c, s, e in zip(chroms, starts.tolist() if hasattr(starts, "tolist") else starts,
-                                             ends.tolist() if hasattr(ends, "tolist") else ends)]
+        return [d[c][s:e] if 0 <= s <= e else _bad_window(s, e)
+                for c, s, e in zip(chroms, starts.tolist() if hasattr(starts, "tolist") else starts,
+                                   ends.tolist() if hasattr(ends, "tolist") else ends)]
 
 
 def open_fasta(src) -> _Source:
