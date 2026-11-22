@@ -20,14 +20,8 @@ from .. import _intervals as K
 
 
 def overlap_pairs(q, r):
-    """(query rows, reference rows) of every overlapping pair."""
-    if len(q) == 0 or len(r) == 0:
-        z = np.zeros(0, np.int64)
-        return z, z.copy()
-    qi, ri = K.overlap_pairs(q.codes, q.starts, q.ends, r.codes, r.starts, r.ends)
-    qi, ri = np.asarray(qi, np.int64), np.asarray(ri, np.int64)
-    o = np.lexsort((ri, qi))
-    return qi[o], ri[o]
+    """(query rows, reference rows) of every overlapping pair, sorted by (query row, reference row)."""
+    return K.overlap_pairs(q.codes, q.starts, q.ends, r.codes, r.starts, r.ends)
 
 
 def overlap_any(q, r):

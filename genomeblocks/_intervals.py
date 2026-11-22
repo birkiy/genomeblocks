@@ -43,6 +43,11 @@ def _readonly(*arrays):
             a.flags.writeable = False
 
 
+def _frozen(a):
+    a.flags.writeable = False
+    return a
+
+
 def _by_row(x, order):
     """x given per position in start order -> per row."""
     out = np.empty_like(x)
@@ -115,9 +120,8 @@ def _sorted_pairs(i, j, m):
     return key >> bits, key & ((1 << bits) - 1)
 
 
-def _zero_at(gs, ge, points):
-    """Number of zero-length rows at each point (rows in start order)."""
-    zs = gs[ge == gs]
+def _zero_at(zs, points):
+    """Number of the zero-length rows starting at ``zs`` (ascending) at each point; None when none."""
     if not len(zs):
         return None
     return np.searchsorted(zs, points, "right") - np.searchsorted(zs, points, "left")
@@ -151,7 +155,7 @@ def _two_cases(xgs, xge, ygs, yge, xo=None, wide=True):
     n, m = len(xgs), len(ygs)
     a = _rank(ygs, xgs, "left")
     n1 = _rank(ygs, xge, "left")
-    z = _zero_at(ygs, yge, xgs)
+    z = _zero_at(ygs[yge == ygs], xgs)
     if z is not None:
         a += z
     n1 -= a
@@ -226,15 +230,18 @@ class IntervalForm:
 
     ``order``: the row of each position in start order (rows by chromosome, start, end, row), or
     None when the rows already are in start order. ``gs`` / ``ge``: axis starts and ends in start
-    order. ``nested``: some row ends before an earlier row ends. ``layers``: built on first use.
+    order. ``nested``: some row ends before an earlier row ends. ``layers``: built on first use, as
+    are the columns the lookups read (ends in ascending order, running maximum and argmax of ends,
+    starts of the zero-length rows, lowest row to the end of each start group).
     Held arrays are read-only; arrays returned by the methods are new.
     """
 
-    __slots__ = ("n", "order", "gs", "ge", "nested", "_layers")
+    __slots__ = ("n", "order", "gs", "ge", "nested", "_layers", "_ends", "_reach", "_reach_at", "_zeros",
+                 "_lowest")
 
     def __init__(self, n, order, gs, ge, nested):
         self.n, self.order, self.gs, self.ge, self.nested = n, order, gs, ge, nested
-        self._layers = None
+        self._layers = self._ends = self._reach = self._reach_at = self._zeros = self._lowest = None
 
     @classmethod
     def build(cls, chrom, starts, ends, *, is_sorted: bool | None = None) -> "IntervalForm":
@@ -256,11 +263,54 @@ class IntervalForm:
         _readonly(order, gs, ge)
         return cls(n, order, gs, ge, nested)
 
+    def _kept(self, slot, build):
+        """What the form keeps under ``slot``, built on first use."""
+        value = getattr(self, slot)
+        if value is None:
+            value = build()
+            setattr(self, slot, value)
+        return value
+
     @property
     def layers(self) -> "Layers":
-        if self._layers is None:
-            self._layers = Layers(self.gs, self.ge)
-        return self._layers
+        return self._kept("_layers", lambda: Layers(self.gs, self.ge))
+
+    @property
+    def _sorted_ends(self):
+        """Axis ends in ascending order: the end column itself when the table is not nested."""
+        return self._kept("_ends", lambda: _frozen(np.sort(self.ge)) if self.nested else self.ge)
+
+    @property
+    def _run_max(self):
+        """Running maximum of the ends in start order: the end column itself when not nested."""
+        return self._kept("_reach", lambda: _frozen(np.maximum.accumulate(self.ge)) if self.nested else self.ge)
+
+    @property
+    def _run_argmax(self):
+        """First position of the running maximum of the ends."""
+        return self._kept("_reach_at", lambda: _frozen(running_argmax(self.ge)))
+
+    @property
+    def _zero_starts(self):
+        """Axis starts of the zero-length rows, ascending."""
+        return self._kept("_zeros", lambda: _frozen(self.gs[self.ge == self.gs]))
+
+    @property
+    def _group_lowest(self):
+        """Lowest row from each position to the end of its group of equal starts (table not in start
+        order; in start order the position itself is that row)."""
+        def build():
+            m = self.n
+            first = np.empty(m, bool)
+            first[0] = True
+            np.not_equal(self.gs[1:], self.gs[:-1], out=first[1:])
+            shift = np.cumsum(first)
+            np.subtract(shift[-1] + 1, shift, out=shift)
+            shift *= m                                           # each group below every later group
+            low = np.minimum.accumulate((self.order - shift)[::-1])[::-1]
+            low += shift
+            return _frozen(low)
+        return self._kept("_lowest", build)
 
     def _to_rows(self, x):
         return x if self.order is None else _by_row(x, self.order)
@@ -312,12 +362,11 @@ class IntervalForm:
         term, not in the first)."""
         if self.n == 0 or other.n == 0:
             return np.zeros(self.n, _I64)
-        ends = np.sort(other.ge) if other.nested else other.ge
         cnt = _rank(other.gs, self.ge, "left")
-        cnt -= _rank(ends, self.gs, "right")
+        cnt -= _rank(other._sorted_ends, self.gs, "right")
         zero = np.flatnonzero(self.gs == self.ge)
         if len(zero):
-            z = _zero_at(other.gs, other.ge, self.gs[zero])
+            z = _zero_at(other._zero_starts, self.gs[zero])
             if z is not None:
                 cnt[zero] += z
         return self._to_rows(cnt)
@@ -327,13 +376,9 @@ class IntervalForm:
         that start before the row's end passes its start (running maximum)."""
         if self.n == 0 or other.n == 0:
             return np.zeros(self.n, bool)
-        reach = np.empty(other.n + 1, _I64)
-        reach[0] = -1
-        if other.nested:
-            np.maximum.accumulate(other.ge, out=reach[1:])
-        else:
-            reach[1:] = other.ge
-        hit = reach[_rank(other.gs, self.ge, "left")] > self.gs
+        k = _rank(other.gs, self.ge, "left")
+        hit = other._run_max[np.maximum(k - 1, 0)] > self.gs
+        hit &= k > 0
         return self._to_rows(hit)
 
     def nearest(self, other: "IntervalForm"):
@@ -348,23 +393,15 @@ class IntervalForm:
         if n == 0 or m == 0:
             return rows, dist
         qs, qe, gs, ge = self.gs, self.ge, other.gs, other.ge
-        reach = np.maximum.accumulate(ge) if other.nested else ge
-        i = _rank(reach, qs, "right")                            # first position whose reach passes q.s
+        i = _rank(other._run_max, qs, "right")                   # first position whose reach passes q.s
         k0 = _rank(gs, qs, "left")
         k1 = k0.copy()                                           # past the zero-length rows at q.s
-        z = _zero_at(gs, ge, qs)
+        z = _zero_at(other._zero_starts, qs)
         if z is not None:
             k1 += z
         k2 = _rank(gs, qe, "left")                               # first start at or after q.e
-        if other.order is None:                                  # rows sharing a start: lowest row = lowest position
-            lowest = None
-        else:                                                    # lowest row from each position to the end of its start group
-            first = np.empty(m, bool)
-            first[0] = True
-            np.not_equal(gs[1:], gs[:-1], out=first[1:])
-            group = np.cumsum(first)
-            shift = (group[-1] + 1 - group) * m
-            lowest = np.minimum.accumulate((other.order - shift)[::-1])[::-1] + shift
+        # rows sharing a start: in start order the lowest position is the lowest row
+        lowest = None if other.order is None else other._group_lowest
         # overlaps: a row starting before q.s that reaches past it, else the first one starting inside q
         inside = i < k0
         ov = inside | (k1 < k2)
@@ -377,7 +414,7 @@ class IntervalForm:
         if len(q):
             base = (qs[q] >> STRIDE_BITS) << STRIDE_BITS
             kl, kr = k1[q] - 1, k2[q]
-            left = running_argmax(ge)[np.maximum(kl, 0)]
+            left = other._run_argmax[np.maximum(kl, 0)]
             has_l = (kl >= 0) & (ge[left] >= base)
             right = np.minimum(kr, m - 1)
             has_r = (kr < m) & (gs[right] < base + STRIDE)

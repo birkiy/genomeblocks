@@ -468,6 +468,114 @@
    "private_functions": 0.21475401148200035,
    "public_over_private": 1.0091795336252647,
    "identical": true
+  },
+  {
+   "part": "lookups",
+   "case": "atlas query 20k x atlas 7.7M",
+   "op": "count",
+   "rows": [
+    20000,
+    7704965
+   ],
+   "nested": true,
+   "seconds": 0.010363951325416565,
+   "first_call": 0.13499298319220543
+  },
+  {
+   "part": "lookups",
+   "case": "atlas query 20k x atlas 7.7M",
+   "op": "any",
+   "rows": [
+    20000,
+    7704965
+   ],
+   "nested": true,
+   "seconds": 0.005586810410022736,
+   "first_call": 0.043887581676244736
+  },
+  {
+   "part": "lookups",
+   "case": "atlas query 20k x atlas 7.7M",
+   "op": "nearest",
+   "rows": [
+    20000,
+    7704965
+   ],
+   "nested": true,
+   "seconds": 0.015755482017993927,
+   "first_call": 0.06733890995383263
+  },
+  {
+   "part": "lookups",
+   "case": "20k peaks x 7.7M peaks of 500 tracks (synthetic)",
+   "op": "count",
+   "rows": [
+    20000,
+    7700000
+   ],
+   "nested": true,
+   "seconds": 0.010674256831407547,
+   "first_call": 0.12084349617362022
+  },
+  {
+   "part": "lookups",
+   "case": "20k peaks x 7.7M peaks of 500 tracks (synthetic)",
+   "op": "any",
+   "rows": [
+    20000,
+    7700000
+   ],
+   "nested": true,
+   "seconds": 0.005550917237997055,
+   "first_call": 0.0288800448179245
+  },
+  {
+   "part": "lookups",
+   "case": "20k peaks x 7.7M peaks of 500 tracks (synthetic)",
+   "op": "nearest",
+   "rows": [
+    20000,
+    7700000
+   ],
+   "nested": true,
+   "seconds": 0.016587045043706894,
+   "first_call": 0.1929902769625187
+  },
+  {
+   "part": "lookups",
+   "case": "1M peaks x (980k peaks + 20k TADs)",
+   "op": "count",
+   "rows": [
+    1000000,
+    1000000
+   ],
+   "nested": true,
+   "seconds": 0.06072039157152176,
+   "first_call": 0.07395553961396217
+  },
+  {
+   "part": "lookups",
+   "case": "1M peaks x (980k peaks + 20k TADs)",
+   "op": "any",
+   "rows": [
+    1000000,
+    1000000
+   ],
+   "nested": true,
+   "seconds": 0.03613169491291046,
+   "first_call": 0.039872799068689346
+  },
+  {
+   "part": "lookups",
+   "case": "1M peaks x (980k peaks + 20k TADs)",
+   "op": "nearest",
+   "rows": [
+    1000000,
+    1000000
+   ],
+   "nested": true,
+   "seconds": 0.09379959106445312,
+   "first_call": 0.13428540155291557
   }
  ]
 }

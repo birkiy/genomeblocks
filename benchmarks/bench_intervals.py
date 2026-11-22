@@ -12,6 +12,9 @@ Parts:
            genes, peaks x transcripts, peaks x fragments, fragments x peaks, atlas_query x atlas
   choices  the measurements behind two implementation choices: scipy's private compiled passes
            against the public sparse classes, and bisecting in blocks against np.searchsorted
+  lookups  count / any / nearest with forms kept, first call and later calls: 20,000 rows
+           against the atlas table (GB_BENCH_REAL), against 7.7M synthetic peaks, and 1M peaks
+           against 980k peaks + 20k TADs
 
 Synthetic tables are drawn with a fixed seed. ``prototype`` holds the numbers measured with the
 prototype of the kernels (seconds from the raw columns / with forms kept).
@@ -272,6 +275,28 @@ def part_layers(rec):
     layer_case(rec, "layers", "20k peaks x 7.7M peaks of 500 tracks (synthetic)", make(20_000, 400, 0.6, 100, 5_000), big)
 
 
+def lookup_case(rec, name, q, r):
+    """Each method on fresh forms: the first call (which builds what the form keeps for it) and
+    the median of 5 later calls."""
+    for op in ("count", "any", "nearest"):
+        fq, fr = form(q), form(r)
+        t0 = time.perf_counter()
+        getattr(fq, op)(fr)
+        first = time.perf_counter() - t0
+        later, _ = med(lambda: getattr(fq, op)(fr), reps=5)
+        rec.add(part="lookups", case=name, op=op, rows=(len(q), len(r)), nested=fr.nested, seconds=later,
+                first_call=first)
+
+
+def part_lookups(rec):
+    if REAL:
+        lookup_case(rec, "atlas query 20k x atlas 7.7M", real("atlas_query"), real("atlas"))
+    big = joined(*(make(15_400, 400, 0.6, 100, 5_000) for _ in range(500)))
+    lookup_case(rec, "20k peaks x 7.7M peaks of 500 tracks (synthetic)", make(20_000, 400, 0.6, 100, 5_000), big)
+    lookup_case(rec, "1M peaks x (980k peaks + 20k TADs)", make(1_000_000, 400, 0.6, 100, 5_000),
+                joined(make(980_000, 400, 0.6, 100, 5_000), tads(20_000)))
+
+
 def part_real(rec):
     if not REAL:
         print("GB_BENCH_REAL is not set: no real tables")
@@ -338,7 +363,7 @@ def part_choices(rec):
 
 
 PARTS = {"pairs": part_pairs, "windows": part_windows, "layers": part_layers, "real": part_real,
-         "choices": part_choices}
+         "choices": part_choices, "lookups": part_lookups}
 
 if __name__ == "__main__":
     parts = sys.argv[1:] or list(PARTS)
