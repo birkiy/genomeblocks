@@ -57,12 +57,12 @@ def _bed12_genes(genes) -> str:
     return genes.to_bed12()
 
 
-def _bedgraph(bw, windows, bin_size, backend=None) -> str:
+def _bedgraph(bw, windows, bin_size) -> str:
     """Mean signal in ``bin_size`` bins over the windows, as bedGraph text.
-    ``bw`` is a path or an open pyBigWig / pybigtools handle."""
+    ``bw`` is a path or an open pybigtools handle."""
     from .backends.bigwig import open_bigwig
     out = []
-    h = open_bigwig(bw, backend=backend)
+    h = open_bigwig(bw)
     try:
         sizes = h.chroms()
         for c, a, b in windows:
@@ -79,12 +79,12 @@ def _bedgraph(bw, windows, bin_size, backend=None) -> str:
     return "\n".join(out)
 
 
-def _bigwig_sizes(signal, backend=None) -> dict:
+def _bigwig_sizes(signal) -> dict:
     """Chromosome sizes declared by the bigWig tracks (the union; the largest wins)."""
     from .backends.bigwig import open_bigwig
     sizes = {}
     for sig in signal.values():
-        h = open_bigwig(sig, backend=backend)
+        h = open_bigwig(sig)
         try:
             for c, n in h.chroms().items():
                 sizes[c] = max(sizes.get(c, 0), int(n))
@@ -127,7 +127,7 @@ def igv_html(path: str, *, regions: Sequence, loci: Optional[Dict] = None, genes
              chrom_sizes: Optional[Dict[str, int]] = None, genome_id: Optional[str] = None,
              flank: int = 250_000, bin_size: int = 50, title: str = "Genome browser",
              notes: Optional[Dict[str, str]] = None, igv_js: str = "cdn",
-             standalone: bool = True, subtitle: Optional[str] = None, backend: Optional[str] = None) -> dict:
+             standalone: bool = True, subtitle: Optional[str] = None) -> dict:
     """Write a single HTML file that opens an IGV browser on ``regions``.
 
     Args:
@@ -138,7 +138,7 @@ def igv_html(path: str, *, regions: Sequence, loci: Optional[Dict] = None, genes
             takes) — embedded genome-wide.
         genes: a Genes — one gene model per gene, genome-wide.
         signal: {track name: bigWig path or open handle} — embedded around
-            ``regions`` only (``backend`` picks the bigWig engine).
+            ``regions`` only.
         architecture: an Architecture — loops touching ``regions`` as arcs.
         score: edge column shown as arc height (default O/E ``n``).
         chrom_sizes: {chrom: length}; default: the sizes declared by the
@@ -168,7 +168,7 @@ def igv_html(path: str, *, regions: Sequence, loci: Optional[Dict] = None, genes
 
     k = 0
     for name, sig in signal.items():
-        add(name, _bedgraph(sig, windows, bin_size, backend),
+        add(name, _bedgraph(sig, windows, bin_size),
             {"type": "wig", "format": "bedgraph", "color": _PALETTE[k % len(_PALETTE)], "height": 60,
              "autoscale": True})
         k += 1
@@ -189,7 +189,7 @@ def igv_html(path: str, *, regions: Sequence, loci: Optional[Dict] = None, genes
     else:
         if chrom_sizes is None:
             tables = list(loci.values()) + ([architecture.loci] if architecture is not None else [])
-            chrom_sizes = {**_extent_sizes(tables, windows, flank), **_bigwig_sizes(signal, backend)}
+            chrom_sizes = {**_extent_sizes(tables, windows, flank), **_bigwig_sizes(signal)}
         cs = "\n".join(f"{c}\t{n}" for c, n in chrom_sizes.items())
         # chromosome sizes only (no sequence). igv.js 3.8.9 mishandles a data URI
         # here, so the page hands them over as an in-memory File instead.

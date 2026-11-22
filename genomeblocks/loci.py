@@ -10,7 +10,7 @@ The row number is the join key: a signal cube, a motif matrix, an annotation
 vector or an Architecture vertex column computed from these loci has one row
 per locus, in this order. ``L[i]`` hands out a :class:`LocusView` (a real
 :class:`~genomeblocks.Locus` reading the columns); whole-set work (overlap,
-merge, nearest, ...) runs on the arrays through the interval backend.
+merge, nearest, ...) runs on the arrays through the numpy interval kernels.
 
 Every Loci converts to and from the rest of the ecosystem — pandas, polars,
 Arrow / parquet, bioframe, pyranges, pybedtools, cgranges, AnnData, Biopython —
@@ -111,7 +111,7 @@ class Loci(TableMixin):
         self._indexes = {}
 
     def _index_cache(self, name, build):
-        """A lookup index (built once per backend, dropped when the rows change)."""
+        """A lookup index (built once, dropped when the rows change)."""
         ix = self._indexes.get(name)
         if ix is None:
             ix = self._indexes[name] = build()
@@ -126,15 +126,14 @@ class Loci(TableMixin):
 
     # ── construction ──────────────────────────────────────────────────────
     @classmethod
-    def make(cls, filename: str, *, genome: Optional[Genome] = None, sort: bool = True, keep=False,
-             backend: Optional[str] = None) -> "Loci":
+    def make(cls, filename: str, *, genome: Optional[Genome] = None, sort: bool = True,
+             keep=False) -> "Loci":
         """Read a BED / narrowPeak / broadPeak file (``.gz`` too).
 
         Coordinates and strand are always read. ``keep=True`` also keeps the
         other standard columns under their usual names (name, score,
         signalValue, pValue, qValue, peak for narrowPeak); a list keeps just
         those. Rows are sorted into genome order unless ``sort=False``.
-        ``backend`` picks the table parser (polars or pandas).
         """
         from .backends.tables import first_fields, read_columns
         low = str(filename).lower().removesuffix(".gz")
@@ -158,7 +157,7 @@ class Loci(TableMixin):
         use = [0, 1, 2] + ([5] if ncol > 5 else []) + wanted
         ints = [1, 2] + [i for i in wanted if names[i] in ("peak", "thickStart", "thickEnd", "blockCount")]
         floats = [i for i in wanted if names[i] in ("score", "signalValue", "pValue", "qValue")]
-        d = read_columns(filename, use, ints=ints, floats=floats, backend=backend)
+        d = read_columns(filename, use, ints=ints, floats=floats)
         g = genome if genome is not None else Genome()
         strands = (np.array([SCODE.get(x, 0) for x in d[5]], np.int8) if 5 in d else None)
         L = cls(g.encode(d[0]), d[1], d[2], strands, genome=g,
@@ -459,7 +458,7 @@ class Loci(TableMixin):
         return self.take(self.codes == self.genome.code.get(chrom, -1))
 
     # ── point lookups ─────────────────────────────────────────────────────
-    def overlap_rows(self, key, start=None, end=None, *, backend: Optional[str] = None) -> np.ndarray:
+    def overlap_rows(self, key, start=None, end=None) -> np.ndarray:
         """Row numbers overlapping one region: ``(chrom, start, end)``, a Locus or
         ``'chr1:1,000-2,000'``. The lookup index is built once and cached."""
         from .backends.intervals import point_rows
@@ -470,11 +469,11 @@ class Loci(TableMixin):
         code = self.genome.code.get(key)
         if code is None:
             return np.zeros(0, np.int64)
-        return point_rows(self, code, int(start), int(end), backend=backend)
+        return point_rows(self, code, int(start), int(end))
 
-    def overlaps(self, key, start=None, end=None, *, backend: Optional[str] = None) -> "Loci":
+    def overlaps(self, key, start=None, end=None) -> "Loci":
         """Rows overlapping one region, as a Loci."""
-        return self.take(self.overlap_rows(key, start, end, backend=backend))
+        return self.take(self.overlap_rows(key, start, end))
 
     # ── whole-set operations ─────────────────────────────────────────────
     def _check(self, o) -> "Loci":
@@ -488,24 +487,24 @@ class Loci(TableMixin):
                      cols=o.cols)
         return o
 
-    def overlap_any(self, o, *, backend: Optional[str] = None) -> np.ndarray:
+    def overlap_any(self, o) -> np.ndarray:
         """Boolean mask: row overlaps anything in ``o``."""
         from .backends.intervals import overlap_any
-        return overlap_any(self, self._check(o), backend=backend)
+        return overlap_any(self, self._check(o))
 
-    def overlap_pairs(self, o, *, backend: Optional[str] = None):
+    def overlap_pairs(self, o):
         """(rows of self, rows of o) for every overlapping pair, sorted."""
         from .backends.intervals import overlap_pairs
-        return overlap_pairs(self, self._check(o), backend=backend)
+        return overlap_pairs(self, self._check(o))
 
-    def intersect(self, o, *, backend: Optional[str] = None) -> "Loci":
+    def intersect(self, o) -> "Loci":
         """Rows that overlap ``o`` (``A & B``, bedtools intersect -u)."""
-        return self.take(self.overlap_any(o, backend=backend))
+        return self.take(self.overlap_any(o))
 
-    def difference(self, o, *, backend: Optional[str] = None) -> "Loci":
+    def difference(self, o) -> "Loci":
         """Rows that do not overlap ``o`` (``A - B``, bedtools intersect -v).
         To cut out only the overlapped bases, use :meth:`subtract`."""
-        return self.take(~self.overlap_any(o, backend=backend))
+        return self.take(~self.overlap_any(o))
 
     def count_overlaps(self, o) -> np.ndarray:
         """Number of intervals of ``o`` overlapping each row (bedtools intersect -c)."""
@@ -590,19 +589,19 @@ class Loci(TableMixin):
         out._sorted, out.filename = True, self.filename
         return out
 
-    def merge(self, *, backend: Optional[str] = None) -> "Loci":
+    def merge(self) -> "Loci":
         """bedtools merge: overlapping or book-ended rows fuse (strand of the first)."""
         from .backends.intervals import merge
-        c, s, e, first = merge(self, backend=backend)
+        c, s, e, first = merge(self)
         return Loci(c, s, e, self.strands[first] if len(first) else None, genome=self.genome).sort()
 
-    def nearest(self, o, *, backend: Optional[str] = None):
+    def nearest(self, o):
         """(row in ``o``, distance) of the nearest interval of ``o`` for every row.
 
         Overlaps are 0 apart; otherwise the gap in bases (book-ended = 0). Rows
         with nothing on their chromosome get (-1, -1)."""
         from .backends.intervals import nearest
-        return nearest(self, self._check(o), backend=backend)
+        return nearest(self, self._check(o))
 
     def liftover(self, chain_file: str, *, min_match: float = 0.95, verbose: bool = True) -> "Loci":
         """Lift to another assembly with a UCSC chain file (pyliftover).
@@ -614,13 +613,13 @@ class Loci(TableMixin):
         return liftover(self, chain_file, min_match=min_match, verbose=verbose)
 
     # ── sequences ─────────────────────────────────────────────────────────
-    def sequences(self, fasta, r: Optional[int] = None, *, strand: bool = False, upper: bool = False,
-                  backend: Optional[str] = None) -> list:
-        """Sequence of every row (or of ``center ± r``) from a FASTA path, dict or
-        open handle. Windows are clipped to the chromosome (so they can come back
-        shorter); ``strand=True`` reverse-complements '-' rows."""
+    def sequences(self, fasta, r: Optional[int] = None, *, strand: bool = False, upper: bool = False) -> list:
+        """Sequence of every row (or of ``center ± r``) from a FASTA path, a
+        ``{chrom: str}`` dict or a FASTA source. Windows are clipped to the
+        chromosome (so they can come back shorter); ``strand=True``
+        reverse-complements '-' rows."""
         from .interop import sequences
-        return sequences(self, fasta, r=r, strand=strand, upper=upper, backend=backend)
+        return sequences(self, fasta, r=r, strand=strand, upper=upper)
 
     def to_seqrecords(self, fasta, r: Optional[int] = None, *, strand: bool = False, **kw):
         """Biopython ``SeqRecord`` per row (id = uid)."""

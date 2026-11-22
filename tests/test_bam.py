@@ -49,7 +49,7 @@ def test_call_se(bw_path):
     assert 0 < len(ses) <= len(every) and ses.is_sorted
     total = every.signal(bw_path, span=True, n_bins=1, agg="sum", dtype=np.float64, progress=False, verbose=False)[:, 0, 0]
     assert np.allclose(every.cols["score"], np.nan_to_num(total))                         # score = summed signal, no width factor
-    assert list(peaks.call_se([bw_path], stitch=1000, backend="python").cols) == ["n_peaks", "score", "rank"]
+    assert list(peaks.call_se([bw_path], stitch=1000).cols) == ["n_peaks", "score", "rank"]
     cut, order = se.knee([10, 9, 8, 1, 0.5, 0.2, 0])
     assert cut <= 6 and len(order) == 6
 
@@ -76,8 +76,8 @@ def test_hichip_short_range_track(tmp_path, sizes_path):
     (tmp_path / "t.allValidPairs").write_text(lines)
     ends = hichip.shortrange_ends(str(tmp_path / "t.allValidPairs"), 1000)
     assert len(ends) == 40 and ends.is_sorted and set(ends.strand) == {"+", "-"}
-    ends_pd = hichip._shortrange_ends_pandas(str(tmp_path / "t.allValidPairs"), 1000, hichip._AVP, Genome())
-    assert ends_pd.equals(ends)
+    want = [("chr1", p - 1, p, s) for i in range(20) for p, s in ((100 + i * 10, "+"), (600 + i * 10, "-"))]
+    assert ends.to_records() == sorted(want, key=lambda t: (t[1], t[2]))   # 5' ends, BED start = pos - 1
     frags = hichip.fragments(ends.to_pandas(), 147, Genome.from_sizes({"chr1": 300}))
     assert frags.ends.max() == 300 and frags.lengths.max() <= 147
     bw = hichip.to_bigwig(hichip.fragments(ends), str(tmp_path / "cov.bw"), sizes_path)

@@ -1,4 +1,4 @@
-"""Motif backends: one motif library, three scanning engines.
+"""Motifs: one motif library, scanned by lightmotif.
 
 A :class:`Library` holds motifs as count matrices (W x 4, A C G T) whatever
 they were read from — a JASPAR / jaspar16 / TRANSFAC / uniprobe / MEME file
@@ -8,12 +8,10 @@ motifs, or plain arrays. Each motif is scored with one log-odds matrix,
     log2( (count + 0.1) / (column total + 0.4) / 0.25 )
 
 computed bit for bit the way lightmotif computes it (float32, its summation
-order, the platform ``log2f``), and every engine scans that same matrix, so
-MOODS (C++, the default), lightmotif (SIMD) and Biopython (numpy) report
-the same hits. A hit is a window position whose score is at least the
-threshold; windows containing N never hit. :func:`threshold_from_pvalue`
-turns a p-value into a per-motif score cutoff, the same whichever engine
-scans.
+order, the platform ``log2f``), and lightmotif (SIMD) scans that matrix. A
+hit is a window position whose score is at least the threshold; windows
+containing N never hit. :func:`threshold_from_pvalue` turns a p-value into a
+per-motif score cutoff.
 
 Sequences are scanned as one block of windows: each motif is scanned once
 over the concatenation and the hits are split back per window (a hit that
@@ -27,7 +25,6 @@ from typing import List, Optional, Sequence
 
 import numpy as np
 
-from . import resolve
 from .._table import TableMixin
 
 PSEUDOCOUNT = 0.1
@@ -93,14 +90,13 @@ def _dp_tail(q: np.ndarray, floor: int = 0):
 
 def threshold_from_pvalue(lo_matrix, pvalue: float, *, resolution: float = 1e-3) -> float:
     """The smallest score ``s`` with P(score >= s) <= ``pvalue`` for one (W x 4)
-    log-odds matrix, under a uniform background — exact on a ``resolution`` grid
-    (agrees with MOODS' ``threshold_from_p`` to a few thousandths of a bit).
+    log-odds matrix, under a uniform background — exact on a ``resolution`` grid.
 
     A coarse pass bounds the answer from below, so the exact pass only builds
     the upper tail of the score distribution. A motif too short to reach
     ``pvalue`` (a 6-mer at p < 4^-6) gets ``inf``: no window is that rare, so no
-    hit — FIMO's rule, and the one every engine applies identically (a cutoff at
-    the best possible score would hang on float32 vs float64 rounding)."""
+    hit — FIMO's rule (a cutoff at the best possible score would hang on
+    float32 vs float64 rounding)."""
     m = np.asarray(lo_matrix, np.float64)
     q = np.rint(m / resolution).astype(np.int64)
     base = int(q.min(1).sum())
@@ -267,10 +263,6 @@ class Library(TableMixin):
             m.name, m.matrix_id = d or name, name
             out.append(m)
         return out
-
-    def to_moods(self):
-        """MOODS matrices: one 4 x W log-odds list of lists per motif (A C G T rows)."""
-        return [self.logodds(i).T.tolist() for i in range(len(self))]
 
     def to_meme(self, path: str, pseudo: float = 0.01):
         """Write the library as MEME minimal format (probabilities)."""
@@ -546,10 +538,9 @@ def _rc(mat):
 
 
 class Block:
-    """Windows (strings) laid end to end once, scanned per motif by one engine."""
+    """Windows (strings) laid end to end once, scanned per motif by lightmotif."""
 
-    def __init__(self, seqs: Sequence[str], backend: Optional[str] = None):
-        self.backend = resolve("motifs", backend)
+    def __init__(self, seqs: Sequence[str]):
         self.n = len(seqs)
         seqs = [s.upper() for s in seqs]
         keep = [i for i, s in enumerate(seqs) if s and not _BAD.search(s)]
@@ -557,40 +548,23 @@ class Block:
         lens = np.array([len(seqs[i]) for i in keep], np.int64)
         self.offsets = np.concatenate([[0], np.cumsum(lens)]).astype(np.int64)
         self.text = "".join(seqs[i] for i in keep)
-        self._engine = None
+        self._striped = None
 
     def _prepare(self):
-        if self._engine is None and self.text:
-            if self.backend == "lightmotif":
-                import lightmotif
-                self._engine = lightmotif.stripe(self.text)
-            elif self.backend == "biopython":
-                from Bio.Seq import Seq
-                self._engine = Seq(self.text)
-            else:
-                self._engine = self.text
-        return self._engine
+        if self._striped is None and self.text:
+            import lightmotif
+            self._striped = lightmotif.stripe(self.text)
+        return self._striped
 
     def _positions(self, mat, threshold):
         """Start positions in the block of hits of one (W x 4) log-odds matrix."""
-        eng = self._prepare()
-        if eng is None:
+        striped = self._prepare()
+        if striped is None:
             return np.zeros(0, np.int64)
-        if self.backend == "lightmotif":
-            import lightmotif
-            sm = lightmotif.ScoringMatrix({b: mat[:, k].tolist() for k, b in enumerate("ACGT")}
-                                          | {"N": [float("-inf")] * len(mat)})
-            return np.fromiter((h.position for h in lightmotif.scan(sm, eng, threshold=threshold)), np.int64)
-        if self.backend == "moods":
-            import MOODS.scan
-            sc = MOODS.scan.Scanner(7)
-            sc.set_motifs([mat.T.tolist()], [0.25] * 4, [float(threshold)])
-            return np.fromiter((h.pos for h in sc.scan(eng)[0]), np.int64)
-        from Bio.motifs.matrix import PositionSpecificScoringMatrix
-        ps = PositionSpecificScoringMatrix("ACGT", {b: mat[:, k].tolist() for k, b in enumerate("ACGT")})
-        with np.errstate(invalid="ignore"):
-            s = np.asarray(ps.calculate(eng), np.float64)
-        return np.flatnonzero(s >= threshold).astype(np.int64)
+        import lightmotif
+        sm = lightmotif.ScoringMatrix({b: mat[:, k].tolist() for k, b in enumerate("ACGT")}
+                                      | {"N": [float("-inf")] * len(mat)})
+        return np.fromiter((h.position for h in lightmotif.scan(sm, striped, threshold=threshold)), np.int64)
 
     def hits(self, mat, threshold, both: bool = False):
         """(input row, position in the window, strand) of every hit; strand 0 '+', 1 '-'."""
@@ -614,29 +588,3 @@ class Block:
         """Hits per input window."""
         r, _, _ = self.hits(mat, threshold, both)
         return np.bincount(r, minlength=self.n).astype(np.int64)
-
-    def moods_counts(self, mats, thresholds, both: bool = False) -> np.ndarray:
-        """MOODS scans many matrices in one pass: (windows x motifs) counts."""
-        import MOODS.scan
-        out = np.zeros((self.n, len(mats)), np.int64)
-        if not self.text:
-            return out
-        thr = np.broadcast_to(np.asarray(thresholds, np.float64), (len(mats),))
-        all_m, owner, widths, all_t = [], [], [], []
-        for j, m in enumerate(mats):
-            for mm in ((m, _rc(m)) if both else (m,)):
-                all_m.append(np.ascontiguousarray(mm).T.tolist())
-                owner.append(j)
-                widths.append(len(m))
-                all_t.append(float(thr[j]))
-        sc = MOODS.scan.Scanner(7)
-        sc.set_motifs(all_m, [0.25] * 4, all_t)
-        res = sc.scan(self.text)
-        for k, hits in enumerate(res):
-            if not hits:
-                continue
-            pos = np.fromiter((h.pos for h in hits), np.int64)
-            i = np.searchsorted(self.offsets, pos, side="right") - 1
-            ok = (i < len(self.rows)) & (pos + widths[k] <= self.offsets[np.minimum(i + 1, len(self.rows))])
-            out[:, owner[k]] += np.bincount(self.rows[i[ok]], minlength=self.n)
-        return out

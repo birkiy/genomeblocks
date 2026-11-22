@@ -23,9 +23,8 @@ dots — one graph, nothing split apart:
 Vertex ids are Loci row numbers, so vertex columns, annotations and signal
 cubes line up with the Loci by position: no uid -> vertex dictionary.
 
-Graph algorithms run through the graph backend (graph-tool by default;
-igraph, networkx or scipy on request), and the graph exports to each of
-them, to a scipy sparse matrix, to AnnData and to plain tables.
+Graph algorithms run on graph-tool, and the graph exports to igraph,
+networkx, a scipy sparse matrix, AnnData and plain tables.
 """
 from __future__ import annotations
 
@@ -134,14 +133,13 @@ class Architecture(TableMixin):
     # ── construction ──────────────────────────────────────────────────────
     @classmethod
     def make(cls, loci, bedpe, *, name: str = "Skeleton", r: int = 2500, dmax: float = 1e9,
-             trans: bool = True, verbose: bool = True, backend: Optional[str] = None) -> "Architecture":
+             trans: bool = True, verbose: bool = True) -> "Architecture":
         """Edges between every pair of CREs within ``r`` bp of the two anchor
         midpoints of a loop.
 
         ``bedpe`` is a BEDPE path, a :class:`~genomeblocks.Pairs` or a frame
         with BEDPE columns. Cis loops longer than ``dmax`` are skipped; trans
-        loops are kept unless ``trans=False``. ``backend`` picks the interval
-        engine for the anchor-to-CRE mapping. Vertex ``i`` is ``loci`` row ``i``
+        loops are kept unless ``trans=False``. Vertex ``i`` is ``loci`` row ``i``
         (``loci`` must be genome-sorted, as ``Loci.make`` returns it).
         """
         from .backends.intervals import overlap_pairs
@@ -161,8 +159,8 @@ class Architecture(TableMixin):
         m1, m2 = m1[keep], m2[keep]
         A1 = Loci(a.codes[keep], np.maximum(m1 - r, 0), m1 + r, genome=loci.genome)
         A2 = Loci(b.codes[keep], np.maximum(m2 - r, 0), m2 + r, genome=loci.genome)
-        k1, i1 = overlap_pairs(A1, loci, backend=backend)
-        k2, j2 = overlap_pairs(A2, loci, backend=backend)
+        k1, i1 = overlap_pairs(A1, loci)
+        k2, j2 = overlap_pairs(A2, loci)
         o1 = np.argsort(k1, kind="stable")
         o2 = np.argsort(k2, kind="stable")
         src, tgt = _cross(k1[o1], i1[o1], k2[o2], j2[o2], len(A1))
@@ -410,7 +408,7 @@ class Architecture(TableMixin):
         return self.loci.take(self.near_rows(key, start, end, r=r, mode=mode))
 
     def support(self, genes, *, r: int = 5000, mode: str = "overlap", uids: bool = True,
-                rows: bool = False, linked: bool = True, backend: Optional[str] = None) -> dict:
+                rows: bool = False, linked: bool = True) -> dict:
         """CREs within ``r`` bp of each gene's TSS: ``{gene_name: [uid, ...]}``.
 
         The window is TSS ± ``r`` (the TSS is the gene's 5'-most base),
@@ -423,7 +421,7 @@ class Architecture(TableMixin):
         G, L = genes.genes, self.loci
         tss = tss_base(G.starts, G.ends, G.strands)
         win = L._check(Loci(G.codes, np.maximum(tss - r, 0), tss + r + 1, genome=G.genome))
-        gi, ci = overlap_pairs(win, L, backend=backend)
+        gi, ci = overlap_pairs(win, L)
         if mode == "center":
             c = L.centers[ci]
             ok = (c >= win.starts[gi]) & (c < win.ends[gi])
@@ -667,21 +665,16 @@ class Architecture(TableMixin):
                 "promoter_uids": [u for u, p in zip(hub_uids, prom) if p],
                 "enhancer_uids": [u for u, p in zip(hub_uids, prom) if not p]}
 
-    # ── graph algorithms: through the graph backend ─────────────────────
-    def graph(self, vprops=(), *, backend: Optional[str] = None):
-        """The graph as an object of the graph backend (graph-tool by default;
-        'igraph', 'networkx' or 'scipy'): vertex i = Loci row i, every edge
-        (cis + trans), edge columns as edge properties, ``vprops`` copied too.
+    # ── graph algorithms: graph-tool ─────────────────────────────────────
+    def graph(self, vprops=()):
+        """The graph-tool Graph: vertex i = Loci row i, every edge (cis +
+        trans), edge columns as edge properties, ``vprops`` copied too.
 
-        The graph-tool graph is built once and cached; its edge columns are
-        re-synced on every call, so it reflects the current weights."""
-        from .backends import resolve
-        from .backends import graph as G
-        b = resolve("graph", backend)
-        if b != "graph-tool":
-            return G.native(self, b, vprops=vprops)
+        The graph is built once and cached; its edge columns are re-synced on
+        every call, so it reflects the current weights."""
+        from .backends.graph import native
         if self._gt is None:
-            self._gt = G.native(self, "graph-tool")
+            self._gt = native(self)
         g = self._gt
         for k, v in self.ep.items():
             if k not in g.ep:
@@ -691,34 +684,34 @@ class Architecture(TableMixin):
             g.vp[k] = g.new_vp("double", vals=np.asarray(self.vp[k], float))
         return g
 
-    def components(self, name: str = "component", *, backend: Optional[str] = None) -> np.ndarray:
+    def components(self, name: str = "component") -> np.ndarray:
         """Connected component per vertex, numbered by first row (rows without
-        links get -1); stored as ``vp[name]``. Any graph backend gives the same labels."""
+        links get -1); stored as ``vp[name]``."""
         from .backends.graph import components
-        c = components(self, backend=backend)
+        c = components(self)
         self.vp[name] = c
         return c
 
-    def pagerank(self, weight: Optional[str] = None, *, damping: float = 0.85, name: str = "pagerank",
-                 backend: Optional[str] = None) -> np.ndarray:
+    def pagerank(self, weight: Optional[str] = None, *, damping: float = 0.85,
+                 name: str = "pagerank") -> np.ndarray:
         """PageRank per vertex (``weight`` = an edge column or None), stored as ``vp[name]``."""
         from .backends.graph import pagerank
-        p = pagerank(self, weight, damping=damping, backend=backend)
+        p = pagerank(self, weight, damping=damping)
         self.vp[name] = p
         return p
 
     def to_graph_tool(self, vprops=()):
-        return self.graph(vprops, backend="graph-tool")
+        return self.graph(vprops)
 
     def to_networkx(self, vprops=(), *, loci_cols: bool = True):
         """networkx Graph (node i = Loci row i; edge columns and ``vprops`` as attributes)."""
-        from .backends.graph import native
-        return native(self, "networkx", vprops=vprops, loci_cols=loci_cols)
+        from .backends.graph import to_networkx
+        return to_networkx(self, vprops=vprops, loci_cols=loci_cols)
 
     def to_igraph(self, vprops=(), *, loci_cols: bool = True):
         """igraph Graph (vertex i = Loci row i; edge columns and ``vprops`` as attributes)."""
-        from .backends.graph import native
-        return native(self, "igraph", vprops=vprops, loci_cols=loci_cols)
+        from .backends.graph import to_igraph
+        return to_igraph(self, vprops=vprops, loci_cols=loci_cols)
 
     def to_scipy(self, weight: Optional[str] = "w"):
         """Symmetric CSR adjacency over the Loci rows (``weight=None``: 1 per edge)."""

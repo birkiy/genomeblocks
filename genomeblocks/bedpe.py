@@ -39,7 +39,7 @@ class Pairs(TableMixin):
     # ── construction ──────────────────────────────────────────────────────
     @classmethod
     def make(cls, filename: str, *, genome: Optional[Genome] = None, min_score: Optional[float] = None,
-             max_distance: Optional[float] = None, backend: Optional[str] = None) -> "Pairs":
+             max_distance: Optional[float] = None) -> "Pairs":
         """Read a BEDPE (``.gz`` too): the six anchor columns, then name, score,
         strand1, strand2 when present; further columns are kept as ``col11`` ..."""
         from .backends.tables import read_columns, sniff
@@ -47,7 +47,7 @@ class Pairs(TableMixin):
         if ncol and ncol < 6:
             raise ValueError(f"{filename}: a BEDPE needs at least 6 columns, found {ncol}")
         use = list(range(max(ncol, 6)))
-        d = read_columns(filename, use, ints=[1, 2, 4, 5], floats=[7] if ncol > 7 else [], backend=backend)
+        d = read_columns(filename, use, ints=[1, 2, 4, 5], floats=[7] if ncol > 7 else [])
         g = genome if genome is not None else Genome()
         s1 = np.array([SCODE.get(x, 0) for x in d[8]], np.int8) if 8 in d else None
         s2 = np.array([SCODE.get(x, 0) for x in d[9]], np.int8) if 9 in d else None
@@ -143,15 +143,15 @@ class Pairs(TableMixin):
             keep &= self.distance <= max_distance
         return self if keep.all() else self.take(keep)
 
-    def anchors_overlap(self, loci, *, r: int = 0, backend: Optional[str] = None):
+    def anchors_overlap(self, loci, *, r: int = 0):
         """(mask anchor a overlaps ``loci``, mask anchor b overlaps ``loci``), anchors widened by ``r``."""
         L = self.a._check(loci)
         a, b = (self.a.slop(r), self.b.slop(r)) if r else (self.a, self.b)
-        return a.overlap_any(L, backend=backend), b.overlap_any(L, backend=backend)
+        return a.overlap_any(L), b.overlap_any(L)
 
-    def overlapping(self, loci, *, r: int = 0, both: bool = False, backend: Optional[str] = None) -> "Pairs":
+    def overlapping(self, loci, *, r: int = 0, both: bool = False) -> "Pairs":
         """Pairs with one anchor (or ``both``) overlapping ``loci`` — bedtools pairtobed."""
-        m1, m2 = self.anchors_overlap(loci, r=r, backend=backend)
+        m1, m2 = self.anchors_overlap(loci, r=r)
         return self.take((m1 & m2) if both else (m1 | m2))
 
     # ── export ────────────────────────────────────────────────────────────

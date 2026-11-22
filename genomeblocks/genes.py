@@ -39,7 +39,7 @@ def tss_base(starts, ends, strands) -> np.ndarray:
     return np.where(np.asarray(strands) == 2, np.asarray(ends) - 1, np.asarray(starts))
 
 
-# ── GTF / GFF3 parsing (polars, with a pandas fallback) ────────────────────
+# ── GTF / GFF3 parsing (polars) ─────────────────────────────────────────────
 
 def _gff_columns(path):
     """Columns 1, 3, 4, 5, 7, 9 of a GTF / GFF3 as strings: chrom, feature, start, end, strand, attr.
@@ -178,60 +178,6 @@ def _tables_polars(path, g, name_k, type_k, chr_map):
              cols={"kind": num(ft, "kind", np.int8), "transcript": tx_row,
                    "exon_number": num(ft, "exon_number", np.int32)})
     return G, T, F.take(tx_row >= 0)
-
-
-def _read_gtf_pandas(path, keys):
-    """GTF -> dict of numpy columns with pandas."""
-    import pandas as pd
-    cols = ["chrom", "feature", "start", "end", "strand", "attr"]
-    df = pd.read_csv(path, sep="\t", comment="#", header=None, usecols=[0, 2, 3, 4, 6, 8],
-                     names=cols, dtype={"chrom": str, "attr": str}, quoting=3)
-    out = {c: df[c].to_numpy() for c in cols if c != "attr"}
-    for k in keys:
-        out[k] = df["attr"].str.extract(rf'(?:^|;\s*){k} "?([^";]*)"?', expand=False).to_numpy(object)
-    return out
-
-
-def _read_gff3_pandas(path, name_k, type_k):
-    """GFF3 -> the columns _read_gtf_pandas returns (pandas twin of _gff3_frame)."""
-    import pandas as pd
-    df = pd.read_csv(path, sep="\t", comment="#", header=None, usecols=[0, 2, 3, 4, 6, 8],
-                     names=["chrom", "feature", "start", "end", "strand", "attr"],
-                     dtype={"chrom": str, "attr": str}, quoting=3)
-    df["line"] = np.arange(len(df))
-
-    def attr(k):
-        return df["attr"].str.extract(rf"(?:^|;){k}=([^;]*)", expand=False)
-
-    def strip(c):
-        return c.str.replace(r"^(gene|transcript):", "", regex=True)
-    df["ID"], df["Parent"] = attr("ID"), attr("Parent")
-    df["exon_number"] = attr("exon_number").fillna(attr("rank"))      # Ensembl GFF3 uses rank=
-    df["a_name"] = attr(name_k).fillna(attr("Name"))
-    df["a_type"] = attr(type_k).fillna(attr("biotype")).fillna(attr("gene_biotype"))
-    a_gene, a_tx = attr("gene_id"), attr("transcript_id")
-    feats = list(_FEATURE)
-    is_feat = df["feature"].isin(feats)
-    gm = df["Parent"].isna() & df["ID"].notna() & ~df["feature"].isin(feats + ["chromosome", "region", "scaffold"])
-    genes = df[gm].assign(gene_id=a_gene[gm].fillna(strip(df["ID"][gm])))
-    gid = genes[["ID", "gene_id", "a_name", "a_type"]].rename(
-        columns={"ID": "Parent", "a_name": "g_name", "a_type": "g_type"})
-    tm = df["Parent"].notna() & ~is_feat
-    tx = df[tm].assign(transcript_id=a_tx[tm].fillna(strip(df["ID"][tm])))
-    tx = tx.drop(columns=["a_name", "a_type"]).merge(gid, on="Parent", how="inner")
-    txid = tx[["ID", "transcript_id", "gene_id", "g_name", "g_type"]].rename(
-        columns={"ID": "Parent", "transcript_id": "t_id", "gene_id": "t_gene"})
-    ft = df[is_feat].assign(Parent=df["Parent"][is_feat].str.split(",")).explode("Parent")
-    ft = ft.merge(txid, on="Parent", how="inner")
-    keep = ["line", "chrom", "feature", "start", "end", "strand", "gene_id", "transcript_id",
-            name_k, type_k, "exon_number"]
-    out = pd.concat([
-        genes.assign(feature="gene", transcript_id=None).rename(columns={"a_name": name_k, "a_type": type_k}),
-        tx.assign(feature="transcript").rename(columns={"g_name": name_k, "g_type": type_k}),
-        ft.rename(columns={"t_gene": "gene_id", "t_id": "transcript_id", "g_name": name_k, "g_type": type_k}),
-    ])[keep].sort_values("line", kind="stable")
-    return {c: out[c].to_numpy() if c in ("start", "end") else out[c].to_numpy(object)
-            for c in keep if c != "line"}
 
 
 def _tables_numpy(d, g, gene_name_key, gene_type_key):
@@ -479,26 +425,14 @@ class Genes(TableMixin):
     @classmethod
     def make(cls, filename: str, *, gene_name_key: str = "gene_name", gene_type_key: str = "gene_type",
              promoter_r: int = 1000, genome: Optional[Genome] = None, chr_map: Optional[dict] = None,
-             cre=None, bw=None, r=None, kw=None, backend: Optional[str] = None) -> "Genes":
+             cre=None, bw=None, r=None, kw=None) -> "Genes":
         """Parse a GTF or GFF3 (GENCODE / Ensembl / RefSeq style, ``.gz`` too).
 
         ``chr_map`` renames chromosomes while parsing (``{'1': 'chr1'}``).
         ``cre`` / ``bw`` / ``r`` / ``kw`` run :meth:`select_isoforms` right after
-        parsing. ``backend`` picks the parser (polars or pandas)."""
-        from .backends import resolve
+        parsing."""
         g = genome if genome is not None else Genome()
-        if resolve("tables", backend) == "polars":
-            G, T, F = _tables_polars(filename, g, gene_name_key, gene_type_key, chr_map)
-        else:
-            if _is_gff3(filename):
-                d = _read_gff3_pandas(filename, gene_name_key, gene_type_key)
-            else:
-                d = _read_gtf_pandas(filename, ("gene_id", "transcript_id", gene_name_key,
-                                                gene_type_key, "exon_number"))
-            if chr_map:
-                d["chrom"] = np.array([chr_map.get(c, c) for c in d["chrom"]], dtype=object)
-            d["start"] = d["start"].astype(np.int64) - 1          # GTF is 1-based, closed
-            G, T, F = _tables_numpy(d, g, gene_name_key, gene_type_key)
+        G, T, F = _tables_polars(filename, g, gene_name_key, gene_type_key, chr_map)
         _resolve_generic_utr(F, T)
         out = cls(G, T, F, promoter_r=promoter_r, filename=str(filename))
         if cre is not None or bw is not None:
@@ -728,7 +662,7 @@ class Genes(TableMixin):
             }
         return self._annot
 
-    def labels(self, L, *, backend: Optional[str] = None) -> np.ndarray:
+    def labels(self, L) -> np.ndarray:
         """Region label code per row of ``L`` (index into ``LABELS``); the
         highest-priority class wins: Promoter-TSS > 5UTR > 3UTR > Exonic >
         Intronic > Intergenic."""
@@ -737,33 +671,33 @@ class Genes(TableMixin):
         a = self.annot
         out = np.zeros(len(L), np.int8)
         for code, key in ((1, "body"), (2, "exon"), (3, "utr3"), (4, "utr5"), (5, "prom")):
-            out[L.overlap_any(a[key], backend=backend)] = code
+            out[L.overlap_any(a[key])] = code
         return out
 
-    def annotations(self, L, *, backend: Optional[str] = None):
+    def annotations(self, L):
         """Region label per row of ``L`` as a DataFrame (uid, annotation)."""
         import pandas as pd
         from .interop import as_loci
         L = as_loci(L, genome=self.genes.genome)
-        return pd.DataFrame({"uid": L.uid, "annotation": LABELS[self.labels(L, backend=backend)]})
+        return pd.DataFrame({"uid": L.uid, "annotation": LABELS[self.labels(L)]})
 
-    def nearest_tss(self, L, *, backend: Optional[str] = None):
+    def nearest_tss(self, L):
         """(gene_name, distance) of the nearest promoter window (TSS ± promoter_r)
         per row of ``L``; ('', -1) where the chromosome has no gene."""
         from .interop import as_loci
         L = as_loci(L, genome=self.genes.genome)
         win = self.get_tss().slop(self.promoter_r)
-        j, dist = L.nearest(win, backend=backend)
+        j, dist = L.nearest(win)
         names = np.where(j >= 0, win.cols["gene_name"][np.maximum(j, 0)], "")
         return names.astype(object), dist
 
-    def nearest_genes(self, L, *, backend: Optional[str] = None):
+    def nearest_genes(self, L):
         """DataFrame(uid, gene_name, distance) for the rows of ``L`` that have a gene
         on their chromosome."""
         import pandas as pd
         from .interop import as_loci
         L = as_loci(L, genome=self.genes.genome)
-        names, dist = self.nearest_tss(L, backend=backend)
+        names, dist = self.nearest_tss(L)
         ok = dist >= 0
         return pd.DataFrame({"uid": L.uid[ok], "gene_name": names[ok], "distance": dist[ok]})
 

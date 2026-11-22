@@ -1,0 +1,112 @@
+"""Read-only arrays: ``freeze`` and ``Props``, the record/column type of version 3.
+
+Every array a genomeblocks object holds is read-only (``writeable=False``):
+columns are replaced, never edited, so sharing them is always safe.
+"""
+import numpy as np
+
+
+def freeze(values, dtype=None):
+    """Return ``values`` as a read-only numpy array.
+
+    A read-only ndarray of the requested dtype (any dtype when ``dtype`` is
+    None) is returned as is; anything else (a writable array, another dtype,
+    a list, a scalar) is copied once into a new array that is then frozen, so
+    the caller's array stays writable and unchanged.
+    """
+    if (isinstance(values, np.ndarray) and not values.flags.writeable
+            and (dtype is None or values.dtype == np.dtype(dtype))):
+        return values
+    out = np.array(values, dtype=dtype)
+    out.flags.writeable = False
+    return out
+
+
+def _frozen_error(keys):
+    names = ", ".join(repr(k) for k in sorted(keys, key=str))
+    return ValueError(f"{names}: frozen key of this Props; it cannot be rebound or "
+                      "removed, build a new owner object instead")
+
+
+def _rebuild(cls, mapping, frozen):
+    """Unpickle a ``Props`` (or subclass) through its constructor."""
+    return cls(mapping, frozen=frozen)
+
+
+class Props(dict):
+    """dict of read-only numpy arrays with attribute access (``A.ep.w`` is ``A.ep['w']``).
+
+    Every stored value goes through ``freeze``; keys named in ``frozen`` cannot
+    be rebound or removed (``ValueError``). A refused operation changes nothing.
+    """
+
+    __slots__ = ("_frozen",)
+
+    def __init__(self, mapping, *, frozen=()):
+        items = dict(mapping)
+        frozen = frozenset(frozen)
+        missing = frozen.difference(items)
+        if missing:
+            names = ", ".join(repr(k) for k in sorted(missing, key=str))
+            raise ValueError(f"frozen= names {names}, not a key of the mapping")
+        items = {k: freeze(v) for k, v in items.items()}
+        object.__setattr__(self, "_frozen", frozen)
+        super().__init__(items)
+
+    @property
+    def frozen(self):
+        """Keys that cannot be rebound or removed (a ``frozenset``)."""
+        return self._frozen
+
+    def __getattr__(self, k):
+        try:
+            return self[k]
+        except KeyError:
+            raise AttributeError(k) from None
+
+    def __setattr__(self, k, v):
+        self[k] = v
+
+    def __setitem__(self, k, v):
+        if k in self._frozen:
+            raise _frozen_error([k])
+        super().__setitem__(k, freeze(v))
+
+    def __delitem__(self, k):
+        if k in self._frozen:
+            raise _frozen_error([k])
+        super().__delitem__(k)
+
+    def pop(self, k, *default):
+        if k in self._frozen:
+            raise _frozen_error([k])
+        return super().pop(k, *default)
+
+    def popitem(self):
+        if self and next(reversed(self)) in self._frozen:
+            raise _frozen_error([next(reversed(self))])
+        return super().popitem()
+
+    def clear(self):
+        if self._frozen:
+            raise _frozen_error(self._frozen)
+        super().clear()
+
+    def update(self, *args, **kwargs):
+        new = dict(*args, **kwargs)
+        hit = self._frozen.intersection(new)
+        if hit:
+            raise _frozen_error(hit)
+        super().update({k: freeze(v) for k, v in new.items()})
+
+    def __ior__(self, other):
+        self.update(other)
+        return self
+
+    def setdefault(self, k, v=None):
+        if k not in self:
+            self[k] = v
+        return self[k]
+
+    def __reduce__(self):
+        return _rebuild, (type(self), dict(self), self._frozen)

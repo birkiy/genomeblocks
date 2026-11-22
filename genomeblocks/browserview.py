@@ -70,10 +70,10 @@ _NUC_COLORS = {
 # ── type detection ───────────────────────────────────────────────────────────
 
 def _is_bigwig(x) -> bool:
-    from .backends.bigwig import handle_backend
+    from .backends.bigwig import PyBigToolsHandle
     if isinstance(x, (str, os.PathLike)):
         return str(x).lower().removesuffix('.gz').endswith(('.bw', '.bigwig'))
-    return handle_backend(x) is not None
+    return isinstance(x, PyBigToolsHandle) or (type(x).__module__ or '').startswith('pybigtools')
 
 
 def _detect_track_type(track: Any) -> str:
@@ -119,13 +119,13 @@ def _draw_intervals(ax, track, chrom, start, end, color):
     ax.set_yticks([])
 
 
-def _bigwig_bins(track, chrom, start, end, n_bins, backend=None) -> np.ndarray:
+def _bigwig_bins(track, chrom, start, end, n_bins) -> np.ndarray:
     """Mean per bin of one bigWig, or the average over a list of them."""
     from .backends.bigwig import open_bigwig
     bws = track if isinstance(track, (list, tuple)) else [track]
     ys = []
     for tr in bws:
-        h = open_bigwig(tr, backend=backend)              # a path or an open handle (left open)
+        h = open_bigwig(tr)                               # a path or an open handle (left open)
         try:
             ys.append(h.stats_array(chrom, start, end, n_bins=n_bins, stat='mean', missing=0.0))
         finally:
@@ -133,14 +133,14 @@ def _bigwig_bins(track, chrom, start, end, n_bins, backend=None) -> np.ndarray:
     return ys[0] if len(ys) == 1 else np.mean(ys, axis=0)
 
 
-def _draw_bigwig(ax, track, chrom, start, end, color, n_bins, ymax, backend=None):
+def _draw_bigwig(ax, track, chrom, start, end, color, n_bins, ymax):
     """Draw a bigWig coverage track via binned stats (fill_between + outline).
 
     ``track`` may be a single bigWig (path or open handle) or a list of them —
     in which case their per-bin means are averaged into one track (replicate
     grouping), the same averaging the heatmap does across signal columns.
     """
-    y = _bigwig_bins(track, chrom, start, end, n_bins, backend)
+    y = _bigwig_bins(track, chrom, start, end, n_bins)
     x = np.linspace(start, end, n_bins, endpoint=False) + (end - start) / (2 * n_bins)
     ax.fill_between(x, 0.0, y, facecolor=color, linewidth=0, step='mid')
     ax.plot(x, y, color=color, linewidth=0.4, drawstyle='steps-mid')
@@ -385,7 +385,6 @@ def browser(
     label_fontsize: int = 8,
     hspace: float = 0.15,
     genes_max_transcripts: Optional[int] = None,
-    backend: Optional[str] = None,
 ):
     """Plot an IGV-like browser view of a genomic region.
 
@@ -421,8 +420,6 @@ def browser(
         BAM coverage settings (IGV defaults 15 and 0.2); scaling as for bigWigs.
     genes_max_transcripts : int, optional
         Isoforms shown per gene (``1`` collapses to the canonical / longest).
-    backend : str, optional
-        bigWig engine ('pybigtools', 'pybigwig', 'python'); default automatic.
 
     Returns
     -------
@@ -466,7 +463,7 @@ def browser(
             members = [n for n in grp if n in tracks and types[n] == 'bw']
             if not members:
                 continue
-            gmax = max(float(np.nan_to_num(_bigwig_bins(tracks[n], chrom, start, end, bw_n_bins, backend)).max())
+            gmax = max(float(np.nan_to_num(_bigwig_bins(tracks[n], chrom, start, end, bw_n_bins)).max())
                        for n in members) * 1.05
             for n in members:
                 ymax_cfg.setdefault(n, gmax)
@@ -504,8 +501,7 @@ def browser(
         if tt in ('bed', 'narrowPeak'):
             _draw_intervals(ax, track, chrom, start, end, color=col)
         elif tt == 'bw':
-            _draw_bigwig(ax, track, chrom, start, end, color=col, n_bins=bw_n_bins, ymax=ymax_cfg.get(name),
-                         backend=backend)
+            _draw_bigwig(ax, track, chrom, start, end, color=col, n_bins=bw_n_bins, ymax=ymax_cfg.get(name))
         elif tt == 'bam':
             _draw_bam(ax, track, chrom, start, end, color=col, reference=reference, min_baseq=bam_min_baseq,
                       allele_freq=bam_allele_freq, ymax=bam_ymax_cfg.get(name))

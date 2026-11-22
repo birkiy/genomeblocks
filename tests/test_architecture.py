@@ -1,4 +1,4 @@
-"""Architecture: build, weights, normalisation, annotation, graph backends, drawing."""
+"""Architecture: build, weights, normalisation, annotation, graph algorithms, drawing."""
 import logging
 import warnings
 
@@ -8,8 +8,6 @@ import pytest
 
 import genomeblocks as gb
 from genomeblocks import Architecture, as_loci
-
-from conftest import installed_backends
 
 
 def test_make_links_the_right_cres(cre, pairs, bedpe_path):
@@ -22,11 +20,6 @@ def test_make_links_the_right_cres(cre, pairs, bedpe_path):
         assert list(Architecture.make(cre, src, r=100, verbose=False)) == list(A)
     assert Architecture.make(cre, pairs, r=100, trans=False, verbose=False).n_trans == 0
     assert Architecture.make(cre, pairs, r=100, dmax=5000, verbose=False).n_links == 3
-
-
-@pytest.mark.parametrize("backend", installed_backends("intervals"))
-def test_make_same_on_every_interval_backend(cre, pairs, backend):
-    assert list(Architecture.make(cre, pairs, r=100, verbose=False, backend=backend)) == [(0, 2), (1, 4), (5, 6), (0, 5)]
 
 
 def test_prune_and_annotate_need_normalize(cre, pairs, genes):
@@ -125,29 +118,18 @@ def _brute_pagerank(A, w, damping=0.85, iters=5000):
     return x / x.sum()
 
 
-@pytest.mark.parametrize("backend", installed_backends("graph"))
-def test_graph_backends_match_brute_force(arch, backend):
-    assert arch.components(backend=backend).tolist() == _brute_components(arch).tolist()
-    assert np.allclose(arch.pagerank("w", backend=backend), _brute_pagerank(arch, arch.ep["w"]), atol=1e-6)
-    g = arch.graph(backend=backend)
-    n_edges = {"scipy": lambda g: g.nnz // 2, "igraph": lambda g: g.ecount(),
-               "networkx": lambda g: g.number_of_edges(), "graph-tool": lambda g: g.num_edges()}[backend](g)
-    assert n_edges == arch.n_links                                         # no parallel edges here
+def test_graph_matches_brute_force(arch):
+    assert arch.components().tolist() == _brute_components(arch).tolist()
+    assert np.allclose(arch.pagerank("w"), _brute_pagerank(arch, arch.ep["w"]), atol=1e-6)
+    assert arch.graph().num_edges() == arch.n_links                       # no parallel edges here
 
 
-def test_networkx_merges_parallel_edges_like_scipy():
-    pytest.importorskip("networkx")
+def test_parallel_edges_are_summed():
     L = as_loci([("chr1", 0, 100), ("chr1", 1000, 1100), ("chr1", 2000, 2100)])
     A = Architecture.from_edges(L, [0, 0, 1], [1, 1, 2], w=[1.0, 3.0, 2.0])
-    assert np.allclose(A.pagerank("w", backend="networkx"), A.pagerank("w", backend="scipy"))
+    assert np.allclose(A.pagerank("w"), _brute_pagerank(A, A.ep["w"]), atol=1e-6)
+    pytest.importorskip("networkx")
     assert A.to_networkx()[0][1]["w"] == 4.0 and A.to_scipy()[0, 1] == 4.0
-
-
-def test_missing_graph_tool_is_an_error_not_a_fallback(arch):
-    if gb.backends.installed("graph", "graph-tool"):
-        pytest.skip("graph-tool present")
-    with pytest.raises(ImportError, match="conda install"):
-        arch.components(backend="graph-tool")
 
 
 def test_exports_and_persistence(arch, tmp_path):
@@ -304,5 +286,3 @@ def test_draw_layouts(arch, genes):
     assert "merged" in ax.get_title()
     with pytest.raises(ValueError, match="no CREs"):
         arch.draw("chr2:7,000-8,000")
-    for backend in installed_backends("graph"):
-        arch.draw("chr1:0-12kb", backend=backend)
