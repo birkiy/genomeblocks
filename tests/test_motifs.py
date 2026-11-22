@@ -28,8 +28,10 @@ def test_load_formats(jaspar_path, tmp_path):
     assert load_motifs({"X": np.eye(4)[[0, 1, 2, 3]]}).counts[0].sum() == pytest.approx(400)   # probabilities x 100
     assert load_motifs([np.ones((5, 4)), np.ones((6, 4))]).names == ["motif1", "motif2"]
     assert load_motifs(np.ones((5, 4))).widths.tolist() == [5]
-    pytest.importorskip("Bio.motifs")
-    assert load_motifs(lib.to_biopython()).names == ["M1", "M2"]
+    jaspar = pytest.importorskip("Bio.motifs.jaspar")
+    bio = [jaspar.Motif(matrix_id=n, name=d, counts={b: lib[n][:, k].tolist() for k, b in enumerate("ACGT")})
+           for n, d in zip(lib.names, lib.descriptions)]
+    assert load_motifs(bio).names == ["M1", "M2"]
     with pytest.raises(ValueError, match="unknown motif format"):
         load_motifs(jaspar_path, format="homer")
     with pytest.raises(FileNotFoundError):
@@ -173,10 +175,10 @@ def test_pvalue_threshold_is_exact():
     """Against brute force over every 6-mer: P(score >= t) <= p, and one grid
     step lower it is > p."""
     from itertools import product
-    from genomeblocks.backends.motifs import logodds_matrix, threshold_from_pvalue
+    from genomeblocks.backends.motifs import Library, threshold_from_pvalue
     rng = np.random.default_rng(1)
     for _ in range(5):
-        lo = logodds_matrix(rng.integers(0, 50, (6, 4)))
+        lo = Library(["m"], [rng.integers(0, 50, (6, 4))]).logodds(0)
         scores = np.array([sum(lo[j, b] for j, b in enumerate(seq)) for seq in product(range(4), repeat=6)])
         for p in (1e-1, 1e-2, 1e-3):
             t = threshold_from_pvalue(lo, p)
@@ -186,7 +188,7 @@ def test_pvalue_threshold_is_exact():
 
 def test_unreachable_pvalue_gives_no_hits():
     """A 6-mer cannot reach p = 1e-4 (its rarest score has p = 4^-6): no hit."""
-    from genomeblocks.backends.motifs import logodds_matrix, threshold_from_pvalue
-    lo = logodds_matrix(np.diag([20] * 4)[[0, 1, 2, 3, 0, 1]])
+    from genomeblocks.backends.motifs import Library, threshold_from_pvalue
+    lo = Library(["m"], [np.diag([20] * 4)[[0, 1, 2, 3, 0, 1]]]).logodds(0)
     assert threshold_from_pvalue(lo, 1e-4) == float("inf")
     assert np.isfinite(threshold_from_pvalue(lo, 1e-3))

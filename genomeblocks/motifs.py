@@ -42,8 +42,7 @@ def _thresholds(lib: Library, threshold, pvalue):
     uniform background (exact score distribution on a 0.001-bit grid)."""
     if pvalue is None:
         return np.broadcast_to(np.asarray(threshold, np.float64), (len(lib),)).copy()
-    from .backends.motifs import threshold_from_pvalue
-    return np.array([threshold_from_pvalue(lib.logodds(i), pvalue) for i in range(len(lib))], np.float64)
+    return np.array([lib._cutoff(i, pvalue) for i in range(len(lib))], np.float64)
 
 
 def _workers(workers, n_motifs, n_seqs):

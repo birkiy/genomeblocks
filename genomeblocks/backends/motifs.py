@@ -17,17 +17,23 @@ Sequences are scanned as one block of windows: each motif is scanned once
 over the concatenation and the hits are split back per window (a hit that
 would straddle two windows is dropped), so per-window results equal scanning
 each window on its own.
+
+Every array a :class:`Library` or :class:`Block` holds (count matrices,
+cached log-odds, window rows and offsets) is read-only, so objects share
+them safely; arrays returned to the caller are new and writable.
 """
 from __future__ import annotations
 
+import os
 import re
+import warnings
 from typing import List, Optional, Sequence
 
 import numpy as np
 
+from .._props import freeze
 from .._table import TableMixin
 
-PSEUDOCOUNT = 0.1
 _ACGT_FROM_LM = [0, 1, 3, 2]                    # lightmotif columns are A C T G N
 _BAD = re.compile(r"[^ACGTN]")
 _LOG2F = None
@@ -54,10 +60,10 @@ def _log2f(x: np.ndarray) -> np.ndarray:
     return np.asarray(_LOG2F(x), dtype=np.float32)
 
 
-def logodds_matrix(counts, pseudocount: float = PSEUDOCOUNT) -> np.ndarray:
+def _logodds_matrix(counts, pseudocount: float) -> np.ndarray:
     """(W x 4) log2-odds of a (W x 4) A C G T count matrix against a uniform
     background — lightmotif's ``normalize(p).log_odds()``, reproduced exactly
-    (float32 arithmetic summed in its A C T G order), returned as float64."""
+    (float32 arithmetic summed in its A C T G order), returned as a new float64 array."""
     c = np.asarray(counts, np.float32)
     p = np.float32(pseudocount)
     a, cc, g, t = c[:, 0] + p, c[:, 1] + p, c[:, 2] + p, c[:, 3] + p
@@ -90,7 +96,8 @@ def _dp_tail(q: np.ndarray, floor: int = 0):
 
 def threshold_from_pvalue(lo_matrix, pvalue: float, *, resolution: float = 1e-3) -> float:
     """The smallest score ``s`` with P(score >= s) <= ``pvalue`` for one (W x 4)
-    log-odds matrix, under a uniform background — exact on a ``resolution`` grid.
+    log-odds matrix, under a uniform background — exact on a ``resolution`` grid
+    (agrees with MOODS' ``threshold_from_p`` to a few thousandths of a bit).
 
     A coarse pass bounds the answer from below, so the exact pass only builds
     the upper tail of the score distribution. A motif too short to reach
@@ -130,16 +137,25 @@ class Library(TableMixin):
 
     As a table (name, description, width, consensus): ``len``, ``shape``,
     ``columns``, ``head()``, ``describe()``, ``to_pandas()`` and the Arrow /
-    dataframe protocols; ``lib['CTCF']`` / ``lib[0]`` is a count matrix."""
+    dataframe protocols; ``lib['CTCF']`` / ``lib[0]`` is a count matrix.
+    Count matrices and cached log-odds are read-only, so libraries built by
+    ``take`` / ``select`` share them with their source safely."""
 
-    def __init__(self, names: Sequence[str], counts: Sequence[np.ndarray],
-                 descriptions: Optional[Sequence[str]] = None, *, pseudocount: float = PSEUDOCOUNT,
-                 _logodds: Optional[List[np.ndarray]] = None):
+    def __init__(self, names: Sequence[str], counts: Sequence, descriptions: Optional[Sequence[str]] = None,
+                 *, pseudocount: float = 0.1, _logodds: Optional[List[Optional[np.ndarray]]] = None):
         self.names = list(names)
-        self.counts = [np.asarray(c, np.float64) for c in counts]
+        self.counts = [freeze(c, np.float64) for c in counts]       # a writable input is copied once
         self.descriptions = list(descriptions) if descriptions is not None else [""] * len(self.names)
+        if not len(self.names) == len(self.counts) == len(self.descriptions):
+            raise ValueError(f"names, counts and descriptions differ in length "
+                             f"({len(self.names)}, {len(self.counts)}, {len(self.descriptions)})")
+        for n, c in zip(self.names, self.counts):
+            if c.ndim != 2 or c.shape[1] != 4:
+                raise ValueError(f"motif {n!r}: count matrix of shape {c.shape}, expected (W, 4) "
+                                 f"with A C G T columns")
         self.pseudocount = pseudocount
         self._lo = _logodds
+        self._cut = {}                                              # (motif row, pvalue) -> score cutoff
 
     def __len__(self):
         return len(self.names)
@@ -159,7 +175,7 @@ class Library(TableMixin):
 
     def consensus(self, i: int) -> str:
         """The most frequent base at each position of motif ``i``."""
-        return "".join("ACGT"[k] for k in np.asarray(self.counts[i]).argmax(1))
+        return "".join("ACGT"[k] for k in self.counts[i].argmax(1))
 
     def to_pandas(self):
         import pandas as pd
@@ -191,13 +207,13 @@ class Library(TableMixin):
         return iter(self.names)
 
     def __getitem__(self, key):
-        """``lib[i]`` or ``lib['name']``: the (W x 4) count matrix of that motif."""
+        """``lib[i]`` or ``lib['name']``: the (W x 4) count matrix of that motif (read-only)."""
         if isinstance(key, (int, np.integer)):
             return self.counts[int(key)]
         if isinstance(key, str):
             if key in self.names:
                 return self.counts[self.names.index(key)]
-            hits = self.indices(key, "substring")
+            hits, _ = self._match(key, "substring")
             if len(hits) == 1:
                 return self.counts[hits[0]]
             raise KeyError(f"no motif named {key!r}" + (f" ({len(hits)} match the substring: use select())"
@@ -215,12 +231,24 @@ class Library(TableMixin):
                           note=f"pseudocount {self.pseudocount} · lib[name] gives the count matrix")
 
     def logodds(self, i: int) -> np.ndarray:
-        """(W x 4) log2-odds matrix of motif ``i`` (A C G T columns)."""
+        """(W x 4) log2-odds matrix of motif ``i`` (A C G T columns): the cached
+        array itself, read-only. The cache is filled lazily and never invalidated."""
         if self._lo is None:
             self._lo = [None] * len(self)
         if self._lo[i] is None:
-            self._lo[i] = logodds_matrix(self.counts[i], self.pseudocount)
+            lo = _logodds_matrix(self.counts[i], self.pseudocount)
+            lo.flags.writeable = False
+            self._lo[i] = lo
         return self._lo[i]
+
+    def _cutoff(self, i: int, pvalue: float) -> float:
+        """Score cutoff of motif ``i`` at ``pvalue`` (:func:`threshold_from_pvalue`),
+        computed once per library, motif and p-value."""
+        key = (range(len(self))[i], pvalue)
+        cut = self._cut.get(key)
+        if cut is None:
+            cut = self._cut[key] = threshold_from_pvalue(self.logodds(i), pvalue)
+        return cut
 
     def pfm(self, i: int, pseudo: float = 0.01) -> np.ndarray:
         """(4 x W) probability matrix (rows A C G T)."""
@@ -231,39 +259,87 @@ class Library(TableMixin):
         """The motifs named in ``motifs`` (``None`` keeps all). ``match='substring'``
         is case-insensitive and also searches the descriptions (TF symbols in
         JASPAR headers); ``'exact'`` compares names verbatim."""
-        idx = self.indices(motifs, match)
+        idx, missing = self._match(motifs, match)
+        _warn_unmatched(missing)
         return self.take(idx)
 
     def indices(self, motifs=None, match: str = "substring") -> List[int]:
+        """Positions of the motifs ``select`` keeps, in library order; queries that
+        match nothing raise one ``UserWarning`` naming them."""
+        idx, missing = self._match(motifs, match)
+        _warn_unmatched(missing)
+        return idx
+
+    def _match(self, motifs, match: str):
+        """(positions in library order, queries that matched nothing)."""
+        if match not in ("exact", "substring"):
+            raise ValueError(f"match must be 'exact' or 'substring', got {match!r}")
         if motifs is None:
-            return list(range(len(self)))
-        if isinstance(motifs, str):
-            motifs = [motifs]
+            return list(range(len(self))), []
+        queries = [motifs] if isinstance(motifs, str) else list(motifs)
         if match == "exact":
-            wanted = set(motifs)
-            return [i for i, n in enumerate(self.names) if n in wanted]
-        if match == "substring":
-            low = [m.lower() for m in motifs]
-            return [i for i, (n, d) in enumerate(zip(self.names, self.descriptions))
-                    if any(x in n.lower() or (d and x in d.lower()) for x in low)]
-        raise ValueError(f"match must be 'exact' or 'substring', got {match!r}")
+            wanted, have = set(queries), set(self.names)
+            idx = [i for i, n in enumerate(self.names) if n in wanted]
+            missing = [q for q in queries if q not in have]
+        else:
+            low = [q.lower() for q in queries]
+            keys = [(n.lower(), d.lower()) for n, d in zip(self.names, self.descriptions)]
+            idx = [i for i, (n, d) in enumerate(keys) if any(x in n or (d and x in d) for x in low)]
+            missing = [q for q, x in zip(queries, low) if not any(x in n or (d and x in d) for n, d in keys)]
+        return idx, list(dict.fromkeys(missing))
 
     def take(self, idx) -> "Library":
-        lo = None if self._lo is None else [self._lo[i] for i in idx]
-        return Library([self.names[i] for i in idx], [self.counts[i] for i in idx],
-                       [self.descriptions[i] for i in idx], pseudocount=self.pseudocount, _logodds=lo)
-
-    # ── export ──────────────────────────────────────────────────────────
-    def to_biopython(self):
-        """A list of ``Bio.motifs.Motif`` (counts), named like the library."""
-        from Bio import motifs as bm
-        out = []
-        for name, c, d in zip(self.names, self.counts, self.descriptions):
-            m = bm.Motif(alphabet="ACGT", counts={b: c[:, k].tolist() for k, b in enumerate("ACGT")})
-            m.name, m.matrix_id = d or name, name
-            out.append(m)
+        """A new Library of the motifs at ``idx`` (list semantics), sharing their
+        read-only count and log-odds arrays and their cached cutoffs."""
+        rows = [range(len(self))[i] for i in idx]
+        lo = None if self._lo is None else [self._lo[i] for i in rows]
+        out = Library([self.names[i] for i in rows], [self.counts[i] for i in rows],
+                      [self.descriptions[i] for i in rows], pseudocount=self.pseudocount, _logodds=lo)
+        if self._cut:
+            by_row = {}
+            for (r, p), cut in self._cut.items():
+                by_row.setdefault(r, []).append((p, cut))
+            out._cut = {(k, p): cut for k, r in enumerate(rows) for p, cut in by_row.get(r, ())}
         return out
 
+    def factors(self, annotation=None):
+        """Motif rows to transcription-factor symbols, as the motif file states them.
+
+        ``annotation=None`` reads ``descriptions`` (the JASPAR header ``>MA0058.1
+        MAX::MYC`` gives ``MAX`` and ``MYC``); a path reads the HOCOMOCO v11
+        annotation table (``Model`` -> ``Transcription factor``). Returns a long
+        DataFrame ``row, name, factor`` in library order; motifs without a factor
+        get no row and one ``UserWarning`` with their count."""
+        import pandas as pd
+        rows, factors = [], []
+        if annotation is None:
+            source = "descriptions (for HOCOMOCO, pass its annotation file)"
+            for i, d in enumerate(self.descriptions):
+                for f in (d or "").split("::"):
+                    if f.strip():
+                        rows.append(i)
+                        factors.append(f.strip())
+        else:
+            path = os.fspath(annotation)
+            if not os.path.exists(path):
+                raise FileNotFoundError(f"no such annotation file: {path!r}")
+            source = f"annotation table {path!r}"
+            tf = _hocomoco_factors(path)
+            for i, n in enumerate(self.names):
+                if tf.get(n):
+                    rows.append(i)
+                    factors.append(tf[n])
+        if not rows:
+            raise ValueError(f"no motif of the library gets a factor from the {source}")
+        n_none = len(self) - len(set(rows))
+        if n_none:
+            warnings.warn(f"{n_none} of {len(self)} motifs get no factor from the {source}", UserWarning,
+                          stacklevel=2)
+        return pd.DataFrame({"row": np.array(rows, np.int64),
+                             "name": pd.Series([self.names[i] for i in rows], dtype=object),
+                             "factor": pd.Series(factors, dtype=object)})
+
+    # ── export ──────────────────────────────────────────────────────────
     def to_meme(self, path: str, pseudo: float = 0.01):
         """Write the library as MEME minimal format (probabilities)."""
         write_meme({n: self.pfm(i, pseudo) for i, n in enumerate(self.names)}, path)
@@ -275,6 +351,30 @@ class Library(TableMixin):
                 f.write(f">{n} {d}".rstrip() + "\n")
                 for k, b in enumerate("ACGT"):
                     f.write(f"{b}  [ " + " ".join(f"{v:g}" for v in c[:, k]) + " ]\n")
+
+
+def _warn_unmatched(missing):
+    if missing:
+        warnings.warn(f"{len(missing)} motif quer{'y' if len(missing) == 1 else 'ies'} matched nothing: "
+                      + ", ".join(repr(q) for q in missing), UserWarning, stacklevel=3)
+
+
+def _hocomoco_factors(path: str) -> dict:
+    """``{Model: Transcription factor}`` from a HOCOMOCO v11 annotation table
+    (tab-separated, header row; read as text with polars). The first row of a
+    repeated model wins; empty factors are left out."""
+    import polars as pl
+    try:
+        table = pl.read_csv(path, separator="\t", infer_schema=False)
+    except Exception as e:                           # noqa: BLE001 — polars has many error classes
+        raise ValueError(f"{path}: cannot read as a tab-separated table: {e}") from None
+    missing = [c for c in ("Model", "Transcription factor") if c not in table.columns]
+    if missing:
+        raise ValueError(f"{path}: no column {', '.join(repr(c) for c in missing)}; "
+                         f"expected the HOCOMOCO v11 annotation table")
+    table = (table.select(pl.col("Model"), pl.col("Transcription factor").str.strip_chars())
+             .unique(subset="Model", keep="first", maintain_order=True))
+    return {m: f for m, f in table.iter_rows() if m and f}
 
 
 def write_meme(pfms: dict, path: str, *, alphabet: str = "ACGT", bg=(0.25, 0.25, 0.25, 0.25)):
@@ -295,7 +395,7 @@ def _read_meme(path, nsites: float = 100.0):
     """MEME (minimal or full) -> (names, counts, descriptions). Probabilities are
     scaled by the motif's ``nsites`` (100 when absent) to give counts."""
     names, counts, descs = [], [], []
-    with open(path) as f:
+    with _open_text(path) as f:
         lines = f.read().splitlines()
     i = 0
     while i < len(lines):
@@ -318,7 +418,7 @@ def _read_meme(path, nsites: float = 100.0):
             while len(rows) < w and i < len(lines):
                 vals = lines[i].split()
                 if vals:
-                    rows.append([float(v) for v in vals[:4]])
+                    rows.append([_num(v, path, f"motif {name!r}") for v in vals[:4]])
                 i += 1
             names.append(name)
             counts.append(np.array(rows) * n)
@@ -333,29 +433,27 @@ def load_motifs(src, format: str = "jaspar") -> Library:
 
     ``src`` may be a path (``format`` = 'jaspar' (raw counts), 'jaspar16'
     (bracketed), 'transfac', 'uniprobe' or 'meme'; ``.gz`` too), a
-    ``Library``, one or many Biopython ``Bio.motifs.Motif``, lightmotif
-    motifs, or a ``{name: matrix}`` dict of counts / probabilities (4 x W or
-    W x 4, rows or columns in A C G T order). Probability matrices (columns
-    summing to 1) are scaled to 100 sites.
+    ``Library`` (returned itself), one or many Biopython ``Bio.motifs.Motif``,
+    lightmotif motifs, a ``{name: matrix}`` dict of counts / probabilities
+    (4 x W or W x 4, rows or columns in A C G T order), or bare matrices.
+    Probability matrices (rows summing to 1) are scaled to 100 sites. Unnamed
+    motifs are ``motif1``, ``motif2``, ...
     """
     if isinstance(src, Library):
         return src
     if isinstance(src, str) or hasattr(src, "__fspath__"):
-        import os
-        path = str(src)
+        path = os.fspath(src)
         if not os.path.exists(path):
             raise FileNotFoundError(f"no such motif file: {path!r}")
-        if format not in FORMATS:
-            raise ValueError(f"unknown motif format {format!r}; use one of {', '.join(FORMATS)}")
-        if format == "meme":
-            return Library(*_read_meme(path))
+        if format not in _FORMATS:
+            raise ValueError(f"unknown motif format {format!r}; use one of {', '.join(_FORMATS)}")
         reader = {"jaspar": _read_jaspar, "jaspar16": _read_jaspar, "transfac": _read_transfac,
-                  "uniprobe": _read_uniprobe}[format]
+                  "uniprobe": _read_uniprobe, "meme": _read_meme}[format]
         names, counts, descs = reader(path)
         if not names:
             raise ValueError(f"{path}: no {format} motifs found; pass format= for another layout "
-                             f"('jaspar', 'jaspar16', 'transfac', 'uniprobe', 'meme')")
-        return Library(names, counts, descs)
+                             f"({', '.join(repr(f) for f in _FORMATS)})")
+        return Library(names, [_owned(c) for c in counts], descs)
     if isinstance(src, np.ndarray):
         src = [src]
     if isinstance(src, (list, tuple)) and src and all(isinstance(a, (np.ndarray, list, tuple)) for a in src):
@@ -363,13 +461,13 @@ def load_motifs(src, format: str = "jaspar") -> Library:
     if isinstance(src, dict):
         names, counts = [], []
         for k, v in src.items():
-            a = np.asarray(v, np.float64)
-            if a.shape[0] == 4 and a.shape[1] != 4:
+            a = np.array(v, np.float64)                               # own buffer: the caller's stays apart
+            if a.ndim == 2 and a.shape[0] == 4 and a.shape[1] != 4:
                 a = a.T
-            if np.allclose(a.sum(1), 1.0):
-                a = a * 100.0
+            if a.ndim == 2 and np.allclose(a.sum(1), 1.0):
+                a *= 100.0
             names.append(str(k))
-            counts.append(a)
+            counts.append(_owned(a))
         return Library(names, counts)
     items = list(src) if not hasattr(src, "counts") else [src]
     names, counts, descs = [], [], []
@@ -383,16 +481,23 @@ def load_motifs(src, format: str = "jaspar") -> Library:
             a = np.asarray(c, np.float64)[:, _ACGT_FROM_LM]
             names.append(_lm_name(m, len(names)))
             descs.append(getattr(m, "description", "") or "")
-        counts.append(a)
+        counts.append(_owned(a))
     return Library(names, counts, descs)
 
 
-FORMATS = ("jaspar", "jaspar16", "transfac", "uniprobe", "meme")
+_FORMATS = ("jaspar", "jaspar16", "transfac", "uniprobe", "meme")
+
+
+def _owned(a: np.ndarray) -> np.ndarray:
+    """Freeze a float64 matrix this module built (no caller holds it), so the
+    Library shares it instead of copying it."""
+    a.flags.writeable = False
+    return a
 
 
 def _open_text(path):
     import gzip
-    return gzip.open(path, "rt") if str(path).endswith(".gz") else open(path)
+    return gzip.open(path, "rt") if str(path).lower().endswith(".gz") else open(path)
 
 
 def _num(tok: str, path, what) -> float:
@@ -537,6 +642,18 @@ def _rc(mat):
     return mat[::-1, ::-1]
 
 
+def _scan_floor(mat) -> float:
+    """The lowest cutoff ``lightmotif.scan`` takes for ``mat``.
+
+    Its u8 prefilter maps a cutoff ``c`` to ``floor((c - lo) / f)``, with ``lo``
+    the sum of the row minima and ``f = (hi - lo) / 255``; at 0 every position,
+    the padding of the striped text included, passes and lightmotif 0.10.0
+    panics (index out of bounds). Two steps above ``lo`` keep clear of float32
+    rounding; below, the scores are computed in full and thresholded."""
+    lo, hi = mat.min(1).sum(), mat.max(1).sum()
+    return float(lo + 2 * (hi - lo) / 255)
+
+
 class Block:
     """Windows (strings) laid end to end once, scanned per motif by lightmotif."""
 
@@ -544,47 +661,73 @@ class Block:
         self.n = len(seqs)
         seqs = [s.upper() for s in seqs]
         keep = [i for i, s in enumerate(seqs) if s and not _BAD.search(s)]
-        self.rows = np.asarray(keep, np.int64)                       # block window -> input row
-        lens = np.array([len(seqs[i]) for i in keep], np.int64)
-        self.offsets = np.concatenate([[0], np.cumsum(lens)]).astype(np.int64)
+        n_bad = sum(1 for s in seqs if s) - len(keep)
+        if n_bad:
+            warnings.warn(f"{n_bad} window(s) hold characters other than A C G T N; they count 0",
+                          UserWarning, stacklevel=2)
+        self.rows = freeze(keep, np.int64)                           # block window -> input row
+        offsets = np.zeros(len(keep) + 1, np.int64)
+        np.cumsum(np.fromiter((len(seqs[i]) for i in keep), np.int64, len(keep)), out=offsets[1:])
+        offsets.flags.writeable = False
+        self.offsets = offsets
         self.text = "".join(seqs[i] for i in keep)
-        self._striped = None
+        self._striped, self._pad = None, -1
 
-    def _prepare(self):
-        if self._striped is None and self.text:
+    def _prepare(self, w: int):
+        """The striped text followed by at least ``w - 1`` N. lightmotif 0.10.0
+        reads past its buffer (index out of bounds panic) when a placement that
+        runs off the end of a text filling its last stripe passes the u8
+        prefilter (a near-match at the very end of a text whose length is a
+        multiple of the stripe width); behind an N tail every such placement
+        holds only N, which the prefilter scores at the floor."""
+        if self._pad < w - 1:
             import lightmotif
-            self._striped = lightmotif.stripe(self.text)
+            self._pad = max(w - 1, 63)
+            self._striped = lightmotif.stripe(self.text + "N" * self._pad)
         return self._striped
 
-    def _positions(self, mat, threshold):
-        """Start positions in the block of hits of one (W x 4) log-odds matrix."""
-        striped = self._prepare()
-        if striped is None:
-            return np.zeros(0, np.int64)
+    def _positions(self, mat, threshold, dense):
+        """Start positions in the block of hits of one (W x 4) log-odds matrix;
+        ``dense`` scores every position instead of ``lightmotif.scan``."""
         import lightmotif
+        striped = self._prepare(len(mat))
         sm = lightmotif.ScoringMatrix({b: mat[:, k].tolist() for k, b in enumerate("ACGT")}
                                       | {"N": [float("-inf")] * len(mat)})
+        if dense:
+            return np.asarray(sm.calculate(striped).threshold(threshold), np.int64)
         return np.fromiter((h.position for h in lightmotif.scan(sm, striped, threshold=threshold)), np.int64)
 
     def hits(self, mat, threshold, both: bool = False):
-        """(input row, position in the window, strand) of every hit; strand 0 '+', 1 '-'."""
+        """(input row, position in the window, strand) of every hit; strand 0 '+', 1 '-'.
+
+        A cutoff at or below the lowest score the motif can reach raises
+        ``ValueError``; a text shorter than the motif or ``threshold = inf``
+        gives no hit without calling lightmotif."""
+        mat = np.asarray(mat, np.float64)
         w = len(mat)
+        threshold = float(threshold)
+        lowest = float(mat.min(1).sum())
+        if not threshold > lowest:
+            raise ValueError(f"threshold {threshold:g} is at or below {lowest:g}, the lowest score this motif "
+                             f"can reach: every position would be a hit")
         out_r, out_p, out_s = [], [], []
-        for strand, m in ((0, mat), (1, _rc(mat))) if both else ((0, mat),):
-            pos = self._positions(np.ascontiguousarray(m), threshold)
-            if not len(pos):
-                continue
-            k = np.searchsorted(self.offsets, pos, side="right") - 1
-            ok = (k < len(self.rows)) & (pos + w <= self.offsets[np.minimum(k + 1, len(self.rows))])
-            out_r.append(self.rows[k[ok]])
-            out_p.append(pos[ok] - self.offsets[k[ok]])
-            out_s.append(np.full(int(ok.sum()), strand, np.int8))
+        if threshold != np.inf and len(self.text) >= w:
+            dense = not threshold >= _scan_floor(mat)
+            for strand, m in ((0, mat), (1, _rc(mat))) if both else ((0, mat),):
+                pos = self._positions(np.ascontiguousarray(m), threshold, dense)
+                if not len(pos):
+                    continue
+                k = np.searchsorted(self.offsets, pos, side="right") - 1
+                ok = (k < len(self.rows)) & (pos + w <= self.offsets[np.minimum(k + 1, len(self.rows))])
+                out_r.append(self.rows[k[ok]])
+                out_p.append(pos[ok] - self.offsets[k[ok]])
+                out_s.append(np.full(int(ok.sum()), strand, np.int8))
         if not out_r:
             z = np.zeros(0, np.int64)
             return z, z.copy(), np.zeros(0, np.int8)
         return np.concatenate(out_r), np.concatenate(out_p), np.concatenate(out_s)
 
     def counts(self, mat, threshold, both: bool = False) -> np.ndarray:
-        """Hits per input window."""
+        """Hits per input window (0 for dropped windows)."""
         r, _, _ = self.hits(mat, threshold, both)
         return np.bincount(r, minlength=self.n).astype(np.int64)
