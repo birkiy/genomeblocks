@@ -120,7 +120,6 @@ def part_engines(rec):
     ref_s = gb(Ls, [bw])                      # reference for correctness
     eng = [
         ("genomeblocks · pybigtools (exact)", lambda X: gb(X, [bw]), L),
-        ("genomeblocks · pybigtools (zoom, exact=False)", lambda X: gb(X, [bw], exact=False), L),
         ("genomeblocks · pure-Python reader", lambda X: gb(X, [bw], backend="python"), L),
         ("pybigtools values() + numpy binning", lambda X: pybigtools_values(X, bw), L),
         ("pyBigWig values() + numpy binning", lambda X: pybigwig_values(X, bw), L),
@@ -142,7 +141,6 @@ def part_scaling(rec):
     for n in (1_000, 5_000, 20_000, 50_000):
         L = pick_loci(n)
         for name, kw in (("genomeblocks · pybigtools (exact)", {}),
-                         ("genomeblocks · pybigtools (zoom, exact=False)", {"exact": False}),
                          ("genomeblocks · pure-Python reader", {"backend": "python"})):
             t = timeit(lambda: gb(L, [BWS[0]], **kw), repeat=3 if n <= 20_000 else 1)
             rec.add(part="scaling", engine=name, n_loci=n, n_tracks=1,
