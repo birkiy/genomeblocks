@@ -1,19 +1,21 @@
-"""Motifs: scanning, enrichment and archetypes.
+"""Motifs: scanning, contrasts and archetypes.
 
-Scanning reads each locus window (centre ± ``r``) from a FASTA (path,
-``{chrom: str}`` dict or FASTA source) and scores a motif library (JASPAR /
-TRANSFAC / uniprobe / MEME file, Biopython motifs, or plain matrices — see
-:func:`~genomeblocks.load_motifs`) with lightmotif.
+Scanning reads each window (centre ± ``r``) of a :class:`~genomeblocks.Loci`
+from a FASTA (path, ``{chrom: str}`` dict or FASTA source) and scores a motif
+library (JASPAR / TRANSFAC / uniprobe / MEME file, Biopython or lightmotif
+motifs, or plain matrices — see :func:`~genomeblocks.load_motifs`) with
+lightmotif, over one :class:`Block` of all windows.
 
-Results line up with the loci: row ``i`` of a matrix or cube is locus ``i``.
-Windows that run off a chromosome end, sit on a chromosome missing from the
-FASTA, or contain letters other than A C G T N count 0 (as a bigWig cube
-leaves such rows at 0).
+Results line up with the loci: row ``i`` of a count matrix is row ``i`` of the
+``Loci``. Windows that run off a chromosome end, sit on a chromosome missing
+from the FASTA, or hold letters other than A C G T N count 0 and are reported
+in one ``UserWarning``.
 """
 from __future__ import annotations
 
 import os
-from typing import TYPE_CHECKING, Dict, List, Optional
+import warnings
+from typing import TYPE_CHECKING
 
 import numpy as np
 
@@ -22,24 +24,109 @@ if TYPE_CHECKING:
 
 from .backends.motifs import Block, Library, load_motifs, write_meme  # noqa: F401  (re-exported)
 
+_ALTERNATIVES = ("two-sided", "greater", "less")
 
-# ── shared setup ───────────────────────────────────────────────────────────
 
-def _windows(loci, fasta, r: int):
-    """(Loci, upper-case window sequences, valid mask): windows are centre ± r."""
-    from .interop import as_loci
-    L = as_loci(loci)
-    seqs = L.sequences(fasta, r=r, upper=True)
-    valid = np.fromiter((len(q) == 2 * r for q in seqs), bool, len(seqs))
-    if not valid.all():
-        seqs = [q if ok else "" for q, ok in zip(seqs, valid)]
-    return L, seqs, valid
+# ── shared helpers ─────────────────────────────────────────────────────────
+
+class _progress:
+    """Progress over ``total`` units: ``True`` shows a tqdm bar, a callable is
+    called as ``progress(done, total)`` after each update, ``None`` / ``False``
+    report nothing."""
+
+    def __init__(self, progress, total: int):
+        self.total, self.done = total, 0
+        self._bar = self._fn = None
+        if progress is True:
+            from tqdm import tqdm
+            self._bar = tqdm(total=total, dynamic_ncols=True)
+        elif callable(progress):
+            self._fn = progress
+        elif progress not in (None, False):
+            raise TypeError(f"progress must be None, True or a callable(done, total), "
+                            f"not {type(progress).__name__}")
+
+    def update(self, k: int = 1):
+        self.done += k
+        if self._bar is not None:
+            self._bar.update(k)
+        elif self._fn is not None:
+            self._fn(self.done, self.total)
+
+    def close(self):
+        if self._bar is not None:
+            self._bar.close()
+
+
+def _check_alternative(alternative):
+    if alternative not in _ALTERNATIVES:
+        raise ValueError(f"alternative must be 'two-sided', 'greater' or 'less', got {alternative!r}")
+
+
+def _check_rows(mat, name: str):
+    if mat.shape[0] == 0:
+        raise ValueError(f"{name} has no rows")
+
+
+def _mwu(X, Y, alternative):
+    """Mann-Whitney U of every column of X against Y; columns without a hit on
+    either side get U = 0, p = 1 untested."""
+    from scipy.stats import mannwhitneyu
+    n = X.shape[1]
+    U = np.zeros(n)
+    p = np.ones(n)
+    for j in np.flatnonzero((X.max(axis=0) != 0) | (Y.max(axis=0) != 0)):
+        res = mannwhitneyu(X[:, j], Y[:, j], alternative=alternative)
+        U[j], p[j] = res.statistic, res.pvalue
+    return U, p
+
+
+# ── scanning ───────────────────────────────────────────────────────────────
+
+def _windows(L, fasta, r: int):
+    """Upper-case window sequences ``[c - r, c + r)`` after the naming check
+    against the FASTA; ``""`` (count 0) for a window that runs off its
+    chromosome, sits on a chromosome the FASTA lacks or holds letters other than
+    A C G T N, all reported in one ``UserWarning``."""
+    from .backends.fasta import open_fasta
+    from .backends.motifs import _BAD
+    from .genome import _check_names
+    n = len(L)
+    names = L.genome.names
+    codes = np.asarray(L.codes)
+    centre = (np.asarray(L.starts, np.int64) + np.asarray(L.ends, np.int64)) // 2
+    lo, hi = centre - r, centre + r
+    src = open_fasta(fasta)
+    try:
+        sizes = src.sizes()
+        _check_names([names[c] for c in np.unique(codes).tolist()], sizes)
+        size = np.array([sizes.get(c, -1) for c in names], np.int64)[codes]   # -1: not in the FASTA
+        rows = np.flatnonzero((lo >= 0) & (hi <= size))
+        fetched = (src.fetch_many(np.asarray(names, dtype=object)[codes[rows]], lo[rows], hi[rows])
+                   if len(rows) else [])
+    finally:
+        if src is not fasta:
+            src.close()
+    seqs = [""] * n
+    n_bad = 0
+    for i, q in zip(rows.tolist(), fetched):
+        q = q.upper()
+        if _BAD.search(q):
+            n_bad += 1
+        else:
+            seqs[i] = q
+    n_missing = int((size < 0).sum())
+    n_off = n - len(rows) - n_missing
+    if n_missing or n_off or n_bad:
+        warnings.warn(f"{n_missing + n_off + n_bad} of {n} windows score 0: {n_missing} on chromosomes "
+                      f"missing from the FASTA, {n_off} running off a chromosome end, {n_bad} holding "
+                      f"letters other than A C G T N", UserWarning, stacklevel=3)
+    return seqs
 
 
 def _thresholds(lib: Library, threshold, pvalue):
-    """Per-motif score cutoffs: ``threshold`` (scalar or one per motif) or, with
-    ``pvalue``, the score each motif reaches with that probability under a
-    uniform background (exact score distribution on a 0.001-bit grid)."""
+    """Per-motif score cutoffs: ``threshold`` broadcast to one per motif or, with
+    ``pvalue``, the library's cached cutoff of each motif at that p-value."""
     if pvalue is None:
         return np.broadcast_to(np.asarray(threshold, np.float64), (len(lib),)).copy()
     return np.array([lib._cutoff(i, pvalue) for i in range(len(lib))], np.float64)
@@ -66,487 +153,222 @@ def _counts_task(idx):
     return idx, np.column_stack([blk.counts(st["mats"][i], st["thr"][i], st["both"]) for i in idx])
 
 
-def _count_matrix(seqs, lib, thr, both, workers, verbose, desc):
-    """(windows x motifs) hit counts, motifs spread over a process pool."""
-    from tqdm import tqdm
+def _count_matrix(seqs, lib, thr, both, workers, progress):
+    """(windows x motifs) hit counts, motif batches spread over a process pool."""
     mats = [lib.logodds(i) for i in range(len(lib))]
     n_m = len(mats)
     out = np.zeros((len(seqs), n_m), np.int64)
     workers = _workers(workers, n_m, len(seqs))
     chunk = max(1, n_m // (workers * 4)) if workers > 1 else max(1, min(64, n_m))
     batches = [np.arange(k, min(k + chunk, n_m)) for k in range(0, n_m, chunk)]
-    if workers == 1:
-        _init(seqs, mats, thr, both)
-        it = map(_counts_task, batches)
-        if verbose:
-            it = tqdm(it, total=len(batches), desc=desc)
-        for idx, block in it:
-            out[:, idx] = block
-        _STATE.clear()
+    bar = _progress(progress, len(batches))
+    try:
+        if workers == 1:
+            _init(seqs, mats, thr, both)
+            try:
+                for idx, block in map(_counts_task, batches):
+                    out[:, idx] = block
+                    bar.update()
+            finally:
+                _STATE.clear()
+            return out
+        from concurrent.futures import ProcessPoolExecutor
+        with ProcessPoolExecutor(max_workers=workers, initializer=_init,
+                                 initargs=(seqs, mats, thr, both)) as ex:
+            for idx, block in ex.map(_counts_task, batches):
+                out[:, idx] = block
+                bar.update()
         return out
-    from concurrent.futures import ProcessPoolExecutor
-    with ProcessPoolExecutor(max_workers=workers, initializer=_init,
-                             initargs=(seqs, mats, thr, both)) as ex:
-        it = ex.map(_counts_task, batches)
-        if verbose:
-            it = tqdm(it, total=len(batches), desc=desc)
-        for idx, block in it:
-            out[:, idx] = block
-    return out
-
-
-def _report(verbose, valid, tag):
-    if verbose and not valid.all():
-        print(f"[{tag}] {int((~valid).sum())} of {len(valid)} windows run off a chromosome or "
-              f"are missing from the FASTA; their rows count 0.")
-
-
-# ── scanning ───────────────────────────────────────────────────────────────
-
-def scan_motifs(loci, fasta, motifs, *, format: str = "jaspar", r: int = 250, threshold=13.0,
-                pvalue: Optional[float] = None, norm: bool = True, both_strands: bool = False,
-                verbose: bool = True) -> Dict[str, float]:
-    """Total hits of every motif over all windows (divided by motif width when ``norm``)."""
-    M = scan_motifs_matrix(loci, fasta, motifs, format=format, r=r, threshold=threshold, pvalue=pvalue,
-                           norm=norm, both_strands=both_strands, workers=1, verbose=verbose)
-    return {k: float(v) for k, v in M.sum(axis=0).items()}
+    finally:
+        bar.close()
 
 
 def scan_motifs_matrix(loci, fasta, motifs, *, format: str = "jaspar", r: int = 250, threshold=13.0,
-                       pvalue: Optional[float] = None, norm: bool = True, both_strands: bool = False,
-                       workers: Optional[int] = None, verbose: bool = True):
-    """Hits of every motif in every window: a DataFrame (one row per locus, index
-    = uid, in the loci's order; one column per motif).
+                       pvalue: float | None = None, norm: bool = True, both_strands: bool = False,
+                       workers: int | None = None, progress=None) -> "pd.DataFrame":
+    """Hits of every motif in every window ``[c - r, c + r)``: a DataFrame with one
+    row per row of ``loci`` (index ``uid``) and one column per motif.
 
     Args:
-        loci: anything :func:`~genomeblocks.as_loci` takes.
-        fasta: FASTA path, ``{chrom: str}`` dict, or a FASTA source.
-        motifs: a motif file (``format`` = 'jaspar', 'jaspar16', 'transfac',
-            'uniprobe', 'meme'), a Library, Biopython motifs, or matrices.
-        r: half-window around each locus centre (windows are 2r bp).
-        threshold: log2-odds cutoff (scalar or one per motif); or give
-            ``pvalue`` for a per-motif cutoff with that match probability.
+        loci: a :class:`~genomeblocks.Loci`.
+        fasta: FASTA path, ``{chrom: str}`` dict or FASTA source (a source opened
+            here is closed; one passed in is left open).
+        motifs: anything :func:`load_motifs` takes (a file is read with ``format``).
+        threshold: log2-odds cutoff (scalar or one per motif); ``pvalue`` gives a
+            per-motif cutoff from the library's cutoff cache instead.
         norm: divide counts by motif width.
         both_strands: also count reverse-strand matches.
         workers: processes over motifs (None = half the cores; small jobs stay serial).
+        progress: None, True (a bar) or callable(done, total) over motif batches.
     """
     import pandas as pd
+    from .loci import Loci
+    if not isinstance(loci, Loci):
+        raise TypeError(f"loci must be a Loci, not {type(loci).__name__}; build one with "
+                        f"Loci.make(path) or Loci.from_frame(df)")
     lib = load_motifs(motifs, format=format)
-    L, seqs, valid = _windows(loci, fasta, r)
-    _report(verbose, valid, "motifs")
     thr = _thresholds(lib, threshold, pvalue)
-    counts = _count_matrix(seqs, lib, thr, both_strands, workers, verbose, "[motifs]")
+    seqs = _windows(loci, fasta, r)
+    counts = _count_matrix(seqs, lib, thr, both_strands, workers, progress)
     vals = counts / lib.widths[None, :] if norm else counts
-    return pd.DataFrame(vals, index=pd.Index(L.uid, name="uid"), columns=lib.names)
+    return pd.DataFrame(vals, index=pd.Index(loci.uid, name="uid"), columns=lib.names)
 
 
-def scan_motifs_matrix_masked(loci, fasta, motifs, anchors: List[str], *, format: str = "jaspar", r: int = 250,
-                              window: int = 10, threshold=13.0, pvalue: Optional[float] = None,
-                              anchor_threshold: Optional[float] = None,
-                              norm: bool = True, both_strands: bool = False, skip_anchors: bool = True,
-                              seed: Optional[int] = None, workers: Optional[int] = None,
-                              verbose: bool = True):
-    """:func:`scan_motifs_matrix` after hiding the matches of ``anchors`` motifs.
+# ── contrasts ──────────────────────────────────────────────────────────────
 
-    Every match of a motif whose name contains one of ``anchors``
-    (case-insensitive) gets ``centre ± window`` bp replaced by random bases,
-    then the library is scanned on the masked windows — "which motifs set
-    these regions apart *besides* the anchor?" (e.g. mask CTCF). Anchor
-    motifs are left out of the result unless ``skip_anchors=False``.
+def bootstrap_enrichment(groups: dict, ref: "pd.DataFrame", *, boot: int = 100, sample: int = 500,
+                         pseudo: float = 0.1, seed: int | None = 0, progress=None) -> "pd.DataFrame":
+    """Bootstrap mean motif counts per group and against ``ref``, with log2 fold changes.
+
+    Each mean is the mean over ``boot`` iterations of the column means of
+    ``min(sample, rows)`` rows drawn without replacement, all draws from one
+    ``default_rng(seed)`` in a fixed order (``ref``, then the groups), so a
+    seed gives the same result as a seeded 2.0.1 run. Returns ``Factor``,
+    ``mean_ref``, per group ``mean_<g>`` and ``LFC_<g>``, and ``LFC`` (first
+    minus second) for exactly two groups; motifs sorted by name.
     """
     import pandas as pd
-    lib = load_motifs(motifs, format=format)
-    anchor_idx = lib.indices(anchors, "substring")
-    if not anchor_idx:
-        raise ValueError(f"No motifs matched anchors {anchors!r}")
-    if verbose:
-        names = [lib.names[i] for i in anchor_idx]
-        print(f"[mask] {len(names)} anchor PSSM(s): {', '.join(names[:5])}"
-              f"{f' (+{len(names) - 5} more)' if len(names) > 5 else ''}")
-    L, seqs, valid = _windows(loci, fasta, r)
-    _report(verbose, valid, "mask")
-    thr_all = _thresholds(lib, threshold, pvalue)           # one cutoff per library motif
-    a_thr = thr_all if anchor_threshold is None else np.full(len(lib), float(anchor_threshold))
-    blk = Block(seqs)
-    rng = np.random.default_rng(seed)
-    bases = np.frombuffer(b"ACGT", np.uint8)
-    masked = [bytearray(q.encode("ascii")) for q in seqs]
-    for i in anchor_idx:
-        m = lib.logodds(i)
-        rows, pos, _ = blk.hits(m, a_thr[i], both_strands)
-        c = pos + len(m) // 2
-        for row, cc in zip(rows.tolist(), c.tolist()):
-            seq = masked[row]
-            lo, hi = max(0, cc - window), min(len(seq), cc + window + 1)
-            if hi > lo:
-                seq[lo:hi] = bases[rng.integers(0, 4, size=hi - lo)].tobytes()
-    masked = [b.decode("ascii") for b in masked]
-    keep = [i for i in range(len(lib)) if not (skip_anchors and i in set(anchor_idx))]
-    sub = lib.take(keep)
-    thr = np.asarray(thr_all, np.float64)[keep]
-    counts = _count_matrix(masked, sub, thr, both_strands, workers, verbose, "[scan]")
-    vals = counts / sub.widths[None, :] if norm else counts
-    return pd.DataFrame(vals, index=pd.Index(L.uid, name="uid"), columns=sub.names)
-
-
-# ── positional profiles (where in the window the hits fall) ───────────────
-
-def _profile_task(idx):
-    st = _STATE
-    blk, n_bins, L, norm = st["block"], st["n_bins"], st["L"], st["norm"]
-    out = []
-    for i in idx:
-        m = st["mats"][i]
-        rows, pos, _ = blk.hits(m, st["thr"][i], st["both"])
-        prof = np.zeros((blk.n, n_bins), np.float32)
-        b = ((pos + len(m) // 2) * n_bins) // L
-        ok = (b >= 0) & (b < n_bins)
-        np.add.at(prof, (rows[ok], b[ok]), 1.0)
-        if norm:
-            prof /= len(m)
-        out.append((i, prof))
-    return out
-
-
-def _init_profile(seqs, mats, thr, both, n_bins, L, norm):
-    _init(seqs, mats, thr, both)
-    _STATE.update(n_bins=n_bins, L=L, norm=norm)
-
-
-def scan_motifs_profile(loci, fasta, motifs, select=None, *, format: str = "jaspar", match: str = "substring",
-                        r: int = 500, n_bins: int = 100, threshold=13.0, pvalue: Optional[float] = None,
-                        both_strands: bool = True, smooth: float = 1.0, norm: bool = False,
-                        workers: Optional[int] = None, verbose: bool = True):
-    """Where the motif hits fall in each window: a ``(rows, motifs, bins)`` cube —
-    the layout of a signal cube, so ``signal_draw.plot_heatmap`` (or
-    :func:`~genomeblocks.plot_motif_heatmap`) draws it like one.
-
-    Each window (centre ± ``r``) is split into ``n_bins`` bins and every hit
-    is credited to the bin of its centre; both strands by default (reverse
-    matches in forward coordinates, so they share the frame). ``select``
-    picks motifs by name (case-insensitive substring unless
-    ``match='exact'``) — usually a handful, e.g. ``['CTCF', 'GATA', 'SOX']``.
-    ``smooth`` is a Gaussian sigma in bins along each row (0 keeps raw
-    counts); ``norm`` divides by motif width.
-
-    Returns:
-        (M, names): the float32 cube and the motif names of its middle axis.
-    """
-    lib = load_motifs(motifs, format=format)
-    idx = lib.indices(select, match)
-    if not idx:
-        raise ValueError(f"No motifs matched {select!r} (match={match!r}); check the names exist in the library.")
-    lib = lib.take(idx)
-    Lc, seqs, valid = _windows(loci, fasta, r)
-    _report(verbose, valid, "profile")
-    thr = _thresholds(lib, threshold, pvalue)
-    mats = [lib.logodds(i) for i in range(len(lib))]
-    if verbose:
-        head = ", ".join(lib.names[:6]) + (f" (+{len(lib) - 6} more)" if len(lib) > 6 else "")
-        print(f"[profile] {len(Lc)} loci x {len(lib)} motifs x {n_bins} bins | {2 * r} bp window, "
-              f"{2 * r // n_bins} bp/bin: {head}")
-    workers = _workers(workers, len(lib) * 4, len(seqs))
-    batches = [list(range(k, min(k + 1, len(lib)))) for k in range(len(lib))]
-    M = np.zeros((len(Lc), len(lib), n_bins), np.float32)
-    args = (seqs, mats, thr, both_strands, n_bins, 2 * r, norm)
-    if workers == 1:
-        _init_profile(*args)
-        for b in batches:
-            for i, prof in _profile_task(b):
-                M[:, i, :] = prof
-        _STATE.clear()
-    else:
-        from concurrent.futures import ProcessPoolExecutor
-        with ProcessPoolExecutor(max_workers=min(workers, len(batches)), initializer=_init_profile,
-                                 initargs=args) as ex:
-            for out in ex.map(_profile_task, batches):
-                for i, prof in out:
-                    M[:, i, :] = prof
-    if smooth and smooth > 0:
-        from scipy.ndimage import gaussian_filter1d
-        M = gaussian_filter1d(M, sigma=float(smooth), axis=-1, mode="nearest")
-    if verbose:
-        per = M.sum(axis=(0, 2)) / max(len(Lc), 1)
-        print("[profile] mean hits/locus: " + ", ".join(f"{n}={v:.2f}" for n, v in list(zip(lib.names, per))[:6]))
-    return M, list(lib.names)
-
-
-def bootstrap_enrichment(
-    groups: Dict[str, "pd.DataFrame"],
-    ref: "pd.DataFrame",
-    *,
-    boot: int = 100,
-    sample: int = 500,
-    pseudo: float = 0.1,
-    seed: Optional[int] = None,
-    verbose=True
-):
-    """Bootstrap mean motif counts from precomputed matrices and compute LFC.
-
-    Parameters
-    ----------
-    groups : dict[name -> DataFrame]
-        Precomputed (n_loci x n_motifs) matrices from ``scan_motifs_matrix``.
-    ref : DataFrame
-        Reference matrix (e.g. all CREs) sampled as the background pool.
-    boot, sample : int
-        Number of bootstrap iterations and per-iteration sample size.
-    seed : int, optional
-        RNG seed for reproducibility.
-
-    Returns
-    -------
-    pandas.DataFrame with one row per motif. Columns:
-        Factor, mean_ref, and for each group: LFC_<g>, mean_<g>. If exactly
-        two groups are supplied, also emits LFC = LFC_<first> - LFC_<second>.
-    """
-    import numpy as np
-    import pandas as pd
-    from tqdm import tqdm
-
+    if not groups:
+        raise ValueError("groups is empty: give at least one {name: count matrix}")
+    mats = {"ref": ref, **{f"group {k!r}": v for k, v in groups.items()}}
+    for label, df in mats.items():
+        _check_rows(df, label)
+    for label, df in mats.items():
+        if df.shape[0] < sample:
+            warnings.warn(f"{label} has {df.shape[0]} rows, fewer than sample={sample}: every iteration "
+                          f"takes all its rows", UserWarning, stacklevel=2)
 
     rng = np.random.default_rng(seed)
-
-    # Align columns across all matrices so the bootstrap math is vectorized.
     all_motifs = set(ref.columns)
     for df in groups.values():
         all_motifs.update(df.columns)
     cols = sorted(all_motifs)
-    ref_aligned = ref.reindex(columns=cols, fill_value=0.0)
-    groups_aligned = {k: v.reindex(columns=cols, fill_value=0.0) for k, v in groups.items()}
+    bar = _progress(progress, (1 + len(groups)) * boot)
 
-    def _boot_mean(mat: pd.DataFrame, n_sample: int) -> np.ndarray:
-        arr = mat.to_numpy(copy=False, dtype=float)
+    def _boot_mean(mat):
+        arr = mat.reindex(columns=cols, fill_value=0.0).to_numpy(copy=False, dtype=float)
         n_rows = arr.shape[0]
-        if n_rows == 0:
-            return np.zeros(arr.shape[1])
-        k = min(n_sample, n_rows)
+        k = min(sample, n_rows)
         iter_means = np.empty((boot, arr.shape[1]))
-        iterator = range(boot)
-        if verbose: iterator = tqdm(iterator, total=boot)
-
-        for i in iterator:
+        for i in range(boot):
             idx = rng.choice(n_rows, size=k, replace=False)
             iter_means[i] = arr[idx].mean(axis=0)
+            bar.update()
         return iter_means.mean(axis=0)
 
-    mean_ref = _boot_mean(ref_aligned, sample)
-    out = {'Factor': cols, 'mean_ref': mean_ref}
-    lfc_by_group = {}
-    for name, df in groups_aligned.items():
-        m = _boot_mean(df, sample)
-        lfc = np.log2((pseudo + m) / (pseudo + mean_ref))
-        out[f'mean_{name}'] = m
-        out[f'LFC_{name}'] = lfc
-        lfc_by_group[name] = lfc
-
+    try:
+        mean_ref = _boot_mean(ref)
+        out = {"Factor": cols, "mean_ref": mean_ref}
+        lfc_by_group = {}
+        for name, df in groups.items():
+            m = _boot_mean(df)
+            lfc = np.log2((pseudo + m) / (pseudo + mean_ref))
+            out[f"mean_{name}"] = m
+            out[f"LFC_{name}"] = lfc
+            lfc_by_group[name] = lfc
+    finally:
+        bar.close()
     if len(lfc_by_group) == 2:
-        a, b = list(lfc_by_group.keys())
-        out['LFC'] = lfc_by_group[a] - lfc_by_group[b]
-
+        a, b = list(lfc_by_group)
+        out["LFC"] = lfc_by_group[a] - lfc_by_group[b]
     return pd.DataFrame(out)
 
 
+def compare_motifs(mat_a, mat_b, *, weights_b=None, ci: float = 0.95, pseudo: float = 0.1,
+                   alternative: str = "two-sided", verbose: bool = True) -> "pd.DataFrame":
+    """Per-motif two-sample contrast of count matrices A and B.
 
-
-def compare_motifs(
-    mat_a,
-    mat_b,
-    *,
-    pseudo: float = 0.1,
-    alternative: str = 'two-sided',
-    verbose: bool = True,
-):
-    """Per-motif two-sample differential test between A and B matrices.
-
-    For each motif column, runs a Mann-Whitney U test on the per-sequence
-    counts (rank-based, no normality assumption — appropriate for the
-    zero-inflated count distributions ``scan_motifs_matrix`` produces) plus
-    a log2 fold change of the column means.
-
-    Parameters
-    ----------
-    mat_a, mat_b : DataFrame
-        Outputs of :func:`scan_motifs_matrix` or
-        :func:`scan_motifs_matrix_masked`. Rows are sequences, columns are
-        motifs. Missing columns are filled with zero so the two matrices
-        don't need identical motif sets.
-    pseudo : float
-        Pseudocount added to both means before the log2 ratio, so a motif
-        absent from one set still gets a finite fold change. A pseudocount
-        far above the means (e.g. 1 on per-sequence counts around 0.01)
-        dominates both terms and pulls every LFC toward 0; set it to roughly
-        the median non-zero column mean, as for :func:`bootstrap_enrichment`.
-    alternative : {'two-sided', 'greater', 'less'}
-        Passed to scipy.stats.mannwhitneyu. Default two-sided.
-
-    Returns
-    -------
-    pandas.DataFrame with columns:
-        Factor, mean_A, mean_B, LFC, U, p, p_adj (Benjamini-Hochberg).
-        Sorted by LFC descending.
+    Mann-Whitney U on the per-window counts (``scipy.stats.mannwhitneyu``),
+    Benjamini-Hochberg ``p_adj`` (``stats.bh``) and ``LFC = log2((pseudo +
+    mean_A) / (pseudo + mean_B))``; columns aligned by motif name (union, a
+    missing motif counts 0). With ``weights_b`` (one weight per row of B, e.g.
+    from ``stats.matched_background``) also the weighted presence contrast of
+    ``stats.rate_ratio(A > 0, B > 0, weights_b=..., ci=ci)``. Sorted by ``LFC``
+    descending.
     """
-    import numpy as np
     import pandas as pd
-    from scipy.stats import mannwhitneyu
-
+    from .stats import bh, rate_ratio
+    _check_alternative(alternative)
+    _check_rows(mat_a, "mat_a")
+    _check_rows(mat_b, "mat_b")
     cols = sorted(set(mat_a.columns) | set(mat_b.columns))
     A = mat_a.reindex(columns=cols, fill_value=0.0).to_numpy(dtype=float)
     B = mat_b.reindex(columns=cols, fill_value=0.0).to_numpy(dtype=float)
+    rr = None if weights_b is None else rate_ratio(A > 0, B > 0, weights_b=weights_b, ci=ci)
     mean_A = A.mean(axis=0)
     mean_B = B.mean(axis=0)
     lfc = np.log2((pseudo + mean_A) / (pseudo + mean_B))
-
-    n = len(cols)
-    U = np.zeros(n)
-    p = np.ones(n)
-    for j in range(n):
-        a_col, b_col = A[:, j], B[:, j]
-        if a_col.max() == 0 and b_col.max() == 0:
-            continue
-        try:
-            res = mannwhitneyu(a_col, b_col, alternative=alternative)
-            U[j], p[j] = res.statistic, res.pvalue
-        except ValueError:
-            pass
-
-    # Benjamini-Hochberg FDR
-    o = np.argsort(p)
-    p_adj = np.empty_like(p)
-    p_adj[o] = np.minimum.accumulate(
-        (p[o] * n / (np.arange(n) + 1))[::-1])[::-1].clip(0, 1)
-
-    out = pd.DataFrame({
-        'Factor': cols,
-        'mean_A': mean_A, 'mean_B': mean_B,
-        'LFC': lfc, 'U': U, 'p': p, 'p_adj': p_adj,
-    }).sort_values('LFC', ascending=False).reset_index(drop=True)
-
+    U, p = _mwu(A, B, alternative)
+    out = pd.DataFrame({"Factor": cols, "mean_A": mean_A, "mean_B": mean_B,
+                        "LFC": lfc, "U": U, "p": p, "p_adj": bh(p)})
+    if rr is not None:
+        for c in rr.columns:
+            out[c] = rr[c].to_numpy()
+    out = out.sort_values("LFC", ascending=False).reset_index(drop=True)
     if verbose:
-        sig = int((out['p_adj'] < 0.01).sum())
-        print(f"[compare_motifs] {n} motifs | sig (p_adj<0.01): {sig}")
+        sig = int((out["p_adj"] < 0.01).sum())
+        print(f"[compare_motifs] {len(cols)} motifs | sig (p_adj<0.01): {sig}")
     return out
 
 
-def compare_motifs_to_ref(
-    query,
-    ref,
-    *,
-    pseudo: float = 0.1,
-    alternative: str = 'two-sided',
-    verbose: bool = True,
-):
-    """Per-motif comparison of one or more query sets against a reference pool.
+def compare_motifs_to_ref(query, ref, *, pseudo: float = 0.1, alternative: str = "two-sided",
+                          verbose: bool = True) -> "pd.DataFrame":
+    """Per-motif comparison of one or more query matrices against a reference pool.
 
-    For each query group, runs a Mann-Whitney U test of per-sequence motif
-    counts (query vs ref) and reports the rank-based p-value alongside a
-    log2 fold change of the means. Use when you want "is this set enriched
-    above background?" with per-motif significance — unlike
-    :func:`bootstrap_enrichment`, which only reports point estimates.
-
-    Parameters
-    ----------
-    query : DataFrame or dict[name -> DataFrame]
-        Single query matrix or a name→matrix dict for multi-group comparisons.
-        Rows are sequences, columns are motifs (output of
-        :func:`scan_motifs_matrix` or :func:`scan_motifs_matrix_masked`).
-    ref : DataFrame
-        Reference pool matrix (e.g. all CREs). **If the queries were masked,
-        mask the reference with the same anchors** — otherwise queries look
-        depleted across the board for reasons unrelated to biology.
-    pseudo : float
-        Pseudocount for the log2 fold change. Set ≈ median non-zero column
-        mean to avoid the pseudocount dominating tiny rates.
-    alternative : {'two-sided', 'greater', 'less'}
-        Passed through to scipy.stats.mannwhitneyu.
-
-    Returns
-    -------
-    pandas.DataFrame with one row per motif. Columns:
-        Factor, mean_ref, and for each group g:
-        mean_<g>, LFC_<g>, U_<g>, p_<g>, p_adj_<g> (BH within group).
-        When exactly two groups are supplied, also emits
-        LFC = LFC_<first> - LFC_<second>, matching
-        :func:`bootstrap_enrichment`'s convention.
+    ``query`` is one matrix (group ``"query"``) or ``{group: matrix}``. Per group
+    ``g``: ``mean_<g>``, ``LFC_<g>`` against ``mean_ref``, Mann-Whitney ``U_<g>`` /
+    ``p_<g>`` (query against ``ref``) and ``p_adj_<g>`` (``stats.bh`` within the
+    group); ``LFC`` (first minus second) for exactly two groups. Sorted by
+    ``LFC``, else by the first group's ``LFC_<g>``, descending.
     """
-    import numpy as np
     import pandas as pd
-    from scipy.stats import mannwhitneyu
-
-    single = not isinstance(query, dict)
-    groups = {'query': query} if single else dict(query)
+    from .stats import bh
+    groups = dict(query) if isinstance(query, dict) else {"query": query}
     if not groups:
-        raise ValueError("`query` must contain at least one group.")
+        raise ValueError("query must contain at least one group")
+    _check_alternative(alternative)
+    _check_rows(ref, "ref")
+    for name, df in groups.items():
+        _check_rows(df, f"group {name!r}")
 
     all_cols = set(ref.columns)
     for df in groups.values():
         all_cols.update(df.columns)
     cols = sorted(all_cols)
     R = ref.reindex(columns=cols, fill_value=0.0).to_numpy(dtype=float)
-    G_aligned = {name: df.reindex(columns=cols, fill_value=0.0).to_numpy(dtype=float)
-                 for name, df in groups.items()}
-
-    n = len(cols)
     mean_ref = R.mean(axis=0)
-    out = {'Factor': cols, 'mean_ref': mean_ref}
-    lfc_by_group: Dict[str, "np.ndarray"] = {}
-
-    for name, G in G_aligned.items():
+    out = {"Factor": cols, "mean_ref": mean_ref}
+    lfc_by_group, n_sig = {}, {}
+    for name, df in groups.items():
+        G = df.reindex(columns=cols, fill_value=0.0).to_numpy(dtype=float)
         mean_g = G.mean(axis=0)
         lfc = np.log2((pseudo + mean_g) / (pseudo + mean_ref))
-        U = np.zeros(n)
-        p = np.ones(n)
-        for j in range(n):
-            g_col, r_col = G[:, j], R[:, j]
-            if g_col.max() == 0 and r_col.max() == 0:
-                continue
-            try:
-                res = mannwhitneyu(g_col, r_col, alternative=alternative)
-                U[j], p[j] = res.statistic, res.pvalue
-            except ValueError:
-                pass
-        # BH FDR within each group
-        o = np.argsort(p)
-        p_adj = np.empty_like(p)
-        p_adj[o] = np.minimum.accumulate(
-            (p[o] * n / (np.arange(n) + 1))[::-1])[::-1].clip(0, 1)
-
-        out[f'mean_{name}']  = mean_g
-        out[f'LFC_{name}']   = lfc
-        out[f'U_{name}']     = U
-        out[f'p_{name}']     = p
-        out[f'p_adj_{name}'] = p_adj
+        U, p = _mwu(G, R, alternative)
+        p_adj = bh(p)
+        out[f"mean_{name}"] = mean_g
+        out[f"LFC_{name}"] = lfc
+        out[f"U_{name}"] = U
+        out[f"p_{name}"] = p
+        out[f"p_adj_{name}"] = p_adj
         lfc_by_group[name] = lfc
-
-        if verbose:
-            sig = int((p_adj < 0.05).sum())
-            print(f"[compare_motifs_to_ref] {name}: {n} motifs | "
-                  f"sig (p_adj<0.05): {sig}")
-
+        n_sig[name] = int((p_adj < 0.05).sum())
     if len(lfc_by_group) == 2:
-        a, b = list(lfc_by_group.keys())
-        out['LFC'] = lfc_by_group[a] - lfc_by_group[b]
+        a, b = list(lfc_by_group)
+        out["LFC"] = lfc_by_group[a] - lfc_by_group[b]
 
     df = pd.DataFrame(out)
-    sort_col = 'LFC' if 'LFC' in df.columns else f'LFC_{next(iter(groups))}'
+    sort_col = "LFC" if "LFC" in df.columns else f"LFC_{next(iter(groups))}"
     df = df.sort_values(sort_col, ascending=False).reset_index(drop=True)
+    if verbose:
+        per = ", ".join(f"{k}: {v}" for k, v in n_sig.items())
+        print(f"[compare_motifs_to_ref] {len(cols)} motifs | sig (p_adj<0.05): {per}")
     return df
 
 
-
-
-# ============================================================================
-# Motif clustering and archetype generation
-# ----------------------------------------------------------------------------
+# ── motif clustering and archetypes ────────────────────────────────────────
 # Pairwise Sandelin-Wasserman PWM similarity → hierarchical clustering →
-# consensus archetype PFM per cluster. The recipe is the same one used by
-# STAMP, RSAT matrix-clustering, and Vierstra et al. 2020 (the Nature
-# archetype paper) — implemented natively in numpy/scipy so it composes with
-# the rest of motifs.py without external tool dependencies.
-# Logos are rendered with `logomaker` (lazy import inside the plot helpers).
-# ============================================================================
-
-
+# consensus archetype PFM per cluster: the recipe of STAMP, RSAT
+# matrix-clustering and Vierstra et al. 2020, in numpy / scipy.
 
 def _pwm_rc(pfm):
     """Reverse-complement of a (4, W) PFM (rows ACGT). Reversing both axes
@@ -556,7 +378,6 @@ def _pwm_rc(pfm):
 
 def _pfm_information_content(p):
     """Per-column information content (bits) of a (4, W) PFM."""
-    import numpy as np
     safe = np.where(p > 0, p, 1.0)
     return 2.0 + (p * np.log2(safe)).sum(axis=0)
 
@@ -566,7 +387,8 @@ def _pwm_align(p_anchor, p_other, *, min_overlap=5):
 
     Returns (offset, is_rc, similarity), where `offset` is the position of
     p_other's first column in p_anchor's coordinate frame (may be negative)
-    and similarity is the Sandelin-Wasserman score normalized to [0, 1].
+    and similarity is the Sandelin-Wasserman score normalized to [0, 1]
+    (-1 when no offset has ``min_overlap`` aligned columns).
     """
     W1, W2 = p_anchor.shape[1], p_other.shape[1]
     candidates = ((False, p_other), (True, _pwm_rc(p_other)))
@@ -588,11 +410,10 @@ def _pwm_align(p_anchor, p_other, *, min_overlap=5):
 
 
 def _pwm_similarity(p1, p2, *, min_overlap=5):
-    """Just the best-of-all-offsets/strands SW similarity in [0, 1]."""
+    """Just the best-of-all-offsets/strands SW similarity."""
     return _pwm_align(p1, p2, min_overlap=min_overlap)[2]
 
 
-# ── Parallel pairwise distance computation ────────────────────────────────
 _PWM_STATE: dict = {}
 
 
@@ -611,11 +432,10 @@ def _pwm_pairs_chunk(pairs):
     return out
 
 
-def _pwm_distance_matrix(pwms, *, min_overlap=5, workers=None, verbose=True):
-    """Compute an (n × n) SW distance matrix from a list of PFMs."""
-    import numpy as np
+def _pwm_distance_matrix(pwms, *, min_overlap=5, workers=None, progress=None):
+    """(n × n) SW distance matrix of a list of PFMs; pairs over a process pool
+    from 1,000 pairs on."""
     from concurrent.futures import ProcessPoolExecutor
-    from tqdm import tqdm
 
     n = len(pwms)
     D = np.zeros((n, n), dtype=float)
@@ -627,52 +447,55 @@ def _pwm_distance_matrix(pwms, *, min_overlap=5, workers=None, verbose=True):
         workers = 1
 
     if workers == 1:
-        _pwm_worker_init(pwms, min_overlap)
-        it = pairs
-        if verbose:
-            it = tqdm(it, total=len(pairs), desc='[pwm-dist]')
-        for i, j in it:
-            D[i, j] = D[j, i] = 1.0 - _pwm_similarity(
-                pwms[i], pwms[j], min_overlap=min_overlap)
-    else:
-        chunk = max(1, len(pairs) // (workers * 4))
-        batches = [pairs[k:k + chunk] for k in range(0, len(pairs), chunk)]
-        with ProcessPoolExecutor(
-            max_workers=workers,
-            initializer=_pwm_worker_init,
-            initargs=(pwms, min_overlap),
-        ) as ex:
-            it = ex.map(_pwm_pairs_chunk, batches)
-            if verbose:
-                it = tqdm(it, total=len(batches), desc='[pwm-dist]')
-            for batch_out in it:
+        bar = _progress(progress, len(pairs))
+        try:
+            for i, j in pairs:
+                D[i, j] = D[j, i] = 1.0 - _pwm_similarity(pwms[i], pwms[j], min_overlap=min_overlap)
+                bar.update()
+        finally:
+            bar.close()
+        return D
+    chunk = max(1, len(pairs) // (workers * 4))
+    batches = [pairs[k:k + chunk] for k in range(0, len(pairs), chunk)]
+    bar = _progress(progress, len(batches))
+    try:
+        with ProcessPoolExecutor(max_workers=workers, initializer=_pwm_worker_init,
+                                 initargs=(pwms, min_overlap)) as ex:
+            for batch_out in ex.map(_pwm_pairs_chunk, batches):
                 for i, j, d in batch_out:
                     D[i, j] = D[j, i] = d
+                bar.update()
+    finally:
+        bar.close()
     return D
 
 
 def pwm_distance_matrix(motifs, *, format: str = "jaspar", pseudo: float = 0.01, min_overlap: int = 5,
-                        workers: Optional[int] = None, verbose: bool = True):
+                        workers: int | None = None, progress=None):
     """Pairwise PWM distances of a motif library (1 - Sandelin-Wasserman similarity).
 
-    ``motifs`` is anything :func:`~genomeblocks.load_motifs` takes. Returns
-    ``(D, names, pwms)``: the (n x n) distances in [0, 1], the motif names, and
-    the (4 x W) probability matrices in the same order."""
+    ``motifs`` is anything :func:`load_motifs` takes. Returns ``(D, names, pwms)``:
+    the (n x n) distances, the motif names and the (4 x W) probability matrices
+    in library order. Distances lie in [0, 1], except 2 for a pair holding a
+    motif narrower than ``min_overlap`` (no allowed alignment), which warns."""
     lib = load_motifs(motifs, format=format)
     pwms = [lib.pfm(i, pseudo) for i in range(len(lib))]
-    D = _pwm_distance_matrix(pwms, min_overlap=min_overlap, workers=workers, verbose=verbose)
+    narrow = [lib.names[i] for i, p in enumerate(pwms) if p.shape[1] < min_overlap]
+    if narrow:
+        shown = ", ".join(narrow[:10]) + (", ..." if len(narrow) > 10 else "")
+        warnings.warn(f"{len(narrow)} motif(s) narrower than min_overlap={min_overlap} have no allowed "
+                      f"alignment (distance 2 to every other motif): {shown}", UserWarning, stacklevel=2)
+    D = _pwm_distance_matrix(pwms, min_overlap=min_overlap, workers=workers, progress=progress)
     return D, list(lib.names), pwms
 
 
-def cluster_motifs(D, *, cutoff: float = 0.3, linkage_method: str = 'average'):
+def cluster_motifs(D, *, cutoff: float = 0.3, linkage_method: str = "average"):
     """Hierarchical clustering on a PWM distance matrix.
 
-    Returns
-    -------
-    labels : (n,) array of 1-based cluster ids (from scipy.fcluster).
-    Z : linkage matrix.
+    Returns ``(labels, Z)``: 1-based cluster ids (``fcluster`` at distance
+    ``cutoff``) and the linkage matrix, the numeric twin of ``plot_dendrogram``.
     """
-    from scipy.cluster.hierarchy import linkage, fcluster
+    from scipy.cluster.hierarchy import fcluster, linkage
     from scipy.spatial.distance import squareform
     condensed = squareform(D, checks=False)
     Z = linkage(condensed, method=linkage_method)
@@ -684,7 +507,7 @@ def archetype(pwms, *, min_overlap: int = 5, weight_by_ic: bool = True):
     """Build a consensus PFM by aligning cluster members to a medoid.
 
     Steps:
-        1. Pick the medoid (lowest mean SW distance to the rest).
+        1. Pick the medoid (lowest summed SW distance to the rest; ties → first).
         2. Align each remaining member to the medoid (best offset + strand).
         3. Average the aligned PFMs column-wise in a frame anchored on the
            medoid, expanding to fit members that extend past either edge.
@@ -693,17 +516,14 @@ def archetype(pwms, *, min_overlap: int = 5, weight_by_ic: bool = True):
 
     Empty columns (no member overlaps) fall back to uniform (0.25 each).
     """
-    import numpy as np
     n = len(pwms)
     if n == 1:
         return pwms[0].copy()
 
-    # Pairwise distance within the cluster (sizes are usually small)
     D = np.zeros((n, n))
     for i in range(n):
         for j in range(i + 1, n):
-            D[i, j] = D[j, i] = 1.0 - _pwm_similarity(
-                pwms[i], pwms[j], min_overlap=min_overlap)
+            D[i, j] = D[j, i] = 1.0 - _pwm_similarity(pwms[i], pwms[j], min_overlap=min_overlap)
     medoid = int(D.sum(axis=1).argmin())
 
     p_med = pwms[medoid]
@@ -734,9 +554,9 @@ def archetype(pwms, *, min_overlap: int = 5, weight_by_ic: bool = True):
     return out
 
 
-def archetype_from_names(motifs, names: List[str], *, format: str = "jaspar", match: str = "substring",
+def archetype_from_names(motifs, names, *, format: str = "jaspar", match: str = "substring",
                          pseudo: float = 0.01, min_overlap: int = 5, weight_by_ic: bool = True,
-                         verbose: bool = True):
+                         verbose: bool = True) -> dict:
     """One consensus archetype from a named subset of motifs (e.g. the
     top-enriched factors of a differential analysis), without clustering the
     whole library.
@@ -762,44 +582,23 @@ def archetype_from_names(motifs, names: List[str], *, format: str = "jaspar", ma
             "members": members, "pwms": pwms}
 
 
-def build_archetypes(
-    motifs,
-    *,
-    format: str = 'jaspar',
-    cutoff: float = 0.3,
-    min_overlap: int = 5,
-    linkage_method: str = 'average',
-    pseudo: float = 0.01,
-    weight_by_ic: bool = True,
-    workers: Optional[int] = None,
-    name_prefix: str = 'ARCH',
-    verbose: bool = True,
-):
+def build_archetypes(motifs, *, format: str = "jaspar", cutoff: float = 0.3, min_overlap: int = 5,
+                     linkage_method: str = "average", pseudo: float = 0.01, weight_by_ic: bool = True,
+                     workers: int | None = None, name_prefix: str = "ARCH", progress=None,
+                     verbose: bool = True) -> dict:
     """End-to-end: load → pairwise distance → cluster → archetype per cluster.
 
-    Parameters
-    ----------
-    motifs, format
-        A motif file and its format, or any motif source load_motifs takes.
-    cutoff : float
-        Distance cutoff for hierarchical clustering (``fcluster`` criterion
-        ``'distance'``). Equivalent to "merge motifs with SW similarity ≥
-        (1 − cutoff)". Vierstra used 0.7 on a related metric; for SW
-        distance, 0.25–0.35 is a typical range — use ``plot_dendrogram`` to
-        tune empirically for your library.
-    min_overlap, linkage_method, pseudo, weight_by_ic, workers, name_prefix
-        See module docstrings on individual functions.
+    ``cutoff`` is the ``fcluster`` distance criterion (merge motifs with SW
+    similarity ≥ 1 − cutoff); 0.25–0.35 is a typical range, chosen with
+    ``plot_dendrogram``. ``workers`` and ``progress`` go to
+    :func:`pwm_distance_matrix`.
 
-    Returns
-    -------
-    dict with keys: ``D``, ``Z``, ``labels``, ``names``, ``pwms``,
-    ``archetypes`` (cluster name → consensus PFM), ``members`` (cluster
-    name → list of motif names).
+    Returns a dict with ``D``, ``names``, ``pwms``, ``labels``, ``Z``,
+    ``archetypes`` (key → consensus PFM, cluster ids ascending) and ``members``
+    (key → motif names), keys ``f"{name_prefix}_{cid:0{w}d}"``.
     """
-    import numpy as np
-    D, names, pwms = pwm_distance_matrix(
-        motifs, format=format, pseudo=pseudo,
-        min_overlap=min_overlap, workers=workers, verbose=verbose)
+    D, names, pwms = pwm_distance_matrix(motifs, format=format, pseudo=pseudo, min_overlap=min_overlap,
+                                         workers=workers, progress=progress)
     labels, Z = cluster_motifs(D, cutoff=cutoff, linkage_method=linkage_method)
 
     n_clusters = int(labels.max())
@@ -807,9 +606,7 @@ def build_archetypes(
     archetypes, members = {}, {}
     for cid in range(1, n_clusters + 1):
         idx = np.where(labels == cid)[0]
-        cluster_pwms = [pwms[i] for i in idx]
-        arch_pfm = archetype(cluster_pwms, min_overlap=min_overlap,
-                             weight_by_ic=weight_by_ic)
+        arch_pfm = archetype([pwms[i] for i in idx], min_overlap=min_overlap, weight_by_ic=weight_by_ic)
         key = f"{name_prefix}_{cid:0{width}d}"
         archetypes[key] = arch_pfm
         members[key] = [names[i] for i in idx]
@@ -817,10 +614,28 @@ def build_archetypes(
     if verbose:
         sizes = sorted([len(v) for v in members.values()], reverse=True)
         print(f"[archetypes] {len(names)} motifs → {n_clusters} archetypes "
-              f"(cutoff={cutoff}, linkage={linkage_method}). "
-              f"Top sizes: {sizes[:5]}")
+              f"(cutoff={cutoff}, linkage={linkage_method}). Top sizes: {sizes[:5]}")
 
     return {
         'D': D, 'Z': Z, 'labels': labels, 'names': names, 'pwms': pwms,
         'archetypes': archetypes, 'members': members,
     }
+
+
+def logo_heights(pfm, *, alphabet: str = "ACGT") -> "pd.DataFrame":
+    """(W, 4) letter heights in bits of a (4, W) probability matrix: each column
+    divided by its sum, then ``p · IC`` with ``IC = 2 + Σ p log2 p`` — the table
+    the logo plots draw (``logomaker.transform_matrix(..., to_type='information')``)."""
+    import pandas as pd
+    p = np.asarray(pfm, dtype=np.float64)
+    if p.ndim != 2 or p.shape[0] != len(alphabet):
+        raise ValueError(f"pfm must be 2-D with {len(alphabet)} rows (one per letter of {alphabet!r}), "
+                         f"got shape {p.shape}")
+    if not np.isfinite(p).all() or (p < 0).any():
+        raise ValueError("pfm must hold finite, non-negative values")
+    total = p.sum(axis=0)
+    if (total == 0).any():
+        raise ValueError(f"pfm columns {np.flatnonzero(total == 0).tolist()} sum to 0")
+    p = p / total
+    h = p * _pfm_information_content(p)
+    return pd.DataFrame(np.ascontiguousarray(h.T), columns=list(alphabet))

@@ -57,14 +57,6 @@ def test_compare_heatmap(cre, bw_path, bw2_path):
             sd.compare_heatmap(a, b, [], S=S, samples=merged, flank=500, **kw)
 
 
-def test_plot_motif_heatmap(cre):
-    M = np.random.default_rng(0).poisson(0.3, size=(len(cre), 2, 20)).astype(float)
-    fig = gb.plot_motif_heatmap(cre, M, ["CTCF", "AR"], r=500, groups={"a": np.arange(3), "b": np.arange(3, 7)})
-    assert fig.axes
-    with pytest.raises(ValueError, match="rows, motifs, bins"):
-        gb.plot_motif_heatmap(cre, M[:, 0])
-
-
 def test_group_mask_inputs(cre):
     assert np.flatnonzero(sd.group_mask(cre, [0, 2])).tolist() == [0, 2]
     assert np.flatnonzero(sd.group_mask(cre, cre.head(2))).tolist() == [0, 1]
