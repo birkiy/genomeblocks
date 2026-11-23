@@ -32,8 +32,8 @@ def test_pipeline(bed_path, gtf_path, bedpe_path, bw_path, bw2_path, fasta_path,
     prof, names = cre.scan_motifs_profile(fasta_path, jaspar_path, r=100, n_bins=10, threshold=7.0, verbose=False)
     assert prof.shape == (7, 2, 10) and names == ["M1", "M2"]
 
-    atlas = gb.Atlas.make(bed_path, chromsizes={"chr1": 20_000, "chr2": 8_000}, bin_size=500, verbose=False)
-    assert len(cre.enrich(atlas)) == 1
+    atlas = gb.Atlas.make(bed_path, chrom_sizes={"chr1": 20_000, "chr2": 8_000}, workers=1)
+    assert len(atlas.giggle(cre)) == 1
 
     se_regions = cre.call_se(bw_path, stitch=2000)
     assert "rank" in se_regions.cols
