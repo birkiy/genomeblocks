@@ -33,7 +33,7 @@ dependencies = [
     "scipy",
     "matplotlib",
     "tqdm",
-    "polars",
+    "polars>=1.44",            # readers tested on 1.44 and on 2.x
     "pybigtools>=0.3.0",       # fillna interface; rewritten binned summaries
     "cooler",
     "lightmotif>=0.10.1",      # scanner fixes
@@ -58,7 +58,7 @@ interop = [                             # optional converter targets
     "pyliftover",                       # Loci.liftover
 ]
 test = ["pytest", "pysam", "logomaker", "anndata", "xarray", "pyliftover", "bioframe", "pyranges", "pybedtools",
-        "duckdb", "seaborn", "plotly", "altair"]
+        "duckdb", "seaborn", "plotly", "altair", "biopython"]
 all = ["genomeblocks[bam,viz,interop]"]
 
 [tool.setuptools.packages.find]

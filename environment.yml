@@ -19,7 +19,7 @@ dependencies:
   - scipy
   - matplotlib
   - tqdm
-  - polars
+  - polars>=1.44
   - pybigtools>=0.3.0   # bigWig reading and writing
   - cooler              # .cool / .mcool matrices
   - graph-tool          # graph algorithms on an Architecture
@@ -29,8 +29,9 @@ dependencies:
   - anndata
   - xarray
   - pyliftover
-  # tests: frames of other libraries handed to Loci.from_frame, and the table protocols
+  # tests: frames and motif objects of other libraries handed to the readers, and the table protocols
   - pytest
+  - biopython
   - bioframe
   - pyranges
   - pybedtools

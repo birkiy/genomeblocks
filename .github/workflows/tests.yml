@@ -11,6 +11,8 @@ on:
       - "docs/**"
       - "**.md"
   workflow_dispatch:
+  schedule:
+    - cron: "0 6 * * 1"     # every Monday, on the default branch: new releases of the libraries are met within a week
 
 jobs:
   pytest:
@@ -24,11 +26,39 @@ jobs:
         python-version: ["3.10", "3.12"]
     steps:
       - uses: actions/checkout@v4
-      # graph-tool is required and has no pip distribution, so the environment comes from conda
+      # graph-tool is required and has no pip distribution, so the environment comes from conda.
+      # It is built fresh on every run (no cache), so each run meets the newest release of every library.
       - uses: mamba-org/setup-micromamba@v2
         with:
           environment-file: environment.yml
           create-args: python=${{ matrix.python-version }}
-          cache-environment: true
+          cache-environment: false
+      - name: Versions
+        run: |
+          python -c "import importlib.metadata as m; print(*(k + ' ' + m.version(k) for k in ('numpy', 'pandas', 'polars', 'pyarrow', 'scipy', 'narwhals', 'pybigtools', 'cooler', 'lightmotif')), sep=', ')"
+      - name: Test
+        run: pytest -q
+
+  # The newest Python. Bioconda's cooler has no build for it yet, so only Python, graph-tool and
+  # bedtools come from conda and every library comes from PyPI: also the install path of pip users.
+  pytest-pip:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        shell: bash -el {0}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: mamba-org/setup-micromamba@v2
+        with:
+          environment-name: genomeblocks-pip
+          create-args: >-
+            -c conda-forge -c bioconda
+            python=3.13
+            graph-tool
+            bedtools
+            pip
+          cache-environment: false
+      - name: Install from PyPI
+        run: pip install -e ".[test,all]"
       - name: Test
         run: pytest -q
