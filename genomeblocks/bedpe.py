@@ -1,8 +1,9 @@
 """Pairs: BEDPE as a table, and contact counting from pairs files.
 
-A :class:`Pairs` holds the two anchors of every loop as two row-aligned
-:class:`~genomeblocks.Loci` (``P.a``, ``P.b``) plus extra columns (name,
-score, ...). This module is the one BEDPE reader in genomeblocks:
+A :class:`Pairs` holds the anchor intervals of its loops once, in one
+:class:`~genomeblocks.Loci` of distinct intervals (``P.anchors``), and per loop
+the rows of its two anchors (``P.a``, ``P.b``) plus loop columns (``P.cols``:
+name, score, ...). This module is the one BEDPE reader in genomeblocks:
 ``Architecture.make`` and the browser call it under the hood.
 
 ``count_pairs`` / ``count_pairs_2d`` stream HiC-Pro allValidPairs, 4DN
@@ -10,64 +11,269 @@ score, ...). This module is the one BEDPE reader in genomeblocks:
 """
 from __future__ import annotations
 
+import warnings
 from typing import Iterator, Optional, Tuple
 
 import numpy as np
 
-from .genome import Genome
+from .genome import Genome, _check_names
+from ._props import Props, freeze
 from ._table import TableMixin
-from .loci import SCODE, STRANDS, Loci
+from .loci import STRANDS, Loci
+from .locus import Locus
 
 _BEDPE = ["chrom1", "start1", "end1", "chrom2", "start2", "end2", "name", "score", "strand1", "strand2"]
+_ON_DUPLICATE = ("raise", "first")
+
+
+def _ro(x: np.ndarray) -> np.ndarray:
+    """Mark an array this module just made (or a view of a read-only one) read-only, without a copy."""
+    x.flags.writeable = False
+    return x
+
+
+def _strand_codes(values) -> np.ndarray:
+    """Strand symbols -> int8 codes (0 '.', 1 '+', 2 '-'); unknown symbols are 0."""
+    v = np.asarray(values, dtype=object).astype(str)
+    out = np.zeros(len(v), np.int8)
+    out[v == "+"] = 1
+    out[v == "-"] = 2
+    return out
+
+
+def _check_on_duplicate(on_duplicate):
+    if on_duplicate not in _ON_DUPLICATE:
+        raise ValueError(f"on_duplicate must be 'raise' or 'first', not {on_duplicate!r}")
+
+
+def _anchors_of(genome: Genome, codes, starts, ends, strands):
+    """(the distinct intervals of the anchor ends as a ``Loci`` in genome order, each end's row in it).
+
+    One lexsort over (chromosome rank, start, end, strand) of the ends."""
+    codes = np.asarray(codes, np.int32)
+    starts, ends = np.asarray(starts, np.int64), np.asarray(ends, np.int64)
+    strands = np.zeros(len(codes), np.int8) if strands is None else np.asarray(strands, np.int8)
+    order = np.lexsort((strands, ends, starts, genome.rank[codes]))
+    c, s, e, t = codes[order], starts[order], ends[order], strands[order]
+    new = np.ones(len(order), bool)
+    if len(order) > 1:
+        new[1:] = (c[1:] != c[:-1]) | (s[1:] != s[:-1]) | (e[1:] != e[:-1]) | (t[1:] != t[:-1])
+    row = np.empty(len(order), np.int64)
+    row[order] = np.cumsum(new) - 1
+    anchors = Loci(_ro(c[new]), _ro(s[new]), _ro(e[new]), _ro(t[new]), genome=genome, is_sorted=True)
+    return anchors, _ro(row)
+
+
+def _repeats(a: np.ndarray, b: np.ndarray) -> np.ndarray:
+    """Rows that repeat an earlier loop ``(a[i], b[i])``, ascending: one (stable) lexsort over (a, b)."""
+    if len(a) < 2:
+        return np.zeros(0, np.int64)
+    order = np.lexsort((b, a))
+    sa, sb = a[order], b[order]
+    same = (sa[1:] == sa[:-1]) & (sb[1:] == sb[:-1])
+    return np.sort(order[1:][same])
+
+
+def _repeat_error(anchors: Loci, a, b, rows, fix: str) -> ValueError:
+    i = int(rows[0])
+    return ValueError(f"{len(rows)} loop(s) repeat an earlier loop; the first is row {i}, "
+                      f"{anchors[int(a[i])].uid} to {anchors[int(b[i])].uid}; {fix}")
+
+
+def _first_data_line(filename) -> Tuple[int, list]:
+    """(header lines before the first data line, its tab-separated fields; [] when there is none).
+
+    Header lines: blank, ``#``, ``track`` and ``browser`` lines, and lines whose coordinate columns
+    (start1 end1 start2 end2) are not numbers (a column-name header)."""
+    import gzip
+
+    def number(x):
+        try:
+            float(x)
+        except ValueError:
+            return False
+        return True
+
+    skip = 0
+    with (gzip.open(filename, "rt") if str(filename).endswith(".gz") else open(filename)) as f:
+        for line in f:
+            fields = line.rstrip("\r\n").split("\t")
+            if (not line.strip() or line.startswith(("#", "track", "browser"))
+                    or not all(number(fields[i]) for i in (1, 2, 4, 5) if i < len(fields))):
+                skip += 1
+                continue
+            return skip, fields
+    return skip, []
+
+
+def _coordinates(column, filename, skip):
+    """A BEDPE coordinate column (strings) as int64, and which rows held a non-integer value
+    (truncated toward zero; None when every value is an integer)."""
+    import polars as pl
+    whole = column.cast(pl.Int64, strict=False)
+    if whole.null_count() == 0:
+        return whole.to_numpy(), None
+    num = column.cast(pl.Float64, strict=False)
+    bad = num.is_null().to_numpy()
+    if bad.any():
+        k = int(np.flatnonzero(bad)[0])
+        raise ValueError(f"{filename}: BEDPE column {_BEDPE[int(column.name[1:])]} is not a number on line "
+                         f"{skip + k + 1}: {column[k]!r} (columns: chrom1 start1 end1 chrom2 start2 end2, "
+                         f"then name score strand1 strand2)")
+    v = num.to_numpy()
+    t = np.trunc(v)
+    return t.astype(np.int64), v != t
 
 
 class Pairs(TableMixin):
-    """BEDPE rows: anchor ``a`` and anchor ``b`` (two aligned Loci) + columns.
+    """BEDPE loops: the distinct anchor intervals once (``anchors``, a :class:`~genomeblocks.Loci`),
+    per loop the rows of its two anchors (``a``, ``b``) and loop columns (``cols``, a ``Props``).
 
-    Behaves like a table: ``len``, ``shape``, ``columns``, ``head()``,
-    ``describe()``, ``P['score']``, and the Arrow / dataframe protocols."""
+    Behaves like a table: ``len``, ``shape``, ``columns``, ``head()``, ``describe()``,
+    ``P['score']``, and the Arrow / dataframe protocols. ``anchors``, ``a`` and ``b`` are read-only,
+    so no loop can be re-aimed and no loop repeats: build a new ``Pairs`` (``take``, ``filter``,
+    the constructors) to change loops."""
 
-    def __init__(self, a: Loci, b: Loci, cols=None, *, filename: Optional[str] = None):
+    def __init__(self, anchors: Loci, a, b, cols=None, *, filename: Optional[str] = None):
+        if not isinstance(anchors, Loci):
+            raise TypeError(f"anchors must be a Loci of the distinct anchor intervals, not "
+                            f"{type(anchors).__name__}; per-loop coordinates go through Pairs.make "
+                            f"(BEDPE) or Pairs.from_frame (frame)")
+        if isinstance(a, Loci) or isinstance(b, Loci):
+            raise TypeError("a and b are rows of anchors (int arrays), not Loci; per-loop coordinates "
+                            "go through Pairs.make (BEDPE) or Pairs.from_frame (frame)")
+        a, b = freeze(a, np.int64), freeze(b, np.int64)
         if len(a) != len(b):
-            raise ValueError("both anchors need one row per pair")
-        if b.genome is not a.genome:
-            b = a._check(b)
-        self.a, self.b = a, b
-        self.cols = {k: np.asarray(v) for k, v in (cols or {}).items()}
+            raise ValueError("both ends need one row per loop")
+        n = len(anchors)
+        for name, x in (("a", a), ("b", b)):
+            if len(x) and (x.min() < 0 or x.max() >= n):
+                i = int(np.flatnonzero((x < 0) | (x >= n))[0])
+                raise IndexError(f"{name}[{i}] = {int(x[i])} is not a row of anchors ({n} rows)")
+        rows = _repeats(a, b)
+        if len(rows):
+            raise _repeat_error(anchors, a, b, rows, "drop the repeats, or read with on_duplicate='first'")
+        self._set(anchors, a, b, cols, filename, {})
+
+    def _set(self, anchors, a, b, cols, filename, meta):
+        self._anchors, self._a, self._b = anchors, a, b
+        self.cols = Props(cols or {})
         self.filename = filename
+        self.meta = meta
+
+    @classmethod
+    def _new(cls, anchors, a, b, cols=None, filename=None, meta=None) -> "Pairs":
+        """A Pairs from parts already checked: ``a`` / ``b`` read-only int64 rows, loops distinct."""
+        P = cls.__new__(cls)
+        P._set(anchors, a, b, cols, filename, {} if meta is None else meta)
+        return P
+
+    @classmethod
+    def _from_ends(cls, genome: Genome, end1, end2, cols=None, *, filename=None, on_duplicate="raise",
+                   fix="pass on_duplicate='first' to keep the first row of each loop") -> "Pairs":
+        """A Pairs from per-loop anchor coordinates, ``end1`` / ``end2`` = (codes, starts, ends, strands
+        or None), as ``make``, ``from_frame`` and the loop callers have them: the distinct anchors by one
+        lexsort over the ``2n`` ends, then the repeated-loop rule of ``on_duplicate``."""
+        _check_on_duplicate(on_duplicate)
+        n = len(end1[0])
+        strands = None
+        if end1[3] is not None or end2[3] is not None:
+            strands = np.concatenate([np.zeros(n, np.int8) if s is None else np.asarray(s, np.int8)
+                                      for s in (end1[3], end2[3])])
+        anchors, row = _anchors_of(genome, np.concatenate([end1[0], end2[0]]),
+                                   np.concatenate([end1[1], end2[1]]), np.concatenate([end1[2], end2[2]]),
+                                   strands)
+        a, b = row[:n], row[n:]
+        cols = dict(cols or {})
+        rows = _repeats(a, b)
+        if len(rows):
+            if on_duplicate == "raise":
+                raise _repeat_error(anchors, a, b, rows, fix)
+            keep = np.ones(n, bool)
+            keep[rows] = False
+            a, b = _ro(a[keep]), _ro(b[keep])
+            cols = {k: np.asarray(v)[keep] for k, v in cols.items()}
+        return cls._new(anchors, a, b, cols, filename)
 
     # ── construction ──────────────────────────────────────────────────────
     @classmethod
     def make(cls, filename: str, *, genome: Optional[Genome] = None, min_score: Optional[float] = None,
-             max_distance: Optional[float] = None) -> "Pairs":
-        """Read a BEDPE (``.gz`` too): the six anchor columns, then name, score,
-        strand1, strand2 when present; further columns are kept as ``col11`` ..."""
-        from .backends.tables import read_columns, sniff
-        _, ncol = sniff(filename)
-        if ncol and ncol < 6:
-            raise ValueError(f"{filename}: a BEDPE needs at least 6 columns, found {ncol}")
-        use = list(range(max(ncol, 6)))
-        d = read_columns(filename, use, ints=[1, 2, 4, 5], floats=[7] if ncol > 7 else [])
+             max_distance: Optional[float] = None, on_duplicate: str = "raise") -> "Pairs":
+        """Read a BEDPE (``.gz`` too, FitHiChIP IGV BEDPE included): the six anchor columns, then
+        name, score, strand1, strand2 when present; further columns are kept as ``col11`` ...
+
+        Leading blank, ``#``, ``track``, ``browser`` and column-name lines are skipped; an empty file
+        gives an empty Pairs. Non-integer coordinates are truncated (one ``UserWarning`` with the
+        count, ``meta["truncated"]``). A repeated loop raises, or with ``on_duplicate="first"`` only
+        its first row is kept."""
+        _check_on_duplicate(on_duplicate)
         g = genome if genome is not None else Genome()
-        s1 = np.array([SCODE.get(x, 0) for x in d[8]], np.int8) if 8 in d else None
-        s2 = np.array([SCODE.get(x, 0) for x in d[9]], np.int8) if 9 in d else None
-        a = Loci(g.encode(d[0]), d[1], d[2], s1, genome=g)
-        b = Loci(g.encode(d[3]), d[4], d[5], s2, genome=g)
+        skip, first = _first_data_line(filename)
+        if not first:
+            P = cls._new(Loci(genome=g), _ro(np.zeros(0, np.int64)), _ro(np.zeros(0, np.int64)),
+                         filename=str(filename), meta={"truncated": 0})
+            return P
+        ncol = len(first)
+        if ncol < 6:
+            raise ValueError(f"{filename}: a BEDPE needs at least 6 columns (chrom1 start1 end1 chrom2 start2 "
+                             f"end2), found {ncol} on line {skip + 1}")
+        import polars as pl
+        try:
+            df = pl.read_csv(filename, separator="\t", has_header=False, skip_rows=skip, infer_schema_length=0,
+                             quote_char=None, truncate_ragged_lines=True)
+        except Exception as e:                           # noqa: BLE001 — polars has many error classes
+            raise ValueError(f"{filename}: cannot read as BEDPE (tab-separated chrom1 start1 end1 chrom2 "
+                             f"start2 end2, then name score strand1 strand2): {e}") from None
+        df.columns = [f"c{i}" for i in range(df.width)]
+        for i in (0, 3):
+            if df[f"c{i}"].null_count():
+                k = int(np.flatnonzero(df[f"c{i}"].is_null().to_numpy())[0])
+                raise ValueError(f"{filename}: BEDPE column {_BEDPE[i]} is empty on line {skip + k + 1}")
+        (s1, f1), (e1, f2), (s2, f3), (e2, f4) = (_coordinates(df[f"c{i}"], filename, skip) for i in (1, 2, 4, 5))
+        fractional = [f for f in (f1, f2, f3, f4) if f is not None]
+        truncated = int(np.logical_or.reduce(fractional).sum()) if fractional else 0
+        if truncated:
+            warnings.warn(f"{filename}: {truncated} BEDPE row(s) have non-integer coordinates; "
+                          f"truncated to integers", UserWarning, stacklevel=2)
+        n = df.height
+        codes = g.encode(np.concatenate([df["c0"].to_numpy(), df["c3"].to_numpy()]))
+
+        def strand(i):
+            if i >= df.width:
+                return None
+            s = df[f"c{i}"]
+            return ((s == "+").cast(pl.Int8) + (s == "-").cast(pl.Int8) * 2).fill_null(0).to_numpy()
         cols = {}
-        if 6 in d:
-            cols["name"] = d[6]
-        if 7 in d:
-            cols["score"] = d[7]
+        if ncol > 6:
+            cols["name"] = df["c6"].to_numpy()
+        if ncol > 7:
+            cols["score"] = df["c7"].cast(pl.Float64, strict=False).to_numpy()
         for i in range(10, ncol):
-            cols[f"col{i + 1}"] = d[i]
-        P = cls(a, b, cols, filename=str(filename))
-        return P.filter(min_score=min_score, max_distance=max_distance)
+            cols[f"col{i + 1}"] = df[f"c{i}"].to_numpy()
+        P = cls._from_ends(g, (codes[:n], s1, e1, strand(8)), (codes[n:], s2, e2, strand(9)), cols,
+                           filename=str(filename), on_duplicate=on_duplicate)
+        P.meta["truncated"] = truncated
+        F = P.filter(min_score=min_score, max_distance=max_distance)
+        return P if F is P else F._used_anchors()
+
+    def _used_anchors(self) -> "Pairs":
+        """The same loops on only the anchors they use (genome order kept: a mask, no sort)."""
+        used = np.zeros(len(self._anchors), bool)
+        used[self._a] = True
+        used[self._b] = True
+        if used.all():
+            return self
+        row = np.cumsum(used) - 1
+        return Pairs._new(self._anchors.take(used), _ro(row[self._a]), _ro(row[self._b]), self.cols,
+                          self.filename, self.meta)
 
     @classmethod
-    def from_frame(cls, df, *, genome: Optional[Genome] = None) -> "Pairs":
-        """From a pandas / polars / pyarrow frame with BEDPE columns (chrom1, start1,
-        end1, chrom2, start2, end2 by name, else the first six)."""
+    def from_frame(cls, df, *, genome: Optional[Genome] = None, on_duplicate: str = "raise") -> "Pairs":
+        """From a pandas / polars / pyarrow frame with BEDPE columns (chrom1, start1, end1, chrom2,
+        start2, end2 by name, else the first six), one loop per row; ``strand1`` / ``strand2`` are read
+        as symbols and every other column goes into ``cols`` as is."""
         from .interop import _as_pandas
+        _check_on_duplicate(on_duplicate)
         pdf = _as_pandas(df)
         cols = list(pdf.columns)
         low = {str(c).lower(): c for c in cols}
@@ -80,87 +286,205 @@ class Pairs(TableMixin):
             raise ValueError(f"a BEDPE frame needs the columns {list(need)} (by name, or as its first six "
                              f"columns); got {cols}")
         g = genome if genome is not None else Genome()
+        n = len(pdf)
+        codes = g.encode(np.concatenate([pdf[names[0]].to_numpy(object), pdf[names[3]].to_numpy(object)]))
 
         def strand(k):
             c = low.get(k)
-            return None if c is None else np.array([SCODE.get(str(x), 0) for x in pdf[c]], np.int8)
-        a = Loci(g.encode(pdf[names[0]].astype(str).to_numpy(object)), pdf[names[1]].to_numpy(np.int64),
-                 pdf[names[2]].to_numpy(np.int64), strand("strand1"), genome=g)
-        b = Loci(g.encode(pdf[names[3]].astype(str).to_numpy(object)), pdf[names[4]].to_numpy(np.int64),
-                 pdf[names[5]].to_numpy(np.int64), strand("strand2"), genome=g)
+            return None if c is None else _strand_codes(pdf[c])
         used = set(names) | {low.get("strand1"), low.get("strand2")}
-        return cls(a, b, {str(k): pdf[k].to_numpy() for k in cols if k not in used})
+        extra = {str(k): pdf[k].to_numpy() for k in cols if k not in used}
+        return cls._from_ends(g, (codes[:n], pdf[names[1]].to_numpy(np.int64), pdf[names[2]].to_numpy(np.int64),
+                                  strand("strand1")),
+                              (codes[n:], pdf[names[4]].to_numpy(np.int64), pdf[names[5]].to_numpy(np.int64),
+                               strand("strand2")), extra, on_duplicate=on_duplicate)
 
     def take(self, idx) -> "Pairs":
-        return Pairs(self.a.take(idx), self.b.take(idx), {k: v[idx] for k, v in self.cols.items()},
-                     filename=self.filename)
+        """The loops ``idx`` (slice, bool mask or int rows), sharing ``anchors``: a slice gives views
+        of ``a``, ``b`` and ``cols``, a mask or rows read-only copies. A repeated row raises."""
+        if isinstance(idx, slice):
+            a, b = self._a[idx], self._b[idx]
+            cols = {k: np.asarray(v)[idx] for k, v in self.cols.items()}
+        else:
+            idx = np.asarray(idx)
+            if idx.dtype != bool:
+                idx = idx.astype(np.int64, copy=False)
+                if len(idx) > 1:
+                    r = np.sort(np.where(idx < 0, idx + len(self), idx))
+                    dup = r[1:] == r[:-1]
+                    if dup.any():
+                        raise ValueError(f"row {int(r[1:][dup][0])} is selected more than once: a Pairs holds "
+                                         f"each loop once; to repeat values, index the arrays "
+                                         f"(P.distance[rows])")
+            a, b = _ro(self._a[idx]), _ro(self._b[idx])
+            cols = {k: _ro(np.asarray(v)[idx]) for k, v in self.cols.items()}
+        return Pairs._new(self._anchors, a, b, cols, self.filename, dict(self.meta))
 
     # ── shape ─────────────────────────────────────────────────────────────
     def __len__(self):
-        return len(self.a)
+        return len(self._a)
 
     def __getitem__(self, key):
-        """``P[i]`` the two anchors of pair i; ``P['score']`` a column; else a selection."""
+        """``P[i]`` the two anchors of loop i (read-only views of ``anchors`` rows); ``P['score']`` a
+        loop column; else a selection (``take``)."""
         if isinstance(key, (int, np.integer)):
-            return self.a[key], self.b[key]
+            A = self._anchors
+            return A[int(self._a[key])], A[int(self._b[key])]
         if isinstance(key, str):
+            if key not in self.cols:
+                raise KeyError(f"{key!r} is not a loop column (columns: {list(self.cols)}); anchor "
+                               f"coordinates are read through P.anchors with the rows P.a / P.b")
             return self.cols[key]
         return self.take(key)
 
     def __iter__(self):
-        for i in range(len(self)):
-            yield self.a[i], self.b[i]
+        A = self._anchors
+        for i, j in zip(self._a.tolist(), self._b.tolist()):
+            yield A[i], A[j]
+
+    @property
+    def anchors(self) -> Loci:
+        """The distinct anchor intervals (shared with ``take`` results)."""
+        return self._anchors
+
+    @property
+    def a(self) -> np.ndarray:
+        """Row in ``anchors`` of each loop's first anchor (read-only int64)."""
+        return self._a
+
+    @property
+    def b(self) -> np.ndarray:
+        """Row in ``anchors`` of each loop's second anchor (read-only int64)."""
+        return self._b
 
     @property
     def genome(self) -> Genome:
-        return self.a.genome
+        return self._anchors.genome
 
     @property
     def mids1(self) -> np.ndarray:
-        return self.a.centers
+        return self._anchors.centers[self._a]
 
     @property
     def mids2(self) -> np.ndarray:
-        return self.b.centers
+        return self._anchors.centers[self._b]
 
     @property
     def is_cis(self) -> np.ndarray:
-        return self.a.codes == self.b.codes
+        codes = self._anchors.codes
+        return codes[self._a] == codes[self._b]
 
     @property
     def distance(self) -> np.ndarray:
-        """|mid2 - mid1| for cis pairs, inf for trans."""
-        d = np.abs(self.mids2 - self.mids1).astype(float)
+        """|mid2 - mid1| for cis loops, inf for trans."""
+        c = self._anchors.centers
+        d = np.abs(c[self._b] - c[self._a]).astype(float)
         d[~self.is_cis] = np.inf
         return d
 
     # ── selections ────────────────────────────────────────────────────────
     def filter(self, *, min_score: Optional[float] = None, max_distance: Optional[float] = None) -> "Pairs":
+        """Loops with ``score >= min_score`` and ``distance <= max_distance`` (trans loops are dropped
+        by ``max_distance``); ``self`` when nothing is dropped."""
         keep = np.ones(len(self), bool)
-        if min_score is not None and "score" in self.cols:
+        if min_score is not None:
+            if "score" not in self.cols:
+                raise ValueError("min_score needs a 'score' column, and this Pairs has none "
+                                 f"(columns: {list(self.cols)})")
             keep &= np.asarray(self.cols["score"], float) >= min_score
         if max_distance is not None:
-            keep &= self.distance <= max_distance
+            keep &= self.is_cis & (self.distance <= max_distance)
         return self if keep.all() else self.take(keep)
 
-    def anchors_overlap(self, loci, *, r: int = 0):
-        """(mask anchor a overlaps ``loci``, mask anchor b overlaps ``loci``), anchors widened by ``r``."""
-        L = self.a._check(loci)
-        a, b = (self.a.slop(r), self.b.slop(r)) if r else (self.a, self.b)
-        return a.overlap_any(L), b.overlap_any(L)
+    def _known_names(self) -> list:
+        """The chromosome names the anchors' rows use, and the names with a size in ``genome``."""
+        g = self.genome
+        used = np.flatnonzero(np.bincount(self._anchors.codes, minlength=len(g.names)))
+        return [g.names[c] for c in used] + list(g.sizes)
 
-    def overlapping(self, loci, *, r: int = 0, both: bool = False) -> "Pairs":
-        """Pairs with one anchor (or ``both``) overlapping ``loci`` — bedtools pairtobed."""
-        m1, m2 = self.anchors_overlap(loci, r=r)
-        return self.take((m1 & m2) if both else (m1 | m2))
+    def _codes_of(self, loci: Loci, caller: str) -> np.ndarray:
+        """The codes of ``loci``'s rows on ``genome``, after the naming check (request 1.1): names in
+        another style raise; when ``genome`` holds sizes, rows on names without a size warn once.
+        ``genome`` gains loci's names."""
+        g = self.genome
+        if loci.genome is g:
+            return loci.codes
+        lg = loci.genome
+        names = [lg.names[c] for c in np.flatnonzero(np.bincount(loci.codes, minlength=len(lg.names)))]
+        _check_names(names, self._known_names())                       # another naming style raises
+        sizes = g.sizes
+        missing = [m for m in names if m not in sizes] if sizes else []
+        if missing:
+            n_rows = int(np.isin(loci.codes, [lg.code[m] for m in missing]).sum())
+            warnings.warn(f"{caller}: {n_rows} row(s) of loci lie on chromosomes without a size in the "
+                          f"genome ({', '.join(missing[:3])}{', ...' if len(missing) > 3 else ''}); they "
+                          f"overlap nothing", UserWarning, stacklevel=3)
+        return g.encode(lg.names)[loci.codes] if lg.names else loci.codes
+
+    def anchors_overlap(self, loci: Loci, *, r: int = 0):
+        """(anchor a overlaps ``loci``, anchor b overlaps ``loci``), one bool per loop; anchors widened
+        by ``r`` bp on each side (starts clipped at 0). The overlap runs once on the distinct anchors."""
+        from ._intervals import IntervalForm
+        if not isinstance(loci, Loci):
+            raise TypeError(f"anchors_overlap takes a Loci, not {type(loci).__name__}; build one with "
+                            f"Loci.make(path) or Loci.from_frame(df)")
+        codes = self._codes_of(loci, "anchors_overlap")
+        A = self._anchors
+        starts, ends = (np.maximum(A.starts - r, 0), A.ends + r) if r else (A.starts, A.ends)
+        m = IntervalForm.build(A.codes, starts, ends).any(IntervalForm.build(codes, loci.starts, loci.ends))
+        return m[self._a], m[self._b]
+
+    def overlaps(self, region) -> "Pairs":
+        """The loops with either anchor overlapping one region (a string ``'chr1:1,000-2,000'`` or a
+        ``Locus``), as a Pairs sharing ``anchors``, in loop order."""
+        if isinstance(region, str):
+            region = Locus.parse(region)
+        elif not isinstance(region, Locus):
+            raise TypeError(f"overlaps takes one region, a string 'chr1:1,000-2,000' or a Locus, not "
+                            f"{type(region).__name__}; for a Loci use anchors_overlap")
+        if region.chrom not in self.genome:
+            _check_names([region.chrom], self._known_names())          # another naming style raises
+            return self.take(slice(0, 0))
+        m = np.zeros(len(self._anchors), bool)
+        m[self._anchors.overlap_rows(region)] = True
+        return self.take(m[self._a] | m[self._b])
+
+    def bin_size(self) -> Optional[int]:
+        """The bin size of the matrix the loops were called on, read from every row of ``anchors``: the
+        most common anchor width, or, when that is <= 2 bp (FitHiChIP IGV anchors), the most common gap
+        between consecutive distinct anchor centres on one chromosome; ties go to the smallest. None when
+        ``anchors`` is empty."""
+        A = self._anchors
+        if not len(A):
+            return None
+        what = "anchor width"
+        vals, cnt = np.unique(A.lengths, return_counts=True)
+        k = int(np.argmax(cnt))
+        if vals[k] <= 2:
+            o = np.lexsort((A.centers, A.codes))
+            code, cen = A.codes[o], A.centers[o]
+            gap = np.diff(cen)
+            gap = gap[(code[1:] == code[:-1]) & (gap > 0)]
+            if not len(gap):
+                return None
+            what = "gap between anchor centres"
+            vals, cnt = np.unique(gap, return_counts=True)
+            k = int(np.argmax(cnt))
+        if 2 * cnt[k] < cnt.sum():
+            warnings.warn(f"bin_size: the most common {what}, {int(vals[k])} bp, holds for {int(cnt[k])} of "
+                          f"{int(cnt.sum())}; the anchors do not share one bin size", UserWarning, stacklevel=2)
+        return int(vals[k])
 
     # ── export ────────────────────────────────────────────────────────────
     def to_pandas(self):
+        """One BEDPE-like row per loop, columns in ``columns`` order."""
         import pandas as pd
-        d = {"chrom1": self.a.chroms.astype(str), "start1": self.a.starts, "end1": self.a.ends,
-             "chrom2": self.b.chroms.astype(str), "start2": self.b.starts, "end2": self.b.ends}
+        A, a, b = self._anchors, self._a, self._b
+        chroms = A.chroms
+        d = {"chrom1": chroms[a], "start1": A.starts[a], "end1": A.ends[a],
+             "chrom2": chroms[b], "start2": A.starts[b], "end2": A.ends[b]}
         d.update({k: v for k, v in self.cols.items() if k in ("name", "score")})
-        d["strand1"], d["strand2"] = STRANDS[self.a.strands], STRANDS[self.b.strands]
+        d["strand1"], d["strand2"] = STRANDS[A.strands[a]], STRANDS[A.strands[b]]
         d.update({k: v for k, v in self.cols.items() if k not in ("name", "score")})
         return pd.DataFrame(d)
 
@@ -182,18 +506,21 @@ class Pairs(TableMixin):
         return path
 
     def save(self, path: str):
+        """One Parquet file, one row per loop (anchors no loop uses are not written)."""
         import pyarrow.parquet as pq
         pq.write_table(self.to_arrow(), path)
 
     @classmethod
-    def load(cls, path: str, *, genome: Optional[Genome] = None) -> "Pairs":
+    def load(cls, path: str, *, genome: Optional[Genome] = None, on_duplicate: str = "raise") -> "Pairs":
+        """Read a Parquet file written by ``save`` (through ``from_frame``)."""
         import pyarrow.parquet as pq
-        return cls.from_frame(pq.read_table(path), genome=genome)
+        return cls.from_frame(pq.read_table(path), genome=genome, on_duplicate=on_duplicate)
 
     def __repr__(self):
         n = len(self)
         cis = int(self.is_cis.sum()) if n else 0
-        return f"Pairs(n={n:,}, cis={cis:,}, trans={n - cis:,}{', cols=[' + ', '.join(self.cols) + ']' if self.cols else ''})"
+        return (f"Pairs(n={n:,}, anchors={len(self._anchors):,}, cis={cis:,}, trans={n - cis:,}"
+                f"{', cols=[' + ', '.join(self.cols) + ']' if self.cols else ''})")
 
     # ── like a DataFrame ─────────────────────────────────────────────────
     @property
@@ -213,16 +540,23 @@ class Pairs(TableMixin):
         return self.to_pandas().to_records(index=False)
 
     def describe(self):
-        """One-table summary: pairs, cis / trans, chromosomes, cis distance quantiles, score."""
+        """One-table summary: pairs, anchors, cis / trans, chromosomes, cis distance quartiles, score."""
         import pandas as pd
         n = len(self)
-        cis = self.is_cis if n else np.zeros(0, bool)
-        d = self.distance[cis] if n else np.zeros(0)
-        q = np.percentile(d, [0, 25, 50, 75, 100]) if len(d) else [0] * 5
-        rows = [("pairs", n), ("cis", int(cis.sum())), ("trans", int((~cis).sum())),
-                ("chromosomes", int(len(np.unique(np.concatenate([self.a.codes, self.b.codes])))) if n else 0),
-                ("cis distance min", int(q[0])), ("cis distance median", float(q[2])),
-                ("cis distance max", int(q[4]))]
+        cis = self.is_cis
+        d = self.distance[cis]
+        if len(d):
+            q = np.percentile(d, [0, 25, 50, 75, 100])
+            lo, hi = int(q[0]), int(q[4])
+        else:
+            q, lo, hi = [np.nan] * 5, np.nan, np.nan
+        codes = self._anchors.codes
+        rows = [("pairs", n), ("anchors", len(self._anchors)), ("cis", int(cis.sum())),
+                ("trans", int((~cis).sum())),
+                ("chromosomes", int(len(np.unique(np.concatenate([codes[self._a], codes[self._b]]))))),
+                ("cis distance min", lo), ("cis distance 25%", float(q[1])),
+                ("cis distance median", float(q[2])), ("cis distance 75%", float(q[3])),
+                ("cis distance max", hi)]
         if "score" in self.cols and n:
             sc = np.asarray(self.cols["score"], float)
             rows += [("score min", float(np.nanmin(sc))), ("score median", float(np.nanmedian(sc))),
@@ -233,21 +567,17 @@ class Pairs(TableMixin):
 
     def _repr_html_(self):
         from ._display import table_html
+        import pandas as pd
         n = len(self)
         cis = int(self.is_cis.sum()) if n else 0
-        import pandas as pd
         df = self.to_pandas()
         show, gap = (pd.concat([df.head(5), df.tail(3)]), 4) if n > 10 else (df, None)
         rows = [[("%.3g" % v if isinstance(v, float) else v) for v in r] for r in show.itertuples(index=False)]
-        return table_html(f"Pairs · {n:,} pairs ({cis:,} cis · {n - cis:,} trans)", list(df.columns), rows,
-                          gap_after=gap)
+        return table_html(f"Pairs · {n:,} pairs, {len(self._anchors):,} anchors ({cis:,} cis · {n - cis:,} trans)",
+                          list(df.columns), rows, gap_after=gap)
 
 
-def read_bedpe(filename: str, **kw) -> Pairs:
-    """A BEDPE file as :class:`Pairs` (same as ``Pairs.make``)."""
-    return Pairs.make(filename, **kw)
-
-
+# 2.0.1 helper: goes with its last caller
 def as_pairs(x, *, genome: Optional[Genome] = None) -> Pairs:
     """Pairs from a BEDPE path, a Pairs, or a frame with BEDPE columns."""
     if isinstance(x, Pairs):

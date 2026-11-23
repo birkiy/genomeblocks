@@ -71,7 +71,6 @@ import numpy as np
 
 from .bedpe import Pairs, open_cooler
 from .genome import Genome
-from .loci import Loci
 
 _SCALES = 10            # mustache.py:711, ``s = 10`` (the CLI's -i is never used)
 
@@ -109,8 +108,9 @@ class Mustache:
         out.mkdir(parents=True, exist_ok=True)
         path = out / f"{prefix}.tsv"
         L = self.loops
-        c1, c2 = L.a.chroms.astype(str), L.b.chroms.astype(str)
-        s1, e1, s2, e2 = L.a.starts, L.a.ends, L.b.starts, L.b.ends
+        A, ra, rb = L.anchors, L.a, L.b
+        c1, c2 = A.chroms[ra].astype(str), A.chroms[rb].astype(str)
+        s1, e1, s2, e2 = A.starts[ra], A.ends[ra], A.starts[rb], A.ends[rb]
         q, sc = L.cols["FDR"], L.cols["scale"]
         with open(path, "w") as f:
             f.write(HEADER)
@@ -226,9 +226,10 @@ def mustache(cool: str, *, resolution: Optional[int] = None, chromosomes: Option
     cat = {k: (np.concatenate(v) if v else np.zeros(0)) for k, v in cols.items()}
     code = cat["chrom"].astype(np.int32)
     X, Y = cat["x"].astype(np.int64), cat["y"].astype(np.int64)
-    loops = Pairs(Loci(code, X * res, (X + 1) * res, genome=g), Loci(code, Y * res, (Y + 1) * res, genome=g),
-                  {"count": cat["count"].astype(np.int64), "balanced": cat["balanced"].astype(float),
-                   "P": cat["P"].astype(float), "FDR": cat["FDR"].astype(float), "scale": cat["scale"].astype(float)})
+    loops = Pairs._from_ends(g, (code, X * res, (X + 1) * res, None), (code, Y * res, (Y + 1) * res, None),
+                             {"count": cat["count"].astype(np.int64), "balanced": cat["balanced"].astype(float),
+                              "P": cat["P"].astype(float), "FDR": cat["FDR"].astype(float),
+                              "scale": cat["scale"].astype(float)})
     T["tables"] = time.perf_counter() - t0
     out = Mustache(loops, res, dist_bp, pt, T)
     if verbose:

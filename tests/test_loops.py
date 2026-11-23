@@ -4,7 +4,7 @@ import pandas as pd
 import pytest
 
 import genomeblocks as gb
-from genomeblocks import Genome, Loci, Pairs
+from genomeblocks import Genome, Pairs
 from genomeblocks import loops as L
 from genomeblocks._smoothspline import smooth_spline
 
@@ -61,9 +61,9 @@ def test_possible_pairs_counts_every_peak_to_all_pair():
 def _loops(genome, rows, binsize=5000):
     """Pairs of bins (b1, b2) on chr1 with count / P / Q columns."""
     b1, b2, cnt, q = (np.array(v) for v in zip(*rows))
-    a = Loci(np.zeros(len(b1), np.int32), b1 * binsize, (b1 + 1) * binsize, genome=genome)
-    b = Loci(np.zeros(len(b1), np.int32), b2 * binsize, (b2 + 1) * binsize, genome=genome)
-    return Pairs(a, b, {"count": cnt, "P": q, "Q": q})
+    return Pairs.from_frame(pd.DataFrame({"chrom1": "chr1", "start1": b1 * binsize, "end1": (b1 + 1) * binsize,
+                                          "chrom2": "chr1", "start2": b2 * binsize, "end2": (b2 + 1) * binsize,
+                                          "count": cnt, "P": q, "Q": q}), genome=genome)
 
 
 def test_merge_keeps_the_best_loop_of_each_neighbourhood():
@@ -71,9 +71,10 @@ def test_merge_keeps_the_best_loop_of_each_neighbourhood():
     loops = _loops(g, [(10, 50, 9, 1e-9), (10, 51, 30, 1e-3), (10, 52, 30, 1e-3), (10, 53, 4, 1e-8),   # one chain
                        (20, 80, 5, 1e-4), (20, 81, 9, 1e-4)])                                         # a q tie
     m = L._merge(loops, 5000, neigh=2)
-    kept = sorted(zip(m.a.starts // 5000, m.b.starts // 5000))
+    s1, s2 = m.anchors.starts[m.a], m.anchors.starts[m.b]
+    kept = sorted(zip(s1 // 5000, s2 // 5000))
     assert kept == [(10, 50), (10, 53), (20, 81)]                  # 53 is 3 bins from 50; the tie goes to the count
-    chain = m.b.starts // 5000 == 50
+    chain = s2 // 5000 == 50
     assert m.cols["sum_count"][chain].tolist() == [73]
     assert m.cols["span2_start"][chain].tolist() == [50 * 5000] and m.cols["span2_end"][chain].tolist() == [54 * 5000]
     assert m.cols["strong_conn"][chain].tolist() == [1.0]
@@ -128,8 +129,8 @@ def test_fithichip_finds_the_planted_loops(planted):
     r = gb.fithichip(cool, peaks, low=5000, high=2_000_000, verbose=False)
     assert len(planted_loops) >= 3
     centre = {(bins.start[a], bins.start[b]) for a, b in planted_loops}
-    found = set(zip(r.loops.a.starts.tolist(), r.loops.b.starts.tolist()))
-    merged = set(zip(r.merged.a.starts.tolist(), r.merged.b.starts.tolist()))
+    found = set(zip(r.loops.anchors.starts[r.loops.a].tolist(), r.loops.anchors.starts[r.loops.b].tolist()))
+    merged = set(zip(r.merged.anchors.starts[r.merged.a].tolist(), r.merged.anchors.starts[r.merged.b].tolist()))
     assert centre <= found
     assert centre <= merged                                        # one loop per blob: its strongest pixel
     assert (r.loops.cols["Q"] < 0.01).all()
@@ -139,13 +140,13 @@ def test_fithichip_tested_pairs_follow_fithichip(planted):
     cool, peaks, bins, _ = planted
     r = gb.fithichip(cool, peaks, low=5000, high=2_000_000, verbose=False)
     t = r.tested
-    chroms1 = t.a.chroms
+    chroms1, s1 = t.anchors.chroms[t.a], t.anchors.starts[t.a]
     assert (t.cols["is_peak1"] | t.cols["is_peak2"]).all()
     assert ((t.cols["distance"] >= 5000) & (t.cols["distance"] <= 2_000_000)).all()
     assert np.all(np.diff(t.cols["distance"]) >= 0)
     # FitHiChIP's feature table lacks the first bin of `sort -k1,1 -k2,2n`: chrA:0-5000 is never tested
-    assert not ((chroms1 == "chrA") & (t.a.starts == 0)).any()
-    assert ((chroms1 == "chrB") & (t.a.starts == 0)).any() or not (t.b.chroms == "chrB").any()
+    assert not ((chroms1 == "chrA") & (s1 == 0)).any()
+    assert ((chroms1 == "chrB") & (s1 == 0)).any() or not (t.anchors.chroms[t.b] == "chrB").any()
 
 
 def test_fithichip_writes_fithichip_igv_files(planted, tmp_path):

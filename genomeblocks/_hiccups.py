@@ -84,7 +84,6 @@ import numpy as np
 
 from .bedpe import Pairs, open_cooler
 from .genome import Genome
-from .loci import Loci
 
 MARGIN = 20                 # HiCCUPS.regionMargin
 W1, W2 = 40, 10_000         # lambda chunks, largest observed count tested
@@ -1146,8 +1145,8 @@ def _hashset(tbl, names):
 def _as_pairs(tbl, names, g) -> Pairs:
     codes = np.array([g.code[c] for c in names], np.int32)[tbl["chrom"]] if len(tbl["chrom"]) \
         else np.zeros(0, np.int32)
-    a = Loci(codes, tbl["start1"], tbl["start1"] + tbl["res"], genome=g)
-    b = Loci(codes, tbl["start2"], tbl["start2"] + tbl["res"], genome=g)
+    end1 = (codes, tbl["start1"], tbl["start1"] + tbl["res"], None)
+    end2 = (codes, tbl["start2"], tbl["start2"] + tbl["res"], None)
     e, fdr = tbl["e"], tbl["fdr"]
     cols = {"count": tbl["observed"].astype(np.int64), "expected": e[1], "peak": tbl["peak"],
             "expectedBL": e[0], "expectedDonut": e[1], "expectedH": e[2], "expectedV": e[3],
@@ -1157,7 +1156,7 @@ def _as_pairs(tbl, names, g) -> Pairs:
     for k in ("numCollapsed", "centroid1", "centroid2", "radius"):
         if k in tbl:
             cols[k] = tbl[k]
-    return Pairs(a, b, cols)
+    return Pairs._from_ends(g, end1, end2, cols)
 
 
 def _write_bedpe(P: Pairs, path, keys, color):
@@ -1170,12 +1169,13 @@ def _write_bedpe(P: Pairs, path, keys, color):
     for k in ("numCollapsed", "centroid1", "centroid2", "radius"):
         if k in P.cols:
             cols[k] = [str(int(x)) for x in P.cols[k]]
-    chroms = P.a.chroms
+    A, ra, rb = P.anchors, P.a, P.b
+    chroms, s1, e1, s2, e2 = A.chroms[ra], A.starts[ra], A.ends[ra], A.starts[rb], A.ends[rb]
     with open(path, "w") as fh:
         fh.write(_HEADER + "".join("\t" + k for k in keys) + "\n")
         fh.write(f"# juicer_tools version {JUICER_VERSION}\n")
         for i in range(len(P)):
-            fh.write(f"{chroms[i]}\t{P.a.starts[i]}\t{P.a.ends[i]}\t{chroms[i]}\t{P.b.starts[i]}\t{P.b.ends[i]}"
+            fh.write(f"{chroms[i]}\t{s1[i]}\t{e1[i]}\t{chroms[i]}\t{s2[i]}\t{e2[i]}"
                      f"\t.\t.\t.\t.\t{color}" + "".join("\t" + cols[k][i] for k in keys) + "\n")
 
 

@@ -245,7 +245,7 @@ def _draw_bedpe(ax, track, chrom, start, end, color, arc_points=40, max_arc_heig
     cap = float(max_arc_height) if max_arc_height is not None else span * 0.5
     code = P.genome.code.get(chrom)
     if code is not None and len(P):
-        cis = P.is_cis & (P.a.codes == code)
+        cis = P.is_cis & (P.anchors.codes[P.a] == code)
         m1 = np.minimum(P.mids1, P.mids2)[cis].astype(float)
         m2 = np.maximum(P.mids1, P.mids2)[cis].astype(float)
         sc = (np.asarray(P.cols['score'], float) if 'score' in P.cols else np.ones(len(P)))[cis]
