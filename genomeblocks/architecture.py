@@ -151,14 +151,14 @@ class Architecture(TableMixin):
                   "(A.loci), so align vertex columns to A.loci rather than to the input.")
             loci = loci.sort()
         P = as_pairs(bedpe, genome=loci.genome)
-        P = P.take(loci._check(P.a).codes >= 0) if len(P) else P
-        a, b = loci._check(P.a), loci._check(P.b)
-        m1, m2 = a.centers, b.centers
-        cis = a.codes == b.codes
+        anc = loci._check(P.anchors)
+        c1, c2 = anc.codes[P.a], anc.codes[P.b]
+        m1, m2 = anc.centers[P.a], anc.centers[P.b]
+        cis = c1 == c2
         keep = np.where(cis, np.abs(m1 - m2) <= dmax, trans)
         m1, m2 = m1[keep], m2[keep]
-        A1 = Loci(a.codes[keep], np.maximum(m1 - r, 0), m1 + r, genome=loci.genome)
-        A2 = Loci(b.codes[keep], np.maximum(m2 - r, 0), m2 + r, genome=loci.genome)
+        A1 = Loci(c1[keep], np.maximum(m1 - r, 0), m1 + r, genome=loci.genome)
+        A2 = Loci(c2[keep], np.maximum(m2 - r, 0), m2 + r, genome=loci.genome)
         k1, i1 = overlap_pairs(A1, loci)
         k2, j2 = overlap_pairs(A2, loci)
         o1 = np.argsort(k1, kind="stable")

@@ -249,7 +249,7 @@ def test_hiccups_finds_the_planted_loops(planted, tmp_path):
     m = r.loops
     assert set(r.pixels) == {5000, 10000, 25000}
     for a, b in LOOPS:
-        near = (np.abs(m.a.starts - a) <= 20000) & (np.abs(m.b.starts - b) <= 20000)
+        near = (np.abs(m.anchors.starts[m.a] - a) <= 20000) & (np.abs(m.anchors.starts[m.b] - b) <= 20000)
         assert near.any(), (a, b)
     assert len(m) <= 2 * len(LOOPS)
     hit = m.cols["count"] > 1.75 * m.cols["expectedDonut"]           # the post-processing filters held
@@ -271,7 +271,8 @@ def test_hiccups_restrict_limits_the_search(planted):
     cpu = H.hiccups(planted, resolutions=(25000,), verbose=False)
     # at 25 kb the CPU path searches only the diagonal tiles (472 bins = 11.8 Mb); the planted loops are closer
     assert len(cpu.enriched[25000]) <= len(full.enriched[25000])
-    span = (cpu.enriched[25000].b.starts - cpu.enriched[25000].a.starts) // 25000
+    e = cpu.enriched[25000]
+    span = (e.anchors.starts[e.b] - e.anchors.starts[e.a]) // 25000
     assert span.max() < 472
 
 
@@ -279,7 +280,7 @@ def test_hiccups_workers_do_not_change_the_result(planted):
     one = H.hiccups(planted, resolutions=(10000,), verbose=False)
     four = H.hiccups(planted, resolutions=(10000,), workers=4, verbose=False)
     a, b = one.enriched[10000], four.enriched[10000]
-    np.testing.assert_array_equal(a.a.starts, b.a.starts)
+    np.testing.assert_array_equal(a.anchors.starts[a.a], b.anchors.starts[b.a])
     np.testing.assert_array_equal(a.cols["expectedDonut"], b.cols["expectedDonut"])
 
 

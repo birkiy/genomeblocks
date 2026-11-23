@@ -83,7 +83,6 @@ import numpy as np
 
 from .bedpe import PAIRS_FORMAT_COLUMNS, Pairs, _detect_pairs_format, open_cooler
 from .genome import Genome
-from .loci import Loci
 from .loops import _bh, _q15
 
 # strand columns (0-based) of the pairs layouts genomeblocks.bedpe knows
@@ -271,8 +270,7 @@ def maps(pairs_or_cool, peaks, *, features, resolution: int = 5000, binning_rang
     s2 = np.concatenate([r["bin2"] for r in keep]) * B if keep else np.zeros(0, np.int64)
     cat["count"] = cat["count"].astype(np.int64)
     cat["dist"] = cat["dist"].astype(np.int64)
-    tested = Pairs(Loci(chrom_a, s1, s1 + B, genome=g), Loci(chrom_a, s2, s2 + B, genome=g),
-                   {"set": set_a, **cat})
+    tested = Pairs._from_ends(g, (chrom_a, s1, s1 + B, None), (chrom_a, s2, s2 + B, None), {"set": set_a, **cat})
     with np.errstate(divide="ignore"):
         call = (cat["count"] >= count_cutoff) & (cat["ratio"] >= ratio_cutoff) & (-np.log10(cat["fdr"]) > fdr_cutoff)
     significant = _label(tested, np.flatnonzero(call), chroms, B, gap)
@@ -631,7 +629,7 @@ def _label(tested: Pairs, sig_idx, chroms, B, gap) -> Pairs:
     from scipy.sparse.csgraph import connected_components
     S = tested.take(sig_idx)
     k = int(gap // B)
-    codes = S.a.codes
+    codes = S.anchors.codes[S.a]
     # R: unique(df$chr) of rbind(AND calls, XOR calls)
     isand = S.cols["set"] == "AND"
     order_c = list(dict.fromkeys(np.r_[codes[isand], codes[~isand]].tolist()))
@@ -639,8 +637,8 @@ def _label(tested: Pairs, sig_idx, chroms, B, gap) -> Pairs:
     for c in order_c:
         rows = np.flatnonzero(codes == c)
         rows = np.r_[rows[isand[rows]], rows[~isand[rows]]]          # AND calls, then XOR calls
-        b1 = S.a.starts[rows] // B
-        b2 = S.b.starts[rows] // B
+        b1 = S.anchors.starts[S.a[rows]] // B
+        b2 = S.anchors.starts[S.b[rows]] // B
         p = S.cols["P"][rows].copy()
         if (p == 0).any():
             nz = p[p != 0]
@@ -688,7 +686,7 @@ def _label(tested: Pairs, sig_idx, chroms, B, gap) -> Pairs:
     cl = label != 0
     if cl.any():
         # classify_peaks: knee of the sorted cluster sums
-        ccode = R.a.codes[cl]
+        ccode = R.anchors.codes[R.a[cl]]
         _, first = np.unique(np.c_[ccode, label[cl]], axis=0, return_index=True)
         y = np.sort(nlp[cl][np.sort(first)], kind="stable")
         z1 = np.arange(1, len(y) + 1) / len(y)
@@ -697,8 +695,8 @@ def _label(tested: Pairs, sig_idx, chroms, B, gap) -> Pairs:
         ref = y[np.flatnonzero(u2 == u2.min())[0]]
         ctype[cl] = np.where(nlp[cl] < ref, "SharpPeak", "BroadPeak")
     keep = {k: R.cols[k] for k in ("set", "peak1", "peak2", "count", "dist", "expected", "ratio", "P", "fdr")}
-    return Pairs(R.a, R.b, {**keep, "CountNei": nei, "label": label, "NegLog10P": nlp, "ClusterSize": size,
-                            "ClusterType": ctype})
+    return Pairs(R.anchors, R.a, R.b, {**keep, "CountNei": nei, "label": label, "NegLog10P": nlp,
+                                       "ClusterSize": size, "ClusterType": ctype})
 
 
 def _format(S: Pairs, singleton_fdr: float) -> Pairs:
@@ -708,7 +706,7 @@ def _format(S: Pairs, singleton_fdr: float) -> Pairs:
     keep = np.flatnonzero(~single | (fdr < singleton_fdr))
     P = S.take(keep)
     fdr, single = fdr[keep], single[keep]
-    chrom = np.asarray(P.a.chroms, dtype=object)
+    chrom = np.asarray(P.anchors.chroms[P.a], dtype=object)
     lab = np.array([f"{c}_{l}" for c, l in zip(chrom, P.cols["label"])], dtype=object)
     summit = np.zeros(len(P))
     if len(P):
@@ -717,10 +715,11 @@ def _format(S: Pairs, singleton_fdr: float) -> Pairs:
         summit = (fdr == mn).astype(np.float64)
     summit[single] = 1
     lab[single] = [f"{s}{i}" for i, s in enumerate(lab[single], start=1)]
-    return Pairs(P.a, P.b, {"count": P.cols["count"], "expected": P.cols["expected"], "fdr": P.cols["fdr"],
-                            "P": P.cols["P"], "ratio": P.cols["ratio"], "set": P.cols["set"], "ClusterLabel": lab,
-                            "ClusterSize": P.cols["ClusterSize"], "ClusterType": P.cols["ClusterType"],
-                            "ClusterNegLog10P": P.cols["NegLog10P"], "ClusterSummit": summit})
+    return Pairs(P.anchors, P.a, P.b, {"count": P.cols["count"], "expected": P.cols["expected"],
+                                       "fdr": P.cols["fdr"], "P": P.cols["P"], "ratio": P.cols["ratio"],
+                                       "set": P.cols["set"], "ClusterLabel": lab,
+                                       "ClusterSize": P.cols["ClusterSize"], "ClusterType": P.cols["ClusterType"],
+                                       "ClusterNegLog10P": P.cols["NegLog10P"], "ClusterSummit": summit})
 
 
 def _r_num(v) -> str:
@@ -741,11 +740,12 @@ def _write_bedpe(L: Pairs, B: int, path) -> None:
     head = ["chr1", "start1", "end1", "chr2", "start2", "end2", "count", "expected", "fdr", "ClusterLabel",
             "ClusterSize", "ClusterType", "ClusterNegLog10P", "ClusterSummit"]
     c = L.cols
-    chrom = np.asarray(L.a.chroms, dtype=object)
+    chrom = np.asarray(L.anchors.chroms[L.a], dtype=object)
+    s1s, s2s = L.anchors.starts[L.a], L.anchors.starts[L.b]
     with open(path, "w") as f:
         f.write("\t".join(head) + "\n")
         for i in range(len(L)):
-            s1, s2 = int(L.a.starts[i]), int(L.b.starts[i])
+            s1, s2 = int(s1s[i]), int(s2s[i])
             f.write(f"{chrom[i]}\t{s1}\t{s1 + B}\t{chrom[i]}\t{s2}\t{s2 + B}\t{int(c['count'][i])}\t"
                     f"{_r_num(c['expected'][i])}\t{_r_num(c['fdr'][i])}\t{c['ClusterLabel'][i]}\t"
                     f"{int(c['ClusterSize'][i])}\t{c['ClusterType'][i]}\t{_r_num(c['ClusterNegLog10P'][i])}\t"

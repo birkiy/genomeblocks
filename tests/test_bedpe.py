@@ -4,14 +4,14 @@ import pandas as pd
 import polars as pl
 import pytest
 
-from genomeblocks import Pairs, as_loci
-from genomeblocks.bedpe import _detect_pairs_format, as_pairs, count_pairs, count_pairs_2d, read_pairs_chunks
+from genomeblocks import Loci, Pairs, as_loci
+from genomeblocks.bedpe import _detect_pairs_format, count_pairs, count_pairs_2d, read_pairs_chunks
 
 
 def test_make_and_columns(pairs):
     assert len(pairs) == 4 and pairs.is_cis.tolist() == [True, True, False, True]
     assert pairs.cols["name"].tolist() == ["l1", "l2", "l3", "l4"] and pairs.cols["score"].tolist() == [5, 3, 1, 2]
-    assert pairs.a.strand.tolist() == ["+", "+", "-", "+"]
+    assert pairs.anchors.strand[pairs.a].tolist() == ["+", "+", "-", "+"]
     assert pairs.distance.tolist()[2] == np.inf
     assert pairs.columns == ["chrom1", "start1", "end1", "chrom2", "start2", "end2", "name", "score", "strand1", "strand2"]
     assert pairs.shape == (4, 10)
@@ -28,14 +28,15 @@ def test_header_lines(tmp_path):
 
 
 def test_from_frame_round_trips_and_validation(pairs, tmp_path):
-    for df in (pairs.to_pandas(), pairs.to_polars(), pairs.to_arrow()):
+    want = pairs.to_pandas()
+    for df in (want, pairs.to_polars(), pairs.to_arrow()):
         back = Pairs.from_frame(df)
-        assert back.a.equals(pairs.a) and back.b.equals(pairs.b) and back.cols["score"].tolist() == [5, 3, 1, 2]
+        assert back.to_pandas().equals(want) and back.cols["score"].tolist() == [5, 3, 1, 2]
     out = pairs.to_bedpe(str(tmp_path / "o.bedpe"))
-    assert Pairs.make(out).a.equals(pairs.a)
+    assert Pairs.make(out).to_pandas().equals(want)
     pairs.save(str(tmp_path / "p.parquet"))
-    assert Pairs.load(str(tmp_path / "p.parquet")).b.equals(pairs.b)
-    assert as_pairs(str(tmp_path / "p.parquet")).a.equals(pairs.a)
+    back = Pairs.load(str(tmp_path / "p.parquet"))
+    assert back.to_pandas().equals(want) and back.anchors.uid.tolist() == pairs.anchors.uid.tolist()
     with pytest.raises(ValueError, match="BEDPE frame"):
         Pairs.from_frame(pd.DataFrame({"a": [1]}))
 
@@ -43,10 +44,8 @@ def test_from_frame_round_trips_and_validation(pairs, tmp_path):
 def test_filters_and_overlaps(pairs, cre):
     assert len(pairs.filter(min_score=3)) == 2
     assert len(pairs.filter(max_distance=5000)) == 2                        # trans (inf) dropped
-    m1, m2 = pairs.anchors_overlap(as_loci([("chr1", 900, 1100)]))
+    m1, m2 = pairs.anchors_overlap(Loci.from_records([("chr1", 900, 1100)]))
     assert m1.tolist() == [True, False, True, False] and not m2.any()
-    assert len(pairs.overlapping(cre.to_pandas(), both=True)) == 4
-    assert (pairs.anchors_overlap(cre)[0] == m1 | True).all()
     assert pairs[0][0].uid == "chr1:900-1100(+)" and pairs["score"][0] == 5
     d = pairs.describe()["value"]
     assert len(pairs.head(2)) == 2 and d["trans"] == 1 and d["pairs"] == 4

@@ -63,20 +63,22 @@ def test_peak_bins_follow_maps_including_the_first_peak_quirk():
 
 
 def test_clusters_are_connected_components_numbered_by_first_row():
-    from genomeblocks import Genome, Loci, Pairs
+    import pandas as pd
+    from genomeblocks import Genome, Pairs
     g = Genome(["chr1"])
     # bins (b1, b2): a chain 0-1-2 (0 and 2 are 6 bins apart, linked through 1), a pair, a singleton
     b = np.array([[100, 300], [500, 900], [103, 303], [106, 306], [502, 901], [800, 1000]])
     n = len(b)
-    a = Loci(np.zeros(n, np.int32), b[:, 0] * B, b[:, 0] * B + B, genome=g)
-    c = Loci(np.zeros(n, np.int32), b[:, 1] * B, b[:, 1] * B + B, genome=g)
     p = np.array([1e-5, 1e-6, 1e-7, 1e-8, 1e-9, 0.0])
-    T = Pairs(a, c, {"set": np.array(["AND"] * n, object), "peak1": np.ones(n), "peak2": np.ones(n),
-                     "count": np.full(n, 20), "dist": b[:, 1] - b[:, 0], "expected": np.ones(n),
-                     "ratio": np.full(n, 20.), "P": p, "fdr": p})
+    T = Pairs.from_frame(pd.DataFrame({
+        "chrom1": ["chr1"] * n, "start1": b[:, 0] * B, "end1": b[:, 0] * B + B,
+        "chrom2": ["chr1"] * n, "start2": b[:, 1] * B, "end2": b[:, 1] * B + B,
+        "set": np.array(["AND"] * n, object), "peak1": np.ones(n), "peak2": np.ones(n),
+        "count": np.full(n, 20), "dist": b[:, 1] - b[:, 0], "expected": np.ones(n),
+        "ratio": np.full(n, 20.), "P": p, "fdr": p}), genome=g)
     S = M._label(T, np.arange(n), ["chr1"], B, 15_000)
     # singletons first, then clusters, each in row order
-    assert (S.a.starts // B).tolist() == [800, 100, 500, 103, 106, 502]
+    assert (S.anchors.starts[S.a] // B).tolist() == [800, 100, 500, 103, 106, 502]
     assert S.cols["label"].tolist() == [0, 1, 2, 1, 1, 2]
     assert S.cols["ClusterSize"].tolist() == [1, 3, 2, 3, 3, 2]
     assert S.cols["CountNei"].tolist() == [1, 2, 2, 3, 2, 2]
@@ -167,12 +169,14 @@ def syn(tmp_path_factory):
 
 def test_maps_finds_the_planted_loops(syn):
     r, _ = syn
-    got = {(c, s1 // B, s2 // B) for c, s1, s2 in zip(r.loops.a.chroms, r.loops.a.starts, r.loops.b.starts)}
+    A = r.loops.anchors
+    got = {(c, s1 // B, s2 // B) for c, s1, s2 in zip(A.chroms[r.loops.a], A.starts[r.loops.a], A.starts[r.loops.b])}
     for c, pl in PLANTED.items():
         for a, b in pl:
             assert (c, a, b) in got
     t = r.tested
-    xor = (t.a.chroms == "chr1") & (t.a.starts == 35 * B) & (t.b.starts == 72 * B)
+    c1, s1, s2 = t.anchors.chroms[t.a], t.anchors.starts[t.a], t.anchors.starts[t.b]
+    xor = (c1 == "chr1") & (s1 == 35 * B) & (s2 == 72 * B)
     assert t.cols["set"][xor].tolist() == ["XOR"]
     # every call passes MAPS's cutoffs
     L = r.significant
@@ -182,15 +186,16 @@ def test_maps_finds_the_planted_loops(syn):
 def test_maps_tests_the_bin_pairs_maps_tests(syn):
     r, _ = syn
     t = r.tested
+    c1, s1, s2 = t.anchors.chroms[t.a], t.anchors.starts[t.a], t.anchors.starts[t.b]
     got = {}
     for c in ("chr1", "chr2"):
         for s in ("AND", "XOR"):
-            got[(c, s)] = int(((t.a.chroms == c) & (t.cols["set"] == s)).sum())
+            got[(c, s)] = int(((c1 == c) & (t.cols["set"] == s)).sum())
     assert got == MAPS_TESTED
     assert (t.cols["dist"] >= 2).all() and (t.cols["dist"] <= 200).all()
-    assert not ((t.a.starts < 2 * B) | (t.b.starts < 2 * B)).any()             # effective length 0
-    chr2_49 = (t.a.chroms == "chr2") & ((t.a.starts == 49 * B) | (t.b.starts == 49 * B))
-    assert not (t.cols["peak1"][chr2_49 & (t.a.starts == 49 * B)]).any()        # the first-peak quirk
+    assert not ((s1 < 2 * B) | (s2 < 2 * B)).any()             # effective length 0
+    chr2_49 = (c1 == "chr2") & ((s1 == 49 * B) | (s2 == 49 * B))
+    assert not (t.cols["peak1"][chr2_49 & (s1 == 49 * B)]).any()        # the first-peak quirk
 
 
 def test_maps_writes_maps_bedpe(syn, tmp_path):

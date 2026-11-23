@@ -159,12 +159,13 @@ def syn(tmp_path_factory):
 def test_mustache_finds_the_planted_loops(syn):
     cool, planted = syn
     r = M.mustache(cool, threads=2, verbose=False)
-    got = set(zip((r.loops.a.starts // 5000).tolist(), (r.loops.b.starts // 5000).tolist()))
+    A, ra, rb = r.loops.anchors, r.loops.a, r.loops.b
+    got = set(zip((A.starts[ra] // 5000).tolist(), (A.starts[rb] // 5000).tolist()))
     near = {(a + da, b + db) for a, b in planted for da in (-1, 0, 1) for db in (-1, 0, 1)}
     assert got <= near                                        # nothing but the planted blobs
     assert {p for p in planted if p[1] - p[0] <= 100} <= got  # the blobs near the diagonal, at their centre
     assert (r.loops.cols["FDR"] < 0.2).all()
-    assert set(r.loops.a.chroms.astype(str)) == {"chr1"}     # chr2 is under 1 Mb
+    assert set(A.chroms[ra].astype(str)) == {"chr1"}     # chr2 is under 1 Mb
 
 
 def test_mustache_writes_mustaches_output(syn, tmp_path):

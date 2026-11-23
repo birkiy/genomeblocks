@@ -243,9 +243,9 @@ def fithichip(cool: str, peaks, *, resolution: Optional[int] = None, chromsizes=
 
     # ── tables, merging ──
     t0 = time.perf_counter()
-    tested = Pairs(Loci(bcode[i1], bstart[i1], bend[i1], genome=g), Loci(bcode[i2], bstart[i2], bend[i2], genome=g),
-                   {"count": cc, "bias1": b1, "bias2": b2, "is_peak1": is_peak[i1], "is_peak2": is_peak[i2],
-                    "distance": d, "p": p_d, "expected": E, "p_bias": pr, "dbinom": db, "P": P, "Q": Q})
+    tested = Pairs._from_ends(g, (bcode[i1], bstart[i1], bend[i1], None), (bcode[i2], bstart[i2], bend[i2], None),
+                              {"count": cc, "bias1": b1, "bias2": b2, "is_peak1": is_peak[i1], "is_peak2": is_peak[i2],
+                               "distance": d, "p": p_d, "expected": E, "p_bias": pr, "dbinom": db, "P": P, "Q": Q})
     loops = tested.take(np.flatnonzero(Q < qvalue))
     merged = _merge(loops, binsize, neigh)
     T["merge"] = time.perf_counter() - t0
@@ -331,15 +331,16 @@ def _merge(loops: Pairs, binsize: int, neigh: int = 2) -> Pairs:
     from scipy.sparse.csgraph import connected_components
     g = loops.genome
     if len(loops) == 0:
-        return Pairs(Loci(genome=g), Loci(genome=g), {k: np.zeros(0) for k in
+        return Pairs(Loci(genome=g), np.zeros(0, np.int64), np.zeros(0, np.int64), {k: np.zeros(0) for k in
                      ("count", "P", "Q", "span1_start", "span1_end", "span2_start", "span2_end", "sum_count",
                       "strong_conn")})
-    ch = loops.a.codes.astype(np.int64)
+    A, ra, rb = loops.anchors, loops.a, loops.b
+    ch = A.codes[ra].astype(np.int64)
     cc = loops.cols["count"]
     # FitHiChIP keys a bin by end // binsize and keeps the first loop of a key in its file order
-    o = np.lexsort((-cc, loops.b.starts, loops.a.starts, ch))
-    k1 = loops.a.ends[o] // binsize
-    k2 = loops.b.ends[o] // binsize
+    o = np.lexsort((-cc, A.starts[rb], A.starts[ra], ch))
+    k1 = A.ends[ra[o]] // binsize
+    k2 = A.ends[rb[o]] // binsize
     key = (ch[o] << 42) | (k1 << 21) | k2
     key, first = np.unique(key, return_index=True)
     rows = o[first]
@@ -385,12 +386,12 @@ def _merge(loops: Pairs, binsize: int, neigh: int = 2) -> Pairs:
     strong = np.add.reduceat(inbox, np.r_[0, np.cumsum(nrow)[:-1]]) / (nrow * (hi2 - lo2 + 1))
     s = np.flatnonzero(keep)
     cs = comp[s]
-    a = Loci(ch[s].astype(np.int32), (k1[s] - 1) * binsize, k1[s] * binsize, genome=g)
-    b = Loci(ch[s].astype(np.int32), (k2[s] - 1) * binsize, k2[s] * binsize, genome=g)
-    return Pairs(a, b, {"count": cc[s], "P": P[s], "Q": Q[s], "span1_start": (lo1[cs] - 1) * binsize,
-                        "span1_end": hi1[cs] * binsize, "span2_start": (lo2[cs] - 1) * binsize,
-                        "span2_end": hi2[cs] * binsize, "sum_count": sumc[cs].astype(np.int64),
-                        "strong_conn": strong[cs]})
+    a = (ch[s].astype(np.int32), (k1[s] - 1) * binsize, k1[s] * binsize, None)
+    b = (ch[s].astype(np.int32), (k2[s] - 1) * binsize, k2[s] * binsize, None)
+    return Pairs._from_ends(g, a, b, {"count": cc[s], "P": P[s], "Q": Q[s],
+                                      "span1_start": (lo1[cs] - 1) * binsize, "span1_end": hi1[cs] * binsize,
+                                      "span2_start": (lo2[cs] - 1) * binsize, "span2_end": hi2[cs] * binsize,
+                                      "sum_count": sumc[cs].astype(np.int64), "strong_conn": strong[cs]})
 
 
 def _awk_num(v: float) -> str:
@@ -403,9 +404,10 @@ def _write_igv(P: Pairs, path) -> None:
     ``sort -k1,1 -k2,2n -k5,5n`` (chromosome names in byte order)."""
     q = _q15(P.cols["Q"])
     score = [min(500.0, -math.log(v) / math.log(10)) if v > 0 else 500 for v in q]     # awk: C's log
-    c1, c2 = P.a.chroms.astype(str), P.b.chroms.astype(str)
-    m1 = (P.a.starts + P.a.ends) / 2
-    m2 = (P.b.starts + P.b.ends) / 2
+    A, ra, rb = P.anchors, P.a, P.b
+    c1, c2 = A.chroms[ra].astype(str), A.chroms[rb].astype(str)
+    m1 = (A.starts[ra] + A.ends[ra]) / 2
+    m2 = (A.starts[rb] + A.ends[rb]) / 2
     order = sorted(range(len(P)), key=lambda i: (c1[i].encode(), m1[i], m2[i]))
     with open(path, "w") as f:
         for i in order:
