@@ -9,14 +9,13 @@ against a brute-force reduction of the per-base vector built here.
 """
 from __future__ import annotations
 
-import importlib.metadata
+import warnings
 from pathlib import Path
 
 import numpy as np
 import pybigtools
 import pytest
 
-import genomeblocks.backends.bigwig as bigwig
 from genomeblocks.backends.bigwig import PyBigToolsHandle, open_bigwig
 
 SIZES = {"chr1": 20_000, "chr2": 8_000}
@@ -124,7 +123,7 @@ def test_reader_is_wrapped_and_not_owned(bw_path, make):
         h = make(reader)
         assert type(h) is PyBigToolsHandle
         h.close()
-        np.testing.assert_allclose(reader.values("chr1", 100, 102), [V1[1]] * 2, rtol=1e-6)
+        np.testing.assert_allclose(reader.values("chr1", 100, 102, fillna=np.nan), [V1[1]] * 2, rtol=1e-6)
         np.testing.assert_allclose(h.values("chr1", 100, 102), [V1[1]] * 2, rtol=1e-12)
     finally:
         reader.close()
@@ -142,14 +141,6 @@ class _DuckHandle:
 def test_open_bigwig_rejects_other_types(src):
     with pytest.raises(TypeError):
         open_bigwig(src)
-
-
-def test_fill_keyword_follows_pybigtools_version(bw_path):
-    """First construction sets `_FILL_KW`: "fillna" on pybigtools >= 0.3, "missing" before."""
-    h = PyBigToolsHandle(bw_path)
-    h.close()
-    major, minor = (int(p) for p in importlib.metadata.version("pybigtools").split(".")[:2])
-    assert bigwig._FILL_KW == ("fillna" if (major, minor) >= (0, 3) else "missing")
 
 
 def test_no_public_attributes_and_not_a_context_manager(bw_path):
@@ -393,6 +384,48 @@ def test_stats_array_bins_not_dividing_window_follow_floor_rule(fine_bw, start, 
         h.close()
     assert not np.isnan(got).any()
     np.testing.assert_allclose(got, _reduce_bins(FINE[start:end], n_bins, stat, missing), rtol=1e-9, atol=1e-12)
+
+
+@pytest.mark.parametrize("missing", [0.0, -2.5])
+@pytest.mark.parametrize("stat", ["mean", "min", "max", "sum", "std", "coverage"])
+@pytest.mark.parametrize("start,end,n_bins", [(0, 1_000, 250),      # 182 partly covered bins, none empty
+                                              (7, 107, 50),         # 15 partly covered, 9 empty
+                                              (1_000, 1_600, 600),  # 1-bp bins: 193 empty
+                                              (1_960, 2_000, 8)],   # 4 partly covered, 2 empty past the data
+                         ids=["1000in250", "100in50", "600in600", "40in8-tail"])
+def test_stats_array_bins_dividing_window_match_brute_force(fine_bw, start, end, n_bins, stat, missing):
+    """Windows inside the chromosome whose length n_bins divides (pybigtools may bin these itself):
+    1-bp bins on gaps hold no data and take `missing`; partly covered bins count only covered bases,
+    except `coverage`, which divides by the bin width."""
+    h = PyBigToolsHandle(fine_bw)
+    try:
+        got = h.stats_array("c1", start, end, n_bins=n_bins, stat=stat, missing=missing)
+    finally:
+        h.close()
+    np.testing.assert_allclose(got, _reduce_bins(FINE[start:end], n_bins, stat, missing), rtol=1e-9, atol=1e-12)
+
+
+def test_handle_makes_pybigtools_warn_nowhere(bw2_path):
+    """The handle passes pybigtools 0.3's own keywords (`fillna`, never `missing=`), so no call warns."""
+    windows = [("chr1", 0, 1_000, 4),        # bins divide the window
+               ("chr1", 0, 1_000, 3),        # they do not
+               ("chr2", 7_900, 8_100, 4),    # runs past the chromosome end
+               ("chrX", 0, 100, 2)]          # chromosome the file lacks
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        h = PyBigToolsHandle(bw2_path)
+        try:
+            for chrom, start, end, n_bins in windows:
+                for stat in ["mean", "min", "max", "sum", "std", "coverage"]:
+                    h.stats_array(chrom, start, end, n_bins=n_bins, stat=stat)
+                    h.stats_array(chrom, start, end, n_bins=n_bins, stat=stat, missing=-1.0)
+            inside = h.values("chr2", 90, 130)
+            past = h.values("chr2", 7_990, 8_010)
+        finally:
+            h.close()
+    assert [f"{w.category.__name__}: {w.message}" for w in caught] == []
+    np.testing.assert_array_equal(np.isnan(inside), np.isnan(_per_base("bw2", "chr2", 90, 130)))
+    assert np.isnan(past[10:]).all()
 
 
 def test_stats_array_casts_numpy_integers(bw_path):

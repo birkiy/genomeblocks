@@ -2,7 +2,8 @@
 """PyBigToolsHandle.stats_array: the native pybigtools path against the per-base path.
 
 stats_array calls pybigtools' binned reader only when ``n_bins`` divides the
-window length (pybigtools bins by the documented rule only then); every other
+window length (pybigtools computes bin edges in floating point, so only then
+do they equal the documented bin rule); every other
 window is binned from per-base values. For windows of 501, 2,001 and 10,001
 bases (per-base path) and the divisible 500, 2,000 and 10,000 next to them
 (native path), this times, per window:
@@ -50,7 +51,6 @@ def main(n_windows: int):
         sys.exit("set GB_BENCH_BIGWIG to a bigWig file")
     h = open_bigwig(path)
     raw = h._h
-    fill = {bigwig._FILL_KW: 0.0}
     rec = Recorder("bigwig_handle")
     try:
         for length in LENGTHS:
@@ -61,7 +61,8 @@ def main(n_windows: int):
                 return [h.stats_array(c, s, e, n_bins=N_BINS, stat=STAT) for c, s, e in W]
 
             def native():
-                return [np.asarray(raw.values(c, s, e, bins=N_BINS, summary=STAT, exact=True, **fill), np.float64)
+                return [np.asarray(raw.values(c, s, e, bins=N_BINS, summary=STAT, exact=True, fillna=0.0),
+                                   np.float64)
                         for c, s, e in W]
 
             def per_base():

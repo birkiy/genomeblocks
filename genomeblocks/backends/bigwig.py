@@ -18,35 +18,20 @@ from __future__ import annotations
 
 import numpy as np
 
-_NATIVE = {"mean", "min", "max"}
-_STATS = _NATIVE | {"sum", "std", "coverage", "cov"}
-_FILL_KW = None
-
-
-def _fill_kwarg(h) -> str:
-    """pybigtools renamed ``missing=`` to ``fillna=`` in 0.3 (and warns on the old one)."""
-    try:
-        from importlib.metadata import version
-        major, minor = (int(x) for x in version("pybigtools").split(".")[:2])
-        return "fillna" if (major, minor) >= (0, 3) else "missing"
-    except Exception:
-        import inspect
-        try:
-            return "fillna" if "fillna" in inspect.signature(h.values).parameters else "missing"
-        except (TypeError, ValueError):
-            return "missing"
+_NATIVE = {"mean": "mean", "min": "min", "max": "max", "sum": "sum",
+           "coverage": "bin_covered", "cov": "bin_covered"}    # stat -> pybigtools summary
+_STATS = set(_NATIVE) | {"std"}                                # pybigtools' std is not the population std
 
 
 def _reduce(vals, n_bins, stat, missing):
     """Bin per-base values (NaN = no data) by the documented bin rule.
 
     Bin ``b`` covers bases ``[floor(n*b/n_bins), floor(n*(b+1)/n_bins))``, so
-    every base lies in exactly one bin. pybigtools bins this way only when
-    ``n_bins`` divides ``n``: otherwise it keeps in bin ``b`` only the bases
-    wholly inside the real-valued ``[n*b/n_bins, n*(b+1)/n_bins)`` and drops
-    those on a boundary, so such windows are binned here. ``std`` is the
-    population standard deviation; ``coverage`` is the fraction of the bin's
-    bases with data; a bin without data is ``missing``.
+    every base lies in exactly one bin. pybigtools computes its bin edges in
+    floating point, so when ``n_bins`` does not divide ``n`` an edge can sit
+    one base off; such windows are binned here. ``std`` is the population
+    standard deviation; ``coverage`` is the fraction of the bin's bases with
+    data; a bin without data is ``missing``.
     """
     n = vals.size
     if n == 0:
@@ -85,18 +70,16 @@ class PyBigToolsHandle:
 
     The native binned call runs only where pybigtools' bins equal the bin rule
     (window inside the chromosome, ``n_bins`` dividing its length); every
-    other window, and every statistic pybigtools lacks, is binned from
-    NaN-padded per-base values: ``missing`` per bin, NaN per base."""
+    other window, and ``std``, is binned from NaN-padded per-base values:
+    ``missing`` per bin, NaN per base. ``uncovered`` is left at its default,
+    so bases without data stay out of every statistic."""
     __slots__ = ("_h", "_own", "_sizes")
 
     def __init__(self, src):
-        global _FILL_KW
         import pybigtools
         self._own = isinstance(src, str) or hasattr(src, "__fspath__")
         self._h = pybigtools.open(str(src), "r") if self._own else src
         self._sizes = None
-        if _FILL_KW is None:
-            _FILL_KW = _fill_kwarg(self._h)
 
     def chroms(self):
         if self._sizes is None:
@@ -122,9 +105,13 @@ class PyBigToolsHandle:
         if stat not in _STATS:
             raise ValueError(f"unknown stat {stat!r}; use mean, min, max, sum, std or coverage")
         n = end - start
-        if stat in _NATIVE and n > 0 and n % n_bins == 0 and self._inside(chrom, start, end):
-            return np.asarray(self._h.values(chrom, start, end, bins=n_bins, summary=stat,
-                                             exact=True, **{_FILL_KW: missing}), np.float64)
+        native = _NATIVE.get(stat)
+        if native is not None and n > 0 and n % n_bins == 0 and self._inside(chrom, start, end):
+            out = np.asarray(self._h.values(chrom, start, end, bins=n_bins, summary=native,
+                                            exact=True, fillna=missing), np.float64)
+            if native == "bin_covered":                        # pybigtools gives 0, not fillna, without data
+                out[out == 0] = missing
+            return out
         return _reduce(self.values(chrom, start, end), n_bins, stat, missing)
 
     def values(self, chrom, start, end):
@@ -146,7 +133,7 @@ class PyBigToolsHandle:
             self._h.close()
 
     def _values(self, chrom, start, end):
-        return np.asarray(self._h.values(chrom, start, end, **{_FILL_KW: np.nan}), np.float64)
+        return np.asarray(self._h.values(chrom, start, end, fillna=None), np.float64)
 
 
 def open_bigwig(src) -> PyBigToolsHandle:

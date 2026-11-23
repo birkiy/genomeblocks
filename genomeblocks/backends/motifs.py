@@ -642,18 +642,6 @@ def _rc(mat):
     return mat[::-1, ::-1]
 
 
-def _scan_floor(mat) -> float:
-    """The lowest cutoff ``lightmotif.scan`` takes for ``mat``.
-
-    Its u8 prefilter maps a cutoff ``c`` to ``floor((c - lo) / f)``, with ``lo``
-    the sum of the row minima and ``f = (hi - lo) / 255``; at 0 every position,
-    the padding of the striped text included, passes and lightmotif 0.10.0
-    panics (index out of bounds). Two steps above ``lo`` keep clear of float32
-    rounding; below, the scores are computed in full and thresholded."""
-    lo, hi = mat.min(1).sum(), mat.max(1).sum()
-    return float(lo + 2 * (hi - lo) / 255)
-
-
 class Block:
     """Windows (strings) laid end to end once, scanned per motif by lightmotif."""
 
@@ -671,38 +659,23 @@ class Block:
         offsets.flags.writeable = False
         self.offsets = offsets
         self.text = "".join(seqs[i] for i in keep)
-        self._striped, self._pad = None, -1
+        self._striped = None
 
-    def _prepare(self, w: int):
-        """The striped text followed by at least ``w - 1`` N. lightmotif 0.10.0
-        reads past its buffer (index out of bounds panic) when a placement that
-        runs off the end of a text filling its last stripe passes the u8
-        prefilter (a near-match at the very end of a text whose length is a
-        multiple of the stripe width); behind an N tail every such placement
-        holds only N, which the prefilter scores at the floor."""
-        if self._pad < w - 1:
-            import lightmotif
-            self._pad = max(w - 1, 63)
-            self._striped = lightmotif.stripe(self.text + "N" * self._pad)
-        return self._striped
-
-    def _positions(self, mat, threshold, dense):
-        """Start positions in the block of hits of one (W x 4) log-odds matrix;
-        ``dense`` scores every position instead of ``lightmotif.scan``."""
+    def _positions(self, mat, threshold):
+        """Start positions in the block of hits of one (W x 4) log-odds matrix."""
         import lightmotif
-        striped = self._prepare(len(mat))
+        if self._striped is None:
+            self._striped = lightmotif.stripe(self.text)
         sm = lightmotif.ScoringMatrix({b: mat[:, k].tolist() for k, b in enumerate("ACGT")}
                                       | {"N": [float("-inf")] * len(mat)})
-        if dense:
-            return np.asarray(sm.calculate(striped).threshold(threshold), np.int64)
-        return np.fromiter((h.position for h in lightmotif.scan(sm, striped, threshold=threshold)), np.int64)
+        return np.fromiter((h.position for h in lightmotif.scan(sm, self._striped, threshold=threshold)), np.int64)
 
     def hits(self, mat, threshold, both: bool = False):
         """(input row, position in the window, strand) of every hit; strand 0 '+', 1 '-'.
 
         A cutoff at or below the lowest score the motif can reach raises
-        ``ValueError``; a text shorter than the motif or ``threshold = inf``
-        gives no hit without calling lightmotif."""
+        ``ValueError`` (every position, those covering an N included, would be
+        a hit); ``threshold = inf`` gives no hit."""
         mat = np.asarray(mat, np.float64)
         w = len(mat)
         threshold = float(threshold)
@@ -711,14 +684,13 @@ class Block:
             raise ValueError(f"threshold {threshold:g} is at or below {lowest:g}, the lowest score this motif "
                              f"can reach: every position would be a hit")
         out_r, out_p, out_s = [], [], []
-        if threshold != np.inf and len(self.text) >= w:
-            dense = not threshold >= _scan_floor(mat)
+        if threshold != np.inf:
             for strand, m in ((0, mat), (1, _rc(mat))) if both else ((0, mat),):
-                pos = self._positions(np.ascontiguousarray(m), threshold, dense)
+                pos = self._positions(np.ascontiguousarray(m), threshold)
                 if not len(pos):
                     continue
                 k = np.searchsorted(self.offsets, pos, side="right") - 1
-                ok = (k < len(self.rows)) & (pos + w <= self.offsets[np.minimum(k + 1, len(self.rows))])
+                ok = pos + w <= self.offsets[k + 1]                      # drop hits that straddle two windows
                 out_r.append(self.rows[k[ok]])
                 out_p.append(pos[ok] - self.offsets[k[ok]])
                 out_s.append(np.full(int(ok.sum()), strand, np.int8))

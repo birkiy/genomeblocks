@@ -34,9 +34,9 @@ dependencies = [
     "matplotlib",
     "tqdm",
     "polars",
-    "pybigtools>=0.2.5",
+    "pybigtools>=0.3.0",       # fillna interface; rewritten binned summaries
     "cooler",
-    "lightmotif",
+    "lightmotif>=0.10.1",      # scanner fixes
 ]
 # NOTE: graph-tool (the graph engine) is required too but has no pip
 # distribution: install it from conda-forge (`conda install -c conda-forge
