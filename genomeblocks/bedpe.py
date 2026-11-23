@@ -681,21 +681,68 @@ def _text_blocks(filename):
             yield rest
 
 
+def _first_width(block) -> int:
+    """Fields of the block's first data line; 0 when it holds comment lines only."""
+    i, n = 0, len(block)
+    while i < n:
+        j = block.find(b"\n", i)
+        j = n if j < 0 else j
+        if block[i:i + 1] != b"#":
+            return block.count(b"\t", i, j) + 1
+        i = j + 1
+    return 0
+
+
+def _wide_row(block, ncol: int):
+    """Index, among the block's data lines (blank lines counted, comment lines not), of the first
+    line with more than ``ncol`` fields; None when there is none."""
+    a = np.frombuffer(block, np.uint8)
+    ends = np.flatnonzero(a == 10)
+    if len(a) and a[-1] != 10:
+        ends = np.append(ends, len(a))
+    if not len(ends):
+        return None
+    starts = np.empty_like(ends)
+    starts[0] = 0
+    starts[1:] = ends[:-1] + 1
+    tabs = np.flatnonzero(a == 9)
+    n_tabs = np.searchsorted(tabs, ends) - np.searchsorted(tabs, starts)
+    data = a[starts] != 35                               # not a '#' line
+    wide = np.flatnonzero(data & (n_tabs >= ncol))
+    return int(np.count_nonzero(data[:wide[0]])) if len(wide) else None
+
+
 def _pairs_batches(filename: str, use: tuple, ncol: int, chunksize: int):
     """Parsed text blocks re-cut into batches of ``chunksize`` rows (zero-copy slices)."""
     import polars as pl
-    schema = {f"c{i}": pl.String for i in range(ncol + 1)}       # one column more holds wider rows
-    read = sorted(set(use) | {ncol})
+    last = ncol - 1
+    schema = {f"c{i}": pl.String for i in range(ncol)}
+    # The last column is read with the needed ones: polars cuts a wider row without a word, and
+    # "every row has its last field and the block holds last tabs per row" proves there is none.
+    opts = dict(separator="\t", has_header=False, comment_prefix="#", quote_char=None, schema=schema,
+                columns=sorted(set(use) | {last}))
+    full = b"\t" * last + b"\n"                          # a line of ncol empty fields
     pending, have, row = [], 0, 0
     for block in _text_blocks(filename):
+        width = _first_width(block)
+        if width == 0:                                   # a block of comment lines only
+            continue
         try:
-            df = pl.read_csv(block, separator="\t", has_header=False, comment_prefix="#", quote_char=None,
-                             schema=schema, columns=read)
-        except pl.exceptions.NoDataError:                # a block of comment lines only
+            if width == ncol:
+                df = pl.read_csv(block, **opts)
+            else:                                        # polars 2 takes the width from the first line:
+                df = pl.read_csv(full + block, **opts).slice(1)        # give it a full one, then drop it
+        except pl.exceptions.NoDataError:
             continue
         except Exception as e:                           # noqa: BLE001 — polars has many error classes
             raise ValueError(f"{filename}: cannot read as a tab-separated pairs file: {e}") from None
-        batch = _pairs_frame(df, use, ncol, filename, row)
+        tabs = int(np.count_nonzero(np.frombuffer(block, np.uint8) == 9))
+        if tabs != last * df.height or df[f"c{last}"].null_count():    # comment lines, short rows, or a wide one
+            wide = _wide_row(block, ncol)
+            if wide is not None:
+                raise ValueError(f"{filename}: data row {row + wide + 1} has more fields than the first "
+                                 f"data line ({ncol})")
+        batch = _pairs_frame(df, use, filename, row)
         row += df.height
         if batch.height:
             pending.append(batch)
@@ -712,14 +759,10 @@ def _pairs_batches(filename: str, use: tuple, ncol: int, chunksize: int):
         yield pending[0] if len(pending) == 1 else pl.concat(pending, rechunk=False)
 
 
-def _pairs_frame(df, use: tuple, ncol: int, filename: str, row: int):
+def _pairs_frame(df, use: tuple, filename: str, row: int):
     """One parsed block as chrom1, pos1, chrom2, pos2: blank lines dropped, malformed rows raise
     (``row`` = data rows before the block, for the line in the message)."""
     import polars as pl
-    wide = df[f"c{ncol}"]
-    if wide.null_count() < df.height:
-        k = int(np.flatnonzero(wide.is_not_null().to_numpy())[0])
-        raise ValueError(f"{filename}: data row {row + k + 1} has more fields than the first data line ({ncol})")
     cols = [df[f"c{c}"] for c in use]
     if any(s.null_count() for s in cols):
         null = np.column_stack([s.is_null().to_numpy() for s in cols])

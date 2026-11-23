@@ -918,7 +918,8 @@ def test_nearest_max_distance(G):
     df = G.nearest(L, max_distance=1000)
     kept = [abs(d) <= 1000 for _, (_, _, d) in NQ]
     assert df["gene"].tolist() == [g if k else -1 for (_, (g, _, _)), k in zip(NQ, kept)]
-    assert [n for n, k in zip(df["gene_name"], kept) if not k] == [None] * kept.count(False)
+    assert all(pd.isna(n) for n, k in zip(df["gene_name"], kept) if not k)      # None on pandas 2, NaN on pandas 3
+    assert [n for n, k in zip(df["gene_name"], kept) if k] == [n for (_, (_, n, _)), k in zip(NQ, kept) if k]
     assert df["distance"][[not k for k in kept]].isna().all()
     assert df["distance"][kept].tolist() == [float(d) for (_, (_, _, d)), k in zip(NQ, kept) if k]
 
@@ -932,7 +933,7 @@ def test_nearest_unstranded_gene_sign(tmp_path):
 def test_nearest_missing_chromosome_and_inputs(G):
     with pytest.warns(UserWarning):
         df = G.nearest(loci(("chr3", 0, 10), ("chr1", 500, 600)))
-    assert df["gene"].tolist() == [-1, 0] and df["gene_name"][0] is None and np.isnan(df["distance"][0])
+    assert df["gene"].tolist() == [-1, 0] and pd.isna(df["gene_name"][0]) and np.isnan(df["distance"][0])
     assert "chr3" in G.spans.genome.names
     with pytest.raises(TypeError, match="Loci.make"):
         G.nearest([("chr1", 500, 600)])
@@ -1159,7 +1160,8 @@ def test_to_pandas_genes(G):
     assert df["span"].tolist() == G.genes["span"].tolist() and df["tss"].tolist() == G.genes["tss"].tolist()
     S = G.select_isoforms(loci(*TA2_PEAK), r=R, verbose=False)
     sdf = S.to_pandas("genes")
-    assert sdf["canonical"].tolist() == ["ENST12.1", "ENST21.1", "ENST31.1", "ENST41.1", None, None]
+    assert sdf["canonical"].tolist()[:4] == ["ENST12.1", "ENST21.1", "ENST31.1", "ENST41.1"]
+    assert sdf["canonical"].isna().tolist() == [False] * 4 + [True] * 2         # None on pandas 2, NaN on pandas 3
     assert _frame_uids(sdf)[0] == "chr1:2000-5000(+)" and sdf["tss_start"].tolist()[:3] == [2000, 10999, 300]
 
 

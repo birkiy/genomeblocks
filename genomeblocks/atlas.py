@@ -242,9 +242,12 @@ class Atlas(TableMixin):
             if len(sep.encode()) != 1:
                 raise ValueError(f"sep must be one byte, got {sep!r}")
             import polars as pl
-            df = pl.read_csv(meta, separator=sep, has_header=columns is None,
-                             new_columns=list(columns) if columns is not None else None,
-                             infer_schema=False).to_pandas()
+            df = pl.read_csv(meta, separator=sep, has_header=columns is None, infer_schema=False)
+            if columns is not None:
+                if len(columns) != df.width:
+                    raise ValueError(f"{meta}: columns names {len(columns)} columns, the file has {df.width}")
+                df.columns = list(columns)               # by position: polars' default names differ by version
+            df = df.to_pandas()
         else:
             df = meta.copy()
         if id_col is None:
@@ -981,8 +984,8 @@ def _read_bed(path):
     skip = _header_lines(path)
     try:
         df = pl.read_csv(path, separator="\t", has_header=False, skip_rows=skip, columns=[0, 1, 2],
-                         new_columns=["chrom", "start", "end"], infer_schema=False, quote_char=None,
-                         truncate_ragged_lines=True)
+                         infer_schema=False, quote_char=None, truncate_ragged_lines=True)
+        df.columns = ["chrom", "start", "end"]     # by position: polars' default names differ by version
     except pl.exceptions.NoDataError:
         return empty
     except Exception as e:                                  # noqa: BLE001 — polars has many error classes

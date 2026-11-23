@@ -1673,7 +1673,7 @@ def test_edges_frame():
     df = A.edges_frame()
     assert list(df.columns) == ["src", "tgt", "uid1", "uid2", "chrom1", "chrom2", "cis", "w", "x"]
     assert df["src"].dtype == np.int32 and df["tgt"].dtype == np.int32 and df["cis"].dtype == bool
-    assert df["uid1"].dtype == object and df["chrom2"].dtype == object
+    assert pd.api.types.is_string_dtype(df["uid1"]) and pd.api.types.is_string_dtype(df["chrom2"])   # object or str
     assert list(zip(df["src"], df["tgt"])) == G1_ORDER
     assert df["uid1"].tolist() == [L.uid[s] for s, _ in G1_ORDER] and df["uid2"].tolist() == [L.uid[t] for _, t in G1_ORDER]
     assert df["chrom2"].tolist() == [CRE[t][0] for _, t in G1_ORDER]

@@ -346,8 +346,8 @@ class Architecture(TableMixin):
             raise ValueError(f"an edge table needs vertex rows in {src!r} / {tgt!r} or uids in "
                              f"'uid1' / 'uid2' (what edges_frame() writes); got columns {list(pdf.columns)}")
         skip = {src, tgt, "uid1", "uid2", "chrom1", "chrom2", "cis"}
-        ep = {k: pdf[k].to_numpy(np.float64) for k in pdf.columns
-              if k not in skip and np.issubdtype(pdf[k].dtype, np.number) and pdf[k].dtype != bool}
+        ep = {k: pdf[k].to_numpy(np.float64) for k in pdf.columns       # numeric, not bool; a pandas text
+              if k not in skip and pdf[k].dtype.kind in "iuf"}          # or other extension type is not
         return cls(loci, s, t, ep=ep, name=name)
 
     @classmethod

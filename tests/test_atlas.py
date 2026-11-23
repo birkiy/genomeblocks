@@ -520,6 +520,9 @@ def test_attach_meta_from_a_file(atlas, tmp_path):
     assert atlas.meta.columns.tolist() == ["rank"] and atlas.meta["rank"].tolist() == ["1", "2", "3", "4"]
     with pytest.raises(ValueError):
         atlas.attach_meta(str(g), columns=["id", "rank"], sep="::")
+    with pytest.raises(ValueError, match="1 columns, the file has 2"):               # names must cover every column
+        atlas.attach_meta(str(g), columns=["id"], sep=",")
+    assert atlas.meta.columns.tolist() == ["rank"]                                   # and meta is left as it was
 
 
 def test_attach_meta_errors_leave_meta_unchanged(atlas):

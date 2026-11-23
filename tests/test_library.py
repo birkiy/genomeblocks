@@ -432,7 +432,7 @@ def test_to_pandas(lib3):
     assert list(df.columns) == ["name", "description", "width", "consensus"]
     assert isinstance(df.index, pd.RangeIndex) and df.index.tolist() == [0, 1, 2]
     assert df["width"].dtype == np.int64
-    assert df["name"].dtype == object and df["description"].dtype == object and df["consensus"].dtype == object
+    assert all(pd.api.types.is_string_dtype(df[c]) for c in ("name", "description", "consensus"))   # object or str
     assert df["name"].tolist() == ["M1", "M2", "M3"]
     assert df["description"].tolist() == ["TFA", "TFB", ""]
     assert df["width"].tolist() == [3, 4, 6]
