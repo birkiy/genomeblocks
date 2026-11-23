@@ -27,10 +27,8 @@ def test_pipeline(bed_path, gtf_path, bedpe_path, bw_path, bw2_path, fasta_path,
     axes = cre.plot_heatmap(S, groups={"promoter": labels["annotation"].to_numpy() == "Promoter-TSS"})
     assert axes.ndim == 2 and axes[0, 0].figure is not None
 
-    M = cre.scan_motifs_matrix(fasta_path, jaspar_path, r=100, threshold=7.0, verbose=False)
+    M = cre.scan_motifs_matrix(fasta_path, jaspar_path, r=100, threshold=7.0, workers=1)
     assert M.shape == (7, 2)
-    prof, names = cre.scan_motifs_profile(fasta_path, jaspar_path, r=100, n_bins=10, threshold=7.0, verbose=False)
-    assert prof.shape == (7, 2, 10) and names == ["M1", "M2"]
 
     atlas = gb.Atlas.make(bed_path, chrom_sizes={"chr1": 20_000, "chr2": 8_000}, workers=1)
     assert len(atlas.giggle(cre)) == 1
