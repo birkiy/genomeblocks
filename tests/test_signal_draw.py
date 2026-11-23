@@ -46,7 +46,7 @@ def test_compare_heatmap(cre, bw_path, bw2_path):
     a, b = cre.head(4), cre.tail(5)
     fig, union, S, groups = sd.compare_heatmap(a, b, [bw_path, bw2_path], n_bins=10, flank=500, normalize=False)
     assert fig.axes and len(union) == len(a | b) - len(a & b) and S.shape[0] == len(union)
-    fig, *_ = gb.compare_heatmap(a.to_pandas(), b, [bw_path], n_bins=10, flank=500, normalize=True, samples=["x"])
+    fig, *_ = sd.compare_heatmap(a.to_pandas(), b, [bw_path], n_bins=10, flank=500, normalize=True, samples=["x"])
     assert fig.axes
     S = np.random.default_rng(0).random((len(union), 4, 10))
     merged = {"x": [0, 1], "y": [2, 3]}

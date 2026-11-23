@@ -8,6 +8,7 @@ import numpy as np
 import pytest
 
 import genomeblocks as gb
+from genomeblocks.bam import coverage
 from genomeblocks.browserview import _detect_track_type
 from genomeblocks.view import View
 
@@ -58,7 +59,7 @@ def test_browser_bam_track(tmp_path, cre):
     pysam.index(str(tmp_path / "t.bam"))
     (tmp_path / "ref.fa").write_text(">chr1\n" + "ACGT" * 5000 + "\n")
     pysam.faidx(str(tmp_path / "ref.fa"))
-    assert gb.coverage(str(tmp_path / "t.bam"), "chr1:1,000-1,100").max() == 14
+    assert coverage(str(tmp_path / "t.bam"), "chr1:1,000-1,100").max() == 14
     with pytest.raises(ValueError, match="reference"):
         gb.browser("chr1:900-1200", {"bam": str(tmp_path / "t.bam")})
     fig, axes = gb.browser("chr1:950-1150", {"bam": str(tmp_path / "t.bam"), "CRE": cre}, reference=str(tmp_path / "ref.fa"))

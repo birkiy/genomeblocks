@@ -2,8 +2,8 @@
 import numpy as np
 import pytest
 
-import genomeblocks as gb
 from genomeblocks import Genome, as_loci, hichip, se
+from genomeblocks.bam import bam_to_bigwig, coverage
 
 from conftest import CHROM_SIZES
 
@@ -22,7 +22,7 @@ def test_bam_pileup_needs_pysam_or_counts(tmp_path):
     pysam.index(str(tmp_path / "t.bam"))
     c = pileup_counts(str(tmp_path / "t.bam"), "chr1", 90, 130)       # chr1 -> 1 resolved
     assert c.shape == (4, 40) and c[0].max() == 5 and c[1:].sum() == 0
-    assert gb.coverage(str(tmp_path / "t.bam"), ("chr1", 90, 130)).sum() == 100
+    assert coverage(str(tmp_path / "t.bam"), ("chr1", 90, 130)).sum() == 100
     (tmp_path / "r.fa").write_text(">1\n" + "C" * 2000 + "\n")
     pysam.faidx(str(tmp_path / "r.fa"))
     assert reference_seq(str(tmp_path / "r.fa"), "chr1", -5, 10) == "N" * 5 + "C" * 10
@@ -166,14 +166,14 @@ def _read_back(path, chrom, size):
 def test_bam_to_bigwig_per_base_depth_follows_the_aligned_blocks(tmp_path):
     pysam = pytest.importorskip("pysam")
     reads = _write_test_bam(tmp_path / "t.bam", pysam)
-    out = gb.bam_to_bigwig(str(tmp_path / "t.bam"), str(tmp_path / "t.bw"))
+    out = bam_to_bigwig(str(tmp_path / "t.bam"), str(tmp_path / "t.bw"))
     for tid, chrom, size in ((0, "chr1", 2000), (1, "chr2", 500)):
         want = _depth([b for r in _counted(reads) if r["tid"] == tid for b in _blocks(r)], size)
         assert np.array_equal(_read_back(out, chrom, size), want)
     got = _read_back(out, "chr1", 2000)
     assert got[320:420].sum() == 0 and got[610:615].sum() == 0          # the intron and the deletion hold nothing
     assert got[700:730].sum() == 30 and got[800:830].sum() == 0         # duplicates count unless ignored; secondary never
-    dup = gb.bam_to_bigwig(str(tmp_path / "t.bam"), str(tmp_path / "d.bw"), ignore_duplicates=True, min_mapq=10)
+    dup = bam_to_bigwig(str(tmp_path / "t.bam"), str(tmp_path / "d.bw"), ignore_duplicates=True, min_mapq=10)
     want = _depth([b for r in _counted(reads, dup=True, mapq=10) if r["tid"] == 0 for b in _blocks(r)], 2000)
     assert np.array_equal(_read_back(dup, "chr1", 2000), want)
     assert _read_back(dup, "chr1", 2000)[900:930].sum() == 0
@@ -182,7 +182,7 @@ def test_bam_to_bigwig_per_base_depth_follows_the_aligned_blocks(tmp_path):
 def test_bam_to_bigwig_bins_count_each_read_once(tmp_path):
     pysam = pytest.importorskip("pysam")
     reads = _write_test_bam(tmp_path / "t.bam", pysam)
-    out = gb.bam_to_bigwig(str(tmp_path / "t.bam"), str(tmp_path / "b.bw"), bin_size=50)
+    out = bam_to_bigwig(str(tmp_path / "t.bam"), str(tmp_path / "b.bw"), bin_size=50)
     for tid, chrom, size in ((0, "chr1", 2000), (1, "chr2", 500)):
         nb = (size + 49) // 50
         want = np.zeros(nb)
@@ -203,37 +203,37 @@ def test_bam_to_bigwig_extension_pairs_normalisation_and_workers(tmp_path):
     # extend=60: every read to 60 bases along its strand (longer reads kept)
     frag = [(r["pos"], max(_blocks(r)[-1][1], r["pos"] + 60)) if not r["flag"] & 16
             else (min(r["pos"], _blocks(r)[-1][1] - 60), _blocks(r)[-1][1]) for r in ok if r["tid"] == 0]
-    got = _read_back(gb.bam_to_bigwig(bam, str(tmp_path / "e.bw"), extend=60), "chr1", 2000)
+    got = _read_back(bam_to_bigwig(bam, str(tmp_path / "e.bw"), extend=60), "chr1", 2000)
     assert np.array_equal(got, _depth(frag, 2000))
     # pairs: the proper pair once over 1000-1200; other reads over their span
     pairs = [(1000, 1200)] + [(r["pos"], _blocks(r)[-1][1]) for r in ok if r["tid"] == 0 and not r["flag"] & 1]
-    got = _read_back(gb.bam_to_bigwig(bam, str(tmp_path / "p.bw"), extend="pairs"), "chr1", 2000)
+    got = _read_back(bam_to_bigwig(bam, str(tmp_path / "p.bw"), extend="pairs"), "chr1", 2000)
     assert np.array_equal(got, _depth(pairs, 2000))
     # CPM / RPKM / BPM / RPGC scale the raw counts by deepTools' factors
-    raw = _read_back(gb.bam_to_bigwig(bam, str(tmp_path / "r.bw"), bin_size=50), "chr1", 2000)
+    raw = _read_back(bam_to_bigwig(bam, str(tmp_path / "r.bw"), bin_size=50), "chr1", 2000)
     n = len(ok)
     for norm, factor in (("CPM", 1e6 / n), ("RPKM", 1e9 / (n * 50))):
-        got = _read_back(gb.bam_to_bigwig(bam, str(tmp_path / f"{norm}.bw"), bin_size=50, normalize=norm), "chr1", 2000)
+        got = _read_back(bam_to_bigwig(bam, str(tmp_path / f"{norm}.bw"), bin_size=50, normalize=norm), "chr1", 2000)
         assert np.allclose(got, raw * factor, rtol=1e-6)
     bins_sum = sum(len({x // 50 for a, b in _blocks(r) for x in range(a, b)}) for r in ok)
-    got = _read_back(gb.bam_to_bigwig(bam, str(tmp_path / "bpm.bw"), bin_size=50, normalize="BPM"), "chr1", 2000)
+    got = _read_back(bam_to_bigwig(bam, str(tmp_path / "bpm.bw"), bin_size=50, normalize="BPM"), "chr1", 2000)
     assert np.allclose(got, raw * 1e6 / bins_sum, rtol=1e-6)
-    got = _read_back(gb.bam_to_bigwig(bam, str(tmp_path / "g.bw"), normalize="RPGC", effective_genome_size=2500, extend=60),
+    got = _read_back(bam_to_bigwig(bam, str(tmp_path / "g.bw"), normalize="RPGC", effective_genome_size=2500, extend=60),
                      "chr1", 2000)
     assert np.allclose(got, _depth(frag, 2000) * 2500 / (n * 60), rtol=1e-6)
     # processes give the same file; chroms= writes only those
-    one = _read_back(gb.bam_to_bigwig(bam, str(tmp_path / "w1.bw")), "chr1", 2000)
-    two = _read_back(gb.bam_to_bigwig(bam, str(tmp_path / "w2.bw"), workers=2), "chr1", 2000)
+    one = _read_back(bam_to_bigwig(bam, str(tmp_path / "w1.bw")), "chr1", 2000)
+    two = _read_back(bam_to_bigwig(bam, str(tmp_path / "w2.bw"), workers=2), "chr1", 2000)
     assert np.array_equal(one, two)
-    only = gb.bam_to_bigwig(bam, str(tmp_path / "c.bw"), chroms="chr2")
+    only = bam_to_bigwig(bam, str(tmp_path / "c.bw"), chroms="chr2")
     assert _read_back(only, "chr1", 2000).sum() == 0 and _read_back(only, "chr2", 500).sum() > 0
     with pytest.raises(ValueError, match="effective_genome_size"):
-        gb.bam_to_bigwig(bam, str(tmp_path / "x.bw"), normalize="RPGC")
+        bam_to_bigwig(bam, str(tmp_path / "x.bw"), normalize="RPGC")
     with pytest.raises(ValueError, match="normalize"):
-        gb.bam_to_bigwig(bam, str(tmp_path / "x.bw"), normalize="TPM")
+        bam_to_bigwig(bam, str(tmp_path / "x.bw"), normalize="TPM")
     with pytest.raises(ValueError, match="not in the BAM"):
-        gb.bam_to_bigwig(bam, str(tmp_path / "x.bw"), chroms="chrX")
+        bam_to_bigwig(bam, str(tmp_path / "x.bw"), chroms="chrX")
     import shutil
     shutil.copy(bam, tmp_path / "noindex.bam")
     with pytest.raises(ValueError, match="no index"):
-        gb.bam_to_bigwig(str(tmp_path / "noindex.bam"), str(tmp_path / "x.bw"))
+        bam_to_bigwig(str(tmp_path / "noindex.bam"), str(tmp_path / "x.bw"))

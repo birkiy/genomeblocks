@@ -8,11 +8,11 @@ import numpy as np
 import pandas as pd
 import pytest
 
-import genomeblocks as gb
 from conftest import (RNASEQ_GENES, RNASEQ_SAMPLES, RNASEQ_TX, requires, rnaseq_gene_counts,
                       rnaseq_matrices)
 from genomeblocks import Expression
 from genomeblocks.expression import sample_name, sniff_format
+from genomeblocks.signal import tmm
 
 # ── reference numbers computed in R on the fixture files ───────────────────────
 # tximport 1.34.0: tximport(files, type="salmon", tx2gene, countsFromAbundance=..., ignoreTxVersion=TRUE,
@@ -333,7 +333,7 @@ def test_signal_tmm_unchanged_rule(bw_path, cre):
     from genomeblocks._norm import tmm_factors
     S = cre.signal(bw_path, n_bins=4, flank=200)
     cube = np.concatenate([S, S * 2.0], axis=1)
-    out = gb.tmm(cube)
+    out = tmm(cube)
     np.testing.assert_allclose(out[:, 0], out[:, 1])
     assert tmm_factors(np.array([[10.0, 20.0], [5.0, 10.0], [1.0, 2.0]])).tolist() == pytest.approx([1.0, 1.0])
 

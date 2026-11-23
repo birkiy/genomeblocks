@@ -3,6 +3,7 @@ import numpy as np
 
 import genomeblocks as gb
 from genomeblocks import Architecture, Genes, Loci
+from genomeblocks.signal import tmm
 
 
 def test_pipeline(bed_path, gtf_path, bedpe_path, bw_path, bw2_path, fasta_path, jaspar_path, tmp_path):
@@ -21,7 +22,7 @@ def test_pipeline(bed_path, gtf_path, bedpe_path, bw_path, bw2_path, fasta_path,
 
     S = cre.signal([bw_path, bw2_path], n_bins=20, flank=500, verbose=False, progress=False)
     assert S.shape == (7, 2, 20) and S.max() > 0
-    norm = gb.tmm(S)
+    norm = tmm(S)
     assert norm.shape == S.shape
     fig = cre.plot_heatmap(S, groups={"promoter": labels["annotation"].to_numpy() == "Promoter-TSS"})
     assert fig.axes
