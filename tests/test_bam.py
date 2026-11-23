@@ -2,7 +2,7 @@
 import numpy as np
 import pytest
 
-from genomeblocks import Genome, as_loci, hichip, se
+from genomeblocks import Genome, Loci, hichip, se
 from genomeblocks.bam import bam_to_bigwig, coverage
 
 from conftest import CHROM_SIZES
@@ -29,18 +29,18 @@ def test_bam_pileup_needs_pysam_or_counts(tmp_path):
 
 
 def test_stitch_peaks_from_peak_boundaries():
-    peaks = as_loci([("chr1", 1000, 1500), ("chr1", 1600, 2000), ("chr1", 2500, 3000), ("chr1", 10_000, 11_000),
-                     ("chr1", 40_000, 40_500), ("chr2", 100, 200)])
+    peaks = Loci.from_records([("chr1", 1000, 1500), ("chr1", 1600, 2000), ("chr1", 2500, 3000),
+                               ("chr1", 10_000, 11_000), ("chr1", 40_000, 40_500), ("chr2", 100, 200)])
     st = se.stitch_peaks(peaks)
     assert st.to_records() == [("chr1", 1000, 11_000, "."), ("chr1", 40_000, 40_500, "."), ("chr2", 100, 200, ".")]
     assert st.cols["n_peaks"].tolist() == [4, 1, 1]
     assert se.stitch_peaks(peaks.to_pandas(), stitch=1000).to_records()[0] == ("chr1", 1000, 3000, ".")
-    assert len(se.stitch_peaks(as_loci([]))) == 0
+    assert len(se.stitch_peaks(Loci())) == 0
 
 
 def test_call_se(bw_path):
-    peaks = as_loci([("chr1", 1000, 1500), ("chr1", 1600, 2000), ("chr1", 2500, 3000), ("chr1", 10_000, 11_000),
-                     ("chr1", 15_000, 15_500), ("chr2", 100, 200)])
+    peaks = Loci.from_records([("chr1", 1000, 1500), ("chr1", 1600, 2000), ("chr1", 2500, 3000),
+                               ("chr1", 10_000, 11_000), ("chr1", 15_000, 15_500), ("chr2", 100, 200)])
     ses, every = se.call_se(peaks.to_pandas(), bw_path, stitch=1000, return_all=True)
     assert list(every.cols) == ["n_peaks", "score", "rank"] and len(every) == 4
     pos = every.cols["score"] > 0
@@ -55,8 +55,8 @@ def test_call_se(bw_path):
 
 
 def test_call_se_forwards_signal_keywords(bw_path):
-    peaks = as_loci([("chr1", 1000, 1500), ("chr1", 1600, 2000), ("chr1", 2500, 3000), ("chr1", 10_000, 11_000),
-                     ("chr1", 15_000, 15_500), ("chr2", 100, 200)])
+    peaks = Loci.from_records([("chr1", 1000, 1500), ("chr1", 1600, 2000), ("chr1", 2500, 3000),
+                               ("chr1", 10_000, 11_000), ("chr1", 15_000, 15_500), ("chr2", 100, 200)])
     plain = se.call_se(peaks, bw_path, stitch=1000)
     shown = se.call_se(peaks, bw_path, stitch=1000, progress=True)
     assert shown.to_records() == plain.to_records()
@@ -65,8 +65,8 @@ def test_call_se_forwards_signal_keywords(bw_path):
 
 
 def test_nearest_gene_within_recodes_genomes():
-    regions = as_loci([("chr3", 5, 10), ("chr2", 0, 20)])
-    tss = as_loci([("chr2", 5, 6)])
+    regions = Loci.from_records([("chr3", 5, 10), ("chr2", 0, 20)])
+    tss = Loci.from_records([("chr2", 5, 6)])
     assert se.nearest_gene_within(regions, tss, 100).tolist() == [-1, 0]
 
 
@@ -237,3 +237,24 @@ def test_bam_to_bigwig_extension_pairs_normalisation_and_workers(tmp_path):
     shutil.copy(bam, tmp_path / "noindex.bam")
     with pytest.raises(ValueError, match="no index"):
         bam_to_bigwig(str(tmp_path / "noindex.bam"), str(tmp_path / "x.bw"))
+
+
+def test_hichip_coverage_matches_per_base_depth():
+    rng = np.random.default_rng(5)
+    chrom = rng.choice(["chr1", "chr2", "chr10"], 300)
+    start = rng.integers(0, 10_000, 300)
+    length = rng.integers(1, 300, 300)
+    length[rng.random(300) < 0.1] = 0                                # some zero-length rows
+    L = Loci.from_frame({"chrom": chrom, "start": start, "end": start + length}, on_duplicate="first")
+    depth = {c: np.zeros(10_400, np.int64) for c in ("chr1", "chr2", "chr10")}
+    for c, s, e in zip(L.chroms, L.starts, L.ends):
+        depth[c][s:e] += 1
+    seen = []
+    for c, st, en, d in hichip.coverage(L):
+        seen.append(c)
+        got = np.zeros(10_400, np.int64)
+        for s, e, v in zip(st, en, d):
+            got[s:e] = v
+        assert (got == depth[c]).all(), c
+        assert (d > 0).all() and not np.any((st[1:] == en[:-1]) & (d[1:] == d[:-1]))     # touching equal runs merged
+    assert seen == sorted(seen)

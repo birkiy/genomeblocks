@@ -1,38 +1,39 @@
 """Interoperability: genomeblocks tables in and out of the Python ecosystem.
 
-Anything interval-like goes in through :func:`as_loci` — which every
-genomeblocks function uses on its inputs — and every table converts back out:
+A ``Loci`` is built by its constructors and converts back out through the
+tables every library reads:
 
     ===================  =====================================  ===================================
     library / format     in                                     out
     ===================  =====================================  ===================================
-    BED / narrowPeak     ``Loci.make(path)``, ``as_loci(path)``  ``L.to_bed(path)``
-    parquet              ``Loci.load(path)``                     ``L.save(path)``
-    pandas               ``Loci.from_frame(df)``                 ``L.to_pandas()``
-    polars               ``Loci.from_frame(df)``                 ``L.to_polars()``
-    pyarrow              ``Loci.from_frame(table)``              ``L.to_arrow()``
-    bioframe             ``Loci.from_frame(df)``                 ``L.to_bioframe()``
-    pyranges             ``Loci.from_pyranges(gr)``              ``L.to_pyranges()``
-    pybedtools           ``Loci.from_bedtool(bt)``               ``L.to_bedtool()``
-    cgranges             —                                       ``L.to_cgranges()``
-    AnnData (scATAC)     ``Loci.from_anndata(adata)``            ``L.to_anndata(X)``
-    Biopython            —                                       ``L.to_seqrecords(fasta)``
-    xarray               —                                       ``cube_to_xarray(S, L)``
+    BED / narrowPeak     ``Loci.make(path)``                    ``L.to_bed(path)``
+    parquet              ``Loci.load(path)``                    ``L.save(path)``
+    pandas               ``Loci.from_frame(df)``                ``L.to_pandas()``
+    polars               ``Loci.from_frame(df)``                ``L.to_polars()``
+    pyarrow              ``Loci.from_frame(table)``             ``L.to_arrow()``
+    bioframe             ``Loci.from_frame(df)``                ``L.to_pandas()``
+    pyranges             ``Loci.from_pyranges(gr)``             ``L.to_pandas()``
+    pybedtools           ``Loci.from_bedtool(bt)``              ``L.to_bed(path)``
+    AnnData (scATAC)     ``Loci.from_anndata(adata)``           ``cube_to_anndata(S, L)``
+    xarray               —                                      ``cube_to_xarray(S, L)``
     ===================  =====================================  ===================================
 
-Frames are read as 0-based, half-open intervals (BED / bioframe / pyranges
-convention). Row order is always kept, so a frame's rows, an AnnData's
-``var`` and the resulting Loci line up one to one.
+Other libraries also take the table itself through the Arrow C stream and the
+dataframe interchange protocol. Frames are read as 0-based, half-open
+intervals (BED / bioframe / pyranges convention). Row order is always kept,
+so a frame's rows, an AnnData's ``var`` and the resulting Loci line up one to
+one.
 """
 from __future__ import annotations
 
 import os
 import re
+import warnings
 from typing import Optional
 
 import numpy as np
 
-from .genome import Genome
+from .genome import Genome, _check_names
 from .locus import Locus
 
 _CHROM = ("chrom", "chromosome", "chr", "seqnames", "seqname", "seqid", "contig", "#chrom",
@@ -41,7 +42,6 @@ _START = ("start", "chromstart", "begin", "start_position", "txstart")
 _END = ("end", "chromend", "stop", "end_position", "txend")
 _STRAND = ("strand",)
 _NAME_RE = re.compile(r"^(?P<chrom>.+?)[:_-](?P<start>\d+)[-_:](?P<end>\d+)$")
-_SCODE = {".": 0, "+": 1, "-": 2, "*": 0, "1": 1, "-1": 2, "": 0}
 _EXPECTED = ("expected columns for the chromosome, start and end, e.g. chrom/start/end (bioframe), "
              "Chromosome/Start/End (pyranges), seqnames/start/end or chr/chromStart/chromEnd — "
              "or pass chrom=, start=, end= to name them")
@@ -156,7 +156,7 @@ def _strand_codes(values) -> np.ndarray:
 
 
 def loci_from_frame(df, chrom=None, start=None, end=None, strand=None, *, keep=True,
-                    genome: Optional[Genome] = None):
+                    genome: Optional[Genome] = None, on_duplicate: str = "raise"):
     """Loci from any table :func:`frame` accepts; row order kept.
 
     Columns are found by name (case-insensitive: chrom / chromosome / chr /
@@ -164,9 +164,12 @@ def loci_from_frame(df, chrom=None, start=None, end=None, strand=None, *, keep=T
     End, strand / Strand), or given with ``chrom=``, ``start=``, ``end=``,
     ``strand=``. A frame without such names but with a text column and two
     integer columns first (``read_csv(header=None)`` on a BED) is read by
-    position. ``keep=True`` keeps every other column (a list keeps those)."""
+    position. ``keep=True`` keeps every other column (a list keeps those).
+    A repeated interval raises unless ``on_duplicate='first'``."""
     import narwhals as nw
-    from .loci import Loci
+    from .loci import Loci, _encode
+    if on_duplicate not in ("raise", "first"):
+        raise ValueError(f"on_duplicate is 'raise' or 'first', not {on_duplicate!r}")
     f = df if isinstance(df, nw.DataFrame) else frame(df)
     if f is None:
         raise TypeError(f"expected a table (pandas / polars / pyarrow / dict of columns), "
@@ -199,10 +202,10 @@ def loci_from_frame(df, chrom=None, start=None, end=None, strand=None, *, keep=T
         extra = [k for k in keep if k in cols]
     else:
         extra = []
-    codes = g.encode(_col(f, c).astype(object)) if len(f) else np.zeros(0, np.int32)
+    codes = _encode(g, _col(f, c).astype(object), stacklevel=5) if len(f) else np.zeros(0, np.int32)
     return Loci(codes, _col(f, s).astype(np.int64), _col(f, e).astype(np.int64),
                 _strand_codes(_col(f, d)) if d is not None else None,
-                genome=g, cols={str(k): _col(f, k) for k in extra})
+                genome=g, cols={str(k): _col(f, k) for k in extra}, on_duplicate=on_duplicate)
 
 
 def loci_from_pyranges(gr, **kw):
@@ -211,24 +214,26 @@ def loci_from_pyranges(gr, **kw):
 
 
 def loci_from_bedtool(bt, **kw):
-    """Loci from a pybedtools BedTool. A BED-like file it wraps is read exactly
-    as :func:`as_loci` reads that path (header lines skipped, file order kept);
-    other BedTools go through :func:`frame`."""
+    """Loci from a pybedtools BedTool. A BED-like file it wraps is read from that
+    path (header lines skipped, file order kept, every extra column unless
+    ``keep`` says otherwise); other BedTools go through :func:`frame`."""
     fn = getattr(bt, "fn", None)
     named = any(kw.get(k) is not None for k in ("chrom", "start", "end", "strand"))
     if isinstance(fn, str) and os.path.isfile(fn) and not named and bt.file_type in ("bed", "empty"):
-        return as_loci(fn, genome=kw.get("genome"), keep=kw.get("keep", True))
+        return _read_path(fn, genome=kw.get("genome"), keep=kw.get("keep", True),
+                          on_duplicate=kw.get("on_duplicate", "raise"))
     return loci_from_frame(bt, **kw)
 
 
-def loci_from_anndata(adata, axis: str = "var", *, genome: Optional[Genome] = None, keep=True):
+def loci_from_anndata(adata, axis: str = "var", *, genome: Optional[Genome] = None, keep=True,
+                      on_duplicate: str = "raise"):
     """The regions of an AnnData axis ('var' for scATAC peaks), in its order:
     chrom/start/end columns when present, else parsed from the names."""
     import pandas as pd
     fr = adata.var if axis == "var" else adata.obs
     cols = list(fr.columns)
     if all(_find(cols, w, None) is not None for w in (_CHROM, _START, _END)):
-        return loci_from_frame(fr.reset_index(drop=True), keep=keep, genome=genome)
+        return loci_from_frame(fr.reset_index(drop=True), keep=keep, genome=genome, on_duplicate=on_duplicate)
     names = pd.Series(fr.index.astype(str))
     parts = names.str.extract(_NAME_RE)
     if parts["chrom"].isna().any():
@@ -239,10 +244,10 @@ def loci_from_anndata(adata, axis: str = "var", *, genome: Optional[Genome] = No
             "end": parts["end"].astype(np.int64).to_numpy()}
     for k in (cols if keep is True else (keep or [])):
         data[k] = fr[k].to_numpy()
-    return loci_from_frame(data, keep=True, genome=genome)
+    return loci_from_frame(data, keep=True, genome=genome, on_duplicate=on_duplicate)
 
 
-def _read_table_file(path: str, *, genome=None, keep=True):
+def _read_table_file(path: str, *, genome=None, keep=True, on_duplicate: str = "raise"):
     """CSV / TSV with a header row (a UCSC ``#chrom  chromStart ...`` header
     counts), or a header-less BED-like .txt / .tsv whose columns then get the
     BED names (name, score, strand, ...). Leading ``#`` / track / browser /
@@ -282,21 +287,31 @@ def _read_table_file(path: str, *, genome=None, keep=True):
         if names is None:
             names = _bed_names(low, len(fields), [f.strip() for f in fields])
         df = pd.read_csv(path, sep=sep, header=None, skiprows=skip, names=names)
-    return loci_from_frame(df, keep=keep, genome=genome)
+    return loci_from_frame(df, keep=keep, genome=genome, on_duplicate=on_duplicate)
 
 
+def _read_path(path: str, *, genome=None, keep=True, on_duplicate: str = "raise"):
+    """A table of intervals from a file, in file order: parquet through ``Loci.load``, ``.csv`` /
+    ``.tsv`` / ``.txt`` through the delimited-table reader, anything else through ``Loci.make``."""
+    from .loci import Loci
+    low = path.lower().removesuffix(".gz")
+    if low.endswith((".parquet", ".pq")):
+        return Loci.load(path, genome=genome, on_duplicate=on_duplicate)
+    if low.endswith((".csv", ".tsv", ".txt")):
+        return _read_table_file(path, genome=genome, keep=keep, on_duplicate=on_duplicate)
+    return Loci.make(path, genome=genome, keep=keep, sort=False, on_duplicate=on_duplicate)
+
+
+# 2.0.1 helper: goes with its last caller
 def as_loci(x, *, genome: Optional[Genome] = None, keep=True):
-    """Anything interval-like as a Loci — the one entry point every genomeblocks
-    function uses on its inputs.
+    """Anything interval-like as a Loci, for the 2.0.1 call sites that still take loose inputs.
 
     Accepts a Loci; a path (BED / narrowPeak / broadPeak / bedGraph, CSV or TSV
     with a header, parquet; ``.gz`` too — rows stay in file order); a region
-    string (``'chr1:1-2,000'``);
-    a Locus; any table :func:`frame` takes (pandas, polars, pyarrow, bioframe,
-    PyRanges, BedTool, dict of columns, structured array, Arrow / interchange
-    protocol objects); an AnnData (its ``var``); a ``(chroms, starts, ends)``
-    tuple of arrays; or a list of records (Locus, tuples, region strings) or of
-    any of the above (concatenated in order).
+    string (``'chr1:1-2,000'``); a Locus; any table :func:`frame` takes; an
+    AnnData (its ``var``); a ``(chroms, starts, ends)`` tuple of arrays; or a
+    list of records (Locus, tuples, region strings) or of any of the above
+    (their union, in order).
     """
     from .loci import Loci
     if isinstance(x, Loci):
@@ -311,12 +326,7 @@ def as_loci(x, *, genome: Optional[Genome] = None, keep=True):
             if ":" in p:
                 return Loci.from_records([p], genome=genome)
             raise FileNotFoundError(f"no such file: {p!r} (and not a region like 'chr1:1,000-2,000')")
-        low = p.lower().removesuffix(".gz")
-        if low.endswith((".parquet", ".pq")):
-            return Loci.load(p, genome=genome)
-        if low.endswith((".csv", ".tsv", ".txt")):
-            return _read_table_file(p, genome=genome, keep=keep)
-        return Loci.make(p, genome=genome, keep=keep, sort=False)   # file order, like every input
+        return _read_path(p, genome=genome, keep=keep)
     if _mod(x) == "anndata":
         return loci_from_anndata(x, genome=genome, keep=keep)
     if _mod(x) == "pybedtools":
@@ -372,14 +382,6 @@ def loci_to_pandas(L, uid: bool = False):
     return pd.DataFrame(d)
 
 
-def loci_to_bioframe(L):
-    """bioframe expects chrom / start / end; strand and the extra columns follow."""
-    import pandas as pd
-    d = {"chrom": L.chroms.astype(str), "start": L.starts, "end": L.ends, "strand": L.strand.astype(str)}
-    d.update(L.cols)
-    return pd.DataFrame(d)
-
-
 def loci_to_arrow(L):
     import pyarrow as pa
     cat = _chrom_categorical(L)
@@ -399,73 +401,6 @@ def loci_to_arrow(L):
         else:
             arrs[k] = pa.array(v)
     return pa.table(arrs)
-
-
-def loci_to_polars(L):
-    import polars as pl
-    return pl.from_arrow(loci_to_arrow(L))
-
-
-def loci_to_pyranges(L):
-    """PyRanges (Chromosome / Start / End / Strand and the extra columns).
-
-    The Strand column keeps '.' rows (pyranges treats such an object as
-    unstranded but keeps the values). pyranges 0.x stores rows per chromosome,
-    so it returns them grouped by chromosome: sort the Loci first when the
-    row order matters."""
-    import pandas as pd
-    import pyranges as pr
-    d = {"Chromosome": _chrom_categorical(L), "Start": L.starts, "End": L.ends,
-         "Strand": L.strand.astype(str)}
-    df = pd.DataFrame(d)
-    for k, v in L.cols.items():
-        df[k] = v
-    return pr.PyRanges(df)
-
-
-def loci_to_bedtool(L):
-    """pybedtools BedTool (BED6: name = cols['name'] or the uid; score = cols['score'] or 0)."""
-    import pandas as pd
-    import pybedtools
-    df = pd.DataFrame({"chrom": L.chroms.astype(str), "start": L.starts, "end": L.ends,
-                       "name": L.cols["name"] if "name" in L.cols else L.uid,
-                       "score": L.cols["score"] if "score" in L.cols else np.zeros(len(L), int),
-                       "strand": L.strand.astype(str)})
-    return pybedtools.BedTool.from_dataframe(df)
-
-
-def loci_to_cgranges(L):
-    """A cgranges index over the loci (``label`` = row number)."""
-    try:
-        import cgranges
-    except ImportError:
-        raise ImportError("Loci.to_cgranges needs cgranges: conda install -c bioconda cgranges") from None
-    ix = cgranges.cgranges()
-    names = L.genome.names
-    for i, (c, s, e) in enumerate(zip(L.codes.tolist(), L.starts.tolist(), L.ends.tolist())):
-        ix.add(names[c], s, e, i)
-    ix.index()
-    return ix
-
-
-def loci_to_anndata(L, X=None, *, obs=None, layers=None, **kw):
-    """AnnData with the loci as ``var`` (index ``chrom:start-end``).
-
-    ``X`` is (n_obs x n_loci) — e.g. samples x regions; ``obs`` a DataFrame or a
-    list of observation names."""
-    import anndata as ad
-    import pandas as pd
-    var = loci_to_pandas(L)
-    var.index = pd.Index(L.names, dtype=str)
-    if X is not None:
-        X = np.asarray(X) if not hasattr(X, "tocsr") else X
-        if X.shape[1] != len(L):
-            raise ValueError(f"X has {X.shape[1]} columns for {len(L)} loci (X is obs x loci)")
-    if obs is not None and not isinstance(obs, pd.DataFrame):
-        obs = pd.DataFrame(index=pd.Index([str(o) for o in obs], dtype=str))
-    if X is None and obs is None:
-        X = np.zeros((0, len(L)), np.float32)
-    return ad.AnnData(X=X, obs=obs, var=var, layers=layers, **kw)
 
 
 # ── signal cubes ───────────────────────────────────────────────────────────
@@ -489,14 +424,18 @@ def cube_to_xarray(S, L, tracks=None, *, flank: Optional[int] = None, name: str 
 
 
 def cube_to_anndata(S, L, tracks=None, *, agg: str = "mean"):
-    """A (rows x tracks x bins) cube as AnnData: tracks are ``obs``, loci are ``var``,
-    ``X`` is the per-locus ``agg`` over bins; with more than one bin, each track's
-    profile is kept in ``varm['bins:<track>']`` (loci x bins)."""
+    """A (rows x tracks x bins) cube as AnnData: tracks are ``obs``, loci are ``var``
+    (index ``chrom:start-end``), ``X`` is the per-locus ``agg`` over bins; with more than
+    one bin, each track's profile is kept in ``varm['bins:<track>']`` (loci x bins)."""
+    import anndata as ad
+    import pandas as pd
     S = np.asarray(S)
     n, t, b = S.shape
     tracks = [f"track_{i}" for i in range(t)] if tracks is None else [str(x) for x in tracks]
     red = {"mean": np.nanmean, "sum": np.nansum, "max": np.nanmax}[agg]
-    a = loci_to_anndata(L, red(S, axis=2).T, obs=tracks)
+    var = loci_to_pandas(L)
+    var.index = pd.Index(L.names, dtype=str)
+    a = ad.AnnData(X=red(S, axis=2).T, obs=pd.DataFrame(index=pd.Index(tracks, dtype=str)), var=var)
     if b > 1:
         for i, tr in enumerate(tracks):
             a.varm[f"bins:{tr}"] = S[:, i, :]
@@ -518,10 +457,16 @@ def cube_to_pandas(S, L, tracks=None):
 
 # ── sequences ──────────────────────────────────────────────────────────────
 
-_RC = str.maketrans("ACGTNacgtnRYKMSWrykmsw", "TGCANtgcanYRMKSWyrmksw")
+_RC = str.maketrans("ACGTNRYKMSWBDHVacgtnrykmswbdhv", "TGCANYRMKSWVHDBtgcanyrmkswvhdb")
+_IS_CALLED = np.zeros(256, bool)
+_IS_CALLED[np.frombuffer(b"ACGTacgt", np.uint8)] = True
+_IS_GC = np.zeros(256, bool)
+_IS_GC[np.frombuffer(b"CGcg", np.uint8)] = True
+_GC_BLOCK = 1 << 24          # bases counted per pass of ``gc``
 
 
 def revcomp(s: str) -> str:
+    """Reverse complement, IUPAC codes included (R/Y, K/M, B/V, D/H; S, W and N stay); case kept."""
     return s.translate(_RC)[::-1]
 
 
@@ -533,23 +478,42 @@ def windows(L, r: Optional[int] = None):
     return c - r, c + r
 
 
-def sequences(L, fasta, r: Optional[int] = None, *, strand: bool = False, upper: bool = False) -> list:
+def _fetch(L, fasta, r, missing: str, stacklevel: int) -> list:
+    """The clipped window of every row as text: ``''`` where the FASTA lacks the chromosome or the
+    window is empty. Runs the naming check against the FASTA's names (another style raises) and
+    warns once, with the count, for rows on chromosomes it lacks. A source opened here is closed."""
     from .backends.fasta import open_fasta
     src = open_fasta(fasta)
-    a, b = windows(L, r)
-    sizes = src.sizes()
-    names = L.genome.names
-    lim = np.array([sizes.get(n, -1) for n in names], np.int64)
-    size = lim[L.codes] if len(L) else np.zeros(0, np.int64)
-    present = size >= 0
-    a2 = np.clip(a, 0, None)
-    b2 = np.minimum(b, np.where(present, size, 0))
-    ok = present & (b2 > a2)
-    out = [""] * len(L)
-    rows = np.flatnonzero(ok)
-    got = src.fetch_many(L.chroms[rows], a2[rows], b2[rows])
-    for i, s in zip(rows.tolist(), got):
-        out[i] = s
+    try:
+        sizes = src.sizes()
+        names = L.genome.names
+        lacking = _check_names([names[c] for c in L._used_codes().tolist()], sizes)
+        a, b = windows(L, r)
+        lim = np.array([sizes.get(n, -1) for n in names], np.int64)
+        size = lim[L.codes] if len(L) else np.zeros(0, np.int64)
+        present = size >= 0
+        if lacking:
+            rows = int(len(present) - present.sum())
+            warnings.warn(f"{rows} row{'s' if rows != 1 else ''} on chromosomes the FASTA lacks "
+                          f"({', '.join(lacking[:3])}{', …' if len(lacking) > 3 else ''}): {missing}",
+                          UserWarning, stacklevel=stacklevel)
+        a2 = np.clip(a, 0, None)
+        b2 = np.minimum(b, np.where(present, size, 0))
+        ok = present & (b2 > a2)
+        out = [""] * len(L)
+        rows = np.flatnonzero(ok)
+        got = src.fetch_many(L.chroms[rows], a2[rows], b2[rows])
+        for i, s in zip(rows.tolist(), got):
+            out[i] = s
+        return out
+    finally:
+        if src is not fasta:
+            src.close()
+
+
+def sequences(L, fasta, r: Optional[int] = None, *, strand: bool = False, upper: bool = False) -> list:
+    """Sequence of every row (or of ``center ± r``), clipped to the chromosome; see ``Loci.sequences``."""
+    out = _fetch(L, fasta, r, "their sequence is ''", 4)
     if upper:
         out = [s.upper() for s in out]
     if strand:
@@ -559,11 +523,28 @@ def sequences(L, fasta, r: Optional[int] = None, *, strand: bool = False, upper:
     return out
 
 
-def to_seqrecords(L, fasta, r: Optional[int] = None, *, strand: bool = False, **kw):
-    from Bio.Seq import Seq
-    from Bio.SeqRecord import SeqRecord
-    seqs = sequences(L, fasta, r=r, strand=strand, **kw)
-    return [SeqRecord(Seq(s), id=u, description="") for s, u in zip(seqs, L.uid)]
+def gc(L, fasta, r: Optional[int] = None) -> np.ndarray:
+    """(G + C) / called bases of every row's window (A, C, G, T in either case are called);
+    NaN where no base is called. See ``Loci.gc``."""
+    seqs = _fetch(L, fasta, r, "their GC content is NaN", 4)
+    n = len(seqs)
+    out = np.full(n, np.nan)
+    edge = np.zeros(n + 1, np.int64)
+    np.cumsum(np.fromiter(map(len, seqs), np.int64, n), out=edge[1:])
+    i = 0
+    while i < n:                                         # rows i .. j-1: about _GC_BLOCK bases, one row at least
+        j = max(int(np.searchsorted(edge, edge[i] + _GC_BLOCK, "right")) - 1, i + 1)
+        text = np.frombuffer("".join(seqs[i:j]).encode("ascii", "replace"), np.uint8)
+        gc_run = np.zeros(len(text) + 1, np.int64)
+        called_run = np.zeros(len(text) + 1, np.int64)
+        np.cumsum(_IS_GC[text], out=gc_run[1:])
+        np.cumsum(_IS_CALLED[text], out=called_run[1:])
+        lo, hi = edge[i:j] - edge[i], edge[i + 1:j + 1] - edge[i]
+        called = called_run[hi] - called_run[lo]
+        some = called > 0
+        out[i:j][some] = (gc_run[hi] - gc_run[lo])[some] / called[some]
+        i = j
+    return out
 
 
 def write_fasta(L, path: str, fasta, r: Optional[int] = None, *, strand: bool = False,
@@ -588,7 +569,7 @@ def liftover(L, chain_file: str, *, min_match: float = 0.95, verbose: bool = Tru
         from pyliftover import LiftOver
     except ImportError:
         raise ImportError("Loci.liftover needs pyliftover: pip install pyliftover") from None
-    from .loci import SCODE, STRANDS, Loci
+    from .loci import _SCODE, STRANDS, Loci, _frozen, _repeated
     key = (os.path.abspath(chain_file), os.path.getmtime(chain_file), os.path.getsize(chain_file))
     lo = _LIFTOVER_CACHE.get(key)
     if lo is None:
@@ -620,11 +601,20 @@ def liftover(L, chain_file: str, *, min_match: float = 0.95, verbose: bool = Tru
         ch.append(s_hit[0])
         st.append(a)
         en.append(b)
-        sd.append(SCODE[s_hit[2]] if d in ("+", "-") else 0)
+        sd.append(_SCODE[s_hit[2]] if d in ("+", "-") else 0)
         src.append(i)
     g = L.genome
-    out = Loci(g.encode(ch) if ch else np.zeros(0, np.int32), np.asarray(st, np.int64), np.asarray(en, np.int64),
-               np.asarray(sd, np.int8), genome=g, cols={"source_row": np.asarray(src, np.int64)})
+    codes = g.encode(ch) if ch else np.zeros(0, np.int32)
+    starts, ends = np.asarray(st, np.int64), np.asarray(en, np.int64)
+    strands, rows = np.asarray(sd, np.int8), np.asarray(src, np.int64)
+    hit = _repeated(codes, starts, ends, strands)
+    if hit is not None:
+        a, b = hit
+        raise ValueError(f"liftover: rows {int(rows[a])} and {int(rows[b])} both lift to "
+                         f"{ch[b]}:{st[b]}-{en[b]}({STRANDS[strands[b]]}); a Loci holds each interval once: "
+                         f"merge() first")
+    out = Loci._new(g, _frozen(codes), _frozen(starts), _frozen(ends), _frozen(strands),
+                    {"source_row": _frozen(rows)})
     if verbose:
         print(f"[INFO] liftover: {len(L)} → {len(out)} ({len(L) - len(out)} dropped, min_match={min_match})")
     return out

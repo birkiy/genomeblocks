@@ -13,7 +13,7 @@ import pytest
 
 os.environ.setdefault("MPLBACKEND", "Agg")
 
-from genomeblocks import Loci, as_loci  # noqa: E402
+from genomeblocks import Loci  # noqa: E402
 
 
 def requires(module):
@@ -298,8 +298,9 @@ def rnaseq_dir(tmp_path_factory):
 @pytest.fixture
 def cre():
     """Seven CREs: five on chr1 (around the fixture genes), two on chr2."""
-    return as_loci([("chr1", 900, 1100), ("chr1", 1900, 2100), ("chr1", 4900, 5100), ("chr1", 9950, 10050),
-                    ("chr1", 10900, 11100), ("chr2", 500, 600), ("chr2", 5000, 5100)])
+    return Loci.from_records([("chr1", 900, 1100), ("chr1", 1900, 2100), ("chr1", 4900, 5100),
+                              ("chr1", 9950, 10050), ("chr1", 10900, 11100), ("chr2", 500, 600),
+                              ("chr2", 5000, 5100)])
 
 
 @pytest.fixture
@@ -321,22 +322,3 @@ def arch(cre, pairs):
     A = Architecture.make(cre, pairs, r=100, verbose=False)
     A.ep["w"][:] = [5.0, 3.0, 2.0, 1.0][:A.n_links]
     return A.normalize(verbose=False)
-
-
-def random_loci(rng, n, chroms=("chr1", "chr2", "chr10"), span=10_000, zero_length=0.1, genome=None):
-    """Random, unsorted intervals (some zero-length, some duplicated) for parity tests."""
-    c = rng.choice(chroms, n)
-    s = rng.integers(0, span, n)
-    ln = rng.integers(1, 300, n)
-    ln[rng.random(n) < zero_length] = 0
-    if n > 4:
-        s[-2:], ln[-2:] = s[:2], ln[:2]                     # duplicates
-    return Loci.from_frame({"chrom": c, "start": s, "end": s + ln}, genome=genome)
-
-
-def brute_pairs(q, r):
-    """Overlapping (query row, reference row) pairs by the half-open rule, sorted."""
-    qc, rc = q.chroms, r.chroms
-    out = [(i, j) for i in range(len(q)) for j in range(len(r))
-           if qc[i] == rc[j] and q.starts[i] < r.ends[j] and r.starts[j] < q.ends[i]]
-    return sorted(out)

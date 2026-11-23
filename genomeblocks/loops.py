@@ -151,11 +151,12 @@ def fithichip(cool: str, peaks, *, resolution: Optional[int] = None, chromsizes=
     first_end[np.unique(bchromi[p1])] = True
     used = np.array([c in sizes for c in names]) & first_end
     has_row = used[bchromi]                                   # the bins of FitHiChIP's coverage table
-    bins = Loci(bcode, bstart, bend, genome=g)
+    bins = Loci(bcode, bstart, np.maximum(bend, bstart), genome=g)
     from .interop import as_loci
     pk = as_loci(peaks, genome=g)
     pk = pk.take(np.isin(pk.chroms, [c for c in names if c in sizes]))
-    is_peak = bins.overlap_any(pk.slop(1)) & has_row         # closed intervals: touching counts
+    wide = Loci._rows(pk.codes, np.maximum(pk.starts - 1, 0), pk.ends + 1, genome=g)
+    is_peak = bins.overlap_any(wide) & has_row               # closed intervals: touching counts
     bias = np.zeros(nb)
     for cls in (True, False):
         sel = has_row & (is_peak == cls)

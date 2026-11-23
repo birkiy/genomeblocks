@@ -4,7 +4,7 @@ import pandas as pd
 import polars as pl
 import pytest
 
-from genomeblocks import Loci, Pairs, as_loci
+from genomeblocks import Loci, Pairs
 from genomeblocks.bedpe import _detect_pairs_format, count_pairs, count_pairs_2d, read_pairs_chunks
 
 
@@ -76,7 +76,7 @@ def test_count_pairs_matches_brute_force(tmp_path):
     c2 = np.where(rng.random(400) < 0.3, np.where(chroms == "chr1", "chr2", "chr1"), chroms)
     lines = "".join(f"r{i}\t{a}\t{x}\t+\t{b}\t{y}\t-\t100\n" for i, (a, x, b, y) in enumerate(zip(chroms, p1, c2, p2)))
     (tmp_path / "x.avp").write_text(lines)
-    L = as_loci([("chr1", s, s + 1000) for s in range(0, 10_000, 2000)] + [("chr2", 0, 5000)])
+    L = Loci.from_records([("chr1", s, s + 1000) for s in range(0, 10_000, 2000)] + [("chr2", 0, 5000)])
     df = count_pairs(L, str(tmp_path / "x.avp"), verbose=False)
     want = np.zeros((len(L), 2), int)
     for a, x, b, y in zip(chroms, p1, c2, p2):

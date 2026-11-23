@@ -46,13 +46,14 @@ def stitch_peaks(peaks, stitch: int = 12_500) -> Loci:
     running from the first peak's start to the last peak's end (genome order).
 
     ``peaks`` is anything :func:`~genomeblocks.as_loci` takes."""
-    from .backends.intervals import overlap_pairs
     from .interop import as_loci
     peaks = as_loci(peaks)
     if not len(peaks):
         return Loci(genome=peaks.genome, is_sorted=True)
-    clusters = peaks.slop(stitch // 2).merge()
-    ci, pi = overlap_pairs(clusters, peaks)                       # peak -> its cluster
+    half = stitch // 2                                                # windows only cluster: they may repeat
+    clusters = Loci._rows(peaks.codes, np.maximum(peaks.starts - half, 0), peaks.ends + half,
+                          genome=peaks.genome).merge()
+    ci, pi = clusters.overlap_pairs(peaks)                            # peak -> its cluster
     starts = np.full(len(clusters), np.iinfo(np.int64).max, np.int64)
     ends = np.full(len(clusters), -1, np.int64)
     np.minimum.at(starts, ci, peaks.starts[pi])

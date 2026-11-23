@@ -3,7 +3,7 @@
     import genomeblocks as gb
 
     cre   = gb.Loci.make("atac.narrowPeak")            # intervals: numpy columns
-    genes = gb.Genes.make("gencode.gtf")               # genes / transcripts / features tables
+    genes = gb.Genes.make("gencode.gtf")               # gene records pointing to interval tables
     A     = (gb.Architecture.make(cre, "loops.bedpe")  # vertices = cre rows, edges = a table
                .add_mcool("hic.mcool", resolution=5000)
                .normalize().annotate(genes))
@@ -11,8 +11,8 @@
 Tables built from one another share a :class:`Genome` and join on the row
 number. Heavy work runs on one engine per family (the numpy interval
 kernels, pybigtools, lightmotif, polars, graph-tool), and every table
-converts to and from pandas, polars, Arrow, bioframe, pyranges, pybedtools,
-AnnData, Biopython and friends (:mod:`genomeblocks.interop`).
+converts to and from pandas, polars, Arrow, bioframe, pyranges, pybedtools and
+AnnData (:mod:`genomeblocks.interop`).
 
 Names are imported on first use, so ``import genomeblocks`` stays light.
 """
@@ -32,8 +32,7 @@ _EXPORTS: Dict[str, tuple] = {
     "Architecture": (".architecture", "Architecture"),
     "Atlas": (".atlas", "Atlas"),
     "Expression": (".expression", "Expression"),
-    # interop
-    "as_loci": (".interop", "as_loci"),
+    # readers
     "read_fasta": (".backends.fasta", "read_fasta"),
     "load_motifs": (".backends.motifs", "load_motifs"),
     # analysis helpers

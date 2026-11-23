@@ -142,7 +142,6 @@ class Architecture(TableMixin):
         loops are kept unless ``trans=False``. Vertex ``i`` is ``loci`` row ``i``
         (``loci`` must be genome-sorted, as ``Loci.make`` returns it).
         """
-        from .backends.intervals import overlap_pairs
         from .bedpe import as_pairs
         from .interop import as_loci
         loci = as_loci(loci)
@@ -157,10 +156,10 @@ class Architecture(TableMixin):
         cis = c1 == c2
         keep = np.where(cis, np.abs(m1 - m2) <= dmax, trans)
         m1, m2 = m1[keep], m2[keep]
-        A1 = Loci(c1[keep], np.maximum(m1 - r, 0), m1 + r, genome=loci.genome)
-        A2 = Loci(c2[keep], np.maximum(m2 - r, 0), m2 + r, genome=loci.genome)
-        k1, i1 = overlap_pairs(A1, loci)
-        k2, j2 = overlap_pairs(A2, loci)
+        A1 = Loci._rows(c1[keep], np.maximum(m1 - r, 0), m1 + r, genome=loci.genome)
+        A2 = Loci._rows(c2[keep], np.maximum(m2 - r, 0), m2 + r, genome=loci.genome)
+        k1, i1 = A1.overlap_pairs(loci)
+        k2, j2 = A2.overlap_pairs(loci)
         o1 = np.argsort(k1, kind="stable")
         o2 = np.argsort(k2, kind="stable")
         src, tgt = _cross(k1[o1], i1[o1], k2[o2], j2[o2], len(A1))
@@ -310,7 +309,9 @@ class Architecture(TableMixin):
         """Edges inside a region ('chr1:1-5,000,000' or chrom, start, end).
         ``both=False`` also keeps edges with one end inside (trans partners too)."""
         mask = np.zeros(len(self.loci), bool)
-        mask[self.loci.overlap_rows(region, start, end)] = True
+        rows = (self.loci.overlap_rows(region) if start is None
+                else self.loci._rows_in(str(region), int(start), int(end)))
+        mask[rows] = True
         hit = (mask[self.src] & mask[self.tgt]) if both else (mask[self.src] | mask[self.tgt])
         label = region if start is None else f"{region}:{start}-{end}"
         return self._view(np.flatnonzero(hit), f"{self.name}:{label}")
@@ -395,7 +396,7 @@ class Architecture(TableMixin):
             end = start
         start, end = sorted((int(start), int(end)))
         lo, hi = max(0, start - r), end + r
-        rows = self.loci.overlap_rows(key, lo, hi) if hi > lo else np.zeros(0, np.int64)
+        rows = self.loci._rows_in(key, lo, hi) if hi > lo else np.zeros(0, np.int64)
         if mode == "center":
             c = self.loci.centers[rows]
             rows = rows[(c >= lo) & (c < hi)]
@@ -416,11 +417,10 @@ class Architecture(TableMixin):
         instead of uids (what you want for array work)."""
         if mode not in ("overlap", "center"):
             raise ValueError(f"mode must be 'overlap' or 'center', got {mode!r}")
-        from .backends.intervals import overlap_pairs
         G, L = genes.genes, self.loci
         starts = np.unique(G["tss"])                                  # one window per distinct gene start
         win = L._check(genes.tss.take(starts).slop(r))
-        gi, ci = overlap_pairs(win, L)
+        gi, ci = win.overlap_pairs(L)
         if mode == "center":
             c = L.centers[ci]
             ok = (c >= win.starts[gi]) & (c < win.ends[gi])

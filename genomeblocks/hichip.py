@@ -59,7 +59,7 @@ def shortrange_ends(pairs: str, max_dist: int = 1000, *, columns: Optional[Dict[
     codes = np.concatenate([code("c1"), code("c2")])
     pos = np.concatenate([df["p1"].to_numpy(), df["p2"].to_numpy()])
     strand = np.concatenate([(df["s1"] == "-").to_numpy(), (df["s2"] == "-").to_numpy()])
-    return Loci(codes, pos - 1, pos, np.where(strand, 2, 1).astype(np.int8), genome=g).sort()
+    return Loci._rows(codes, pos - 1, pos, np.where(strand, 2, 1).astype(np.int8), genome=g).sort()
 
 
 def write_bed(ends, path: str) -> str:
@@ -85,7 +85,7 @@ def fragments(ends, extsize: int = 147, chrom_sizes=None) -> Loci:
         sizes = read_sizes(chrom_sizes)
         lim = np.array([sizes.get(n, np.iinfo(np.int64).max) for n in ends.genome.names], np.int64)
         e = np.minimum(e, lim[ends.codes])
-    return Loci(ends.codes, s, e, ends.strands, genome=ends.genome)
+    return Loci._rows(ends.codes, np.minimum(s, e), e, ends.strands, genome=ends.genome)
 
 
 def coverage(L):

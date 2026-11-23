@@ -7,7 +7,7 @@ import pandas as pd
 import pytest
 
 import genomeblocks as gb
-from genomeblocks import Architecture, as_loci
+from genomeblocks import Architecture, Loci
 
 
 def test_make_links_the_right_cres(cre, pairs, bedpe_path):
@@ -35,7 +35,7 @@ def test_prune_and_annotate_need_normalize(cre, pairs, genes):
 
 
 def test_normalize_with_few_edges():
-    L = as_loci([("chr1", 0, 100), ("chr1", 1000, 1100), ("chr2", 0, 100), ("chr2", 1000, 1100)])
+    L = Loci.from_records([("chr1", 0, 100), ("chr1", 1000, 1100), ("chr2", 0, 100), ("chr2", 1000, 1100)])
     A = Architecture.from_edges(L, [0, 0, 1], [1, 2, 3], w=[5.0, 2.0, 6.0])
     with pytest.warns(UserWarning, match="1 cis edge"):                  # one cis edge: no fit, no crash
         A.normalize(verbose=False)
@@ -125,7 +125,7 @@ def test_graph_matches_brute_force(arch):
 
 
 def test_parallel_edges_are_summed():
-    L = as_loci([("chr1", 0, 100), ("chr1", 1000, 1100), ("chr1", 2000, 2100)])
+    L = Loci.from_records([("chr1", 0, 100), ("chr1", 1000, 1100), ("chr1", 2000, 2100)])
     A = Architecture.from_edges(L, [0, 0, 1], [1, 1, 2], w=[1.0, 3.0, 2.0])
     assert np.allclose(A.pagerank("w"), _brute_pagerank(A, A.ep["w"]), atol=1e-6)
     pytest.importorskip("networkx")
@@ -185,7 +185,7 @@ def split_cool(tmp_path):
 
 def split_arch(edges):
     src, tgt = zip(*edges)
-    return Architecture.from_edges(as_loci(SPLIT_CRE), np.array(src), np.array(tgt))
+    return Architecture.from_edges(Loci.from_records(SPLIT_CRE), np.array(src), np.array(tgt))
 
 
 def test_add_mcool_equal_split(split_cool):
@@ -224,7 +224,7 @@ def test_add_mcool_diagonal(split_cool):
 def test_add_mcool_adjacent_bin_loop_makes_a_diagonal_edge(split_cool):
     """A loop between bins 9 and 10 (anchor windows = the two bins) catches the straddling CRE under both anchors;
     it starts in bin 9, so its edge to the other bin-9 CRE reads bin 9's self-contact, not the loop pixel (9, 10)."""
-    cre = as_loci([("chr1", 9100, 9300), ("chr1", 9800, 10300), ("chr1", 10500, 10700)])
+    cre = Loci.from_records([("chr1", 9100, 9300), ("chr1", 9800, 10300), ("chr1", 10500, 10700)])
     loop = gb.Pairs.from_frame(pd.DataFrame({"chrom1": ["chr1"], "start1": [9499], "end1": [9501],
                                              "chrom2": ["chr1"], "start2": [10499], "end2": [10501]}))
     A = Architecture.make(cre, loop, r=500, verbose=False)

@@ -73,7 +73,7 @@ def draw(A, region, *, layout: str = "spring", merge_distance: Optional[int] = N
 
     chrom, start, end = parse_region(region)
     L = A.loci
-    rows = L.overlap_rows(chrom, start, end)
+    rows = L._rows_in(chrom, start, end)
     if linked_only:
         rows = rows[A.degree[rows] > 0]
     if not len(rows):

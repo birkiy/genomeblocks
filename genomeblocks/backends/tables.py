@@ -46,8 +46,8 @@ def _parse_error(path, exc, column=None) -> ValueError:
     where = f" (column {column + 1})" if column is not None else ""
     return ValueError(
         f"{path}: cannot read as a tab-separated BED-like table{where}: {exc}. Header lines must start "
-        f"with '#', 'track' or 'browser'; a file with a column-name header is read with "
-        f"Loci.from_frame(pandas.read_csv(path, sep='\\t')) or as_loci(path) for .tsv / .csv")
+        f"with '#', 'track' or 'browser'; a file with a column-name header is read as a frame: "
+        f"Loci.from_frame(polars.read_csv(path, separator='\\t'))")
 
 
 def read_columns(path, columns: Sequence[int], *, ints: Sequence[int] = (),

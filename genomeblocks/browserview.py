@@ -106,7 +106,7 @@ def _draw_intervals(ax, track, chrom, start, end, color):
     """Draw an interval set as a single row of rectangles (columns, no Python loop)."""
     from .interop import as_loci
     L = as_loci(track)
-    rows = L.overlap_rows(chrom, start, end)
+    rows = L._rows_in(chrom, start, end)
     y0, y1 = 0.15, 0.85
     if len(rows):
         x0 = np.maximum(L.starts[rows], start)

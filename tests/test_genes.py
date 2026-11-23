@@ -1027,7 +1027,8 @@ def test_select_isoforms_bigwig_without_peaks(G, bw_a):
     assert S.transcripts["tss_support"].tolist() == [False, True, True, True, True, True, True]
     assert S.genes["canonical"].tolist() == WIN + [-1, -1]
     M = G.select_isoforms(None, bw_a, r=R, agg="mean", verbose=False)
-    assert M.transcripts["tss_score"] == pytest.approx(np.array([20, 100, 60, 40, 40, 70, 15]) / 201, rel=1e-6)
+    # mean over the covered bases only: each window holds one constant run of BW_A, so the mean is its value
+    assert M.transcripts["tss_score"] == pytest.approx([1.0, 5.0, 3.0, 4.0, 2.0, 7.0, 1.5], rel=1e-6)
 
 
 def test_select_isoforms_errors_and_warnings(G, tmp_path):
@@ -1096,10 +1097,10 @@ def test_promoter_signal_pick_gene(G, bw_a, bw_b):
 
 
 def test_promoter_signal_mean_default(G, bw_a):
-    v, tr = G.promoter_signal(bw_a, r=R)                            # agg='mean': missing bases count 0
+    v, tr = G.promoter_signal(bw_a, r=R)                            # agg='mean' over the covered bases
     assert v.shape == (6, 1)
-    assert v[:, 0] == pytest.approx(np.array([100, 40, 70, 15, 60, 60]) / 201, rel=1e-6)
-    assert tr[:, 0].tolist() == [1, 3, 5, 6, -1, -1]                # BETA: TB1 and TB2 tie at 40/201
+    assert v[:, 0] == pytest.approx([5.0, 4.0, 7.0, 1.5, 6.0, 6.0], rel=1e-6)
+    assert tr[:, 0].tolist() == [1, 3, 5, 6, -1, -1]                # BETA: TB1 (4.0) beats TB2 (2.0)
 
 
 def test_promoter_signal_progress_and_workers(G, bw_a, bw_b):

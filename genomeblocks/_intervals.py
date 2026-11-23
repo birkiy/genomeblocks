@@ -440,6 +440,55 @@ class IntervalForm:
         out.sort()
         return out
 
+    def contains(self, points) -> np.ndarray:
+        """Whether each axis point lies in a row of the table (``start <= point < end``): one bool per
+        point, in the order given (running maximum, as :meth:`any`)."""
+        points = np.asarray(points, _I64)
+        if self.n == 0 or not len(points):
+            return np.zeros(len(points), bool)
+        k = _rank(self.gs, points, "right")
+        hit = self._run_max[np.maximum(k - 1, 0)] > points
+        hit &= k > 0
+        return hit
+
+    def merged(self):
+        """Merged blocks in start order: (axis starts, axis ends, row). Overlapping and book-ended rows
+        fuse; ``row`` is the lowest row among the rows that share the block's lowest start."""
+        if self.n == 0:
+            return np.zeros(0, _I64), np.zeros(0, _I64), np.zeros(0, _I64)
+        reach = self._run_max
+        new = np.empty(self.n, bool)
+        new[0] = True
+        np.greater(self.gs[1:], reach[:-1], out=new[1:])
+        first = np.flatnonzero(new)
+        last = np.append(first[1:], self.n) - 1
+        row = first if self.order is None else self._group_lowest[first]
+        return self.gs[first], reach[last], row
+
+    def in_start_order(self) -> "IntervalForm":
+        """The form of the same rows once they are put in start order: it shares the axis columns and
+        whatever is already built from them."""
+        if self.order is None:
+            return self
+        out = IntervalForm(self.n, None, self.gs, self.ge, self.nested)
+        out._layers, out._ends, out._reach, out._reach_at, out._zeros = (
+            self._layers, self._ends, self._reach, self._reach_at, self._zeros)
+        return out
+
+    def on_keys(self, new_key) -> "IntervalForm":
+        """The same rows with their chromosome keys replaced: ``new_key[k]`` takes the place of key
+        ``k``. The keys must keep their order, so start order, nesting and the rows of each layer
+        stay as they are and only the axis positions move."""
+        old = self.gs >> STRIDE_BITS
+        delta = np.asarray(new_key, _I64)[old]
+        delta -= old
+        if not delta.any():
+            return self
+        delta <<= STRIDE_BITS
+        gs, ge = self.gs + delta, self.ge + delta
+        _readonly(gs, ge)
+        return IntervalForm(self.n, self.order, gs, ge, self.nested)
+
 
 def pair_plan(a: IntervalForm, b: IntervalForm) -> str:
     """The form ``a.pairs(b)`` takes.
@@ -679,43 +728,3 @@ def running_argmax(a: np.ndarray) -> np.ndarray:
     is_new = np.r_[True, a[1:] > run[:-1]]
     idx = np.where(is_new, np.arange(len(a)), 0)
     return np.maximum.accumulate(idx)
-
-
-# ── v2 array-level entry points ──────────────────────────────────────────────
-
-# transitional: removed when Loci keeps forms (wave 2)
-def overlap_pairs(qc, qs, qe, rc, rs, re_):
-    """(query row, reference row) of every overlapping pair, sorted by (query row, reference row)."""
-    return IntervalForm.build(qc, qs, qe).pairs(IntervalForm.build(rc, rs, re_))
-
-
-# transitional: removed when Loci keeps forms (wave 2)
-def overlaps_any(qc, qs, qe, rc, rs, re_):
-    """mask[i] = query i overlaps at least one reference interval."""
-    return IntervalForm.build(qc, qs, qe).any(IntervalForm.build(rc, rs, re_))
-
-
-# transitional: removed when Loci keeps forms (wave 2)
-def count_overlaps(qc, qs, qe, rc, rs, re_):
-    """n[i] = number of reference intervals overlapping query i."""
-    return IntervalForm.build(qc, qs, qe).count(IntervalForm.build(rc, rs, re_))
-
-
-# transitional: removed when Loci keeps forms (wave 2)
-def nearest(qc, qs, qe, rc, rs, re_):
-    """(reference row, distance) of the nearest reference interval per query (IntervalForm.nearest)."""
-    return IntervalForm.build(qc, qs, qe).nearest(IntervalForm.build(rc, rs, re_))
-
-
-# transitional: removed when Loci keeps forms (wave 2)
-class PointIndex:
-    """Single-window lookups through the kept layers of one table."""
-
-    __slots__ = ("form",)
-
-    def __init__(self, codes, starts, ends):
-        self.form = IntervalForm.build(codes, starts, ends)
-
-    def query(self, code: int, start: int, end: int) -> np.ndarray:
-        """Rows (ascending) overlapping [start, end) on chromosome ``code``."""
-        return self.form.window(code, start, end)
