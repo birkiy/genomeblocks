@@ -163,9 +163,10 @@ def signal(loci, bigwigs, *, n_bins: int = 200, flank: int = 3_000, agg: str = "
             the core count; the result does not depend on it.
         span: bin the whole ``[start, end)`` instead of centre ± flank.
 
-    Bases outside the chromosome or without data count as 0; rows on a chromosome a bigWig
-    lacks stay 0 (one ``UserWarning`` with the count). ``-`` strand rows are read 5'->3': bin 0
-    is the window's right end.
+    A statistic is taken over the bases of a bin that have data (bases without data or outside
+    the chromosome are left out of it); a bin with no data reads 0, and so does a row on a
+    chromosome a bigWig lacks (one ``UserWarning`` with the count). ``-`` strand rows are read
+    5'->3': bin 0 is the window's right end.
     """
     from .backends.bigwig import open_bigwig
     from .genome import _check_names
