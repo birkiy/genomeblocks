@@ -268,6 +268,16 @@ def test_parse_rejects_negative_start():
         Locus.parse(SimpleNamespace(chrom="chr1", start=-5, end=10))
 
 
+def test_parse_region_is_the_parser_behind_parse():
+    from genomeblocks.locus import parse_region
+    assert parse_region("chr8:127.7-128.1 Mb") == ("chr8", 127_700_000, 128_100_000)
+    assert parse_region(Locus("chr3", 5, 9, "-")) == ("chr3", 5, 9)
+    with pytest.raises(TypeError, match=r"Locus\(chrom, start, end\)"):
+        parse_region(("chr3", 5, 9))
+    with pytest.raises(ValueError, match="cannot parse region"):
+        parse_region("chr3")
+
+
 # ── distance_to ─────────────────────────────────────────────────────────────
 
 def test_distance_to_same_chromosome():

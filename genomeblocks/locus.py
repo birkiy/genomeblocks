@@ -47,17 +47,7 @@ class Locus:
 
         A ``(chrom, start, end)`` tuple is not a region: build ``Locus(chrom, start, end)``.
         """
-        if isinstance(region, (tuple, list)):
-            raise TypeError(f"a region is a string or a Locus, not a {type(region).__name__}; "
-                            f"build Locus(chrom, start, end)")
-        if hasattr(region, "chrom") and hasattr(region, "start"):
-            chrom, start, end = str(region.chrom), int(region.start), int(region.end)
-        else:
-            parsed = _parse_text(region) if isinstance(region, str) else None
-            if parsed is None:
-                raise ValueError(f"cannot parse region {region!r}; use 'chr1:1,000-2,000', "
-                                 f"'chr1:1.2-1.5 Mb' or a Locus")
-            chrom, start, end = parsed
+        chrom, start, end = parse_region(region)
         if start < 0 or end < start:
             raise ValueError(f"region {chrom}:{start}-{end} has "
                              f"{'a negative start' if start < 0 else 'end < start'}")
@@ -127,14 +117,23 @@ class Locus:
         return Locus(s.chrom, s.start, s.end, s.strand)
 
 
-def _parse_text(text: str) -> Optional[Tuple[str, int, int]]:
-    """(chrom, start, end) of a region string, or None when it is not one.
+def parse_region(region) -> Tuple[str, int, int]:
+    """``(chrom, start, end)`` of a region: the parser behind :meth:`Locus.parse`.
 
-    Thousands separators and kb / Mb units on either number; a unit written
-    only after the end also scales the start."""
-    m = _REGION.match(text)
+    A region string, with thousands separators and kb / Mb units on either number (a unit
+    written only after the end also scales the start), or anything with ``chrom/start/end``
+    attributes. A ``(chrom, start, end)`` tuple or list is not a region. The coordinates are
+    returned as written; :meth:`Locus.parse` checks them.
+    """
+    if isinstance(region, (tuple, list)):
+        raise TypeError(f"a region is a string or a Locus, not a {type(region).__name__}; "
+                        f"build Locus(chrom, start, end)")
+    if hasattr(region, "chrom") and hasattr(region, "start"):
+        return str(region.chrom), int(region.start), int(region.end)
+    m = _REGION.match(region) if isinstance(region, str) else None
     if not m:
-        return None
+        raise ValueError(f"cannot parse region {region!r}; use 'chr1:1,000-2,000', "
+                         f"'chr1:1.2-1.5 Mb' or a Locus")
     chrom, a, ua, b, ub = m.groups()
     unit = ub or ua
 
