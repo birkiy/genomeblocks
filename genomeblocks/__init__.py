@@ -37,7 +37,6 @@ _EXPORTS: Dict[str, tuple] = {
     "read_fasta": (".backends.fasta", "read_fasta"),
     "load_motifs": (".backends.motifs", "load_motifs"),
     # analysis helpers
-    "plot_motif_heatmap": (".motifs_draw", "plot_motif_heatmap"),
     "fithichip": (".loops", "fithichip"),
     "maps": ("._maps", "maps"),
     "mustache": ("._mustache", "mustache"),
