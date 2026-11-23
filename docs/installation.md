@@ -17,7 +17,7 @@ nav_order: 2
 
 ## Requirements
 
-`genomeblocks` needs Python 3.10 or newer. Each family of operations runs on one library, and every one of them is a requirement:
+`genomeblocks` needs Python 3.10 or newer; it is tested on 3.10, 3.12 and 3.13. Each family of operations runs on one library, and every one of them is a requirement:
 
 | Family | Library | Requirement |
 |---|---|---|
@@ -25,13 +25,15 @@ nav_order: 2
 | bigWig reading and writing | [pybigtools](https://github.com/jackh726/bigtools) | `pybigtools>=0.3.0` |
 | motif scanning | [lightmotif](https://github.com/althonos/lightmotif) | `lightmotif>=0.10.1` |
 | FASTA | genomeblocks' indexed (`.fai`) and in-memory readers | built in |
-| text files: BED, BEDPE, GTF / GFF3, pairs, quantification tables | [polars](https://pola.rs/) | `polars` |
+| text files: BED, BEDPE, GTF / GFF3, pairs, quantification tables | [polars](https://pola.rs/) | `polars>=1.44` |
 | graph algorithms on an `Architecture` | [graph-tool](https://graph-tool.skewed.de/) | from conda-forge (no pip distribution) |
 | `.cool` / `.mcool` contact matrices | [cooler](https://github.com/open2c/cooler) | `cooler` |
 | frames and the table protocols | pandas, [pyarrow](https://arrow.apache.org/), [narwhals](https://github.com/narwhals-dev/narwhals) | `pandas>=2.0`, `pyarrow`, `narwhals>=1.0` |
 | arrays, statistics, figures, progress bars | numpy, scipy, matplotlib, tqdm | `numpy`, `scipy`, `matplotlib`, `tqdm` |
 
 The version floors carry upstream fixes: pybigtools 0.3.0 has the `fillna` interface and native binned sums, and lightmotif 0.10.1 fixes three scanner panics on ordinary input. Heavy modules are imported when they are first used, so `import genomeblocks` stays light. See the [Credits page]({{ '/credits/' | relative_url }}) for the citation of every library.
+
+The test suite runs against the newest release of every library each week. As of November 2026 that includes pandas 3 and polars 2: text columns of the frames genomeblocks returns have pandas' own text type, `object` on pandas 2 and `str` on pandas 3. A complete conda environment exists up to Python 3.12 (Bioconda's `cooler` has no build for 3.13 yet); on Python 3.13 install graph-tool with conda and the rest with pip. Python 3.14 has to wait for wheels of pybigtools and lightmotif.
 
 ---
 
