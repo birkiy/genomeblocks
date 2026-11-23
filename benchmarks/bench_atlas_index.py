@@ -6,14 +6,14 @@ Data: GB_BENCH_REAL names a folder holding ``atlas.npz`` (codes, starts, ends, t
 20,000-interval query), the tables ``bench_intervals.py`` reads.
 
 Parts:
-  build   the index from the raw columns: one sort by (chromosome, start, end, track id),
-          the 4 layers and the remainder per chromosome, the read-only arrays (what
-          ``Atlas.make`` does after reading the files)
+  build   the index from the rows of every track: per chromosome one sort by (start, end,
+          track id), the 4 layers and the remainder, the read-only arrays (what
+          ``Atlas.make`` does once the files are read)
   query   ``Atlas.giggle`` on the 20,000-interval query (counts, Fisher, frame, sort), and
           the pair count alone (the layer kernel)
 
-The pages report 0.43 s for the build and 26 to 29 ms per query (500 tracks,
-7,704,965 intervals, 354k pairs), measured with the prototype on an idle node.
+The pages report 0.43 s for the layers of the sorted table and 26 to 29 ms per query (500
+tracks, 7,704,965 intervals, 354k pairs), measured with the prototype on an idle node.
 """
 from __future__ import annotations
 
@@ -26,7 +26,7 @@ import numpy as np
 from common import Recorder, timeit
 
 import genomeblocks as gb
-from genomeblocks.atlas import Atlas, _frozen, _layout, _sort_rows
+from genomeblocks.atlas import Atlas, _frozen, _index
 
 REAL = os.environ.get("GB_BENCH_REAL")
 PAGES = {"build_s": 0.43, "query_s": (0.0264, 0.0287), "pairs": 354_000}
@@ -37,14 +37,23 @@ def load(name):
     return {k: d[k] for k in d.files}
 
 
-def build(codes, starts, ends, tids, chrom_names, chrom_sizes, n_tracks):
-    """The index as Atlas.make builds it from the columns of every file (rows in track order)."""
-    order = _sort_rows(codes, starts, ends)
-    c, s, e, t = codes[order], starts[order], ends[order], tids[order]
-    n_int = np.bincount(t, minlength=n_tracks).astype(np.int64)
-    total = np.bincount(t, weights=(e - s).astype(np.float64), minlength=n_tracks)
-    mean_len = np.divide(total, n_int, out=np.zeros(n_tracks), where=n_int > 0)
-    return Atlas(chrom_names=chrom_names, chrom_sizes=chrom_sizes, **_layout(c, s, e, t, chrom_names),
+def pieces(codes, starts, ends, track, n_chroms):
+    """Per chromosome the (track, starts, ends) pieces in track order, as Atlas.make holds the
+    files it has read."""
+    o = np.lexsort((codes, track))
+    c, t = codes[o], track[o]
+    s, e = starts[o].astype(np.int32), ends[o].astype(np.int32)
+    cut = np.flatnonzero(np.r_[True, (c[1:] != c[:-1]) | (t[1:] != t[:-1]), True])
+    buckets = [[] for _ in range(n_chroms)]
+    for a, b in zip(cut[:-1].tolist(), cut[1:].tolist()):
+        buckets[int(c[a])].append((int(t[a]), s[a:b], e[a:b]))
+    return buckets
+
+
+def build(buckets, chrom_names, chrom_sizes, n_tracks):
+    """The index as Atlas.make builds it once the files are read: one chromosome at a time."""
+    arrays, n_int, mean_len = _index([list(b) for b in buckets], np.ones(n_tracks, bool), chrom_names)
+    return Atlas(chrom_names=chrom_names, chrom_sizes=chrom_sizes, **arrays,
                  track_names=[f"track_{j}" for j in range(n_tracks)],
                  track_n_intervals=_frozen(n_int), track_mean_len=_frozen(mean_len))
 
@@ -61,15 +70,13 @@ def main():
     np.maximum.at(top, q["codes"], q["ends"])
     chrom_sizes = {c: int(s) + 1 for c, s in zip(chrom_names, top)}
 
-    # rows in track order, as make concatenates the files
-    o = np.argsort(a["track"], kind="stable")
-    codes, starts, ends = (a[k][o].astype(np.int64) for k in ("codes", "starts", "ends"))
-    track = a["track"][o].astype(np.int64)
+    codes, starts, ends = (a[k].astype(np.int64) for k in ("codes", "starts", "ends"))
+    track = a["track"].astype(np.int64)
     _, track = np.unique(track, return_inverse=True)
     n_tracks = int(track.max()) + 1
 
     rec = Recorder("atlas_index")
-    args = (codes, starts, ends, track, chrom_names, chrom_sizes, n_tracks)
+    args = (pieces(codes, starts, ends, track, n_chroms), chrom_names, chrom_sizes, n_tracks)
     t_build = timeit(lambda: build(*args), repeat=5)
     atlas = build(*args)
     blocks = np.sum([np.diff(atlas.layer_offsets[c]) for c in chrom_names], axis=0)

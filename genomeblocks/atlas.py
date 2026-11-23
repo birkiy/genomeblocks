@@ -19,14 +19,15 @@ References:
 from __future__ import annotations
 
 import glob
+import hashlib
 import os
 import warnings
 from statistics import NormalDist
-from typing import TYPE_CHECKING, Dict, Iterable, List, Optional, Sequence, Union
+from typing import TYPE_CHECKING, Iterable, List, Optional, Sequence, Union
 
 import numpy as np
 
-from ._intervals import STRIDE, Layers, _rank, _runs_of, _start_order
+from ._intervals import Layers, _rank, _runs_of
 from ._props import freeze
 from ._table import TableMixin
 from .genome import _check_names, read_sizes
@@ -134,79 +135,80 @@ class Atlas(TableMixin):
 
         if workers is None:
             workers = max(1, (os.cpu_count() or 2) // 2)
-        tables = [None] * len(files)
+        index = {c: i for i, c in enumerate(chrom_names)}
+        buckets = [[] for _ in chrom_names]              # per chromosome: (track, starts, ends) pieces, int32
+        digests = [None] * len(files)                    # per track: its sorted intervals, hashed (dedup)
+        seen, lacking, n_drop = set(), [], [0, 0]        # n_drop: rows off the atlas, tracks that had some
+
+        def take(j, table):
+            """One file's rows into the buckets of their chromosomes, file order kept inside each."""
+            fnames, fcodes, fs, fe = table
+            new = [n for n in fnames if n not in seen]
+            if new:                                      # another naming style raises
+                seen.update(new)
+                lacking.extend(_check_names(new, chrom_names))
+            lut = np.array([index.get(n, -1) for n in fnames], np.int64)
+            c = lut[fcodes] if len(fnames) else np.zeros(0, np.int64)
+            keep = c >= 0
+            if not keep.all():
+                n_drop[0] += int(len(keep) - keep.sum())
+                n_drop[1] += 1
+                c, fs, fe = c[keep], fs[keep], fe[keep]
+            if len(fs) and (min(fs.min(), fe.min()) < _I32.min or max(fs.max(), fe.max()) > _I32.max):
+                raise ValueError(f"{files[j]}: a coordinate exceeds 2**31 - 1 (int32), which the index "
+                                 "cannot hold")
+            if len(c) > 1 and not (c[1:] >= c[:-1]).all():
+                o = np.argsort(c, kind="stable")
+                c, fs, fe = c[o], fs[o], fe[o]
+            s, e = fs.astype(np.int32), fe.astype(np.int32)
+            cuts = np.searchsorted(c, np.arange(len(chrom_names) + 1))
+            for k in np.flatnonzero(np.diff(cuts)).tolist():
+                buckets[k].append((j, s[cuts[k]:cuts[k + 1]], e[cuts[k]:cuts[k + 1]]))
+            if dedup:                                    # identical tracks hold the same sorted intervals
+                o = np.lexsort((e, s, c))
+                h = hashlib.blake2b(digest_size=32)
+                for x in (c[o], s[o], e[o]):
+                    h.update(np.ascontiguousarray(x).tobytes())
+                digests[j] = (len(o), h.digest())
+
         tick, close = _reporter(progress, len(files), "atlas files")
         try:
             if workers > 1 and len(files) > 1:
                 import multiprocessing
-                from concurrent.futures import ProcessPoolExecutor, as_completed
+                from concurrent.futures import ProcessPoolExecutor
                 with ProcessPoolExecutor(max_workers=workers,
                                          mp_context=multiprocessing.get_context("spawn")) as ex:
-                    futures = [ex.submit(_read_bed, p) for p in files]
-                    where = {f: i for i, f in enumerate(futures)}
-                    for done, fut in enumerate(as_completed(futures), 1):
-                        tables[where[fut]] = fut.result()
+                    for done, table in enumerate(ex.map(_read_bed, files), 1):   # in file order
+                        take(done - 1, table)
                         if tick:
                             tick(done)
             else:
                 for done, p in enumerate(files, 1):
-                    tables[done - 1] = _read_bed(p)
+                    take(done - 1, _read_bed(p))
                     if tick:
                         tick(done)
         finally:
             if close:
                 close()
 
-        # naming check on every chromosome name the files use, then map to atlas chromosomes
-        seen = dict.fromkeys(n for t in tables for n in t[0])
-        lacking = _check_names(list(seen), chrom_names)
-        index = {c: i for i, c in enumerate(chrom_names)}
-        codes, starts, ends, tids = [], [], [], []
-        n_drop = tracks_drop = 0
-        for j, (fnames, fcodes, fs, fe) in enumerate(tables):
-            lut = np.array([index.get(n, -1) for n in fnames], np.int64)
-            c = lut[fcodes] if len(fnames) else np.zeros(0, np.int64)
-            keep = c >= 0
-            if not keep.all():
-                n_drop += int((~keep).sum())
-                tracks_drop += 1
-                c, fs, fe = c[keep], fs[keep], fe[keep]
-            if len(fs) and (min(fs.min(), fe.min()) < _I32.min or max(fs.max(), fe.max()) > _I32.max):
-                raise ValueError(f"{files[j]}: a coordinate exceeds 2**31 - 1 (int32), which the index "
-                                 "cannot hold")
-            codes.append(c)
-            starts.append(fs)
-            ends.append(fe)
-            tids.append(np.full(len(fs), j, np.int64))
-        if n_drop:
-            warnings.warn(f"{n_drop:,} rows in {tracks_drop} tracks lie on chromosomes chrom_sizes lacks "
+        if n_drop[0]:
+            warnings.warn(f"{n_drop[0]:,} rows in {n_drop[1]} tracks lie on chromosomes chrom_sizes lacks "
                           f"({', '.join(map(repr, lacking[:5]))}{', ...' if len(lacking) > 5 else ''}) "
                           "and are dropped", UserWarning, stacklevel=2)
-        codes, starts, ends, tids = (np.concatenate(x) for x in (codes, starts, ends, tids))
-        if not len(starts):
-            raise ValueError("Atlas index is empty: no BED interval falls on the given chromosomes")
-
-        # one sort by (chromosome, start, end, track id): rows are in track order, so the row breaks ties
-        order = _sort_rows(codes, starts, ends)
-        codes, starts, ends, tids = codes[order], starts[order], ends[order], tids[order]
-        del order
-
+        keep_track = np.ones(len(files), bool)
         duplicate_of = None
         if dedup:
-            keep_track, dropped = _identical_tracks(codes, starts, ends, tids, len(files))
-            duplicate_of = [[names[j] for j in d] for d, k in zip(dropped, keep_track) if k]
-            if not keep_track.all():
-                lut = np.cumsum(keep_track) - 1
-                rows = keep_track[tids]
-                codes, starts, ends, tids = codes[rows], starts[rows], ends[rows], lut[tids[rows]]
-                names = [n for n, k in zip(names, keep_track) if k]
-
-        n_tracks = len(names)
-        n_int = np.bincount(tids, minlength=n_tracks).astype(np.int64)
-        total = np.bincount(tids, weights=(ends - starts).astype(np.float64), minlength=n_tracks)
-        mean_len = np.divide(total, n_int, out=np.zeros(n_tracks), where=n_int > 0)
-        index_arrays = _layout(codes, starts, ends, tids, chrom_names)
-        del codes, starts, ends, tids
+            first, same = {}, [[] for _ in files]
+            for j, d in enumerate(digests):
+                k = first.setdefault(d, j)
+                if k != j:
+                    keep_track[j] = False
+                    same[k].append(j)
+            duplicate_of = [[names[j] for j in same[k]] for k in np.flatnonzero(keep_track).tolist()]
+            names = [n for n, k in zip(names, keep_track) if k]
+        index_arrays, n_int, mean_len = _index(buckets, keep_track, chrom_names)
+        if not int(n_int.sum()):
+            raise ValueError("Atlas index is empty: no BED interval falls on the given chromosomes")
         atlas = cls(chrom_names=chrom_names, chrom_sizes=sizes, **index_arrays, track_names=names,
                     track_n_intervals=_frozen(n_int), track_mean_len=_frozen(mean_len))
         if meta is not None:
@@ -832,11 +834,13 @@ def _frozen(a: np.ndarray) -> np.ndarray:
     return a
 
 
-def _sort_rows(codes, starts, ends) -> np.ndarray:
-    """Positions of the rows by (chromosome, start, end, row)."""
-    shift = min(0, int(starts.min()), int(ends.min()))      # the packed sort key wants starts >= 0
-    s, e = starts - shift, ends - shift
-    return _start_order(codes, s, codes * STRIDE + s, codes * STRIDE + e)[0]
+def _by_start_end(starts, ends) -> np.ndarray:
+    """Positions of one chromosome's rows by (start, end): one stable sort of a packed key, so rows
+    that share both keep their order."""
+    key = (starts.astype(np.int64) - int(starts.min())).astype(np.uint64)
+    key <<= np.uint64(32)
+    key |= (ends.astype(np.int64) - int(ends.min())).astype(np.uint64)
+    return np.argsort(key, kind="stable")
 
 
 def _layered(s, e, t):
@@ -854,47 +858,37 @@ def _layered(s, e, t):
     return _frozen(s[perm]), _frozen(e[perm]), _frozen(t[perm]), _frozen(offsets)
 
 
-def _layout(codes, starts, ends, tids, chrom_names) -> dict:
-    """Per-chromosome index dicts from rows sorted by (chromosome, start, end, track id)."""
-    starts, ends = starts.astype(np.int32, copy=False), ends.astype(np.int32, copy=False)
-    tids = tids.astype(np.uint32, copy=False)
-    cuts = np.searchsorted(codes, np.arange(len(chrom_names) + 1))
+def _index(buckets, keep_track, chrom_names):
+    """The index from per-chromosome pieces ``(track, starts, ends)`` given in track order:
+    (per-chromosome arrays, intervals per track, mean length per track).
+
+    One chromosome is sorted and laid out at a time, so the working memory is that of the largest
+    chromosome; ``buckets`` is emptied on the way. Tracks not in ``keep_track`` are left out and
+    the others renumbered."""
+    new_id = (np.cumsum(keep_track) - 1).astype(np.uint32)
+    n_tracks = int(keep_track.sum())
+    n_int, total = np.zeros(n_tracks, np.int64), np.zeros(n_tracks)
     out = {"starts": {}, "ends": {}, "track_ids": {}, "layer_offsets": {}}
-    for i, c in enumerate(chrom_names):
-        sl = slice(cuts[i], cuts[i + 1])
-        s, e, t, off = _layered(starts[sl], ends[sl], tids[sl])
-        out["starts"][c], out["ends"][c], out["track_ids"][c], out["layer_offsets"][c] = s, e, t, off
-    return out
-
-
-def _identical_tracks(codes, starts, ends, tids, n_tracks):
-    """(mask of the tracks kept, per track the names' positions dropped as identical to it).
-
-    Rows come sorted by (chromosome, start, end, track id), so each track's rows, taken in
-    that order, are its sorted multiset of intervals."""
-    import hashlib
-    by_track = np.argsort(tids, kind="stable")
-    cuts = np.searchsorted(tids[by_track], np.arange(n_tracks + 1))
-    keep = np.ones(n_tracks, bool)
-    dropped: List[List[int]] = [[] for _ in range(n_tracks)]
-    first: Dict[bytes, List[int]] = {}
-    rows_of = {}
-    for j in range(n_tracks):
-        rows = by_track[cuts[j]:cuts[j + 1]]
-        cols = (codes[rows], starts[rows], ends[rows])
-        h = hashlib.blake2b(digest_size=16)
-        for x in cols:
-            h.update(np.ascontiguousarray(x, np.int64).tobytes())
-        key = h.digest() + len(rows).to_bytes(8, "little")
-        for k in first.get(key, ()):
-            if all(np.array_equal(a, b) for a, b in zip(rows_of[k], cols)):
-                keep[j] = False
-                dropped[k].append(j)
-                break
+    for k, name in enumerate(chrom_names):
+        pieces = [p for p in buckets[k] if keep_track[p[0]]]
+        buckets[k] = None
+        if pieces:
+            s = np.concatenate([p[1] for p in pieces])
+            e = np.concatenate([p[2] for p in pieces])
+            t = np.repeat(new_id[[p[0] for p in pieces]], [len(p[1]) for p in pieces])
+            del pieces
+            order = _by_start_end(s, e)                     # pieces come in track order: ties keep it
+            s, e, t = s[order], e[order], t[order]
+            del order
+            n_int += np.bincount(t, minlength=n_tracks)
+            total += np.bincount(t, weights=np.subtract(e, s, dtype=np.float64), minlength=n_tracks)
         else:
-            first.setdefault(key, []).append(j)
-            rows_of[j] = cols
-    return keep, dropped
+            s = e = np.zeros(0, np.int32)
+            t = np.zeros(0, np.uint32)
+        out["starts"][name], out["ends"][name], out["track_ids"][name], out["layer_offsets"][name] = \
+            _layered(s, e, t)
+    mean_len = np.divide(total, n_int, out=np.zeros(n_tracks), where=n_int > 0)
+    return out, n_int, mean_len
 
 
 # ---- enrich helpers --------------------------------------------------------
