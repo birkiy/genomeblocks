@@ -8,5 +8,4 @@
     fasta       fetching sequence                          indexed reader (.fai + mmap) for
                                                            files, in memory for dicts and gzip
     tables      parsing text tables (BED, GTF, pairs)      polars
-    graph       graph algorithms on an Architecture        graph-tool
 """
