@@ -6,20 +6,21 @@
 below are ``mustache/mustache.py`` at that commit. Per chromosome:
 
 1. **Contacts** (``read_cooler`` :399): the balanced upper-triangle pixels
-   ``count * w1 * w2`` (cooler's own product, ``weight`` column) within
-   ``distance`` bins, NaN and non-positive values dropped. ``distance``
-   defaults to 2 Mb (200 bins at >= 10 kb, 2000 bins at <= 1 kb) and is
-   clamped to [200, 10 000] bins (:996). Chromosomes: those longer than 1 Mb.
+   ``count * w1 * w2`` (cooler's own product; ``balance``: the ``weight``
+   column by default) within ``max_distance`` bins, NaN and non-positive
+   values dropped. ``max_distance`` defaults to 2 Mb (200 bins at >= 10 kb,
+   2000 bins at <= 1 kb) and is clamped to [200, 10 000] bins (:996).
+   Chromosomes: those longer than 1 Mb.
 2. **Normalisation** (``normalize_sparse`` :622), per diagonal: when the
-   chromosome's last contact lies more than ``distance`` + 2 Mb from its start,
+   chromosome's last contact lies more than ``max_distance`` + 2 Mb from its start,
    each value (+ 0.001) is z-scored against the contacts within a 2 Mb window
    along its diagonal (``np.convolve``; the diagonal's mean / SD where the
    window holds < 30 contacts) and scaled by 1 + log30(1 + diagonal mean);
-   otherwise against the whole diagonal, and the last diagonal (``distance``)
+   otherwise against the whole diagonal, and the last diagonal (``max_distance``)
    is left as it is.
-3. **Blocks** (``regulator`` :893): dense blocks of max(2 ``distance``, 2000)
-   bins overlapping by ``distance`` bins; diagonals 0-4 and those beyond
-   ``distance`` are set to 2. The tested pixels are the non-zero ones at least
+3. **Blocks** (``regulator`` :893): dense blocks of max(2 ``max_distance``, 2000)
+   bins overlapping by ``max_distance`` bins; diagonals 0-4 and those beyond
+   ``max_distance`` are set to 2. The tested pixels are the non-zero ones at least
    4 bins off the diagonal.
 4. **Scale space** (:697): per octave sigma0 * 2^o, Gaussians of 12 sigmas
    sigma0 2^o 2^((k-1)/10) (radius ceil(2 sigma), reflected edges) and their
@@ -28,7 +29,7 @@ below are ``mustache/mustache.py`` at that commit. Per chromosome:
    maximum of L_k-1 or L_k+1, and larger than any L it was taken at before;
    its P = 1 - F(|L_k|) for the exponential fitted (ML) to |L_k| of the
    block's tested pixels, its scale sigma_(k+1).
-5. **Test** (:775): Benjamini-Hochberg over the taken pixels of the block;
+5. **Test** (:775): Benjamini-Hochberg (:func:`genomeblocks.stats.bh`) over the taken pixels of the block;
    candidates FDR < ``pt``; a candidate is dropped when its row is 0, when
    fewer than ``st`` of the (2s+1)^2 pixels around it (s = ceil(scale)) or
    fewer than 0.6 of the (4s+1)^2 are tested pixels, or when its value is not
@@ -47,7 +48,7 @@ may be a neighbour that failed the filters. Here the blocks' Gaussians are
 computed only on the band of tested pixels (the two passes of scipy's
 ``gaussian_filter`` on sheared copies of the band, so every value is the one
 scipy gives on the full block), the 3x3 maxima on the band, the filters
-vectorised; blocks run on ``threads`` threads (Mustache: 4 processes).
+vectorised; the normalisation and the blocks run on ``workers`` forked processes (Mustache: 4 processes).
 
 Against Mustache on the same balanced coolers (``benchmarks/bench_mustache.py``:
 a synthetic cooler, HiChIP at 5 and 10 kb) the loops are the same and FDRs
@@ -61,7 +62,6 @@ from __future__ import annotations
 
 import math
 import time
-from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
@@ -69,8 +69,8 @@ from typing import Optional, Sequence, Union
 
 import numpy as np
 
-from .bedpe import Pairs, open_cooler
-from .genome import Genome
+from .bedpe import Pairs
+from .genome import Genome, _check_names
 
 _SCALES = 10            # mustache.py:711, ``s = 10`` (the CLI's -i is never used)
 
@@ -79,27 +79,28 @@ HEADER = "BIN1_CHR\tBIN1_START\tBIN1_END\tBIN2_CHROMOSOME\tBIN2_START\tBIN2_END\
 
 @dataclass
 class Mustache:
-    """The result of :func:`mustache`.
+    """The result of :func:`mustache`: the loops Mustache 1.3.3 calls with ``mustache -f <cool> -r <res> -o
+    <out>`` and its defaults, from a balanced matrix (``balance=True``, Mustache's ``-norm weight``).
 
-    ``loops`` is a :class:`~genomeblocks.Pairs` of bin pairs (anchors a / b,
-    ``end = start + binsize`` as Mustache writes them) in Mustache's order
-    (chromosome, block, component), with ``count`` (raw contacts of the
-    pixel), ``balanced`` (count * w1 * w2), ``P`` (the exponential P of the
-    pixel's detection scale; NaN for a component pixel that was not detected),
-    ``FDR`` (Mustache's FDR column: BH q within the block; 1 for a pixel that
-    is not a tested pixel, 2 for one that was never detected) and ``scale``
-    (``DETECTION_SCALE``, the sigma of detection; 1 when not detected).
-    Mustache has no expected count: its statistic is the scale-space
-    difference of the normalised map."""
+    ``loops`` is a :class:`~genomeblocks.Pairs` of cis bin pairs ``[x res, (x + 1) res)`` (ends not clipped
+    at the chromosome end) on a Genome built from the matrix's chromosome sizes, in Mustache's order
+    (chromosome, block, component); ``anchors`` holds each bin once. Columns: ``count`` (raw contacts of the
+    pixel), ``balanced`` (``count * w1 * w2``; ``count`` with ``balance=False``), ``p`` (the exponential
+    p-value at the detection scale; NaN for a component pixel that was not detected), ``FDR`` (Mustache's FDR
+    column: BH q within the block; 1 for a pixel that is not a tested pixel, 2 for one that was never
+    detected) and ``scale`` (``DETECTION_SCALE``, the sigma of detection; 1 when not detected). Mustache has
+    no expected count: its statistic is the scale-space difference of the normalised map. ``max_distance``
+    is the largest loop distance used (bp, after Mustache's clamping), ``pt`` the FDR threshold, ``timings``
+    seconds per step. Fields are plain attributes: settable, never re-validated."""
     loops: Pairs
     binsize: int
-    distance: int
+    max_distance: int
     pt: float
     timings: dict = field(default_factory=dict)
 
     def __repr__(self):
         return (f"Mustache(loops={len(self.loops):,} (FDR < {self.pt}), binsize={self.binsize}, "
-                f"distance={self.distance:,})")
+                f"max_distance={self.max_distance:,})")
 
     def write(self, outdir: str, prefix: str) -> dict:
         """Mustache's output, ``{outdir}/{prefix}.tsv``: its header and one row per loop with the same text
@@ -119,122 +120,144 @@ class Mustache:
         return {"loops": str(path)}
 
 
-def mustache(cool: str, *, resolution: Optional[int] = None, chromosomes: Optional[Union[str, Sequence[str]]] = None,
-             distance: Optional[int] = None, pt: float = 0.2, st: float = 0.88, sigma0: float = 1.6,
-             octaves: int = 2, weight: Union[str, bool, np.ndarray, None] = "weight", threads: int = 4,
+def mustache(contacts, *, resolution: Optional[int] = None, chroms: Optional[Union[str, Sequence[str]]] = None,
+             max_distance: Optional[int] = None, pt: float = 0.2, st: float = 0.88, sigma0: float = 1.6,
+             octaves: int = 2, balance: Union[bool, str] = True, workers: int = 4, progress=None,
              verbose: bool = True) -> Mustache:
-    """Mustache loops (multi-scale blob detection) from a balanced cooler, with Mustache's defaults.
+    """Mustache loops (multi-scale blob detection) from a balanced matrix, with Mustache's defaults.
 
     Args:
-        cool: a .cool, a cooler URI, or an .mcool with ``resolution``.
-        chromosomes: the chromosomes to scan (Mustache's ``-ch``); default: every chromosome longer than 1 Mb.
-        distance: largest loop distance in bp (``-d``); default 2 Mb (see the module notes for Mustache's
-            resolution-dependent default and clamping, which apply).
+        contacts: a :class:`~genomeblocks.Contacts`, or a .cool, cooler URI or .mcool path opened with
+            ``Contacts.open(path, resolution=resolution)``.
+        resolution: for a path, the resolution in an .mcool; for a Contacts, ``None`` keeps its resolution.
+        chroms: the chromosomes to scan (Mustache's ``-ch``); default: every chromosome longer than 1 Mb.
+        max_distance: largest loop distance in bp (``-d``); ``None`` takes Mustache's resolution-dependent
+            default, and a given value is clamped as Mustache clamps it (see ``Mustache.max_distance``).
         pt: FDR threshold of the loops (``-pt``, strict ``<``, at most 1).
         st: sparsity threshold (``-st``).
         sigma0, octaves: first scale and number of octaves (``-sz``, ``-oc``).
-        weight: the balancing weights — a bin-table column name (``-norm``; ``True`` = ``"weight"``), an array
-            with one weight per bin of the cooler, or ``None`` / ``False`` for raw counts (which Mustache never
-            uses on a cooler).
-        threads: blocks scanned in parallel (Mustache's ``-p``).
+        balance: ``True`` the bin table's ``weight`` column (``-norm weight``), a string another bin-table
+            column (``-norm <name>``), ``False`` raw counts.
+        workers: processes for the per-chromosome normalisation and the blocks (Mustache's ``-p``); the result
+            does not depend on it.
+        progress: ``None``, ``True`` (a bar) or ``callable(done, total)``, called after each of the 4 steps.
     """
+    from .loops import _Progress, _bin_pairs, _contacts
     if not 0 < pt <= 1:
         raise ValueError("pt must be in (0, 1]")
     T = {}
-    t0 = time.perf_counter()
-    clr = open_cooler(cool, resolution, caller="mustache")
-    res = int(clr.binsize)
-    dist_bp = _distance_filter(distance, res)
-    D = int(dist_bp // res)
-    names = list(clr.chromnames)
-    sizes = clr.chromsizes
-    if chromosomes is None:
-        chroms = [c for c in names if sizes[c] > 1_000_000]
-    else:
-        chroms = [chromosomes] if isinstance(chromosomes, str) else list(chromosomes)
-        missing = [c for c in chroms if c not in names]
-        if missing:
-            raise ValueError(f"not in the cooler: {', '.join(missing)}")
-    g = Genome.from_sizes(sizes)
-    data = {}
-    with clr.open("r") as h5:
-        w = _weights(h5, weight)
-        chrom_off = h5["indexes/chrom_offset"][:]
-        bin1_off = h5["indexes/bin1_offset"]
+    with _Progress(progress, 4, "mustache") as step:
+        t0 = time.perf_counter()
+        C = _contacts(contacts, resolution)
+        col = C._column(balance)
+        res = C.resolution
+        dist_bp = _distance_filter(max_distance, res)
+        D = int(dist_bp // res)
+        sizes = C.chrom_sizes
+        names = list(sizes)
+        if chroms is None:
+            chroms = [c for c in names if sizes[c] > 1_000_000]
+        else:
+            chroms = [chroms] if isinstance(chroms, str) else list(chroms)
+            missing = _check_names(chroms, sizes)
+            if missing:
+                raise ValueError(f"not in the matrix: {', '.join(missing)}")
+        g = Genome.from_sizes(sizes)
+        data = {}
+        with C.cooler.open("r") as h5:
+            w = None if col is None else h5["bins"][col][:].astype(np.float64)
+            chrom_off = h5["indexes/chrom_offset"][:]
+            bin1_off = h5["indexes/bin1_offset"]
+            for c in chroms:
+                ci = names.index(c)
+                lo, hi = int(chrom_off[ci]), int(chrom_off[ci + 1])
+                p0, p1 = int(bin1_off[lo]), int(bin1_off[hi])
+                b1 = h5["pixels/bin1_id"][p0:p1]
+                b2 = h5["pixels/bin2_id"][p0:p1]
+                cnt = h5["pixels/count"][p0:p1]
+                val = (w[b1] * w[b2]) * cnt if w is not None else cnt.astype(np.float64)
+                x, y = b1 - lo, b2 - lo
+                keep = (b2 < hi) & (y - x <= dist_bp / res) & (val > 0)
+                if keep.any():
+                    data[c] = (x[keep].astype(np.int64), y[keep].astype(np.int64), val[keep], cnt[keep])
+        T["read"] = time.perf_counter() - t0
+        step()
+
+        t0 = time.perf_counter()
+        z = dict(zip(data, _shared_map(lambda c: _normalize(data[c][0], data[c][1], data[c][2], res, D),
+                                       list(data), workers)))
+        T["normalize"] = time.perf_counter() - t0
+        step()
+
+        t0 = time.perf_counter()
+        octave_values = [sigma0 * (2 ** i) for i in range(octaves)]
+        jobs = []
         for c in chroms:
-            ci = names.index(c)
-            lo, hi = int(chrom_off[ci]), int(chrom_off[ci + 1])
-            p0, p1 = int(bin1_off[lo]), int(bin1_off[hi])
-            b1 = h5["pixels/bin1_id"][p0:p1]
-            b2 = h5["pixels/bin2_id"][p0:p1]
-            cnt = h5["pixels/count"][p0:p1]
-            val = (w[b1] * w[b2]) * cnt if w is not None else cnt.astype(np.float64)
-            x, y = b1 - lo, b2 - lo
-            keep = (b2 < hi) & (y - x <= dist_bp / res) & (val > 0)
-            if keep.any():
-                data[c] = (x[keep].astype(np.int64), y[keep].astype(np.int64), val[keep], cnt[keep])
-    T["read"] = time.perf_counter() - t0
+            if c not in data:
+                continue
+            y = data[c][1]
+            starts, ends = _blocks(int(y.max()) + 1, D)
+            for i in range(len(starts)):
+                mask = -1 if i == 0 else (ends[i - 1] - starts[i] if i == len(starts) - 1 else D)
+                jobs.append((c, starts[i], ends[i], mask))
 
-    t0 = time.perf_counter()
-    with ThreadPoolExecutor(max(1, threads)) as ex:
-        z = dict(zip(data, ex.map(lambda c: _normalize(data[c][0], data[c][1], data[c][2], res, D), data)))
-    T["normalize"] = time.perf_counter() - t0
+        def run(job):
+            c, s, e, mask = job
+            return _block(data[c][0], data[c][1], z[c], s, e, mask, D, octave_values, pt, st)
+        found = _shared_map(run, jobs, workers)
+        T["scale space"] = time.perf_counter() - t0
+        step()
 
-    t0 = time.perf_counter()
-    octave_values = [sigma0 * (2 ** i) for i in range(octaves)]
-    jobs = []
-    for c in chroms:
-        if c not in data:
-            continue
-        x, y = data[c][0], data[c][1]
-        starts, ends = _blocks(int(y.max()) + 1, D)
-        for i in range(len(starts)):
-            mask = -1 if i == 0 else (ends[i - 1] - starts[i] if i == len(starts) - 1 else D)
-            jobs.append((c, starts[i], ends[i], mask))
-
-    def run(job):
-        c, s, e, mask = job
-        x, y = data[c][0], data[c][1]
-        return _block(x, y, z[c], s, e, mask, D, octave_values, pt, st)
-
-    with ThreadPoolExecutor(max(1, threads)) as ex:
-        found = list(ex.map(run, jobs))
-    T["scale space"] = time.perf_counter() - t0
-
-    t0 = time.perf_counter()
-    parts = {}
-    for (c, *_), f in zip(jobs, found):
-        if len(f[0]):
-            parts.setdefault(c, []).append(f)
-    cols = {k: [] for k in ("chrom", "x", "y", "count", "balanced", "P", "FDR", "scale")}
-    for c, fs in parts.items():
-        X = np.concatenate([f[0] for f in fs])
-        Y = np.concatenate([f[1] for f in fs])
-        x, y, val, cnt = data[c]
-        n = int(y.max()) + 2
-        key = x * n + y                                   # row-major: sorted
-        k = np.searchsorted(key, X * n + Y)
-        k = np.minimum(k, len(key) - 1)
-        hit = key[k] == X * n + Y
-        cols["chrom"].append(np.full(len(X), g.code[c], np.int32))
-        cols["x"].append(X)
-        cols["y"].append(Y)
-        cols["count"].append(np.where(hit, cnt[k], 0))
-        cols["balanced"].append(np.where(hit, val[k], 0.0))
-        for j, name in ((2, "P"), (3, "FDR"), (4, "scale")):
-            cols[name].append(np.concatenate([f[j] for f in fs]))
-    cat = {k: (np.concatenate(v) if v else np.zeros(0)) for k, v in cols.items()}
-    code = cat["chrom"].astype(np.int32)
-    X, Y = cat["x"].astype(np.int64), cat["y"].astype(np.int64)
-    loops = Pairs._from_ends(g, (code, X * res, (X + 1) * res, None), (code, Y * res, (Y + 1) * res, None),
-                             {"count": cat["count"].astype(np.int64), "balanced": cat["balanced"].astype(float),
-                              "P": cat["P"].astype(float), "FDR": cat["FDR"].astype(float),
-                              "scale": cat["scale"].astype(float)})
-    T["tables"] = time.perf_counter() - t0
+        t0 = time.perf_counter()
+        parts = {}
+        for (c, *_), f in zip(jobs, found):
+            if len(f[0]):
+                parts.setdefault(c, []).append(f)
+        cols = {k: [] for k in ("chrom", "x", "y", "count", "balanced", "p", "FDR", "scale")}
+        for c, fs in parts.items():
+            X = np.concatenate([f[0] for f in fs])
+            Y = np.concatenate([f[1] for f in fs])
+            x, y, val, cnt = data[c]
+            n = int(y.max()) + 2
+            key = x * n + y                                   # row-major: sorted
+            k = np.searchsorted(key, X * n + Y)
+            k = np.minimum(k, len(key) - 1)
+            hit = key[k] == X * n + Y
+            cols["chrom"].append(np.full(len(X), g.code[c], np.int32))
+            cols["x"].append(X)
+            cols["y"].append(Y)
+            cols["count"].append(np.where(hit, cnt[k], 0))
+            cols["balanced"].append(np.where(hit, val[k], 0.0))
+            for j, name in ((2, "p"), (3, "FDR"), (4, "scale")):
+                cols[name].append(np.concatenate([f[j] for f in fs]))
+        cat = {k: (np.concatenate(v) if v else np.zeros(0)) for k, v in cols.items()}
+        code = cat["chrom"].astype(np.int32)
+        X, Y = cat["x"].astype(np.int64), cat["y"].astype(np.int64)
+        loops = _bin_pairs(g, code, X, code, Y, lambda codes, b: (b * res, (b + 1) * res),
+                           {"count": cat["count"].astype(np.int64), "balanced": cat["balanced"].astype(float),
+                            "p": cat["p"].astype(float), "FDR": cat["FDR"].astype(float),
+                            "scale": cat["scale"].astype(float)})
+        T["tables"] = time.perf_counter() - t0
+        step()
     out = Mustache(loops, res, dist_bp, pt, T)
     if verbose:
         print(f"[mustache] {len(data)} chromosomes, {len(jobs)} blocks, {len(loops):,} loops (FDR < {pt}) | "
               + ", ".join(f"{k} {v:.1f}s" for k, v in T.items()))
+    return out
+
+
+def _shared_map(fn, items, workers):
+    """``[fn(item) for item in items]``, in order, over ``min(workers, len(items))`` forked processes (in this
+    process for one; they read the parent's arrays copy-on-write): items dealt round-robin, results put back."""
+    from ._hiccups import _fork_map
+    n = max(1, min(int(workers), len(items)))
+    if n == 1:
+        return [fn(it) for it in items]
+    shares = [items[i::n] for i in range(n)]
+    parts = _fork_map(lambda share: [fn(it) for it in share], shares)
+    out = [None] * len(items)
+    for i, part in enumerate(parts):
+        out[i::n] = part
     return out
 
 
@@ -256,21 +279,6 @@ def _distance_filter(distance: Optional[int], res: int) -> int:
     if distance > 10_000_000:
         return 10_000_000
     return distance
-
-
-def _weights(h5, weight):
-    """Per-bin multiplicative weights (None for raw counts)."""
-    if weight is None or weight is False:
-        return None
-    if isinstance(weight, (str, bool)):
-        name = "weight" if weight is True else weight
-        if name not in h5["bins"]:
-            raise ValueError(f"no bins/{name} in the cooler: balance it (cooler balance) or pass weight=")
-        return h5["bins"][name][:].astype(np.float64)
-    w = np.asarray(weight, np.float64)
-    if w.shape != (h5["bins/start"].shape[0],):
-        raise ValueError("weight array needs one value per bin of the cooler")
-    return w
 
 
 def _normalize(x, y, v, res, D):
@@ -427,24 +435,13 @@ def _band_dog(cm, D, R, r, c, sigs):
             prev = G
 
 
-def _bh(p):
-    """statsmodels ``multipletests(p, method='fdr_bh')[1]`` (the same arithmetic)."""
-    o = np.argsort(p)
-    ps = p[o]
-    n = len(ps)
-    q = ps / (np.arange(1, n + 1) / float(n))
-    q = np.minimum.accumulate(q[::-1])[::-1]
-    q[q > 1] = 1
-    out = np.empty_like(q)
-    out[o] = q
-    return out
-
-
 def _block(x, y, v, start, end, mask, D, octave_values, pt, st):
     """``mustache()`` (mustache.py:697) on one block, then ``process_block``'s overlap mask: loop rows
-    (X, Y, P, FDR, scale) in chromosome bins."""
+    (X, Y, p, FDR, scale) in chromosome bins."""
     from scipy.ndimage import label
     from scipy.special import expm1
+
+    from .stats import bh
     empty = (np.zeros(0, np.int64),) * 2 + (np.zeros(0),) * 3
     C = max(2 * D, 2000)
     i0, i1 = np.searchsorted(x, [start, end])
@@ -481,7 +478,7 @@ def _block(x, y, v, start, end, mask, D, octave_values, pt, st):
             praw[up] = pval[up]
             (Lp, mp), (Lc, mc) = (Lc, mc), (Ln, mn)
     found = pAll != 2
-    pAll[found] = _bh(pAll[found])
+    pAll[found] = bh(pAll[found])
     cand = np.flatnonzero(pAll < pt)
     X, Y = r[cand], c[cand]
     sc = Scales[cand]

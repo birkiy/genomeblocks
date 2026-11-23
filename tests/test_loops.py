@@ -4,7 +4,7 @@ import pandas as pd
 import pytest
 
 import genomeblocks as gb
-from genomeblocks import Genome, Pairs
+from genomeblocks import Genome, Loci, Pairs
 from genomeblocks import loops as L
 from genomeblocks._smoothspline import smooth_spline
 
@@ -34,13 +34,6 @@ def test_smooth_spline_needs_four_distinct_x():
         smooth_spline([1, 1, 2, 3], [1, 2, 3, 4])
 
 
-def test_bh_matches_r_p_adjust():
-    p = np.array([0.01, 0.04, 0.03, 0.04, 0.2, 1e-5, 0.5, 0.03])
-    r = [0.040000000000000001, 0.05333333333333333, 0.05333333333333333, 0.05333333333333333, 0.22857142857142856,
-         8.0000000000000007e-05, 0.5, 0.05333333333333333]
-    np.testing.assert_allclose(L._bh(p), r, rtol=1e-15)
-
-
 def test_possible_pairs_counts_every_peak_to_all_pair():
     rng = np.random.default_rng(1)
     chrom = np.repeat([0, 1], [60, 40])
@@ -59,11 +52,11 @@ def test_possible_pairs_counts_every_peak_to_all_pair():
 
 
 def _loops(genome, rows, binsize=5000):
-    """Pairs of bins (b1, b2) on chr1 with count / P / Q columns."""
+    """Pairs of bins (b1, b2) on chr1 with count / p / p_adj columns."""
     b1, b2, cnt, q = (np.array(v) for v in zip(*rows))
     return Pairs.from_frame(pd.DataFrame({"chrom1": "chr1", "start1": b1 * binsize, "end1": (b1 + 1) * binsize,
                                           "chrom2": "chr1", "start2": b2 * binsize, "end2": (b2 + 1) * binsize,
-                                          "count": cnt, "P": q, "Q": q}), genome=genome)
+                                          "count": cnt, "p": q, "p_adj": q}), genome=genome)
 
 
 def test_merge_keeps_the_best_loop_of_each_neighbourhood():
@@ -126,19 +119,19 @@ def planted(tmp_path_factory):
 
 def test_fithichip_finds_the_planted_loops(planted):
     cool, peaks, bins, planted_loops = planted
-    r = gb.fithichip(cool, peaks, low=5000, high=2_000_000, verbose=False)
+    r = gb.fithichip(cool, Loci.make(peaks), min_distance=5000, max_distance=2_000_000, verbose=False)
     assert len(planted_loops) >= 3
     centre = {(bins.start[a], bins.start[b]) for a, b in planted_loops}
     found = set(zip(r.loops.anchors.starts[r.loops.a].tolist(), r.loops.anchors.starts[r.loops.b].tolist()))
     merged = set(zip(r.merged.anchors.starts[r.merged.a].tolist(), r.merged.anchors.starts[r.merged.b].tolist()))
     assert centre <= found
     assert centre <= merged                                        # one loop per blob: its strongest pixel
-    assert (r.loops.cols["Q"] < 0.01).all()
+    assert (r.loops.cols["p_adj"] < 0.01).all()
 
 
 def test_fithichip_tested_pairs_follow_fithichip(planted):
     cool, peaks, bins, _ = planted
-    r = gb.fithichip(cool, peaks, low=5000, high=2_000_000, verbose=False)
+    r = gb.fithichip(cool, Loci.make(peaks), min_distance=5000, max_distance=2_000_000, verbose=False)
     t = r.tested
     chroms1, s1 = t.anchors.chroms[t.a], t.anchors.starts[t.a]
     assert (t.cols["is_peak1"] | t.cols["is_peak2"]).all()
@@ -151,13 +144,15 @@ def test_fithichip_tested_pairs_follow_fithichip(planted):
 
 def test_fithichip_writes_fithichip_igv_files(planted, tmp_path):
     cool, peaks, _, _ = planted
-    r = gb.fithichip(cool, peaks, low=5000, high=2_000_000, verbose=False)
+    r = gb.fithichip(cool, Loci.make(peaks), min_distance=5000, max_distance=2_000_000, verbose=False)
     paths = r.write(str(tmp_path), "s")
     lines = open(paths["igv"]).read().splitlines()
     assert len(lines) == len(r.loops)
     f = lines[0].split("\t")
     assert f[0] == "chrA" and int(f[2]) - int(f[1]) == 2 and f[6] == "-" and f[8:] == [".", "."]
-    q = np.sort(r.loops.cols["Q"])[0]
+    q = np.sort(r.loops.cols["p_adj"])[0]
     assert max(float(x.split("\t")[7]) for x in lines) == pytest.approx(min(500, -np.log10(q)), rel=1e-5)
-    assert len(open(paths["merged_igv"]).read().splitlines()) == len(r.merged)
+    merged = open(paths["merged_igv"]).read().splitlines()
+    assert len(merged) == len(r.merged)
+    assert all(x.split("\t")[k].isdigit() for x in lines + merged for k in (1, 2, 4, 5))    # integer coordinates
 

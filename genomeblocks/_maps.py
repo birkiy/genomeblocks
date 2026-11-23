@@ -3,7 +3,7 @@
 :func:`maps` calls the bin pairs MAPS calls with its default path
 (``run_pipeline.sh``: ``model=pospoisson``, ``binning_range=1000000``,
 ``length_cutoff=1000``, ``sex_chroms_to_process=X``, ``filter_file=None``) from
-a pairs file instead of FASTQ → feather → per-chromosome text files → pandas →
+a pairs file (or a contact matrix) instead of FASTQ → feather → per-chromosome text files → pandas →
 R. The steps, with the lines of github.com/ijuric/MAPS (master 21222de, same
 logic as github.com/HuMingLab/MAPS) they follow:
 
@@ -50,17 +50,18 @@ logic as github.com/HuMingLab/MAPS) they follow:
    *truncated mean* as Poisson rate, as coded. Pairs with p <= 1/n are dropped
    and the model refitted; its coefficients rounded to 10 decimals give
    ``expected`` (rounded to 10 decimals, then truncated-mean transformed),
-   ``ratio``, ``P`` and BH ``fdr`` within the chromosome x set (NA p, from an
+   ``ratio``, ``p`` and BH ``p_adj`` within the chromosome x set (NA p, from an
    expected that rounds to 0, are left out as ``p.adjust`` does).
-6. **Calls** (L73-75, L309-310): count >= 12, ratio >= 2, -log10 fdr > 2.
+6. **Calls** (L73-75, L309-310): count >= ``min_count`` (12), ratio >=
+   ``min_ratio`` (2), -log10 p_adj > ``fdr_cutoff`` (2).
 7. **Clusters** (``label_peaks`` L171-227, ``classify_peaks`` L229-261): calls
    of a chromosome within ``gap`` (15 kb) in both bin starts are neighbours;
    calls without one are singletons, the rest are connected components
    numbered by their first row; a cluster's -log10 P is the sum over its calls
    (p = 0 replaced by the chromosome's smallest p); clusters above the knee of
    the sorted sums are ``BroadPeak``, below ``SharpPeak``.
-8. **Output** (``MAPS_peak_formatting.r``): singletons need fdr < 1e-4;
-   the summit of a cluster is its call(s) of smallest fdr (as 15-digit text);
+8. **Output** (``MAPS_peak_formatting.r``): singletons need p_adj < 1e-4;
+   the summit of a cluster is its call(s) of smallest p_adj (as 15-digit text);
    :meth:`MAPS.write` writes ``{prefix}.2.sig3Dinteractions.bedpe`` in R's
    format (``write.table``, ``scipen = 999``, 15 significant digits).
 
@@ -73,7 +74,9 @@ model, the blacklist (``filter_file``) and the summary/QC text files.
 """
 from __future__ import annotations
 
+import os
 import time
+import warnings
 from dataclasses import dataclass, field
 from decimal import Decimal
 from pathlib import Path
@@ -81,9 +84,10 @@ from typing import Dict, Optional, Sequence, Tuple
 
 import numpy as np
 
-from .bedpe import PAIRS_FORMAT_COLUMNS, Pairs, _detect_pairs_format, open_cooler
+from .bedpe import PAIRS_FORMAT_COLUMNS, Pairs
+from .contacts import Contacts
 from .genome import Genome
-from .loops import _bh, _q15
+from .loci import Loci
 
 # strand columns (0-based) of the pairs layouts genomeblocks.bedpe knows
 PAIRS_STRAND_COLUMNS = {"allvalidpairs": (3, 6), "pairs": (5, 6), "juicer": (1, 5)}
@@ -92,31 +96,33 @@ _SETS = ("AND", "XOR")
 
 @dataclass
 class MAPS:
-    """The result of :func:`maps`.
+    """The result of :func:`maps`: the bin pairs MAPS (Juric et al. 2019) calls with its default path
+    (``model=pospoisson``, ``binning_range=1000000``, ``length_cutoff=1000``).
 
-    ``tested``, ``significant`` and ``loops`` are :class:`~genomeblocks.Pairs`
-    of bins (anchors ``[bin start, bin start + B)``).
+    ``tested``, ``significant`` and ``loops`` are :class:`~genomeblocks.Pairs` of cis bin pairs
+    ``[bin B, bin B + B)`` with ``bin1 < bin2``, on a Genome holding the ``chroms`` names; ``anchors`` holds
+    each bin once (ends not clipped at the chromosome end).
 
-    ``tested``: every bin pair of the regressions (distance > 1 bin), per
-    chromosome AND then XOR, with ``set`` ("AND" / "XOR"), ``peak1``,
-    ``peak2``, ``count``, ``dist`` (bins), ``effective_length1/2``, ``gc1/2``,
-    ``mappability1/2``, ``short_count1/2``, the covariates ``logl``, ``loggc``,
-    ``logm``, ``logdist``, ``logShortCount``, ``expected1`` and ``P1`` (first
-    fit), ``expected`` (MAPS ``expected2``), ``ratio`` (``ratio2``), ``P``
-    (``p_val_reg2``), ``fdr`` and ``p_bonferroni``.
+    ``tested``: every bin pair of the regressions (distance > 1 bin), per chromosome AND then XOR, with
+    ``set`` ("AND" / "XOR"), ``peak1``, ``peak2``, ``count``, ``dist`` (bins), ``effective_length1/2``,
+    ``gc1/2``, ``mappability1/2``, ``short_count1/2``, the covariates ``logl``, ``loggc``, ``logm``,
+    ``logdist``, ``logShortCount``, ``expected1`` and ``p1`` (first fit), ``expected`` (MAPS ``expected2``),
+    ``ratio`` (``ratio2``), ``p`` (``p_val_reg2``), ``p_bonferroni`` and ``p_adj`` (Benjamini-Hochberg within
+    chromosome x set).
 
-    ``significant``: the calls (MAPS's ``.peaks`` table) with ``count``,
-    ``expected``, ``ratio``, ``P``, ``fdr``, ``set``, ``CountNei``, ``label``
-    (0 = singleton), ``NegLog10P``, ``ClusterSize``, ``ClusterType``.
+    ``significant``: the calls (MAPS's ``.peaks`` table): ``count >= min_count``, ``ratio >= min_ratio``,
+    ``-log10 p_adj > fdr_cutoff``, with ``set``, ``peak1``, ``peak2``, ``count``, ``dist``, ``expected``,
+    ``ratio``, ``p``, ``p_adj``, ``CountNei``, ``label`` (0 = singleton), ``NegLog10P``, ``ClusterSize``,
+    ``ClusterType``.
 
-    ``loops``: the rows of MAPS's ``sig3Dinteractions.bedpe`` — the calls minus
-    singletons with fdr >= 1e-4 — with ``count``, ``expected``, ``fdr``,
-    ``P``, ``ratio``, ``ClusterLabel``, ``ClusterSize``, ``ClusterType``,
-    ``ClusterNegLog10P``, ``ClusterSummit``.
+    ``loops``: the rows of MAPS's ``sig3Dinteractions.bedpe`` — the calls minus singletons with
+    ``p_adj >= singleton_fdr`` — with ``count``, ``expected``, ``p_adj``, ``p``, ``ratio``, ``set``,
+    ``ClusterLabel``, ``ClusterSize``, ``ClusterType``, ``ClusterNegLog10P``, ``ClusterSummit``.
 
-    ``fits``: one row per chromosome x set (rows, refit rows, IRLS iterations,
-    first and second-pass coefficients). ``qc``: MAPS's ``maps.qc`` sums
-    (AND / XOR / NOT long pairs per chromosome)."""
+    ``fits``: one row per chromosome x set (rows, refit rows, IRLS iterations, first and second-pass
+    coefficients; ``error`` when the fit failed). ``qc``: MAPS's ``maps.qc`` sums (AND / XOR / NOT long
+    pairs per chromosome). ``timings``: seconds per step. Fields are plain attributes: settable, never
+    re-validated."""
     tested: Pairs
     significant: Pairs
     loops: Pairs
@@ -144,22 +150,22 @@ class MAPS:
         return {k: str(v) for k, v in paths.items()}
 
 
-def maps(pairs_or_cool, peaks, *, features, resolution: int = 5000, binning_range: int = 1_000_000,
+def maps(pairs_or_cool, peaks: Loci, *, features, resolution: int = 5000, binning_range: int = 1_000_000,
          chroms: Optional[Sequence[str]] = None, short=None, short_cutoff: int = 1000, format: str = "auto",
          columns: Optional[Tuple[int, int, int, int]] = None, strand_columns: Optional[Tuple[int, int]] = None,
-         chunksize: int = 5_000_000, count_cutoff: int = 12, ratio_cutoff: float = 2.0,
-         fdr_cutoff: float = 2.0, gap: int = 15_000, singleton_fdr: float = 1e-4,
+         chunksize: int = 5_000_000, min_count: int = 12, min_ratio: float = 2.0,
+         fdr_cutoff: float = 2.0, gap: int = 15_000, singleton_fdr: float = 1e-4, progress=None,
          verbose: bool = True) -> MAPS:
-    """MAPS loops (AND / XOR zero-truncated Poisson regression) from a pairs file or a cooler and 1D peaks.
+    """MAPS loops (AND / XOR zero-truncated Poisson regression) from a pairs file or a matrix and 1D peaks.
 
     Args:
         pairs_or_cool: a pairs file — HiC-Pro allValidPairs, 4DN / pairtools ``.pairs``, or the Juicer-like
             layout ``readID strand1 chr1 pos1 frag1 strand2 chr2 pos2 frag2`` (strands ``+``/``-`` or
-            ``0``/``16``); 1-based 5' positions — or a cooler (.cool, URI, .mcool with ``resolution``), whose
-            raw counts are then the long-pair counts (it holds short pairs too, which only matters for
-            distance-1 pairs, i.e. for the short-count maxima of step 4).
-        peaks: the 1D peaks (anything :func:`~genomeblocks.as_loci` reads; file order matters for MAPS's
-            first-peak quirk).
+            ``0``/``16``); 1-based 5' positions — or a contact matrix (a :class:`~genomeblocks.Contacts`, or a
+            .cool / .mcool / cooler URI path opened with ``Contacts.open(path, resolution=resolution)``), whose
+            raw counts are then the long-pair counts.
+        peaks: the 1D peaks, a :class:`~genomeblocks.Loci`; row order matters for MAPS's first-peak quirk
+            (``Loci.make(path, sort=False)`` keeps file order).
         features: MAPS's genomic features table for this genome, enzyme and resolution (tab-separated
             ``chr start end effective_length gc mappability``, no header), as a path or a frame; e.g.
             ``MAPS_data_files/hg38/genomic_features/F_GC_M_MboI_5Kb_el.GRCh38.txt`` of github.com/ijuric/MAPS.
@@ -167,18 +173,23 @@ def maps(pairs_or_cool, peaks, *, features, resolution: int = 5000, binning_rang
         binning_range: largest bin-pair distance (bp).
         chroms: chromosomes analysed (MAPS: ``chr1..chr{N_CHROMS}`` + sex chromosomes); default chr1-22, chrX.
         short: the short-pair count of each bin when it is not derived from ``pairs_or_cool``: a pairs file
-            (its short pairs are counted), or ``{chrom: counts per bin}``. Required for a cooler.
+            (its short pairs are counted), or ``{chrom: counts per bin}``. Required with a matrix.
         short_cutoff: largest |TLEN| of a short pair.
         format, columns: pairs layout (``"auto"``, ``"allvalidpairs"``, ``"pairs"``, ``"juicer"``) or the
             0-based (chrom1, pos1, chrom2, pos2) columns; ``strand_columns``: the 0-based strand columns
             (needed with ``columns``).
-        count_cutoff, ratio_cutoff, fdr_cutoff: calls need count >= ``count_cutoff``, count / expected >=
-            ``ratio_cutoff`` and -log10 fdr > ``fdr_cutoff``.
+        chunksize: rows per batch when streaming a pairs file (polars).
+        min_count, min_ratio, fdr_cutoff: calls need count >= ``min_count``, count / expected >=
+            ``min_ratio`` and -log10 p_adj > ``fdr_cutoff``.
         gap: clustering distance (bp, both anchors).
-        singleton_fdr: singletons are reported when their fdr is below this.
+        singleton_fdr: singletons are reported when their p_adj is below this.
+        progress: ``None``, ``True`` (a bar) or ``callable(done, total)``, called after each of the 5 steps.
     """
     import pandas as pd
 
+    from .loops import _Progress, _bin_pairs, _contacts, _meet, _need_loci
+
+    _need_loci(peaks, "maps")
     T = {}
     B = int(resolution)
     chroms = list(chroms) if chroms is not None else [f"chr{i}" for i in range(1, 23)] + ["chrX"]
@@ -186,98 +197,109 @@ def maps(pairs_or_cool, peaks, *, features, resolution: int = 5000, binning_rang
     rng = float(binning_range) / float(B)                 # MAPS's BIN_RANGE (a float)
     max_d = int(np.floor(rng))
 
-    # ── genomic features ──
-    t0 = time.perf_counter()
-    feat = _read_features(features, chroms, B)
-    T["features"] = time.perf_counter() - t0
+    with _Progress(progress, 5, "maps") as step:
+        # ── genomic features ──
+        t0 = time.perf_counter()
+        feat = _read_features(features, chroms, B)
+        T["features"] = time.perf_counter() - t0
+        step()
 
-    # ── long pairs per bin pair, short pairs per bin ──
-    t0 = time.perf_counter()
-    if _is_cooler(pairs_or_cool):
-        if short is None:
-            raise ValueError("a cooler holds no short pairs: pass short= (a pairs file or {chrom: counts})")
-        lng, totals = _cooler_long(pairs_or_cool, resolution, chroms, max_d)
-        shc = None
-    else:
-        lng, shc, totals = _scan_pairs(pairs_or_cool, chroms, B, short_cutoff, max_d, format, columns,
-                                       strand_columns, chunksize, want_short=short is None, verbose=verbose)
-    if short is not None:
-        if isinstance(short, dict):
-            shc = {c: np.asarray(short[c], np.float64) for c in chroms if c in short}
+        # ── long pairs per bin pair, short pairs per bin ──
+        t0 = time.perf_counter()
+        if _is_matrix(pairs_or_cool):
+            if short is None:
+                raise ValueError("a contact matrix holds no short pairs: pass short= (a pairs file or "
+                                 "{chrom: counts})")
+            C = _contacts(pairs_or_cool, B)
+            sizes = C.chrom_sizes
+            _meet(peaks, sizes, sizes, "the matrix")
+            lng, totals = _cooler_long(C, chroms, max_d)
+            shc = None
         else:
-            _, shc, _ = _scan_pairs(short, chroms, B, short_cutoff, max_d, format, columns, strand_columns,
-                                    chunksize, want_short=True, want_long=False, verbose=verbose)
-    T["pairs"] = time.perf_counter() - t0
+            lng, shc, totals = _scan_pairs(pairs_or_cool, chroms, B, short_cutoff, max_d, format, columns,
+                                           strand_columns, chunksize, want_short=short is None)
+        if short is not None:
+            if isinstance(short, dict):
+                shc = {c: np.asarray(short[c], np.float64) for c in chroms if c in short}
+            else:
+                _, shc, _ = _scan_pairs(short, chroms, B, short_cutoff, max_d, format, columns, strand_columns,
+                                        chunksize, want_short=True, want_long=False)
+        T["pairs"] = time.perf_counter() - t0
+        step()
 
-    # ── peak bins, AND / XOR sets, covariates ──
-    t0 = time.perf_counter()
-    from .interop import as_loci
-    g = Genome(chroms)
-    pk = as_loci(peaks, genome=g)
-    pk_chrom = np.asarray(pk.chroms, dtype=object)
-    rows, qc = [], []
-    for c in chroms:
-        b1, dd, cnt = lng.get(c, (np.zeros(0, np.int64),) * 3)
-        m = dd >= 1                                         # MAPS.py L145-151: 1 <= |bin2 - bin1| <= range
-        b1, dd, cnt = b1[m], dd[m], cnt[m]
-        if not len(b1):
-            continue
-        b2 = b1 + dd
-        sel = pk_chrom == c
-        nb = int(max(b2.max(), feat[c][0].size if c in feat else 0, 0)) + 2
-        is_peak = _peak_bins(pk.starts[sel], pk.ends[sel], B, nb)
-        p1, p2 = is_peak[b1], is_peak[b2]
-        s_and = p1 & p2
-        and_i = np.flatnonzero(s_and)
-        xor_i = np.r_[np.flatnonzero(p1 & ~p2), np.flatnonzero(~p1 & p2)]
-        qc.append((c, int(cnt[s_and].sum()), int(cnt[xor_i].sum()),
-                   int(totals.get(c, 0)) - int(cnt[s_and].sum()) - int(cnt[xor_i].sum())))
-        s = shc.get(c, np.zeros(0)) if shc is not None else np.zeros(0)
-        for name, idx in (("AND", and_i), ("XOR", xor_i)):
-            r = _covariates(b1[idx], b2[idx], cnt[idx], p1[idx], p2[idx], feat.get(c), s, B, rng)
-            if r is not None:
-                r["chrom"] = c
-                r["set"] = name
-                rows.append(r)
-    T["covariates"] = time.perf_counter() - t0
+        # ── peak bins, AND / XOR sets, covariates ──
+        t0 = time.perf_counter()
+        g = Genome(chroms)
+        pcode = peaks.genome.code
+        rows, qc = [], []
+        for c in chroms:
+            b1, dd, cnt = lng.get(c, (np.zeros(0, np.int64),) * 3)
+            m = dd >= 1                                         # MAPS.py L145-151: 1 <= |bin2 - bin1| <= range
+            b1, dd, cnt = b1[m], dd[m], cnt[m]
+            if not len(b1):
+                continue
+            b2 = b1 + dd
+            sel = peaks.codes == pcode[c] if c in pcode else np.zeros(len(peaks), bool)
+            nb = int(max(b2.max(), feat[c][0].size if c in feat else 0, 0)) + 2
+            is_peak = _peak_bins(peaks.starts[sel], peaks.ends[sel], B, nb)
+            p1, p2 = is_peak[b1], is_peak[b2]
+            s_and = p1 & p2
+            and_i = np.flatnonzero(s_and)
+            xor_i = np.r_[np.flatnonzero(p1 & ~p2), np.flatnonzero(~p1 & p2)]
+            qc.append((c, int(cnt[s_and].sum()), int(cnt[xor_i].sum()),
+                       int(totals.get(c, 0)) - int(cnt[s_and].sum()) - int(cnt[xor_i].sum())))
+            s = shc.get(c, np.zeros(0)) if shc is not None else np.zeros(0)
+            for name, idx in (("AND", and_i), ("XOR", xor_i)):
+                r = _covariates(b1[idx], b2[idx], cnt[idx], p1[idx], p2[idx], feat.get(c), s, B, rng)
+                if r is not None:
+                    r["chrom"] = c
+                    r["set"] = name
+                    rows.append(r)
+        T["covariates"] = time.perf_counter() - t0
+        step()
 
-    # ── per chromosome x set: positive-Poisson fit, refit, test ──
-    t0 = time.perf_counter()
-    keep = [r for r in rows if len(r["count"])]
-    for r in keep:                                          # R: subset(mm, dist > 1)
-        m = r["dist"] > 1
-        for k in list(r):
-            if isinstance(r[k], np.ndarray):
-                r[k] = r[k][m]
-    keep = [r for r in keep if len(r["count"])]
-    dataset_length = sum(len(r["count"]) for r in keep)
-    fits = []
-    for r in keep:
-        fits.append(_regress(r, dataset_length))
-    T["regression"] = time.perf_counter() - t0
+        # ── per chromosome x set: positive-Poisson fit, refit, test ──
+        t0 = time.perf_counter()
+        keep = [r for r in rows if len(r["count"])]
+        for r in keep:                                          # R: subset(mm, dist > 1)
+            m = r["dist"] > 1
+            for k in list(r):
+                if isinstance(r[k], np.ndarray):
+                    r[k] = r[k][m]
+        keep = [r for r in keep if len(r["count"])]
+        dataset_length = sum(len(r["count"]) for r in keep)
+        fits = [_regress(r, dataset_length) for r in keep]
+        T["regression"] = time.perf_counter() - t0
+        step()
 
-    # ── tables, calls, clusters ──
-    t0 = time.perf_counter()
-    cols = ["peak1", "peak2", "count", "dist", "effective_length1", "gc1", "mappability1", "short_count1",
-            "effective_length2", "gc2", "mappability2", "short_count2", "logl", "loggc", "logm", "logdist",
-            "logShortCount", "expected1", "P1", "expected", "ratio", "P", "p_bonferroni", "fdr"]
-    cat = {k: (np.concatenate([r[k] for r in keep]) if keep else np.zeros(0)) for k in cols}
-    chrom_a = np.concatenate([np.full(len(r["count"]), cidx[r["chrom"]], np.int32) for r in keep]) if keep \
-        else np.zeros(0, np.int32)
-    set_a = np.concatenate([np.full(len(r["count"]), r["set"], dtype=object) for r in keep]) if keep \
-        else np.zeros(0, object)
-    s1 = np.concatenate([r["bin1"] for r in keep]) * B if keep else np.zeros(0, np.int64)
-    s2 = np.concatenate([r["bin2"] for r in keep]) * B if keep else np.zeros(0, np.int64)
-    cat["count"] = cat["count"].astype(np.int64)
-    cat["dist"] = cat["dist"].astype(np.int64)
-    tested = Pairs._from_ends(g, (chrom_a, s1, s1 + B, None), (chrom_a, s2, s2 + B, None), {"set": set_a, **cat})
-    with np.errstate(divide="ignore"):
-        call = (cat["count"] >= count_cutoff) & (cat["ratio"] >= ratio_cutoff) & (-np.log10(cat["fdr"]) > fdr_cutoff)
-    significant = _label(tested, np.flatnonzero(call), chroms, B, gap)
-    loops = _format(significant, singleton_fdr)
-    T["calls"] = time.perf_counter() - t0
+        # ── tables, calls, clusters ──
+        t0 = time.perf_counter()
+        cols = ["peak1", "peak2", "count", "dist", "effective_length1", "gc1", "mappability1", "short_count1",
+                "effective_length2", "gc2", "mappability2", "short_count2", "logl", "loggc", "logm", "logdist",
+                "logShortCount", "expected1", "p1", "expected", "ratio", "p", "p_bonferroni", "p_adj"]
+        cat = {k: (np.concatenate([r[k] for r in keep]) if keep else np.zeros(0)) for k in cols}
+        chrom_a = np.concatenate([np.full(len(r["count"]), cidx[r["chrom"]], np.int32) for r in keep]) if keep \
+            else np.zeros(0, np.int32)
+        set_a = np.concatenate([np.full(len(r["count"]), r["set"], dtype=object) for r in keep]) if keep \
+            else np.zeros(0, object)
+        bin1 = np.concatenate([r["bin1"] for r in keep]) if keep else np.zeros(0, np.int64)
+        bin2 = np.concatenate([r["bin2"] for r in keep]) if keep else np.zeros(0, np.int64)
+        cat["count"] = cat["count"].astype(np.int64)
+        cat["dist"] = cat["dist"].astype(np.int64)
+        tested = _bin_pairs(g, chrom_a, bin1, chrom_a, bin2, lambda codes, b: (b * B, b * B + B),
+                            {"set": set_a, **cat}, distinct=True)
+        with np.errstate(divide="ignore"):
+            call = (cat["count"] >= min_count) & (cat["ratio"] >= min_ratio) & (-np.log10(cat["p_adj"]) > fdr_cutoff)
+        significant = _label(tested, np.flatnonzero(call), chroms, B, gap)
+        loops = _format(significant, singleton_fdr)
+        T["calls"] = time.perf_counter() - t0
+        step()
 
     fits_df = pd.DataFrame(fits)
+    failed = sum("error" in f for f in fits)
+    if failed:
+        warnings.warn(f"maps: {failed} of {len(fits)} chromosome x set fits failed; their rows have NaN "
+                      f"expected ... p_adj (see fits.error)", UserWarning, stacklevel=2)
     qc_df = pd.DataFrame(qc, columns=["chrom", "AND_set", "XOR_set", "NOT_set"])
     fl = f"{fdr_cutoff:g}"
     res = MAPS(tested, significant, loops, fits_df, qc_df, B, fl, T)
@@ -289,40 +311,51 @@ def maps(pairs_or_cool, peaks, *, features, resolution: int = 5000, binning_rang
 
 # ── inputs ─────────────────────────────────────────────────────────────────
 
-def _is_cooler(x) -> bool:
+def _is_matrix(x) -> bool:
+    """A ``Contacts``, or a path naming a cooler (``.cool``, ``.mcool``, or a URI with ``::``)."""
+    if isinstance(x, Contacts):
+        return True
     s = str(x)
     return "::" in s or s.endswith((".cool", ".mcool"))
 
 
 def _read_features(features, chroms, B) -> Dict[str, tuple]:
     """{chrom: (has_row, effective_length, gc, mappability)} indexed by bin (``start // B``)."""
-    import pandas as pd
-    if isinstance(features, (str, Path)):
-        df = pd.read_csv(features, sep="\t", header=None)
+    import polars as pl
+    names = ["chr", "start", "end", "effective_length", "gc", "mappability"]
+    if isinstance(features, (str, os.PathLike)):
+        df = pl.read_csv(features, separator="\t", has_header=False, infer_schema=False, quote_char=None)
+    elif hasattr(features, "iloc"):                                    # pandas
+        df = pl.from_pandas(features.iloc[:, :6].set_axis(names, axis=1))
     else:
-        df = pd.DataFrame(features).copy()
-    df = df.iloc[:, :6]
-    df.columns = ["chr", "start", "end", "effective_length", "gc", "mappability"]
+        df = pl.DataFrame(features)
+    df = df.select(pl.col(c).alias(n) for c, n in zip(df.columns[:6], names))
+    df = df.with_columns(pl.col("chr").cast(pl.String), *(pl.col(c).cast(pl.Float64) for c in names[1:]))
     out = {}
-    for c, d in df[df["chr"].isin(chroms)].groupby("chr", sort=False):
-        b = d["start"].to_numpy(np.int64) // B
+    for (c,), d in df.filter(pl.col("chr").is_in(chroms)).group_by("chr", maintain_order=True):
+        b = d["start"].to_numpy().astype(np.int64) // B
         n = int(b.max()) + 1
         has = np.zeros(n, bool)
         el, gc, mp = np.zeros(n, np.int64), np.zeros(n), np.zeros(n)
         has[b] = True
-        el[b] = d["effective_length"].to_numpy(np.int64)
-        gc[b] = d["gc"].to_numpy(np.float64)
-        mp[b] = d["mappability"].to_numpy(np.float64)
+        el[b] = d["effective_length"].to_numpy().astype(np.int64)
+        gc[b] = d["gc"].to_numpy()
+        mp[b] = d["mappability"].to_numpy()
         out[c] = (has, el, gc, mp)
     return out
 
 
 def _pairs_reader(filename, format, columns, strand_columns, chunksize):
-    """Chunks of (chrom1, pos1, chrom2, pos2, strand1, strand2) as pandas frames (categorical chroms / strands)."""
-    import pandas as pd
+    """Batches of ``chunksize`` rows of chrom1, pos1, chrom2, pos2, strand1, strand2 as polars frames
+    (strings; positions int64), parsed from the file's text blocks (plain or gzip) as
+    ``bedpe.read_pairs_chunks`` reads them, so a large file is never held whole."""
+    import polars as pl
+
+    from .bedpe import _first_pairs_fields, _pairs_format, _text_blocks
+    fields = _first_pairs_fields(filename)
     if columns is None:
         if format == "auto":
-            format = _detect_pairs_format(filename)
+            format = _pairs_format(fields)
         if format not in PAIRS_FORMAT_COLUMNS:
             raise ValueError(f"Unknown pairs format: {format!r}. Known: {sorted(PAIRS_FORMAT_COLUMNS)}, "
                              f"or pass columns=(c1, p1, c2, p2) and strand_columns=(s1, s2).")
@@ -331,37 +364,53 @@ def _pairs_reader(filename, format, columns, strand_columns, chunksize):
             strand_columns = PAIRS_STRAND_COLUMNS[format]
     elif strand_columns is None:
         raise ValueError("MAPS needs strands: pass strand_columns=(s1, s2) with columns=")
-    use = list(columns) + list(strand_columns)
-    names = ["chrom1", "pos1", "chrom2", "pos2", "strand1", "strand2"]
-    dtype = {use[0]: "category", use[1]: "int64", use[2]: "category", use[3]: "int64",
-             use[4]: "category", use[5]: "category"}
-    rename = dict(zip(use, names))
-    for ch in pd.read_csv(filename, sep="\t", header=None, comment="#", usecols=use, dtype=dtype,
-                          chunksize=chunksize, engine="c"):
-        yield ch.rename(columns=rename)
+    use = tuple(int(c) for c in (*columns, *strand_columns))
+    if max(use) >= len(fields):
+        raise ValueError(f"{filename}: the first data line has {len(fields)} fields, so no column {max(use)} "
+                         f"(chrom1, pos1, chrom2, pos2, strand1, strand2 = {use}, 0-based)")
+    names = ("chrom1", "pos1", "chrom2", "pos2", "strand1", "strand2")
+    schema = {f"c{i}": pl.String for i in range(len(fields))}
+    pick = [pl.col(f"c{c}").cast(pl.Int64 if n.startswith("pos") else pl.String).alias(n)
+            for c, n in zip(use, names)]
+    pending, have = [], 0
+    for block in _text_blocks(filename):
+        try:
+            df = pl.read_csv(block, separator="\t", has_header=False, comment_prefix="#", quote_char=None,
+                             schema=schema, columns=sorted(set(use)), truncate_ragged_lines=True).select(pick)
+        except pl.exceptions.NoDataError:                # a block of comment lines only
+            continue
+        except Exception as e:                           # noqa: BLE001 — polars has many error classes
+            raise ValueError(f"{filename}: cannot read as a tab-separated pairs file: {e}") from None
+        if df.null_count().sum_horizontal().item():
+            df = df.filter(~pl.all_horizontal(pl.all().is_null()))          # blank lines
+            if df.null_count().sum_horizontal().item():
+                raise ValueError(f"{filename}: a data row lacks one of the columns chrom1, pos1, chrom2, pos2, "
+                                 f"strand1, strand2 = {use} (0-based)")
+        pending.append(df)
+        have += df.height
+        while have >= chunksize:
+            whole = pending[0] if len(pending) == 1 else pl.concat(pending, rechunk=False)
+            yield whole.slice(0, chunksize)
+            pending, have = [whole.slice(chunksize)], have - chunksize
+    if have:
+        yield pending[0] if len(pending) == 1 else pl.concat(pending, rechunk=False)
 
 
-def _codes(cat_series, lut: dict, default=-1) -> np.ndarray:
-    cats = cat_series.cat.categories
-    m = np.array([lut.get(str(x), default) for x in cats], np.int64)
-    codes = cat_series.cat.codes.to_numpy()
-    out = np.full(len(codes), default, np.int64)
-    ok = codes >= 0
-    out[ok] = m[codes[ok]]
-    return out
+def _codes(series, lut: dict) -> np.ndarray:
+    """int64 code of each string of a polars Series through ``lut``; -1 for anything else."""
+    import polars as pl
+    return series.replace_strict(lut, default=-1, return_dtype=pl.Int64).to_numpy()
 
 
 def _scan_pairs(filename, chroms, B, short_cutoff, max_d, format, columns, strand_columns, chunksize,
-                want_short=True, want_long=True, verbose=True):
+                want_short=True, want_long=True):
     """Long pairs per (bin1, distance) and short pairs per bin, per chromosome, streaming the file."""
     cidx = {c: i for i, c in enumerate(chroms)}
     rev_lut = {"-": 1, "16": 1, "+": 0, "0": 0}
     nbmax = 1 << 22                                        # bins per chromosome in the key
     keys, kcnt, short_keys = [], [], []
     totals = np.zeros(len(chroms), np.int64)
-    n = 0
     for ch in _pairs_reader(filename, format, columns, strand_columns, chunksize):
-        n += len(ch)
         c1 = _codes(ch["chrom1"], cidx)
         c2 = _codes(ch["chrom2"], cidx)
         ok = (c1 >= 0) & (c1 == c2)
@@ -386,10 +435,6 @@ def _scan_pairs(filename, chroms, B, short_cutoff, max_d, format, columns, stran
             u, cn = np.unique((cl[k] * nbmax + b1[k]) * (max_d + 1) + d[k], return_counts=True)
             keys.append(u)
             kcnt.append(cn)
-        if verbose:
-            print(f"\r[maps] {n:,} pairs read", end="", flush=True)
-    if verbose:
-        print()
     lng = {}
     if want_long and keys:
         u, inv = np.unique(np.concatenate(keys), return_inverse=True)
@@ -412,13 +457,13 @@ def _scan_pairs(filename, chroms, B, short_cutoff, max_d, format, columns, stran
     return lng, shc, {c: int(totals[i]) for i, c in enumerate(chroms)}
 
 
-def _cooler_long(cool, resolution, chroms, max_d):
+def _cooler_long(C: Contacts, chroms, max_d):
     """Raw pixel counts per (bin1, distance) within each chromosome (distance <= max_d bins)."""
-    clr = open_cooler(cool, resolution if not str(cool).endswith(".cool") and "::" not in str(cool) else None,
-                      caller="maps")
+    clr = C.cooler
+    sizes = C.chrom_sizes
     lng, totals = {}, {}
     for c in chroms:
-        if c not in clr.chromnames:
+        if c not in sizes:
             continue
         off = clr.offset(c)
         px = clr.matrix(balance=False, as_pixels=True, join=False).fetch(c)
@@ -567,6 +612,7 @@ def _ztp_p(count, E):
 
 def _regress(r, dataset_length) -> dict:
     """MAPS_regression_and_peak_caller.r ``pospoisson_regression`` on one chromosome x set (in place)."""
+    from .stats import bh
     y = r["count"].astype(np.float64)
     n = len(y)
     X = np.column_stack([np.ones(n)] + [r[k] for k in _TERMS])
@@ -575,12 +621,12 @@ def _regress(r, dataset_length) -> dict:
         c1, eta, it1 = pospoisson_fit(X, y)
         lam = np.exp(eta)
         E1 = -lam / np.expm1(-lam)
-        P1 = _ztp_p(y, E1)
-        keep = P1 > 1 / n
+        p1 = _ztp_p(y, E1)
+        keep = p1 > 1 / n
         c2, _, it2 = pospoisson_fit(X[keep], y[keep])
     except (ValueError, np.linalg.LinAlgError) as e:
         nan = np.full(n, np.nan)
-        r.update(expected1=nan, P1=nan, expected=nan, ratio=nan, P=nan, p_bonferroni=nan, fdr=nan)
+        r.update(expected1=nan, p1=nan, expected=nan, ratio=nan, p=nan, p_bonferroni=nan, p_adj=nan)
         info["error"] = str(e)
         return info
     co = np.round(c2, 10)
@@ -589,13 +635,11 @@ def _regress(r, dataset_length) -> dict:
     E2 = np.round(np.exp(lin), 10)
     with np.errstate(invalid="ignore", divide="ignore"):
         E2 = E2 / (1 - np.exp(-E2))                         # 0 / 0 = NaN when exp(lin) rounds to 0, as in R
-        P = _ztp_p(y, E2)
+        p = _ztp_p(y, E2)
         ratio = y / E2
-    fdr = np.full(n, np.nan)
-    ok = ~np.isnan(P)                                       # p.adjust drops NA and counts only the rest
-    fdr[ok] = _bh(P[ok])
-    r.update(expected1=E1, P1=P1, expected=E2, ratio=ratio, P=P, p_bonferroni=P * dataset_length, fdr=fdr)
-    info["n_na"] = int((~ok).sum())
+    p_adj = bh(np.minimum(p, 1.0))                          # NA left out, as p.adjust does
+    r.update(expected1=E1, p1=p1, expected=E2, ratio=ratio, p=p, p_bonferroni=p * dataset_length, p_adj=p_adj)
+    info["n_na"] = int(np.isnan(p).sum())
     info.update(n_refit=int(keep.sum()), iter1=it1, iter2=it2,
                 **{f"pass1_{k}": v for k, v in zip(("Intercept",) + _TERMS, c1)},
                 **{f"pass2_{k}": v for k, v in zip(("Intercept",) + _TERMS, c2)})
@@ -639,7 +683,7 @@ def _label(tested: Pairs, sig_idx, chroms, B, gap) -> Pairs:
         rows = np.r_[rows[isand[rows]], rows[~isand[rows]]]          # AND calls, then XOR calls
         b1 = S.anchors.starts[S.a[rows]] // B
         b2 = S.anchors.starts[S.b[rows]] // B
-        p = S.cols["P"][rows].copy()
+        p = S.cols["p"][rows].copy()
         if (p == 0).any():
             nz = p[p != 0]
             p[p == 0] = nz.min() if len(nz) else 1111111
@@ -694,14 +738,15 @@ def _label(tested: Pairs, sig_idx, chroms, B, gap) -> Pairs:
         u2 = (-1 / np.sqrt(2)) * z1 + (1 / np.sqrt(2)) * z2
         ref = y[np.flatnonzero(u2 == u2.min())[0]]
         ctype[cl] = np.where(nlp[cl] < ref, "SharpPeak", "BroadPeak")
-    keep = {k: R.cols[k] for k in ("set", "peak1", "peak2", "count", "dist", "expected", "ratio", "P", "fdr")}
+    keep = {k: R.cols[k] for k in ("set", "peak1", "peak2", "count", "dist", "expected", "ratio", "p", "p_adj")}
     return Pairs(R.anchors, R.a, R.b, {**keep, "CountNei": nei, "label": label, "NegLog10P": nlp,
-                                       "ClusterSize": size, "ClusterType": ctype})
+                                       "ClusterSize": size, "ClusterType": ctype})._used_anchors()
 
 
 def _format(S: Pairs, singleton_fdr: float) -> Pairs:
     """MAPS_peak_formatting.r: drop weak singletons, summits, singleton labels."""
-    fdr = _q15(S.cols["fdr"])                                   # read back from the .peaks text file
+    from .loops import _q15
+    fdr = _q15(S.cols["p_adj"])                                 # read back from the .peaks text file
     single = S.cols["label"] == 0
     keep = np.flatnonzero(~single | (fdr < singleton_fdr))
     P = S.take(keep)
@@ -716,10 +761,11 @@ def _format(S: Pairs, singleton_fdr: float) -> Pairs:
     summit[single] = 1
     lab[single] = [f"{s}{i}" for i, s in enumerate(lab[single], start=1)]
     return Pairs(P.anchors, P.a, P.b, {"count": P.cols["count"], "expected": P.cols["expected"],
-                                       "fdr": P.cols["fdr"], "P": P.cols["P"], "ratio": P.cols["ratio"],
+                                       "p_adj": P.cols["p_adj"], "p": P.cols["p"], "ratio": P.cols["ratio"],
                                        "set": P.cols["set"], "ClusterLabel": lab,
                                        "ClusterSize": P.cols["ClusterSize"], "ClusterType": P.cols["ClusterType"],
-                                       "ClusterNegLog10P": P.cols["NegLog10P"], "ClusterSummit": summit})
+                                       "ClusterNegLog10P": P.cols["NegLog10P"],
+                                       "ClusterSummit": summit})._used_anchors()
 
 
 def _r_num(v) -> str:
@@ -736,7 +782,7 @@ def _r_num(v) -> str:
 
 
 def _write_bedpe(L: Pairs, B: int, path) -> None:
-    """``{SET}.{FDR}.sig3Dinteractions.bedpe`` as MAPS_peak_formatting.r writes it."""
+    """``{SET}.{FDR}.sig3Dinteractions.bedpe`` as MAPS_peak_formatting.r writes it (its ``fdr`` is ``p_adj``)."""
     head = ["chr1", "start1", "end1", "chr2", "start2", "end2", "count", "expected", "fdr", "ClusterLabel",
             "ClusterSize", "ClusterType", "ClusterNegLog10P", "ClusterSummit"]
     c = L.cols
@@ -747,6 +793,6 @@ def _write_bedpe(L: Pairs, B: int, path) -> None:
         for i in range(len(L)):
             s1, s2 = int(s1s[i]), int(s2s[i])
             f.write(f"{chrom[i]}\t{s1}\t{s1 + B}\t{chrom[i]}\t{s2}\t{s2 + B}\t{int(c['count'][i])}\t"
-                    f"{_r_num(c['expected'][i])}\t{_r_num(c['fdr'][i])}\t{c['ClusterLabel'][i]}\t"
+                    f"{_r_num(c['expected'][i])}\t{_r_num(c['p_adj'][i])}\t{c['ClusterLabel'][i]}\t"
                     f"{int(c['ClusterSize'][i])}\t{c['ClusterType'][i]}\t{_r_num(c['ClusterNegLog10P'][i])}\t"
                     f"{_r_num(c['ClusterSummit'][i])}\n")
