@@ -10,8 +10,7 @@ import genomeblocks as gb
 @pytest.fixture
 def containers(cre, genes, pairs, arch, jaspar_path, tmp_path):
     (tmp_path / "t0.bed").write_text("chr1\t0\t200\nchr2\t100\t300\n")
-    atlas = gb.Atlas.make(str(tmp_path / "t0.bed"), chromsizes={"chr1": 20_000, "chr2": 8_000}, bin_size=500,
-                          verbose=False)
+    atlas = gb.Atlas.make(str(tmp_path / "t0.bed"), chrom_sizes={"chr1": 20_000, "chr2": 8_000}, workers=1)
     return {"Loci": cre, "Genes": genes, "Pairs": pairs, "Architecture": arch, "Atlas": atlas,
             "Library": gb.load_motifs(jaspar_path)}
 

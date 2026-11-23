@@ -1,18 +1,17 @@
-"""GIGGLE-like enrichment over a binned bin × track sparse index.
+"""Exact GIGGLE enrichment over many BED files: one interval index kept as layers.
 
-Tile the genome at fixed resolution and store one bit per (bin, track) cell
-in a single CSR matrix. A query becomes one SpMV — ``M[query_bins].sum(0)``
-returns per-track shared-bin counts in one C-level operation, vectorized
-across thousands of tracks.
+``Atlas`` holds every interval of every track in one index: per chromosome ``int32``
+starts / ends and ``uint32`` track ids, sorted by ``(start, end, track id)`` and stored
+layer by layer with the rule of :class:`genomeblocks._intervals.Layers` (4 layers with
+no nesting, then a remainder). A query interval ``[s, e)`` reads one run per layer,
+``[#(ends <= s), #(starts < e))`` (two bisects), and stops at the first layer with no
+hit, since every interval of layer k + 1 lies inside one of layer k; the remainder is
+scanned from the first interval whose running maximum of ends passes ``s``, with a
+filter. Overlap is the half-open rule of ``Loci.overlap_pairs``.
 
-Three search modes (all share the same overlap-count primitive):
-
-  * ``Atlas.search(query)``        Fisher 2x2 vs. genome null (bin units)
-  * ``Atlas.search(query, ref=r)`` direct 2x2 query vs. ref per track
-  * ``Atlas.bootstrap(query, n)``  shuffled-position null (chrom-aware)
-
-Sized for ChIP-Atlas-scale collections (~25k mouse ChIP-seq tracks):
-~2.5 GB resident at 1 kb resolution, sub-second per query.
+    Atlas.giggle(query)        GIGGLE ``search -s``: pair counts, Fisher p, odds ratio, score
+    Atlas.enrich(query, n=10)  Monte-Carlo region counts against a genome-shuffle or pool null
+    Atlas.summarise(res, by)   hypergeometric test of metadata groups among the top tracks
 
 References:
   Layer et al. *Nat. Methods* 15, 123-126 (2018).
@@ -21,61 +20,60 @@ from __future__ import annotations
 
 import glob
 import os
-from concurrent.futures import ProcessPoolExecutor, as_completed
+import warnings
+from statistics import NormalDist
 from typing import TYPE_CHECKING, Dict, Iterable, List, Optional, Sequence, Union
 
 import numpy as np
 
+from ._intervals import STRIDE, Layers, _rank, _runs_of, _start_order
+from ._props import freeze
 from ._table import TableMixin
-from .genome import read_sizes
+from .genome import _check_names, read_sizes
 
 if TYPE_CHECKING:                                   # names used in annotations only
     import pandas as pd
-    from scipy.sparse import csr_matrix
-# scipy.sparse is imported where the matrix is built, so `import genomeblocks`
-# does not pay for scipy. Loci.enrich / Loci.enrich_mc live in loci.py and call
-# Atlas.search / Atlas.bootstrap.
 
 
 _BED_EXT = (".bed", ".bed.gz", ".narrowPeak", ".narrowPeak.gz",
             ".broadPeak", ".broadPeak.gz")
+_N_BLOCKS = Layers.N_LAYERS + 1                     # 4 layers, then the remainder
+_I32 = np.iinfo(np.int32)
+_ALTERNATIVES = ("two-sided", "greater", "less")
+_Z95 = NormalDist().inv_cdf(0.975)                  # GIGGLE odds-ratio interval at ci = 0.95
+
+
+def _not_loci(what: str) -> TypeError:
+    return TypeError(f"{what} must be a Loci; build one with Loci.make(path) or Loci.from_frame(df)")
 
 
 class Atlas(TableMixin):
-    """Sparse bin x track index for fast multi-file overlap enrichment.
+    """Interval index over many BED files for exact GIGGLE and Monte-Carlo enrichment.
 
-    As a table it is its track table (name, n_peaks, n_bins + metadata):
-    ``len``, ``shape``, ``columns``, ``head()``, ``describe()``,
-    ``to_pandas()`` and the Arrow / dataframe protocols. Every query set is
-    anything :func:`~genomeblocks.as_loci` takes."""
+    As a table it is its track table (``name``, ``n_intervals``, ``mean_len`` + metadata):
+    ``len``, ``shape``, ``columns``, ``head()``, ``describe()``, ``to_pandas()`` and the
+    Arrow / dataframe protocols. Every array it holds is read-only."""
 
-    def __init__(
-        self,
-        *,
-        bin_size: int,
-        chrom_names: Sequence[str],
-        chrom_sizes: Dict[str, int],
-        chrom_offsets: Dict[str, int],
-        n_bins: int,
-        track_names: Sequence[str],
-        track_n_peaks: np.ndarray,
-        track_n_bins: np.ndarray,
-        M: "csr_matrix",
-    ):
-        self.bin_size = int(bin_size)
+    def __init__(self, *, chrom_names, chrom_sizes, starts, ends, track_ids, layer_offsets,
+                 track_names, track_n_intervals, track_mean_len):
         self.chrom_names = list(chrom_names)
         self.chrom_sizes = dict(chrom_sizes)
-        self.chrom_offsets = dict(chrom_offsets)
-        self.n_bins = int(n_bins)
+        self.genome_size = int(sum(self.chrom_sizes.values()))
         self.track_names = list(track_names)
-        self.track_n_peaks = np.asarray(track_n_peaks, dtype=np.int64)
-        self.track_n_bins = np.asarray(track_n_bins, dtype=np.int64)
-        self.M = M
+        dup = _first_duplicate(self.track_names)
+        if dup is not None:
+            raise ValueError(f"track name {dup!r} appears more than once; track names must be unique")
+        self.starts = {c: freeze(a) for c, a in starts.items()}
+        self.ends = {c: freeze(a) for c, a in ends.items()}
+        self.track_ids = {c: freeze(a) for c, a in track_ids.items()}
+        self.layer_offsets = {c: freeze(a) for c, a in layer_offsets.items()}
+        for c in {*self.starts, *self.ends, *self.track_ids}:
+            n = {len(d[c]) if c in d else -1 for d in (self.starts, self.ends, self.track_ids)}
+            if len(n) != 1:
+                raise ValueError(f"chromosome {c!r}: starts, ends and track_ids differ in length")
+        self.track_n_intervals = freeze(track_n_intervals, np.int64)
+        self.track_mean_len = freeze(track_mean_len, np.float64)
         self.meta = None  # Optional[pandas.DataFrame] aligned to track_names
-        self._chrom_max_bins = {
-            c: (s + self.bin_size - 1) // self.bin_size
-            for c, s in self.chrom_sizes.items()
-        }
 
     # ---- construction --------------------------------------------------
 
@@ -84,17 +82,23 @@ class Atlas(TableMixin):
         cls,
         paths: Union[str, Iterable[str]],
         *,
-        chromsizes: Union[str, Dict[str, int], "object"],
+        chrom_sizes,
         names: Optional[Sequence[str]] = None,
-        bin_size: int = 1000,
         workers: Optional[int] = None,
-        verbose: bool = True,
-        meta: Union[str, "pd.DataFrame", None] = None,
+        progress=None,
+        dedup: bool = False,
+        meta: Union[str, os.PathLike, "pd.DataFrame", None] = None,
         meta_columns: Optional[Sequence[str]] = None,
         meta_id_col: Optional[str] = None,
         meta_sep: str = "\t",
         name_pattern: Optional[str] = None,
     ) -> "Atlas":
+        """Index BED files (one track per file, in file order) against ``chrom_sizes``.
+
+        Files are read with polars (columns 0-2; leading ``#`` / ``track`` / ``browser`` /
+        blank lines skipped). Rows on chromosomes ``chrom_sizes`` lacks are dropped with
+        one warning; a naming-style mismatch raises. ``dedup=True`` keeps tracks with
+        identical intervals once and lists the dropped ones in ``meta["duplicate_of"]``."""
         files = _resolve_paths(paths)
         if not files:
             raise ValueError(f"No BED files matched: {paths!r}")
@@ -111,260 +115,293 @@ class Atlas(TableMixin):
             names = [_basename(p, pattern=name_pattern) for p in files]
         elif len(names) != len(files):
             raise ValueError("names length must match number of input files")
+        names = [str(n) for n in names]
+        dup = _first_duplicate(names)
+        if dup is not None:
+            where = [f for f, n in zip(files, names) if n == dup]
+            raise ValueError(f"track name {dup!r} is given to {len(where)} files ({', '.join(where)}); "
+                             "pass names= or name_pattern= so that every track gets its own name")
 
-        chrom_sizes = {str(k): int(v) for k, v in read_sizes(chromsizes).items()}
-        if not chrom_sizes:
-            raise ValueError("chromsizes is empty: pass a {chrom: length} dict, a .chrom.sizes path, "
+        sizes = {str(k): int(v) for k, v in read_sizes(chrom_sizes).items()}
+        if not sizes:
+            raise ValueError("chrom_sizes is empty: pass a {chrom: length} dict, a .chrom.sizes path, "
                              "a Genome with sizes or a cooler")
-        chrom_names = list(chrom_sizes.keys())
-        chrom_offsets: Dict[str, int] = {}
-        cum = 0
-        for c in chrom_names:
-            chrom_offsets[c] = cum
-            cum += (chrom_sizes[c] + bin_size - 1) // bin_size
-        n_bins = cum
+        big = [c for c, s in sizes.items() if s > _I32.max]
+        if big:
+            raise ValueError(f"chromosome {big[0]!r} is {sizes[big[0]]:,} bp: sizes above 2**31 - 1 "
+                             "cannot be indexed")
+        chrom_names = list(sizes)
 
         if workers is None:
             workers = max(1, (os.cpu_count() or 2) // 2)
+        tables = [None] * len(files)
+        tick, close = _reporter(progress, len(files), "atlas files")
+        try:
+            if workers > 1 and len(files) > 1:
+                import multiprocessing
+                from concurrent.futures import ProcessPoolExecutor, as_completed
+                with ProcessPoolExecutor(max_workers=workers,
+                                         mp_context=multiprocessing.get_context("spawn")) as ex:
+                    futures = [ex.submit(_read_bed, p) for p in files]
+                    where = {f: i for i, f in enumerate(futures)}
+                    for done, fut in enumerate(as_completed(futures), 1):
+                        tables[where[fut]] = fut.result()
+                        if tick:
+                            tick(done)
+            else:
+                for done, p in enumerate(files, 1):
+                    tables[done - 1] = _read_bed(p)
+                    if tick:
+                        tick(done)
+        finally:
+            if close:
+                close()
 
-        n_tracks = len(files)
-        per_track_bins: List[Optional[np.ndarray]] = [None] * n_tracks
-        per_track_n_peaks = np.zeros(n_tracks, dtype=np.int64)
+        # naming check on every chromosome name the files use, then map to atlas chromosomes
+        seen = dict.fromkeys(n for t in tables for n in t[0])
+        lacking = _check_names(list(seen), chrom_names)
+        index = {c: i for i, c in enumerate(chrom_names)}
+        codes, starts, ends, tids = [], [], [], []
+        n_drop = tracks_drop = 0
+        for j, (fnames, fcodes, fs, fe) in enumerate(tables):
+            lut = np.array([index.get(n, -1) for n in fnames], np.int64)
+            c = lut[fcodes] if len(fnames) else np.zeros(0, np.int64)
+            keep = c >= 0
+            if not keep.all():
+                n_drop += int((~keep).sum())
+                tracks_drop += 1
+                c, fs, fe = c[keep], fs[keep], fe[keep]
+            if len(fs) and (min(fs.min(), fe.min()) < _I32.min or max(fs.max(), fe.max()) > _I32.max):
+                raise ValueError(f"{files[j]}: a coordinate exceeds 2**31 - 1 (int32), which the index "
+                                 "cannot hold")
+            codes.append(c)
+            starts.append(fs)
+            ends.append(fe)
+            tids.append(np.full(len(fs), j, np.int64))
+        if n_drop:
+            warnings.warn(f"{n_drop:,} rows in {tracks_drop} tracks lie on chromosomes chrom_sizes lacks "
+                          f"({', '.join(map(repr, lacking[:5]))}{', ...' if len(lacking) > 5 else ''}) "
+                          "and are dropped", UserWarning, stacklevel=2)
+        codes, starts, ends, tids = (np.concatenate(x) for x in (codes, starts, ends, tids))
+        if not len(starts):
+            raise ValueError("Atlas index is empty: no BED interval falls on the given chromosomes")
 
-        args = [
-            (i, p, chrom_offsets, chrom_sizes, bin_size)
-            for i, p in enumerate(files)
-        ]
+        # one sort by (chromosome, start, end, track id): rows are in track order, so the row breaks ties
+        order = _sort_rows(codes, starts, ends)
+        codes, starts, ends, tids = codes[order], starts[order], ends[order], tids[order]
+        del order
 
-        if workers > 1 and n_tracks > 1:
-            from tqdm import tqdm
-            with ProcessPoolExecutor(max_workers=workers) as ex:
-                futures = {ex.submit(_build_worker, a): a[0] for a in args}
-                it = as_completed(futures)
-                if verbose:
-                    it = tqdm(it, total=n_tracks, desc="[atlas index]")
-                for fut in it:
-                    tid, bins, n_peaks = fut.result()
-                    per_track_bins[tid] = bins
-                    per_track_n_peaks[tid] = n_peaks
-        else:
-            it = args
-            if verbose:
-                from tqdm import tqdm
-                it = tqdm(it, total=n_tracks, desc="[atlas index]")
-            for a in it:
-                tid, bins, n_peaks = _build_worker(a)
-                per_track_bins[tid] = bins
-                per_track_n_peaks[tid] = n_peaks
+        duplicate_of = None
+        if dedup:
+            keep_track, dropped = _identical_tracks(codes, starts, ends, tids, len(files))
+            duplicate_of = [[names[j] for j in d] for d, k in zip(dropped, keep_track) if k]
+            if not keep_track.all():
+                lut = np.cumsum(keep_track) - 1
+                rows = keep_track[tids]
+                codes, starts, ends, tids = codes[rows], starts[rows], ends[rows], lut[tids[rows]]
+                names = [n for n, k in zip(names, keep_track) if k]
 
-        # Assemble CSC (bins, tracks): tracks become columns, sorted bin ids
-        # become row indices. Single-pass concat keeps peak memory at ~nnz*4.
-        lens = np.array(
-            [0 if b is None else len(b) for b in per_track_bins],
-            dtype=np.int64,
-        )
-        nnz = int(lens.sum())
-        if nnz == 0:
-            raise ValueError(
-                "Atlas index is empty -- no BED intervals fell on supplied chroms.",
-            )
-
-        idx_dtype = np.int64 if n_bins > 2_147_483_647 else np.int32
-        indptr = np.zeros(n_tracks + 1, dtype=np.int64)
-        np.cumsum(lens, out=indptr[1:])
-        indices = np.empty(nnz, dtype=idx_dtype)
-        for i, b in enumerate(per_track_bins):
-            if b is None or len(b) == 0:
-                continue
-            indices[indptr[i]:indptr[i + 1]] = b
-        data = np.ones(nnz, dtype=np.uint8)
-        track_n_bins = lens.astype(np.int64)
-        del per_track_bins
-
-        from scipy.sparse import csc_matrix
-        M = csc_matrix(
-            (data, indices, indptr),
-            shape=(n_bins, n_tracks),
-        ).tocsr()
-
-        atlas = cls(
-            bin_size=bin_size,
-            chrom_names=chrom_names,
-            chrom_sizes=chrom_sizes,
-            chrom_offsets=chrom_offsets,
-            n_bins=n_bins,
-            track_names=list(names),
-            track_n_peaks=per_track_n_peaks,
-            track_n_bins=track_n_bins,
-            M=M,
-        )
+        n_tracks = len(names)
+        n_int = np.bincount(tids, minlength=n_tracks).astype(np.int64)
+        total = np.bincount(tids, weights=(ends - starts).astype(np.float64), minlength=n_tracks)
+        mean_len = np.divide(total, n_int, out=np.zeros(n_tracks), where=n_int > 0)
+        index_arrays = _layout(codes, starts, ends, tids, chrom_names)
+        del codes, starts, ends, tids
+        atlas = cls(chrom_names=chrom_names, chrom_sizes=sizes, **index_arrays, track_names=names,
+                    track_n_intervals=_frozen(n_int), track_mean_len=_frozen(mean_len))
         if meta is not None:
-            atlas.attach_meta(
-                meta,
-                id_col=meta_id_col,
-                columns=meta_columns,
-                sep=meta_sep,
-            )
+            atlas.attach_meta(meta, id_col=meta_id_col, columns=meta_columns, sep=meta_sep)
+        if duplicate_of is not None:
+            if atlas.meta is None:
+                import pandas as pd
+                atlas.meta = pd.DataFrame(index=pd.Index(atlas.track_names))
+            atlas.meta["duplicate_of"] = duplicate_of
         return atlas
 
     # ---- metadata ------------------------------------------------------
 
     def attach_meta(
         self,
-        meta: Union[str, "pd.DataFrame"],
+        meta: Union[str, os.PathLike, "pd.DataFrame"],
         *,
         id_col: Optional[str] = None,
         columns: Optional[Sequence[str]] = None,
         sep: str = "\t",
     ) -> "Atlas":
-        """Attach per-track metadata aligned to ``self.track_names``.
+        """Attach per-track metadata aligned to ``self.track_names``; returns ``self``.
 
-        ``meta`` can be a path to a TSV/CSV or an in-memory ``DataFrame``.
-        ``columns`` supplies headers for a header-less file (also implies
-        ``header=None`` on read). ``id_col`` selects the column that joins
-        against ``track_names``; defaults to the first column.
-
-        Tracks with no row in the metadata get NaN; metadata rows for
-        unknown tracks are dropped.
-        """
-        import pandas as pd
-        if isinstance(meta, str):
-            df = pd.read_csv(
-                meta, sep=sep,
-                header=None if columns is not None else "infer",
-                names=list(columns) if columns is not None else None,
-                dtype=str,
-            )
+        ``meta`` is a path to a delimited file (read with polars, every column as text) or
+        a ``DataFrame`` (copied). ``columns`` names the columns of a header-less file;
+        ``id_col`` (default the first column) joins against ``track_names``. Tracks without
+        a row get NaN (one ``UserWarning``); rows for unknown tracks are dropped; no track
+        matching raises ``ValueError`` and leaves ``meta`` unchanged."""
+        if isinstance(meta, (str, os.PathLike)):
+            if len(sep.encode()) != 1:
+                raise ValueError(f"sep must be one byte, got {sep!r}")
+            import polars as pl
+            df = pl.read_csv(meta, separator=sep, has_header=columns is None,
+                             new_columns=list(columns) if columns is not None else None,
+                             infer_schema=False).to_pandas()
         else:
             df = meta.copy()
         if id_col is None:
             id_col = df.columns[0]
         df = df.set_index(id_col)
         df.index = df.index.astype(str)
-        self.meta = df.reindex(self.track_names)
+        known = set(df.index)
+        lacking = [t for t in self.track_names if t not in known]
+        if len(lacking) == len(self.track_names):
+            raise ValueError(
+                f"no track name matches an id of column {id_col!r}: tracks {self.track_names[:3]}, "
+                f"ids {list(df.index[:3])}; pick the id column with id_col= or shape the track names "
+                "with name_pattern= in Atlas.make")
+        aligned = df.reindex(self.track_names)
+        if lacking:
+            warnings.warn(f"{len(lacking)} tracks have no metadata row ({', '.join(lacking[:5])}"
+                          f"{', ...' if len(lacking) > 5 else ''}); their metadata is NaN",
+                          UserWarning, stacklevel=2)
+        self.meta = aligned
         return self
 
-    # ---- bin conversion ------------------------------------------------
+    # ---- the counting kernel -------------------------------------------
 
-    def _intervals_to_bin_ranges(self, loci) -> np.ndarray:
-        """Map each interval to ``[abs_start_bin, abs_end_bin)`` (columns only).
-
-        ``loci`` is anything :func:`~genomeblocks.as_loci` takes. Intervals on
-        chromosomes missing from the atlas are dropped. Returns an ``(n, 2)``
-        int64 array; empty if no interval qualifies.
-        """
-        from .interop import as_loci
-        L = as_loci(loci)
-        if not len(L):
-            return np.zeros((0, 2), dtype=np.int64)
-        bs = self.bin_size
+    def _rows(self, L, what: str):
+        """(atlas chromosome, start, end) of the rows of ``L`` on atlas chromosomes, and the mask of
+        those rows. Naming check first; rows elsewhere raise one warning."""
         names = L.genome.names
-        off = np.array([self.chrom_offsets.get(n, -1) for n in names], np.int64)[L.codes]
-        cmax = np.array([self._chrom_max_bins.get(n, 0) for n in names], np.int64)[L.codes]
-        s = np.maximum(L.starts // bs, 0)
-        e = np.maximum((L.ends - 1) // bs + 1, s + 1)
-        s, e = np.minimum(s, cmax), np.minimum(e, cmax)
-        ok = (off >= 0) & (s < e)
-        return np.column_stack([off[ok] + s[ok], off[ok] + e[ok]])
+        codes = np.asarray(L.codes)
+        used = [names[i] for i in np.unique(codes)] if len(codes) else []
+        lacking = _check_names(used, self.chrom_names)
+        index = {c: i for i, c in enumerate(self.chrom_names)}
+        lut = np.array([index.get(n, -1) for n in names], np.int64)
+        qc = lut[codes] if len(codes) else np.zeros(0, np.int64)
+        keep = qc >= 0
+        n_off = int(len(keep) - keep.sum())
+        if n_off:
+            warnings.warn(f"{what}: {n_off:,} rows lie on chromosomes the atlas lacks "
+                          f"({', '.join(map(repr, lacking[:5]))}{', ...' if len(lacking) > 5 else ''}) "
+                          "and are dropped", UserWarning, stacklevel=3)
+        return (qc[keep], np.asarray(L.starts, np.int64)[keep], np.asarray(L.ends, np.int64)[keep]), keep
 
-    def _bins_union(self, ranges: np.ndarray) -> np.ndarray:
-        """Sorted unique bin ids covered by any of the input ranges."""
-        if len(ranges) == 0:
-            return np.zeros(0, dtype=np.int64)
-        starts = ranges[:, 0]
-        lengths = ranges[:, 1] - ranges[:, 0]
-        return np.unique(_explode_ranges(starts, lengths))
+    def _pairs(self, qc, qs, qe):
+        """(query row, track id) of every overlapping (query interval, atlas interval) pair, read
+        from the kept layers; ``qc`` indexes ``chrom_names``. Order unspecified."""
+        # needles in the index dtype, so no bisect converts the index; every coordinate a
+        # chromosome holds fits in int32
+        qs = np.clip(qs, _I32.min, _I32.max).astype(np.int32)
+        qe = np.clip(qe, _I32.min, _I32.max).astype(np.int32)
+        order = np.lexsort((qs, qc))
+        cuts = np.searchsorted(qc[order], np.arange(len(self.chrom_names) + 1))
+        out_rows, out_tids = [], []
+        for ci in np.flatnonzero(cuts[1:] > cuts[:-1]).tolist():
+            c = self.chrom_names[ci]
+            S, E, T, off = self.starts[c], self.ends[c], self.track_ids[c], self.layer_offsets[c]
+            rows = order[cuts[ci]:cuts[ci + 1]]
+            s, e = qs[rows], qe[rows]
+            for k in range(_N_BLOCKS):
+                a, b = int(off[k]), int(off[k + 1])
+                if a == b:
+                    break
+                Sb, Eb = S[a:b], E[a:b]
+                rest = k == _N_BLOCKS - 1
+                lo = _rank(np.maximum.accumulate(Eb) if rest else Eb, s, "right")
+                cnt = _rank(Sb, e, "left")
+                cnt -= lo
+                hit = cnt > 0
+                if not hit.all():
+                    if not hit.any():
+                        break
+                    rows, s, e, lo, cnt = rows[hit], s[hit], e[hit], lo[hit], cnt[hit]
+                _, idx = _runs_of(lo, cnt, np.int64)
+                r = np.repeat(rows, cnt)
+                if rest:                                    # the remainder: filter
+                    ok = Eb[idx] > np.repeat(s, cnt)
+                    r, idx = r[ok], idx[ok]
+                idx += a
+                out_rows.append(r)
+                out_tids.append(T[idx])
+        if not out_rows:
+            return np.zeros(0, np.int64), np.zeros(0, np.int64)
+        return np.concatenate(out_rows), np.concatenate(out_tids).astype(np.int64)
 
-    def _overlap_counts(self, q_bins: np.ndarray) -> np.ndarray:
-        if len(q_bins) == 0:
-            return np.zeros(len(self.track_names), dtype=np.int64)
-        sub = self.M[q_bins]
-        return np.asarray(sub.sum(axis=0)).ravel().astype(np.int64)
+    def _pair_counts(self, qc, qs, qe) -> np.ndarray:
+        """Per track: overlapping (query interval, track interval) pairs."""
+        return np.bincount(self._pairs(qc, qs, qe)[1], minlength=len(self.track_names)).astype(np.int64)
 
-    def _region_counts(self, ranges: np.ndarray) -> np.ndarray:
-        """Regions overlapping each track, each region counted once: ``ranges`` are the regions' bin
-        ranges ``[start, end)`` (one row per region, repeats allowed); a region overlaps a track when they
-        share a bin. Unlike the distinct-bin count of :meth:`search`, this does not shrink when regions
-        cluster in the same bins, so a query and a null of the same size compare fairly."""
+    def _region_counts(self, qc, qs, qe) -> np.ndarray:
+        """Per track: query rows overlapping at least one track interval, each row once (rows may
+        repeat; each counts)."""
         n_tracks = len(self.track_names)
-        if len(ranges) == 0:
-            return np.zeros(n_tracks, dtype=np.int64)
-        lens = ranges[:, 1] - ranges[:, 0]
-        one = lens == 1
-        out = np.zeros(n_tracks, dtype=np.int64)
-        if one.any():                                   # one bin: its row of M, once per region (rows may repeat)
-            out += np.asarray(self.M[ranges[one, 0]].sum(axis=0)).ravel().astype(np.int64)
-        if (~one).any():                                # several bins: any of them, once per region
-            from scipy.sparse import csr_matrix
-            r, ln = ranges[~one], lens[~one]
-            bins = _explode_ranges(r[:, 0], ln)
-            G = csr_matrix((np.ones(len(bins), np.int32), (np.repeat(np.arange(len(r)), ln), np.arange(len(bins)))),
-                           shape=(len(r), len(bins)))
-            P = (G @ self.M[bins].astype(np.int32)).tocsr()
-            P.eliminate_zeros()
-            out += np.bincount(P.indices, minlength=n_tracks).astype(np.int64)
-        return out
+        rows, tids = self._pairs(qc, qs, qe)
+        key = np.unique(rows * n_tracks + tids)
+        return np.bincount(key % n_tracks, minlength=n_tracks).astype(np.int64)
 
-    # ---- GIGGLE search -------------------------------------------------
+    # ---- GIGGLE --------------------------------------------------------
 
-    def search(
-        self,
-        query,
-        *,
-        ref=None,
-        alternative: str = "two-sided",
-    ):
-        """GIGGLE-style enrichment of each track over the query.
+    def giggle(self, query, *, ref=None, alternative: str = "two-sided"):
+        """GIGGLE ``search -s`` of every track against ``query`` (a ``Loci``).
 
-        ``query`` / ``ref`` are anything :func:`~genomeblocks.as_loci` takes.
-        With ``ref`` supplied, the c/d cells come from the reference set
-        instead of the genome null -- "factors more enriched in query than
-        in ref". Returns a ``pandas.DataFrame`` sorted by ``giggle_score``.
-        """
+        ``n11`` counts overlapping (query interval, track interval) pairs; the genome null
+        (or ``ref``, a ``Loci``) supplies ``n21`` / ``n22``. ``p`` and ``log10_p`` come from
+        :func:`genomeblocks.stats.fisher`; ``odds_ratio`` is GIGGLE's pseudocounted ratio
+        with an interval at 0.95; ``giggle_score = log2(odds_ratio) * -log10 p``. One row
+        per track, sorted by ``giggle_score`` descending."""
         import pandas as pd
-
-        q_bins = self._bins_union(self._intervals_to_bin_ranges(query))
-        if len(q_bins) == 0:
-            raise ValueError("Query has no bins on the atlas's chromosomes.")
-        a = self._overlap_counts(q_bins)
-        n_q = int(len(q_bins))
-
-        if ref is not None:
-            r_bins = self._bins_union(self._intervals_to_bin_ranges(ref))
-            if len(r_bins) == 0:
-                raise ValueError("Reference has no bins on the atlas's chromosomes.")
-            c = self._overlap_counts(r_bins)
-            n_r = int(len(r_bins))
-            b = n_q - a
-            d = n_r - c
+        from . import stats
+        from .loci import Loci
+        if not isinstance(query, Loci):
+            raise _not_loci("query")
+        if ref is not None and not isinstance(ref, Loci):
+            raise _not_loci("ref")
+        if alternative not in _ALTERNATIVES:
+            raise ValueError(f"alternative must be 'two-sided', 'greater' or 'less', got {alternative!r}")
+        (qc, qs, qe), _ = self._rows(query, "query")
+        if not len(qs):
+            raise ValueError("query has no intervals on the atlas chromosomes")
+        n_query = len(qs)
+        n11 = self._pair_counts(qc, qs, qe)
+        n12 = np.maximum(0, n_query - n11)
+        if ref is None:
+            n_ref = None
+            n21 = np.maximum(0, self.track_n_intervals - n11)
+            base = n11 + n12 + n21
+            denom = self.track_mean_len + float((qe - qs).mean())
+            full = np.floor(np.divide(float(self.genome_size), denom, out=np.zeros(len(denom)),
+                                      where=denom > 0))
+            n22 = np.maximum(0, np.maximum(base, full) - base).astype(np.int64)
         else:
-            n_r = None
-            c = self.track_n_bins - a
-            b = n_q - a
-            d = self.n_bins - n_q - c
-
-        a, b, c, d = (np.maximum(x, 0).astype(np.int64) for x in (a, b, c, d))
-        log_or, p, score = _fisher_vec(a, b, c, d, alternative=alternative)
+            (rc, rs, re_), _ = self._rows(ref, "ref")
+            if not len(rs):
+                raise ValueError("ref has no intervals on the atlas chromosomes")
+            n_ref = len(rs)
+            n21 = self._pair_counts(rc, rs, re_)
+            n22 = np.maximum(0, n_ref - n21)
+        f = stats.fisher(n11, n12, n21, n22, alternative=alternative)
+        odds = ((n11 + 1) / np.maximum(1, n12)) / ((n21 + 1) / (n22 + 1))
+        se = np.sqrt(1 / (n11 + 1) + 1 / np.maximum(1, n12) + 1 / (n21 + 1) + 1 / (n22 + 1))
+        log10_p = f["log10_p"].to_numpy()
 
         n_tracks = len(self.track_names)
-        out = {"name": self.track_names, "n_query_bins": np.full(n_tracks, n_q, dtype=np.int64)}
-        if n_r is not None:
-            out["n_ref_bins"] = np.full(n_tracks, n_r, dtype=np.int64)
+        out = {"name": self.track_names, "n_query": np.full(n_tracks, n_query, np.int64)}
+        if n_ref is not None:
+            out["n_ref"] = np.full(n_tracks, n_ref, np.int64)
+        out["n_track"] = np.array(self.track_n_intervals)
+        out["n_overlaps"] = n11
+        if n_ref is not None:
+            out["n_ref_overlaps"] = n21
         out.update({
-            "track_n_bins": self.track_n_bins,
-            "track_n_peaks": self.track_n_peaks,
-            "overlaps": a,
-            "log2_odds": log_or,
-            "p": p,
-            "giggle_score": score,
+            "odds_ratio": odds,
+            "odds_ratio_low": np.exp(np.log(odds) - _Z95 * se),
+            "odds_ratio_high": np.exp(np.log(odds) + _Z95 * se),
+            "p": f["p"].to_numpy(),
+            "giggle_score": np.log2(odds) * (0.0 - log10_p),
         })
-        df = pd.DataFrame(out)
-        df = self._with_meta(df)
-        return df.sort_values("giggle_score", ascending=False).reset_index(drop=True)
+        df = self._with_meta(pd.DataFrame(out))
+        return df.sort_values("giggle_score", ascending=False, kind="stable").reset_index(drop=True)
 
-    # ---- Monte Carlo bootstrap ----------------------------------------
+    # ---- Monte-Carlo enrichment ----------------------------------------
 
-    def bootstrap(
+    def enrich(
         self,
         query,
         *,
@@ -373,283 +410,340 @@ class Atlas(TableMixin):
         sample: Optional[int] = None,
         replace: bool = False,
         keep_chrom: bool = True,
-        seed: Optional[int] = None,
-        verbose: bool = True,
+        weights=None,
+        contrast=None,
+        ci: float = 0.95,
+        seed: Optional[int] = 0,
+        progress=None,
     ):
-        """Compare observed overlaps to a resampled null.
+        """Observed region counts per track against a resampled null, over ``n`` iterations.
 
-        Three knobs that interact:
-
-        * ``pool=None`` (default) -- null is per-interval position shuffle
-          (``keep_chrom`` preserves the original chromosome). Each group
-          shuffles independently.
-        * ``pool=<Loci>`` -- null is sampled from a curated CRE universe.
-          Use this when query is a subset of pool and you want to control
-          for the universe's bias (LOLA / regioneR style).
-        * ``sample=<int>`` -- per iteration, subsample BOTH every query
-          group and the pool down to ``sample`` regions. The pool draw is
-          **shared across all groups** within each iteration, so cross-
-          group comparisons are paired against the same null. Use this
-          for differently-sized query groups.
-
-        ``query`` may be a single interval set (anything
-        :func:`~genomeblocks.as_loci` takes) or a ``{group: intervals}``
-        dict. With a dict of groups, the result is a long-format DataFrame
-        with a ``group`` column.
-
-        ``observed`` and ``expected`` count regions: the query's (or a null
-        draw's) regions that share a bin with each track, each region once.
-        (Up to 2.0.1 they counted distinct shared bins, which shrink when the
-        query's regions cluster in the same bins, so a clustered query read as
-        depleted against an unclustered null of the same size.)
-
-        With ``sample`` set, ``observed`` and ``expected`` are means over
-        the bootstrap distribution of subsamples; ``z`` is the paired z
-        of (obs - null) per iteration.
-        """
+        A region counts once per track when it overlaps at least one interval of the track
+        (a region drawn twice counts twice). Null: genome shuffle in bp (``pool=None``) or
+        draws from ``pool``. All draws come from one ``np.random.default_rng(seed)``, in this
+        order per iteration: the observed draws of every group in dict order (a subsample of
+        ``sample`` rows, or a weighted bootstrap with ``weights``), then the null draws: one
+        shared pool draw (``pool`` with ``sample``), one pool draw per group in dict order
+        (``pool`` alone), or per group in dict order a chromosome draw (``keep_chrom=False``)
+        and a start draw (genome shuffle of the regions drawn for the observed side). With
+        ``contrast``, per iteration and pair in order: A's then B's observed draw, then A's
+        and B's null (one pool draw of ``nA + nB``, A first)."""
         import pandas as pd
+        from .loci import Loci
 
+        single = isinstance(query, Loci)
+        if single:
+            groups = {"query": query}
+        elif isinstance(query, dict):
+            for g, v in query.items():
+                if not isinstance(v, Loci):
+                    raise _not_loci(f"query group {g!r}")
+            groups = dict(query)
+        else:
+            raise _not_loci("query")
+        if pool is not None and not isinstance(pool, Loci):
+            raise _not_loci("pool")
+        pairs = None
+        if contrast is not None:
+            pairs = []
+            for item in contrast:
+                if not (isinstance(item, (tuple, list)) and len(item) == 2
+                        and all(isinstance(x, str) for x in item)):
+                    raise TypeError(f"contrast items are pairs (A, B) of group names, got {item!r}")
+                pairs.append((item[0], item[1]))
         if n <= 0:
             raise ValueError("n must be positive.")
-        rng = np.random.default_rng(seed)
-
-        from .interop import as_loci
-        single = not (isinstance(query, dict) and not _is_columns(query))
-        groups = {"query": as_loci(query)} if single else {k: as_loci(v) for k, v in query.items()}
-        pool = as_loci(pool) if pool is not None else None
         if not groups:
             raise ValueError("query dict is empty.")
+        if sample is not None and sample <= 0:
+            raise ValueError("sample must be positive.")
+        if not 0.0 < float(ci) < 1.0:
+            raise ValueError(f"ci must be in (0, 1), got {ci}")
+        if pairs is not None:
+            if single:
+                raise ValueError("contrast needs a dict query of named groups")
+            for a, b in pairs:
+                unknown = [x for x in (a, b) if x not in groups]
+                if unknown:
+                    raise ValueError(f"contrast names group {unknown[0]!r}, not a group of the query "
+                                     f"({list(groups)})")
+                if a == b:
+                    raise ValueError(f"contrast pairs group {a!r} with itself")
 
-        # per-group bin ranges (one row per interval)
-        group_ranges: Dict[str, np.ndarray] = {}
-        for g, q in groups.items():
-            r = self._intervals_to_bin_ranges(q)
-            if len(r) == 0:
-                raise ValueError(
-                    f"query group {g!r} has no bins on atlas chroms.",
-                )
-            group_ranges[g] = r
-
+        # rows on atlas chromosomes, per group and for the pool
+        cols, kept = {}, {}
+        for g, L in groups.items():
+            cols[g], kept[g] = self._rows(L, "query" if single else f"query group {g!r}")
+            if not len(cols[g][1]):
+                raise ValueError(f"query group {g!r} has no intervals on the atlas chromosomes")
+        probs = _weights(weights, groups, kept, single)
         if pool is not None:
-            pool_ranges = self._intervals_to_bin_ranges(pool)
-            if len(pool_ranges) == 0:
-                raise ValueError("pool has no bins on atlas chromosomes.")
-            n_pool = int(len(pool_ranges))
-        else:
-            pool_ranges = None
-            n_pool = 0
-            chrom_idx = {c: i for i, c in enumerate(self.chrom_names)}
-            chrom_offsets_arr = np.array(
-                [self.chrom_offsets[c] for c in self.chrom_names],
-                dtype=np.int64,
-            )
-            chrom_bins = np.array(
-                [self._chrom_max_bins[c] for c in self.chrom_names],
-                dtype=np.int64,
-            )
-            chrom_p = chrom_bins / chrom_bins.sum()
-
-        # If subsampling, validate sizes once
+            pcols, _ = self._rows(pool, "pool")
+            n_pool = len(pcols[1])
+            if not n_pool:
+                raise ValueError("pool has no intervals on the atlas chromosomes")
+        size = {g: sample if sample is not None else len(c[1]) for g, c in cols.items()}
         if sample is not None:
-            if sample <= 0:
-                raise ValueError("sample must be positive.")
-            for g, r in group_ranges.items():
-                if len(r) < sample and not replace:
-                    raise ValueError(
-                        f"query group {g!r} has {len(r)} regions but "
-                        f"sample={sample}. Pass replace=True or lower sample.",
-                    )
+            for g, c in cols.items():
+                if probs.get(g) is None and len(c[1]) < sample and not replace:
+                    raise ValueError(f"query group {g!r} has {len(c[1])} regions but sample={sample}. "
+                                     "Pass replace=True or lower sample.")
             if pool is not None and n_pool < sample and not replace:
-                raise ValueError(
-                    f"pool has {n_pool} regions but sample={sample}. "
-                    f"Pass replace=True or lower sample.",
-                )
+                raise ValueError(f"pool has {n_pool} regions but sample={sample}. "
+                                 "Pass replace=True or lower sample.")
+        if pool is not None and not replace:
+            if pairs is not None:
+                for a, b in pairs:
+                    if size[a] + size[b] > n_pool:
+                        raise ValueError(f"contrast ({a!r}, {b!r}) draws {size[a] + size[b]} regions "
+                                         f"from a pool of {n_pool}. Pass replace=True or set sample.")
+            elif sample is None:
+                for g in groups:
+                    if size[g] > n_pool:
+                        raise ValueError(f"query group {g!r} has {size[g]} regions but pool has "
+                                         f"{n_pool}. Pass replace=True or set sample.")
 
+        rng = np.random.default_rng(seed)
+        csize = np.array([self.chrom_sizes[c] for c in self.chrom_names], np.int64)
+        cprob = csize / csize.sum() if csize.sum() > 0 else None
         n_tracks = len(self.track_names)
+        fixed = {}
 
-        # Per-group accumulators
-        obs_acc = {g: np.zeros((n, n_tracks), dtype=np.int64) for g in groups}
-        null_acc = {g: np.zeros((n, n_tracks), dtype=np.int64) for g in groups}
-
-        # If query isn't subsampled, observed is fixed -- compute once
-        fixed_observed: Dict[str, np.ndarray] = {}
-        if sample is None:
-            for g, r in group_ranges.items():
-                fixed_observed[g] = self._region_counts(r)
-
-        # Pre-stage the per-group genome-shuffle inputs (only if pool is None)
-        gs: Dict[str, dict] = {}
-        if pool is None:
-            bs = self.bin_size
-            for g, q in groups.items():
-                ci = np.array([chrom_idx.get(n, -1) for n in q.genome.names], np.int64)[q.codes]
-                ok = ci >= 0
-                s_b = q.starts[ok] // bs
-                e_b = np.maximum((q.ends[ok] - 1) // bs + 1, s_b + 1)
-                gs[g] = {
-                    "c_ids": ci[ok],
-                    "lens": np.minimum(e_b - s_b, chrom_bins[ci[ok]]).astype(np.int64),
-                }
-
-        it = range(n)
-        if verbose:
-            from tqdm import tqdm
-            it = tqdm(it, desc="[atlas bootstrap]")
-
-        for i in it:
-            # ---- null draw(s) for this iteration ----
-            if pool is not None and sample is not None:
-                # ONE shared pool draw, broadcast to every group
-                idx = rng.choice(n_pool, size=sample, replace=replace)
-                shared_null = self._region_counts(pool_ranges[idx])
-                for g in groups:
-                    null_acc[g][i] = shared_null
-            elif pool is not None:
-                # No subsample: each group draws len(group) from pool
-                # (independent draws -- not paired across groups)
-                for g, r in group_ranges.items():
-                    k = len(r)
-                    if k > n_pool and not replace:
-                        raise ValueError(
-                            f"query group {g!r} has {k} regions but pool "
-                            f"has {n_pool}. Pass replace=True or set sample.",
-                        )
-                    idx = rng.choice(n_pool, size=k, replace=replace)
-                    null_acc[g][i] = self._region_counts(pool_ranges[idx])
+        def observed(g):
+            """(drawn rows or None for all, region counts) of group g's observed side."""
+            c = cols[g]
+            if probs.get(g) is not None:
+                idx = rng.choice(len(c[1]), size=size[g], replace=True, p=probs[g])
+            elif sample is not None:
+                idx = rng.choice(len(c[1]), size=sample, replace=replace)
             else:
-                # Genome-shuffle null per group (independent)
-                for g in groups:
-                    c_ids_arr = gs[g]["c_ids"]
-                    lens_arr = gs[g]["lens"]
-                    cs = c_ids_arr if keep_chrom else rng.choice(
-                        len(self.chrom_names), size=len(c_ids_arr), p=chrom_p,
-                    )
-                    cb = chrom_bins[cs]
-                    free = np.maximum(cb - lens_arr, 0)
-                    local = rng.integers(0, free + 1)
-                    starts = chrom_offsets_arr[cs] + local
-                    null_acc[g][i] = self._region_counts(np.column_stack([starts, starts + lens_arr]))
+                if g not in fixed:
+                    fixed[g] = self._region_counts(*c)
+                return None, fixed[g]
+            return idx, self._region_counts(*(x[idx] for x in c))
 
-            # ---- observed for this iteration ----
-            if sample is None:
-                for g in groups:
-                    obs_acc[g][i] = fixed_observed[g]
+        def shuffled(g, idx):
+            """Region counts of group g's drawn regions placed uniformly at random (bp)."""
+            qc, qs, qe = cols[g] if idx is None else (x[idx] for x in cols[g])
+            if not keep_chrom:
+                qc = rng.choice(len(self.chrom_names), size=len(qc), p=cprob)
+            room = csize[qc]
+            length = np.minimum(qe - qs, room)
+            start = rng.integers(0, room - length + 1)
+            return self._region_counts(qc, start, start + length)
+
+        def pooled(idx):
+            return self._region_counts(*(x[idx] for x in pcols))
+
+        tick, close = _reporter(progress, n, "atlas enrich")
+        try:
+            if pairs is None:
+                obs = {g: np.zeros((n, n_tracks), np.int64) for g in groups}
+                null = {g: np.zeros((n, n_tracks), np.int64) for g in groups}
+                for i in range(n):
+                    drawn = {}
+                    for g in groups:
+                        drawn[g], obs[g][i] = observed(g)
+                    if pool is not None and sample is not None:
+                        shared = pooled(rng.choice(n_pool, size=sample, replace=replace))
+                        for g in groups:
+                            null[g][i] = shared
+                    elif pool is not None:
+                        for g in groups:
+                            null[g][i] = pooled(rng.choice(n_pool, size=size[g], replace=replace))
+                    else:
+                        for g in groups:
+                            null[g][i] = shuffled(g, drawn[g])
+                    if tick:
+                        tick(i + 1)
             else:
-                for g, r in group_ranges.items():
-                    idx = rng.choice(len(r), size=sample, replace=replace)
-                    obs_acc[g][i] = self._region_counts(r[idx])
+                ratio = [np.zeros((n, n_tracks)) for _ in pairs]
+                for i in range(n):
+                    for p, (a, b) in enumerate(pairs):
+                        (ia, oa), (ib, ob) = observed(a), observed(b)
+                        if pool is not None:
+                            idx = rng.choice(n_pool, size=size[a] + size[b], replace=replace)
+                            na, nb = pooled(idx[:size[a]]), pooled(idx[size[a]:])
+                        else:
+                            na, nb = shuffled(a, ia), shuffled(b, ib)
+                        ratio[p][i] = np.log2((oa + 1.0) / (na + 1.0)) - np.log2((ob + 1.0) / (nb + 1.0))
+                    if tick:
+                        tick(i + 1)
+        finally:
+            if close:
+                close()
 
-        # ---- per-group summary ----
-        out_frames: List["pd.DataFrame"] = []
+        n_track = np.array(self.track_n_intervals)
+        frames: List["pd.DataFrame"] = []
+        if pairs is not None:
+            lo_q, hi_q = 100.0 * (1.0 - ci) / 2.0, 100.0 * (1.0 + ci) / 2.0
+            for (a, b), r in zip(pairs, ratio):
+                low, high = np.percentile(r, [lo_q, hi_q], axis=0)
+                df = self._with_meta(pd.DataFrame({
+                    "name": self.track_names, "log2_ratio": r.mean(axis=0),
+                    "log2_ratio_low": low, "log2_ratio_high": high, "n_track": n_track}))
+                df = df.sort_values("log2_ratio", ascending=False, kind="stable").reset_index(drop=True)
+                df.insert(0, "group_b", b)
+                df.insert(0, "group_a", a)
+                frames.append(df)
+            if not frames:
+                cols_out = ["group_a", "group_b", "name", "log2_ratio", "log2_ratio_low", "log2_ratio_high",
+                            "n_track"] + ([] if self.meta is None else list(self.meta.columns))
+                return pd.DataFrame(columns=cols_out)
+            return pd.concat(frames, ignore_index=True)
+
+        zeros = np.zeros(n_tracks)
         for g in groups:
-            obs = obs_acc[g]
-            null = null_acc[g]
-            mean_obs = obs.mean(axis=0)
-            mean_null = null.mean(axis=0)
-            obs_std = obs.std(axis=0, ddof=1) if n > 1 else np.zeros(n_tracks)
-            null_std = null.std(axis=0, ddof=1) if n > 1 else np.zeros(n_tracks)
-            diff = obs - null
-            mean_diff = diff.mean(axis=0)
-            std_diff = (diff.std(axis=0, ddof=1)
-                        if n > 1 else np.zeros(n_tracks))
-            z = np.divide(mean_diff, std_diff,
-                          out=np.zeros_like(mean_diff, dtype=float),
-                          where=std_diff > 0)
-            log2fc = np.log2((mean_obs + 1.0) / (mean_null + 1.0))
-            n_le_zero = (diff <= 0).sum(axis=0)
-            p_emp = (1 + n_le_zero) / (n + 1)
-
-            df = pd.DataFrame({
+            o, nu = obs[g], null[g]
+            diff = o - nu
+            std_diff = diff.std(axis=0, ddof=1) if n > 1 else zeros
+            mean_obs, mean_null = o.mean(axis=0), nu.mean(axis=0)
+            df = self._with_meta(pd.DataFrame({
                 "name": self.track_names,
                 "observed": mean_obs,
                 "expected": mean_null,
-                "obs_std": obs_std,
-                "null_std": null_std,
-                "log2fc": log2fc,
-                "z": z,
-                "p_emp": p_emp,
-                "track_n_bins": self.track_n_bins,
-            })
-            df = self._with_meta(df)
-            df = df.sort_values("z", ascending=False).reset_index(drop=True)
+                "obs_std": o.std(axis=0, ddof=1) if n > 1 else zeros,
+                "null_std": nu.std(axis=0, ddof=1) if n > 1 else zeros,
+                "log2fc": np.log2((mean_obs + 1.0) / (mean_null + 1.0)),
+                "z": np.divide(diff.mean(axis=0), std_diff, out=np.zeros(n_tracks), where=std_diff > 0),
+                "p": (1 + (diff <= 0).sum(axis=0)) / (n + 1),
+                "n_track": n_track,
+            }))
+            df = df.sort_values("z", ascending=False, kind="stable").reset_index(drop=True)
             if not single:
                 df.insert(0, "group", g)
-            out_frames.append(df)
+            frames.append(df)
+        return frames[0] if single else pd.concat(frames, ignore_index=True)
 
-        return out_frames[0] if single else pd.concat(out_frames, ignore_index=True)
+    # ---- summary of a result by metadata group --------------------------
+
+    def summarise(self, res, by: str, *, top_k: int = 50):
+        """Per group of ``meta[by]``: hypergeometric test of its share of the first ``top_k``
+        rows of a ``giggle`` / ``enrich`` result (:func:`genomeblocks.stats.topk`), per query
+        group or contrast pair when ``res`` has them. Tracks whose ``by`` is missing count in
+        ``N`` and form no group."""
+        import pandas as pd
+        from . import stats
+        if self.meta is None:
+            raise ValueError("the atlas has no metadata: attach it with attach_meta first")
+        if top_k < 1:
+            raise ValueError(f"top_k must be at least 1, got {top_k}")
+        labels = self.meta[by]
+        names = res["name"].astype(str)
+        unknown = ~names.isin(set(self.track_names))
+        if unknown.any():
+            raise ValueError(f"res names tracks not in the atlas: {list(names[unknown].unique()[:5])}")
+        keys = [k for k in (("group",), ("group_a", "group_b")) if all(c in res.columns for c in k)]
+        keys = list(keys[-1]) if keys else []
+        frames = []
+        parts = res.groupby(keys, sort=False, dropna=False) if keys else [((), res)]
+        for key, part in parts:
+            codes, uniques = pd.factorize(labels.reindex(part["name"].astype(str)).to_numpy())
+            t = stats.topk(np.arange(len(part), 0, -1, dtype=np.float64), codes, top_k)
+            if (codes < 0).any():                       # missing values: in N, not a group
+                t = t[t["group"] >= 0].reset_index(drop=True)
+                t["p_adj"] = stats.bh(t["p"].to_numpy())
+            t.insert(0, by, uniques[t.pop("group").to_numpy()])
+            key = key if isinstance(key, tuple) else (key,)
+            for col, v in reversed(list(zip(keys, key))):
+                t.insert(0, col, v)
+            frames.append(t)
+        return pd.concat(frames, ignore_index=True)
+
+    # ---- subset --------------------------------------------------------
+
+    def subset(self, names) -> "Atlas":
+        """A new atlas of the named tracks, in atlas track order, cut from the index (no file read);
+        track ids renumbered and the layers built again."""
+        names = [str(x) for x in names]
+        if not names:
+            raise ValueError("names is empty: name at least one track")
+        dup = _first_duplicate(names)
+        if dup is not None:
+            raise ValueError(f"track name {dup!r} is repeated in names")
+        known = set(self.track_names)
+        unknown = [x for x in names if x not in known]
+        if unknown:
+            raise KeyError(f"tracks not in the atlas: {unknown}")
+        chosen = set(names)
+        keep = np.array([t in chosen for t in self.track_names], bool)
+        lut = np.where(keep, np.cumsum(keep) - 1, -1)
+        starts, ends, layer_offsets, track_ids = {}, {}, {}, {}
+        for c in self.chrom_names:
+            S, E, T = self.starts[c], self.ends[c], self.track_ids[c]
+            new = lut[T]
+            rows = new >= 0
+            s, e, t = S[rows], E[rows], new[rows].astype(np.uint32)
+            o = np.lexsort((t, e, s))
+            arrays = _layered(s[o], e[o], t[o])
+            starts[c], ends[c], track_ids[c], layer_offsets[c] = arrays
+        out = Atlas(chrom_names=self.chrom_names, chrom_sizes=self.chrom_sizes, starts=starts, ends=ends,
+                    track_ids=track_ids, layer_offsets=layer_offsets,
+                    track_names=[t for t, k in zip(self.track_names, keep) if k],
+                    track_n_intervals=_frozen(self.track_n_intervals[keep]),
+                    track_mean_len=_frozen(self.track_mean_len[keep]))
+        if self.meta is not None:
+            out.meta = self.meta[keep].copy()
+        return out
 
     # ---- helpers -----------------------------------------------------
 
     def _with_meta(self, df):
         if self.meta is None or self.meta.empty:
             return df
-        return df.merge(
-            self.meta, left_on="name", right_index=True, how="left",
-        )
+        return df.merge(self.meta, left_on="name", right_index=True, how="left")
 
     # ---- persistence ---------------------------------------------------
 
-    def save(self, path: str) -> None:
+    def save(self, path: Union[str, os.PathLike]) -> None:
+        """Write the atlas into the directory ``path``: ``intervals.npz`` (the index, layer by layer,
+        and the track arrays) and ``meta.parquet`` (metadata, index kept) when there is metadata."""
+        os.makedirs(path, exist_ok=True)
         arrays = dict(
-            bin_size=np.int64(self.bin_size),
-            n_bins=np.int64(self.n_bins),
-            chrom_names=np.array(self.chrom_names),
-            chrom_lens=np.array(
-                [self.chrom_sizes[c] for c in self.chrom_names],
-                dtype=np.int64,
-            ),
-            chrom_offsets=np.array(
-                [self.chrom_offsets[c] for c in self.chrom_names],
-                dtype=np.int64,
-            ),
-            track_names=np.array(self.track_names),
-            track_n_peaks=self.track_n_peaks,
-            track_n_bins=self.track_n_bins,
-            M_data=self.M.data,
-            M_indices=self.M.indices,
-            M_indptr=self.M.indptr,
-            M_shape=np.array(self.M.shape, dtype=np.int64),
+            chrom_names=np.array(self.chrom_names, dtype=str),
+            chrom_sizes=np.array([self.chrom_sizes[c] for c in self.chrom_names], np.int64),
+            track_names=np.array(self.track_names, dtype=str),
+            track_n_intervals=self.track_n_intervals,
+            track_mean_len=self.track_mean_len,
+            layer_offsets=np.array([self.layer_offsets[c] for c in self.chrom_names],
+                                   np.int64).reshape(len(self.chrom_names), _N_BLOCKS + 1),
         )
-        if self.meta is not None and not self.meta.empty:
-            cols = list(self.meta.columns)
-            arrays["meta_columns"] = np.array([str(c) for c in cols], dtype=str)
-            for col in cols:
-                arrays[f"meta__{col}"] = np.array(
-                    self.meta[col].fillna("").tolist(), dtype=str,
-                )
-        np.savez_compressed(path, **arrays)
+        for i, c in enumerate(self.chrom_names):
+            arrays[f"starts_{i}"] = self.starts[c]
+            arrays[f"ends_{i}"] = self.ends[c]
+            arrays[f"track_ids_{i}"] = self.track_ids[c]
+        np.savez(os.path.join(path, "intervals.npz"), **arrays)
+        meta_path = os.path.join(path, "meta.parquet")
+        if self.meta is not None:
+            self.meta.to_parquet(meta_path)
+        elif os.path.exists(meta_path):
+            os.remove(meta_path)
 
     @classmethod
-    def load(cls, path: str) -> "Atlas":
-        d = np.load(path, allow_pickle=False)
-        chrom_names = [str(x) for x in d["chrom_names"].tolist()]
-        chrom_lens = d["chrom_lens"].astype(np.int64)
-        chrom_offsets = d["chrom_offsets"].astype(np.int64)
-        chrom_sizes = {c: int(l) for c, l in zip(chrom_names, chrom_lens)}
-        chrom_off = {c: int(o) for c, o in zip(chrom_names, chrom_offsets)}
-        from scipy.sparse import csr_matrix
-        M = csr_matrix(
-            (d["M_data"], d["M_indices"], d["M_indptr"]),
-            shape=tuple(int(x) for x in d["M_shape"].tolist()),
-        )
-        track_names = [str(x) for x in d["track_names"].tolist()]
-        atlas = cls(
-            bin_size=int(d["bin_size"]),
-            chrom_names=chrom_names,
-            chrom_sizes=chrom_sizes,
-            chrom_offsets=chrom_off,
-            n_bins=int(d["n_bins"]),
-            track_names=track_names,
-            track_n_peaks=d["track_n_peaks"].astype(np.int64),
-            track_n_bins=d["track_n_bins"].astype(np.int64),
-            M=M,
-        )
-        if "meta_columns" in d.files:
-            import pandas as pd
-            cols = [str(x) for x in d["meta_columns"].tolist()]
-            data = {c: [str(x) for x in d[f"meta__{c}"].tolist()] for c in cols}
-            df = pd.DataFrame(data, index=track_names)
-            atlas.meta = df.replace("", np.nan)
+    def load(cls, path: Union[str, os.PathLike]) -> "Atlas":
+        """An atlas from a directory written by :meth:`save`."""
+        npz = os.path.join(path, "intervals.npz")
+        if not os.path.isdir(path) or not os.path.isfile(npz):
+            raise ValueError(f"{os.fspath(path)!r} is not an atlas directory (intervals.npz); files of "
+                             "the bin-matrix layout cannot be read: rebuild with Atlas.make")
+        with np.load(npz, allow_pickle=False) as d:
+            if "layer_offsets" not in d.files:
+                raise ValueError(f"{npz!r} is not of the interval-index layout: rebuild with Atlas.make")
+            chrom_names = [str(x) for x in d["chrom_names"].tolist()]
+            sizes = {c: int(s) for c, s in zip(chrom_names, d["chrom_sizes"].tolist())}
+            offsets = d["layer_offsets"]
+            starts = {c: _frozen(d[f"starts_{i}"]) for i, c in enumerate(chrom_names)}
+            ends = {c: _frozen(d[f"ends_{i}"]) for i, c in enumerate(chrom_names)}
+            track_ids = {c: _frozen(d[f"track_ids_{i}"]) for i, c in enumerate(chrom_names)}
+            atlas = cls(chrom_names=chrom_names, chrom_sizes=sizes, starts=starts, ends=ends,
+                        track_ids=track_ids,
+                        layer_offsets={c: _frozen(offsets[i].copy()) for i, c in enumerate(chrom_names)},
+                        track_names=[str(x) for x in d["track_names"].tolist()],
+                        track_n_intervals=_frozen(d["track_n_intervals"]),
+                        track_mean_len=_frozen(d["track_mean_len"]))
+        meta_path = os.path.join(path, "meta.parquet")
+        if os.path.isfile(meta_path):
+            atlas.meta = _read_meta(meta_path)
         return atlas
 
     # ---- the track table -------------------------------------------------
@@ -657,12 +751,13 @@ class Atlas(TableMixin):
     @property
     def columns(self) -> list:
         meta = [] if self.meta is None else [str(c) for c in self.meta.columns]
-        return ["name", "n_peaks", "n_bins"] + meta
+        return ["name", "n_intervals", "mean_len"] + meta
 
     def to_pandas(self):
-        """One row per track: name, n_peaks, n_bins and the metadata columns."""
+        """One row per track: name, n_intervals, mean_len and the metadata columns."""
         import pandas as pd
-        df = pd.DataFrame({"name": self.track_names, "n_peaks": self.track_n_peaks, "n_bins": self.track_n_bins})
+        df = pd.DataFrame({"name": self.track_names, "n_intervals": np.array(self.track_n_intervals),
+                           "mean_len": np.array(self.track_mean_len)})
         if self.meta is not None and not self.meta.empty:
             m = self.meta.reset_index(drop=True)
             for c in m.columns:
@@ -681,13 +776,15 @@ class Atlas(TableMixin):
 
     def describe(self):
         import pandas as pd
-        nb = self.track_n_bins
-        rows = [("tracks", len(self)), ("chromosomes", len(self.chrom_names)), ("bin size", self.bin_size),
-                ("bins", self.n_bins), ("nonzero cells", int(self.M.nnz)),
-                ("density", float(self.M.nnz) / max(self.n_bins * max(len(self), 1), 1)),
-                ("bins per track min", int(nb.min()) if len(nb) else 0),
-                ("bins per track median", float(np.median(nb)) if len(nb) else 0.0),
-                ("bins per track max", int(nb.max()) if len(nb) else 0),
+        ni = self.track_n_intervals
+        total = int(ni.sum())
+        bp = float((ni * self.track_mean_len).sum())
+        rows = [("tracks", len(self)), ("chromosomes", len(self.chrom_names)),
+                ("genome size", self.genome_size), ("intervals", total), ("index bytes", 12 * total),
+                ("intervals per track min", int(ni.min()) if len(ni) else 0),
+                ("intervals per track median", float(np.median(ni)) if len(ni) else 0.0),
+                ("intervals per track max", int(ni.max()) if len(ni) else 0),
+                ("mean interval length", bp / total if total else 0.0),
                 ("metadata columns", ", ".join(self.columns[3:]) or "—")]
         return pd.DataFrame(rows, columns=["", "value"]).set_index("").rename_axis(None)
 
@@ -711,8 +808,8 @@ class Atlas(TableMixin):
         df = self.to_pandas()
         n = len(df)
         show, gap = (pd.concat([df.head(6), df.tail(3)]), 5) if n > 10 else (df, None)
-        return table_html(f"Atlas · {n:,} tracks · {self.n_bins:,} bins of {self.bin_size:,} bp · "
-                          f"{self.M.nnz:,} cells", list(df.columns),
+        return table_html(f"Atlas · {n:,} tracks · {int(self.track_n_intervals.sum()):,} intervals · "
+                          f"genome {self.genome_size:,} bp", list(df.columns),
                           [list(r) for r in show.itertuples(index=False)], gap_after=gap)
 
     # ---- dunders -------------------------------------------------------
@@ -722,114 +819,209 @@ class Atlas(TableMixin):
 
     def __str__(self) -> str:
         return (f"Atlas(tracks={len(self.track_names)}, "
-                f"bins={self.n_bins:,}, bin_size={self.bin_size}, "
-                f"nnz={self.M.nnz:,})")
+                f"intervals={int(self.track_n_intervals.sum()):,}, genome_size={self.genome_size:,})")
     __repr__ = __str__
 
 
-def _is_columns(d: dict) -> bool:
-    """A dict of interval columns (chrom / start / end) rather than of groups."""
-    keys = {str(k).lower() for k in d}
-    return bool(keys & {"chrom", "chromosome", "chr", "seqnames", "seqname", "start", "end"})
+# ---- the index layout ------------------------------------------------------
 
 
-# ---- vectorized stat ---------------------------------------------------
+def _frozen(a: np.ndarray) -> np.ndarray:
+    """Freeze an array this module built (no copy)."""
+    a.flags.writeable = False
+    return a
 
 
-def _fisher_vec(a, b, c, d, *, alternative: str = "two-sided"):
-    """Vectorized Fisher 2x2 over many tables.
+def _sort_rows(codes, starts, ends) -> np.ndarray:
+    """Positions of the rows by (chromosome, start, end, row)."""
+    shift = min(0, int(starts.min()), int(ends.min()))      # the packed sort key wants starts >= 0
+    s, e = starts - shift, ends - shift
+    return _start_order(codes, s, codes * STRIDE + s, codes * STRIDE + e)[0]
 
-    Returns ``(log2_odds_ratio, p, giggle_score)``. ``p`` uses the
-    hypergeometric distribution (exact); the GIGGLE score is
-    ``-log10(p) * log2(OR)`` -- sign flips naturally for depletion.
-    """
-    from scipy.stats import hypergeom
-    a = np.asarray(a); b = np.asarray(b); c = np.asarray(c); d = np.asarray(d)
-    N = a + b + c + d
-    K = a + c
-    n = a + b
-    p_enrich = hypergeom.sf(a - 1, N, K, n)
-    p_deplete = hypergeom.cdf(a, N, K, n)
-    if alternative == "greater":
-        p = p_enrich
-    elif alternative == "less":
-        p = p_deplete
+
+def _layered(s, e, t):
+    """One chromosome's entries (int32 / int32 / uint32), given in (start, end, track id) order,
+    stored layer by layer: (starts, ends, track ids, 6 int64 offsets), each frozen."""
+    if not len(s):
+        return (_frozen(np.zeros(0, np.int32)), _frozen(np.zeros(0, np.int32)),
+                _frozen(np.zeros(0, np.uint32)), _frozen(np.zeros(_N_BLOCKS + 1, np.int64)))
+    lay = Layers(s, e)
+    sizes = np.zeros(_N_BLOCKS, np.int64)                   # fewer layers leave empty blocks
+    sizes[:len(lay.ranks)] = [len(r) for r in lay.ranks]
+    sizes[-1] = len(lay.rest)
+    offsets = np.concatenate(([0], np.cumsum(sizes)))
+    perm = np.concatenate([*lay.ranks, lay.rest])
+    return _frozen(s[perm]), _frozen(e[perm]), _frozen(t[perm]), _frozen(offsets)
+
+
+def _layout(codes, starts, ends, tids, chrom_names) -> dict:
+    """Per-chromosome index dicts from rows sorted by (chromosome, start, end, track id)."""
+    starts, ends = starts.astype(np.int32, copy=False), ends.astype(np.int32, copy=False)
+    tids = tids.astype(np.uint32, copy=False)
+    cuts = np.searchsorted(codes, np.arange(len(chrom_names) + 1))
+    out = {"starts": {}, "ends": {}, "track_ids": {}, "layer_offsets": {}}
+    for i, c in enumerate(chrom_names):
+        sl = slice(cuts[i], cuts[i + 1])
+        s, e, t, off = _layered(starts[sl], ends[sl], tids[sl])
+        out["starts"][c], out["ends"][c], out["track_ids"][c], out["layer_offsets"][c] = s, e, t, off
+    return out
+
+
+def _identical_tracks(codes, starts, ends, tids, n_tracks):
+    """(mask of the tracks kept, per track the names' positions dropped as identical to it).
+
+    Rows come sorted by (chromosome, start, end, track id), so each track's rows, taken in
+    that order, are its sorted multiset of intervals."""
+    import hashlib
+    by_track = np.argsort(tids, kind="stable")
+    cuts = np.searchsorted(tids[by_track], np.arange(n_tracks + 1))
+    keep = np.ones(n_tracks, bool)
+    dropped: List[List[int]] = [[] for _ in range(n_tracks)]
+    first: Dict[bytes, List[int]] = {}
+    rows_of = {}
+    for j in range(n_tracks):
+        rows = by_track[cuts[j]:cuts[j + 1]]
+        cols = (codes[rows], starts[rows], ends[rows])
+        h = hashlib.blake2b(digest_size=16)
+        for x in cols:
+            h.update(np.ascontiguousarray(x, np.int64).tobytes())
+        key = h.digest() + len(rows).to_bytes(8, "little")
+        for k in first.get(key, ()):
+            if all(np.array_equal(a, b) for a, b in zip(rows_of[k], cols)):
+                keep[j] = False
+                dropped[k].append(j)
+                break
+        else:
+            first.setdefault(key, []).append(j)
+            rows_of[j] = cols
+    return keep, dropped
+
+
+# ---- enrich helpers --------------------------------------------------------
+
+
+def _weights(weights, groups, kept, single) -> dict:
+    """Per group: draw probabilities over its rows on atlas chromosomes (``None`` when unweighted)."""
+    if weights is None:
+        return {}
+    if single:
+        if isinstance(weights, dict):
+            raise ValueError("weights of a single Loci query is one array, not a dict")
+        weights = {"query": weights}
     else:
-        p = np.minimum(np.minimum(p_enrich, p_deplete) * 2.0, 1.0)
-    p = np.clip(np.nan_to_num(p, nan=1.0), 1e-300, 1.0)
-    log_or = np.log2(((a + 0.5) * (d + 0.5)) / ((b + 0.5) * (c + 0.5)))
-    score = -np.log10(p) * log_or
-    return log_or, p, score
+        if not isinstance(weights, dict) or set(weights) != set(groups):
+            given = sorted(map(str, weights)) if isinstance(weights, dict) else type(weights).__name__
+            raise ValueError(f"weights of a dict query is a dict with the group keys {sorted(groups)}, "
+                             f"got {given}")
+    out = {}
+    for g in groups:
+        w = np.asarray(weights[g], dtype=np.float64)
+        what = "weights" if single else f"weights of group {g!r}"
+        if w.ndim != 1 or len(w) != len(kept[g]):
+            raise ValueError(f"{what} have {w.size} values for {len(kept[g])} rows")
+        if not np.isfinite(w).all() or (w < 0).any():
+            raise ValueError(f"{what} must be finite and non-negative")
+        w = w[kept[g]]
+        total = w.sum()
+        if not total > 0:
+            raise ValueError(f"{what} sum to 0 over the rows on atlas chromosomes")
+        out[g] = w / total
+    return out
 
 
-# ---- range helpers -----------------------------------------------------
+def _reporter(progress, total: int, desc: str):
+    """(tick(done) or None, close() or None) for ``progress``: None, True (a stderr bar) or a
+    callable(done, total)."""
+    if progress is None or progress is False:
+        return None, None
+    if progress is True:
+        import sys
+        from tqdm import tqdm
+        bar = tqdm(total=total, desc=desc, file=sys.stderr)
+        return (lambda done: bar.update(done - bar.n)), bar.close
+    if callable(progress):
+        return (lambda done: progress(done, total)), None
+    raise TypeError("progress must be None, True or a callable(done, total)")
 
 
-def _explode_ranges(starts: np.ndarray, lengths: np.ndarray) -> np.ndarray:
-    """Concatenate ``arange(s, s+l)`` for each (s, l) pair, vectorized."""
-    if len(starts) == 0:
-        return np.zeros(0, dtype=np.int64)
-    total = int(lengths.sum())
-    if total == 0:
-        return np.zeros(0, dtype=np.int64)
-    out_starts = np.empty(len(starts), dtype=np.int64)
-    out_starts[0] = 0
-    if len(starts) > 1:
-        np.cumsum(lengths[:-1], out=out_starts[1:])
-    within = np.arange(total, dtype=np.int64) - np.repeat(out_starts, lengths)
-    return np.repeat(starts.astype(np.int64), lengths) + within
+# ---- persistence helpers ---------------------------------------------------
 
 
-# ---- workers ----------------------------------------------------------
-
-
-def _build_worker(args):
-    """Read one BED file, return (track_id, sorted_unique_bin_ids, n_peaks)."""
+def _read_meta(path):
+    """Metadata frame from parquet, list columns back as lists of Python values."""
     import pandas as pd
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+    table = pq.read_table(path)
+    df = table.to_pandas()
+    for field in table.schema:
+        if (pa.types.is_list(field.type) or pa.types.is_large_list(field.type)) and field.name in df.columns:
+            df[field.name] = pd.Series(table.column(field.name).to_pylist(), index=df.index, dtype=object)
+    return df
 
-    tid, path, chrom_offsets, chrom_sizes, bin_size = args
+
+# ---- reading BED files -----------------------------------------------------
+
+
+def _open_text(path):
+    import gzip
+    return gzip.open(path, "rt") if str(path).endswith(".gz") else open(path)
+
+
+def _header_lines(path) -> int:
+    """Leading ``#`` / ``track`` / ``browser`` / blank lines."""
+    skip = 0
+    with _open_text(path) as f:
+        for line in f:
+            if line.strip() and not line.startswith(("#", "track", "browser")):
+                break
+            skip += 1
+    return skip
+
+
+def _read_bed(path):
+    """(distinct chromosome names, codes into them, starts int64, ends int64) of one BED file."""
+    import polars as pl
+    empty = ([], np.zeros(0, np.int64), np.zeros(0, np.int64), np.zeros(0, np.int64))
+    skip = _header_lines(path)
     try:
-        df = pd.read_csv(
-            path, sep="\t", header=None, comment="#",
-            usecols=[0, 1, 2], names=["chrom", "start", "end"],
-            on_bad_lines="skip", engine="c",
-            dtype={0: str},
-        )
-    except pd.errors.EmptyDataError:
-        return tid, np.zeros(0, dtype=np.int64), 0
-
-    df = df.dropna(subset=["start", "end"])
-    if len(df) == 0:
-        return tid, np.zeros(0, dtype=np.int64), 0
-
-    df = df[df["chrom"].isin(chrom_offsets)]
-    if len(df) == 0:
-        return tid, np.zeros(0, dtype=np.int64), 0
-
-    starts = df["start"].to_numpy(dtype=np.int64)
-    ends = df["end"].to_numpy(dtype=np.int64)
-    n_peaks = int(len(df))
-
-    chrom_max = {
-        c: (s + bin_size - 1) // bin_size for c, s in chrom_sizes.items()
-    }
-    offs = df["chrom"].map(chrom_offsets).to_numpy(dtype=np.int64)
-    cb_max = df["chrom"].map(chrom_max).to_numpy(dtype=np.int64)
-
-    s_bins = np.maximum(starts // bin_size, 0)
-    e_bins = np.maximum((ends - 1) // bin_size + 1, s_bins + 1)
-    s_bins = np.minimum(s_bins, cb_max)
-    e_bins = np.minimum(e_bins, cb_max)
-    valid = s_bins < e_bins
-    if not valid.any():
-        return tid, np.zeros(0, dtype=np.int64), n_peaks
-
-    s_abs = s_bins[valid] + offs[valid]
-    spans = e_bins[valid] - s_bins[valid]
-    return tid, np.unique(_explode_ranges(s_abs, spans)), n_peaks
+        df = pl.read_csv(path, separator="\t", has_header=False, skip_rows=skip, columns=[0, 1, 2],
+                         new_columns=["chrom", "start", "end"], infer_schema=False, quote_char=None,
+                         truncate_ragged_lines=True)
+    except pl.exceptions.NoDataError:
+        return empty
+    except Exception as e:                                  # noqa: BLE001 — polars has many error classes
+        raise ValueError(f"{path}: cannot read as a tab-separated BED file: {e}") from None
+    df = df.filter(pl.any_horizontal(pl.all().is_not_null()))          # blank lines
+    if not len(df):
+        return empty
+    for k, col in ((0, "chrom"), (1, "start"), (2, "end")):
+        n_null = df[col].null_count()
+        if n_null:
+            raise ValueError(f"{path}: column {k + 1} ({col}) is missing on {n_null} rows")
+    out = []
+    for k, col in ((1, "start"), (2, "end")):
+        try:
+            out.append(df[col].str.strip_chars().cast(pl.Int64).to_numpy())
+        except Exception:                                   # noqa: BLE001
+            bad = df[col].filter(df[col].str.strip_chars().cast(pl.Int64, strict=False).is_null())
+            raise ValueError(f"{path}: column {k + 1} ({col}) holds a value that is not an integer: "
+                             f"{bad[0]!r}") from None
+    names = df["chrom"].unique(maintain_order=True)
+    codes = df["chrom"].cast(pl.Enum(names)).to_physical().to_numpy().astype(np.int64)
+    return names.to_list(), codes, out[0], out[1]
 
 
-# ---- file / chromsize helpers ----------------------------------------
+# ---- file / name helpers ---------------------------------------------------
+
+
+def _first_duplicate(names) -> Optional[str]:
+    seen = set()
+    for x in names:
+        if x in seen:
+            return x
+        seen.add(x)
+    return None
 
 
 def _basename(p: str, pattern: Optional[str] = None) -> str:
