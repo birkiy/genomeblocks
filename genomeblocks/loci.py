@@ -169,16 +169,6 @@ class Loci(TableMixin):
         self._indexes = {}
         return self
 
-    # 2.0.1 helper: goes with its last caller
-    @classmethod
-    def _rows(cls, codes=(), starts=(), ends=(), strands=None, *, genome=None, cols=None, filename=None,
-              is_sorted=None) -> "Loci":
-        """A table whose rows may repeat an interval: everything the constructor does except the
-        one-interval-one-row check, for 2.0.1 call sites that still hold one row per record."""
-        self = object.__new__(cls)
-        self._build(codes, starts, ends, strands, genome, cols, filename, is_sorted, None)
-        return self
-
     def __getstate__(self):
         d = self.__dict__.copy()
         d["_uid"] = d["_uids"] = None

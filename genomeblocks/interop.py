@@ -34,7 +34,6 @@ from typing import Optional
 import numpy as np
 
 from .genome import Genome, _check_names
-from .locus import Locus
 
 _CHROM = ("chrom", "chromosome", "chr", "seqnames", "seqname", "seqid", "contig", "#chrom",
           "chrom_name", "chromosome_name", "ref", "reference")
@@ -300,63 +299,6 @@ def _read_path(path: str, *, genome=None, keep=True, on_duplicate: str = "raise"
     if low.endswith((".csv", ".tsv", ".txt")):
         return _read_table_file(path, genome=genome, keep=keep, on_duplicate=on_duplicate)
     return Loci.make(path, genome=genome, keep=keep, sort=False, on_duplicate=on_duplicate)
-
-
-# 2.0.1 helper: goes with its last caller
-def as_loci(x, *, genome: Optional[Genome] = None, keep=True):
-    """Anything interval-like as a Loci, for the 2.0.1 call sites that still take loose inputs.
-
-    Accepts a Loci; a path (BED / narrowPeak / broadPeak / bedGraph, CSV or TSV
-    with a header, parquet; ``.gz`` too — rows stay in file order); a region
-    string (``'chr1:1-2,000'``); a Locus; any table :func:`frame` takes; an
-    AnnData (its ``var``); a ``(chroms, starts, ends)`` tuple of arrays; or a
-    list of records (Locus, tuples, region strings) or of any of the above
-    (their union, in order).
-    """
-    from .loci import Loci
-    if isinstance(x, Loci):
-        if genome is None or x.genome is genome:
-            return x
-        return Loci(genome=genome)._check(x)
-    if isinstance(x, Locus):
-        return Loci.from_records([x], genome=genome)
-    if isinstance(x, (str, os.PathLike)):
-        p = str(x)
-        if not os.path.exists(p):
-            if ":" in p:
-                return Loci.from_records([p], genome=genome)
-            raise FileNotFoundError(f"no such file: {p!r} (and not a region like 'chr1:1,000-2,000')")
-        return _read_path(p, genome=genome, keep=keep)
-    if _mod(x) == "anndata":
-        return loci_from_anndata(x, genome=genome, keep=keep)
-    if _mod(x) == "pybedtools":
-        return loci_from_bedtool(x, genome=genome, keep=keep)
-    if _mod(x) in ("pandas", "polars", "pyarrow") and frame(x) is None:
-        raise TypeError(f"cannot read intervals from a {type(x).__name__}: pass a DataFrame / Table "
-                        f"with chrom, start and end columns")
-    if isinstance(x, tuple) and len(x) in (3, 4) and all(hasattr(v, "__len__") and not isinstance(v, str)
-                                                         for v in x):
-        data = dict(zip(("chrom", "start", "end", "strand"), x))
-        return loci_from_frame(data, genome=genome)
-    f = frame(x) if not isinstance(x, (list, tuple)) else None
-    if f is not None:
-        return loci_from_frame(f, keep=keep, genome=genome)
-    if isinstance(x, tuple) and len(x) in (3, 4) and isinstance(x[0], str):
-        return Loci.from_records([x], genome=genome)
-    if hasattr(x, "__iter__"):
-        items = list(x)
-        if not items:
-            return Loci(genome=genome)
-        if all(isinstance(i, (Locus, tuple, list)) or (isinstance(i, str) and ":" in i and not os.path.exists(i))
-               for i in items):
-            return Loci.from_records(items, genome=genome)
-        parts = [as_loci(i, genome=genome, keep=keep) for i in items]
-        out = parts[0]
-        for q in parts[1:]:
-            out = out + q
-        return out
-    raise TypeError(f"cannot read intervals from {type(x).__name__}: pass a Loci, a BED / CSV / parquet "
-                    f"path, a region string, a pandas / polars / pyarrow frame, or a list of regions")
 
 
 # ── out of Loci ────────────────────────────────────────────────────────────
