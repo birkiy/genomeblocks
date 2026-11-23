@@ -33,7 +33,8 @@ per track. Two tests are built on these counts:
 - `giggle` is the score of GIGGLE `search -s`: a Fisher 2 × 2 table per track
   from the number of overlapping (query, track) interval pairs, the track's
   size and the genome size, with GIGGLE's odds ratio and the two-sided Fisher
-  p-value.
+  p-value (where it differs from GIGGLE's program, see
+  [GIGGLE search](#giggle-search--atlasgigglequery)).
 - `enrich` is a Monte-Carlo test: it counts the query regions that overlap
   each track and compares them with regions shuffled in the genome or drawn
   from a universe you give, over many seeded iterations.
@@ -214,7 +215,7 @@ Each cell is clipped at 0. `odds_ratio` is GIGGLE's own
 `odds_ratio_low` / `odds_ratio_high` are its 95% interval on the same cells.
 `p` is Fisher's exact test of the table: two-sided by default, the sum of the
 probabilities of every table no more probable than the observed one (the rule
-of R `fisher.test` and of GIGGLE). `alternative="greater"` asks only for
+of R `fisher.test`, and of GIGGLE up to its floor, described below). `alternative="greater"` asks only for
 enrichment and `"less"` only for depletion. The score is
 `giggle_score = log2(odds_ratio) · (−log10 p)`, negative for depletion. Its
 `−log10 p` is computed in log space, so a very large query still gets a
@@ -239,6 +240,24 @@ counts twice. The columns are:
 </figcaption></figure>
 
 Metadata columns follow when attached.
+
+Compared with GIGGLE's own program on ChIP-Atlas tracks, the same table gives
+the same odds ratio to the bit, and p-values and scores equal to
+floating-point rounding. The two differ where `giggle` keeps the BED
+definition or the published score:
+
+- **Touching intervals.** GIGGLE reads the BED end as inclusive, so it counts a
+  query interval and a track interval that touch without sharing a base;
+  `giggle` counts half-open intervals.
+- **GIGGLE's floor.** GIGGLE stops the p-value at about 1e-200, so the scores
+  of strongly enriched tracks saturate and their order follows the odds
+  ratio; `giggle` keeps growing.
+- **Chromosomes outside `chrom_sizes`.** The atlas drops such rows with a
+  warning; GIGGLE counts every row.
+
+GIGGLE also gives an empty file the first interval of the file before it, a
+defect of its sorted index. The numbers are on the
+[Benchmarks]({{ '/benchmarks/' | relative_url }}#real-giggle) page.
 
 Pass a **reference set** to ask "more in the query than in the reference?":
 `n21` and `n22` then come from the reference instead of the genome, and the

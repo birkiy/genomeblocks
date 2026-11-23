@@ -9,11 +9,14 @@ permalink: /benchmarks/
 # Benchmarks
 {: .no_toc }
 
-How fast each building block is against the tools people would otherwise use.
-Each section says which genomeblocks version it was measured with: the first
-section holds the measurements made on version 3, the others were measured on
-2.0.0 and 2.0.1. Every comparison first checks that the tools return the same
-answer; timings are medians of 3–5 runs after a warm-up.
+How fast each building block is against the tools people would otherwise use,
+and how close the methods genomeblocks reproduces come to their original
+programs. Each section says which genomeblocks version its numbers were
+measured with (2.0.0, 2.0.1 and 3.0.0). The first section compares the reproduced methods
+with their original programs on real data; the second holds the other
+measurements made on version 3. Every speed comparison first checks that the
+tools return the same answer; timings are medians of 3–5 runs after a warm-up
+unless a section says otherwise.
 {: .fs-5 .fw-300 }
 
 <p class="gb-env">Intel(R) Xeon(R) Gold 6130 CPU @ 2.10GHz · 64 cores · 811 GB RAM ·
@@ -25,9 +28,9 @@ most 8 worker processes</p>
 <div class="gb-tile green"><span class="tile-label">bigWig → heatmap matrix</span><span class="tile-value">98×</span><span class="tile-ctx">faster than deepTools computeMatrix on one core (13k vs 137 regions/s) (genomeblocks 2.0.0)</span></div>
 <div class="gb-tile navy"><span class="tile-label">Motif scanning</span><span class="tile-value">182×</span><span class="tile-ctx">faster than MEME FIMO, 259× faster than Biopython (genomeblocks 2.0.0)</span></div>
 <div class="gb-tile purple"><span class="tile-label">Hi-C pair counting</span><span class="tile-value">1.6M/s</span><span class="tile-ctx">read pairs into 50 kb windows: 2.9× the rate of cooler cload (genomeblocks 2.0.0)</span></div>
-<div class="gb-tile navy"><span class="tile-label">to_genes vs tximport</span><span class="tile-value">max |Δ| 1.2e-9</span><span class="tile-ctx">same gene counts as summarizeToGene at 210,070 transcripts × 96 samples; 1.1 s against 2.8 s in R (genomeblocks 2.0.1)</span></div>
-<div class="gb-tile green"><span class="tile-label">Reading quant.sf</span><span class="tile-value">2.0×</span><span class="tile-ctx">faster than tximport's readr path for 96 files, same numbers (genomeblocks 2.0.1)</span></div>
-<div class="gb-tile navy"><span class="tile-label">TMM factors</span><span class="tile-value">max |Δ| 4.4e-16</span><span class="tile-ctx">against edgeR at 60,000 genes × 96 samples (genomeblocks 2.0.1)</span></div>
+<div class="gb-tile navy"><span class="tile-label">to_genes vs tximport</span><span class="tile-value">max |Δ| 1.2e-9</span><span class="tile-ctx">same gene counts as summarizeToGene at 210,070 transcripts × 96 samples; 1.8 s against 3.0 s in R (genomeblocks 3.0.0)</span></div>
+<div class="gb-tile green"><span class="tile-label">Reading quant.sf</span><span class="tile-value">2.2×</span><span class="tile-ctx">faster than tximport's readr path for 96 files, same numbers (genomeblocks 3.0.0)</span></div>
+<div class="gb-tile navy"><span class="tile-label">TMM factors</span><span class="tile-value">max |Δ| 4.4e-16</span><span class="tile-ctx">against edgeR at 60,000 genes × 96 samples (genomeblocks 3.0.0)</span></div>
 <div class="gb-tile purple"><span class="tile-label">HiChIP loops vs FitHiChIP</span><span class="tile-value">131×</span><span class="tile-ctx">synthetic cooler: 2.5 s vs 5.4 min, same loops (genomeblocks 2.0.1)</span></div>
 <div class="gb-tile purple"><span class="tile-label">HiChIP loops vs MAPS</span><span class="tile-value">10×</span><span class="tile-ctx">synthetic pairs: 4.7 s vs 49 s, same loops (genomeblocks 2.0.1)</span></div>
 <div class="gb-tile purple"><span class="tile-label">Hi-C loops vs Mustache</span><span class="tile-value">9.1×</span><span class="tile-ctx">synthetic cooler: 8.0 s vs 73 s, same loops (genomeblocks 2.0.1)</span></div>
@@ -39,6 +42,170 @@ most 8 worker processes</p>
 
 1. TOC
 {:toc}
+
+## Compared with the original programs on real data
+{: .sec-purple #real-data }
+
+genomeblocks reimplements several published methods. Each was compared with its original program on real, public data and the same input: the loop callers with the saved output of the original runs, GIGGLE, ROSE and the R packages run on the same files as genomeblocks. The HiChIP samples are public H3K27ac HiChIP, re-processed from the reads of the SRA runs their tables name. The table has one row per method; the subsections below give each sample, and every difference with its cause.
+
+| method | original program | data | results: original / genomeblocks / shared | largest difference on shared results (relative unless marked) | time: original / genomeblocks | genomeblocks |
+|---|---|---|---|---|---|---|
+| [FitHiChIP](#real-fithichip) | FitHiChIP 11.0 (nf-core/hic) | H3K27ac HiChIP, 5 samples: mammary progenitors, cardiomyocytes, mouse ES cells, GM12878, K562 | loops 3,049,937 / 3,049,937 / 3,049,937; merged loops 1,203,324 / 1,203,324 / 1,203,324 | P and q: 6.2e-7 | 22.1 min – 19.3 h / 2.9 s – 102 s | 3.0.0 |
+| [MAPS](#real-maps) | MAPS (ijuric/MAPS 21222de) | H3K27ac HiChIP, 2 samples: mammary progenitors, cardiomyocytes | tested bin pairs 7,156,903 / 7,156,903 / 7,156,903; loops 62,290 / 62,290 / 62,290 | expected, P and fdr: 1.6e-10 | 53 s – 15.1 min / 16 s – 89 s | 3.0.0 |
+| [Mustache](#real-mustache) | Mustache 1.3.3 (github.com/ay-lab/mustache df71aa1) | H3K27ac HiChIP, 4 runs: cardiomyocytes 10 kb, cardiomyocytes 5 kb, mammary progenitors 5 kb, GM12878 5 kb | loops 7,209 / 7,209 / 7,209; detection scales equal | FDR: 7.5e-12 | 10.5 min – 21.1 min / 1.4 s – 95 s | 3.0.0 |
+| [HiCCUPS](#real-hiccups) | juicer_tools 2.13.06 `hiccups --cpu` | H3K27ac HiChIP, cardiomyocytes, 5 / 10 / 25 kb | merged loops 21,413 / 21,413 / 21,413; every pixel shared | against 32 threads: fdrBL, fdrDonut, fdrH, fdrV up to 3.3e-2; against 1 thread: fdrH up to 3.3e-2 | 35.8 min (32 threads), 17.0 h (1 thread) / 99 s – 100 s | 3.0.0 |
+| [GIGGLE](#real-giggle) | GIGGLE v0.6.3 (aeda993) `search -s` | 2,113 ChIP-Atlas hg38 peak files; the AR+F and AR−F peak sets of LNCaP cells | tracks with the same overlap count: 2,083 and 2,106 of 2,113 (main chromosomes) | same table: odds ratio 0, p 2.5e-11 | one search: 150 ms – 477 ms / 50 ms – 77 ms | 3.0.0 |
+| [edgeR](#real-expression) | edgeR 4.10.7, limma 3.68.5 (R 4.5.3) | 5 gene count tables: airway, pasilla, GEUVADIS salmon gene counts, macrophage gene counts (PRJEB18997), airway subset featureCounts, Chr to Length columns cut (GSE52778) | kept genes 193,155 / 193,155 / 193,155 over 18 filters | TMM 4.4e-16, log-CPM 6.2e-15 (absolute); CPM 5.8e-16 | TMM: 3.0 ms – 590 ms / 2.8 ms – 254 ms | 3.0.0 |
+| [DESeq2](#real-expression) | DESeq2 1.50.2 (R 4.5.3) | the same 5 tables | 53 size factors | 1.6e-15 (absolute) | < 1 ms – 247 ms / 538 µs – 46 ms | 3.0.0 |
+| [tximport](#real-expression) | tximport 1.38.2 (R 4.5.3) | 4 transcript sets: GEUVADIS salmon, GEUVADIS RSEM, GEUVADIS kallisto, macrophage salmon (PRJEB18997) | transcripts 807,073 / 807,073 / 807,073; genes 233,158 / 233,158 / 233,158 | gene counts 3.1e-14; RSEM lengths below 1 differ by tximport's rule | to_genes: 3.0 s – 3.4 s / 87 ms – 255 ms | 3.0.0 |
+| [ROSE](#real-rose) | ROSE (stjude/ROSE b47150f) | H3K27ac ChIP-seq of C4-2B cells (ENCODE ENCSR279KIX); 3 runs | TSS exclusion 2,500 bp: stitched regions 19,087 / 19,051 / 18,984, super-enhancers 799 / 816 / 783; no TSS exclusion: stitched regions 24,730 / 24,730 / 24,730, super-enhancers 823 / 849 / 823 | signal: 5.6 %, median ratio 1.0027 and 1.0029 | 45.6 min – 50.6 min / 1.4 s – 3.5 s + 80 s for the bigWig | 3.0.0 |
+
+Counts are summed over the samples. The loop callers' original times are those of the saved runs (FitHiChIP and MAPS on one core, Mustache with 4 processes, Juicer as its subsection says) and ROSE's those of runs on a shared node, so their ratio to genomeblocks' is a rough guide; GIGGLE and R ran in the same job as genomeblocks.
+
+### FitHiChIP
+{: #real-fithichip }
+
+`gb.fithichip` against FitHiChIP 11.0 run through nf-core/hic (peak-to-all at 5 kb, q < 0.01, coverage bias, merging of nearby loops) on the same contact matrix and peaks. The FitHiChIP side is the output of the original runs, and its time their wall time on one core. FitHiChIP kept its table of every tested pair only in the K5K19 run; on the other samples the P and q of the loops are compared. The last column is the run's `IntType` setting: 3 writes the peak-to-all loops, 5 all four interaction types, of which the peak-to-all loops are compared. Counts are FitHiChIP / genomeblocks / shared.
+
+| cells (sample) | tested pairs | loops | merged loops | P and q: largest relative difference | Spearman, q | IGV file: lines differing | merged IGV file: lines differing | FitHiChIP | genomeblocks | FitHiChIP run |
+|---|---|---|---|---|---|---|---|---|---|---|
+| K5+/K19+ mammary progenitor cells (K5K19; SRA [SRR22486293](https://www.ncbi.nlm.nih.gov/sra/SRR22486293), [SRR22486294](https://www.ncbi.nlm.nih.gov/sra/SRR22486294); GEO GSE219164; a small test subset of these runs) | 466,408 / 466,408 / 466,408 | 7,401 / 7,401 / 7,401 | 5,636 / 5,636 / 5,636 | 8.3e-8 | 1 | none | none | 22.1 min | 2.9 s | IntType 3 |
+| iPSC-derived cardiomyocytes (CM; SRA [SRR13506162](https://www.ncbi.nlm.nih.gov/sra/SRR13506162)) | 9,593,124 (no FitHiChIP table) | 222,482 / 222,482 / 222,482 | 115,768 / 115,768 / 115,768 | 6.2e-7 | 1 − 1.1e-15 | 23 of 222,482 | 8 of 115,768 | 4.6 h | 22 s | IntType 5 (all four interaction types) |
+| mouse ES cells (mESC; SRA [SRR5831479](https://www.ncbi.nlm.nih.gov/sra/SRR5831479), [SRR5831480](https://www.ncbi.nlm.nih.gov/sra/SRR5831480), [SRR5831481](https://www.ncbi.nlm.nih.gov/sra/SRR5831481), [SRR5831482](https://www.ncbi.nlm.nih.gov/sra/SRR5831482)) | 52,256,865 (no FitHiChIP table) | 482,351 / 482,351 / 482,351 | 244,760 / 244,760 / 244,760 | 1.9e-9 | 1 − 4.4e-16 | 3 of 482,351 | none | 14.8 h | 102 s | IntType 5 (all four interaction types) |
+| GM12878 lymphoblastoid cells (GM12878; SRA [SRR5831489](https://www.ncbi.nlm.nih.gov/sra/SRR5831489), [SRR5831490](https://www.ncbi.nlm.nih.gov/sra/SRR5831490)) | 36,178,586 (no FitHiChIP table) | 1,115,590 / 1,115,590 / 1,115,590 | 398,112 / 398,112 / 398,112 | 2.9e-8 | 1 − 2.2e-16 | 7 of 1,115,590 | 1 of 398,112 | 16.8 h | 74 s | IntType 5 (all four interaction types) |
+| K562 cells (K562; SRA [SRR5831491](https://www.ncbi.nlm.nih.gov/sra/SRR5831491), [SRR5831492](https://www.ncbi.nlm.nih.gov/sra/SRR5831492), [SRR5831493](https://www.ncbi.nlm.nih.gov/sra/SRR5831493)) | 33,197,566 (no FitHiChIP table) | 1,222,113 / 1,222,113 / 1,222,113 | 439,048 / 439,048 / 439,048 | 1.1e-7 | 1 − 6.7e-16 | 12 of 1,222,113 | 2 of 439,048 | 19.3 h | 67 s | IntType 5 (all four interaction types) |
+
+What differs, and why:
+
+- **The last digit of −log10 q.** Most differing lines print −log10 q one unit apart in its last digit. The distance spline and the bias regression give expected counts that differ by floating-point rounding; far out in the binomial tail this becomes the difference in P and q shown above, and a printed value that sits on a rounding boundary moves by one digit. Neither side is wrong.
+- **The cut last bin of a chromosome.** The other differing IGV lines are loops on the last bin of chrM, which the chromosome end cuts to an odd width, so its midpoint ends in .5. FitHiChIP writes that midpoint (`15783.5 15785.5`); version 3 writes the integer centre `(start + end) // 2` (`15783 15785`), so that every coordinate it writes is an integer. This is the design of version 3, not a defect; the loops are the same.
+
+### MAPS
+{: #real-maps }
+
+`gb.maps` against MAPS (github.com/ijuric/MAPS at commit 21222de, with the VGAM version in the last column for the regression) on the same pairs and peaks. MAPS's time is MAPS.py, the regression and the formatting on the per-chromosome files feather writes from the same pairs; genomeblocks' time includes reading the pairs file. Counts are MAPS / genomeblocks / shared.
+
+| cells (sample) | tested bin pairs | same row order and counts | calls | loops | expected / P / fdr: largest relative difference | Spearman, P | BEDPE lines differing | MAPS | genomeblocks | MAPS run |
+|---|---|---|---|---|---|---|---|---|---|---|
+| K5+/K19+ mammary progenitor cells (K5K19; SRA [SRR22486293](https://www.ncbi.nlm.nih.gov/sra/SRR22486293), [SRR22486294](https://www.ncbi.nlm.nih.gov/sra/SRR22486294); GEO GSE219164; a small test subset of these runs) | 352,678 / 352,678 / 352,678 | yes | 677 / 677 / 677 | 396 / 396 / 396 | 2.2e-14 / 7.9e-14 / 7.9e-14 | 1 | 297 of 396; 0 beyond the fdr digits | 53 s | 16 s | MAPS with VGAM 1.1-2 |
+| iPSC-derived cardiomyocytes (CM; SRA [SRR13506162](https://www.ncbi.nlm.nih.gov/sra/SRR13506162)) | 6,804,225 / 6,804,225 / 6,804,225 | yes | 69,814 / 69,814 / 69,814 | 61,894 / 61,894 / 61,894 | 4.7e-11 / 1.6e-10 / 1.1e-12 | 1 − 2.0e-15 | 47,137 of 61,894; 7 beyond the fdr digits | 15.1 min | 89 s | MAPS with VGAM 1.1-2 (1.1-14 stops on this sample) |
+
+What differs, and why:
+
+- **The last digits of fdr.** genomeblocks takes the Poisson tail from scipy's `pdtrc`, MAPS from R's `pgamma`; the two differ in the last digits, so the differing BEDPE lines print `fdr` differently.
+- **The 15th digit of `expected`.** The lines that differ beyond the fdr digits change only the 15th significant digit of `expected`: rounding in the regression fit. Both are floating point.
+
+### Mustache
+{: #real-mustache }
+
+`gb.mustache` against Mustache 1.3.3 (github.com/ay-lab/mustache df71aa1) on the same coolers, balanced by `cooler balance` (ICE), both with 4 processes (`mustache -p 4`); Mustache ran on numpy 1.26. The Mustache side is the output and wall time of saved runs. Counts are Mustache / genomeblocks / shared.
+
+| cells (sample) | resolution | loops | detection scales | FDR: largest relative difference | FDR values identical to the bit | output lines differing | Mustache | genomeblocks |
+|---|---|---|---|---|---|---|---|---|
+| iPSC-derived cardiomyocytes (CM; SRA [SRR13506162](https://www.ncbi.nlm.nih.gov/sra/SRR13506162)) | 10 kb | 4,290 / 4,290 / 4,290 | equal | 3.0e-12 | 2,479 of 4,290 | 3,622 of 4,290 | 10.5 min | 32 s |
+| iPSC-derived cardiomyocytes (CM; SRA [SRR13506162](https://www.ncbi.nlm.nih.gov/sra/SRR13506162)) | 5 kb | 760 / 760 / 760 | equal | 2.0e-12 | 535 of 760 | 450 of 760 | 20.3 min | 83 s |
+| K5+/K19+ mammary progenitor cells (K5K19; SRA [SRR22486293](https://www.ncbi.nlm.nih.gov/sra/SRR22486293), [SRR22486294](https://www.ncbi.nlm.nih.gov/sra/SRR22486294); GEO GSE219164; a small test subset of these runs) | 5 kb | 0 / 0 / 0 | equal | – | – | none | 15.7 min | 1.4 s |
+| GM12878 lymphoblastoid cells (GM12878; SRA [SRR5831489](https://www.ncbi.nlm.nih.gov/sra/SRR5831489), [SRR5831490](https://www.ncbi.nlm.nih.gov/sra/SRR5831490)) | 5 kb | 2,159 / 2,159 / 2,159 | equal | 7.5e-12 | 1,468 of 2,159 | 1,382 of 2,159 | 21.1 min | 95 s |
+
+What differs, and why:
+
+- **Benjamini–Hochberg in the last bit.** genomeblocks has one BH implementation for every caller, `stats.bh`, which computes R's `n / i · p`; Mustache uses statsmodels' `fdr_bh`, which computes `p / (i / n)`. The two round differently, so about a third of the FDR values differ in the last bit. This is by design. The differing lines of the output file differ in printed digits; every loop and every detection scale is the same.
+- **The rest of the FDR difference** (the largest relative difference above) comes from numpy 2 against the numpy 1.26 Mustache ran on, and from the order in which the 2 Mb window sums are added.
+- **No loops on the mammary progenitors run.** Neither program calls a loop there (small HiChIP subset: every block under Mustache's 10 000 tested pixels).
+
+### HiCCUPS
+{: #real-hiccups }
+
+`gb.hiccups` against `juicer_tools 2.13.06 hiccups --cpu` on OpenJDK 11, on one map (iPSC-derived cardiomyocytes (CM; SRA [SRR13506162](https://www.ncbi.nlm.nih.gov/sra/SRR13506162)): CM HiChIP H3K27ac, 114M pairs) at 5, 10 and 25 kb. genomeblocks is given Juicer's SCALE vectors and expected values and runs 32 worker processes; Juicer ran with 32 threads and with 1 thread, and each run is compared with genomeblocks file by file. Counts are Juicer / genomeblocks / shared.
+
+| Juicer run | results | columns that differ: largest relative difference | identical files | Juicer | genomeblocks |
+|---|---|---|---|---|---|
+| Juicer, 32 threads | merged loops 21,413 / 21,413 / 21,413; postprocessed pixels 11,811 / 15,029 / 12,616, enriched pixels 41,893 / 43,661 / 32,789 at 5 / 10 / 25 kb, all shared | `fdrBL`, `fdrDonut`, `fdrH`, `fdrV` in 7 of 7 files; up to 3.3e-2 (postprocessed 25 kb) | 0 of 7 result files; 3 of 3 threshold files | 35.8 min | 99 s (32 workers) |
+| Juicer, 1 thread | merged loops 21,413 / 21,413 / 21,413; postprocessed pixels 11,811 / 15,029 / 12,616, enriched pixels 41,893 / 43,661 / 32,789 at 5 / 10 / 25 kb, all shared | `fdrH` in 2 of 7 files; up to 3.3e-2 (postprocessed 25 kb) | 5 of 7 result files (merged loops, postprocessed 5 kb, enriched 5 kb, postprocessed 10 kb, enriched 10 kb); 3 of 3 threshold files | 17.0 h | 100 s (32 workers) |
+
+What differs, and why:
+
+- **Juicer with several threads.** Juicer's CPU path updates its shared FDR histograms from several threads without a lock (`GPUOutputContainer.updateHistograms` is synchronized per tile), so the `fdrBL`, `fdrDonut`, `fdrH` and `fdrV` columns of a multi-threaded run lose counts and change from run to run. Every other column, every pixel and loop, and the threshold files match.
+- **Printed values at 25 kb.** Against the single-thread run, the 25 kb files differ only where Juicer prints `fdrH` as `2.9E-44` and genomeblocks as `3.0E-44`: the same float32, 21 times the smallest subnormal. genomeblocks prints the shortest decimal that reads back as the same float32, the rule of Java's `Float.toString` from Java 19 on; Java 11, which Juicer ran on, prints a longer form for some subnormal values. The value is the same; only its text differs.
+
+### GIGGLE
+{: #real-giggle }
+
+`Atlas.giggle` against GIGGLE v0.6.3 (aeda993) `search -s`, both reading the same files, sorted and compressed by GIGGLE's own `sort_bed` recipe. The tracks are 2,113 ChIP-Atlas hg38 peak-call files at q < 1e-20 (the `bed20` files): every 16th file of the collection in name order, plus the accessions named in the [enrichment example]({{ '/walkthrough/enrichment/' | relative_url }}). The queries are the AR+F and AR−F peak sets of the [AR & FOXA1 example]({{ '/walkthrough/peaks-and-sets/' | relative_url }}#defining-arf-and-arf), built from the LNCaP ChIP-Atlas files. Each pair was compared twice: with the files as published, and with tracks and queries cut to the chromosomes of the genome file genomeblocks uses, so that both programs see the same intervals. GIGGLE ran with the same genome size (3,088,286,401 bp); genomeblocks ran two-sided, and one-sided for GIGGLE's two tails. Query intervals are GIGGLE's (every row) / genomeblocks' (on the genome's chromosomes); differences are relative, on tracks below GIGGLE's floor whose 2 × 2 table is the same on both sides.
+
+| query | files | query intervals | same overlap count | tracks that differ | same 2 × 2 table | tracks at GIGGLE's 1e-200 floor | odds ratio / p / one-sided p / score: largest relative difference | Spearman of scores: all / below the floor | one search: GIGGLE / Atlas.giggle |
+|---|---|---|---|---|---|---|---|---|---|
+| AR+F | as published | 2,515 / 2,438 | 125 of 2,113 | 1,988: 29 touching, 1,985 outside the genome, 1 empty file, 0 unexplained | 0 | 601 | 0 / 2.3e-11 / 2.3e-11 / 5.2e-12 (GIGGLE's table) | 0.96616 / 0.98860 | 477 ms / 76 ms |
+| AR+F | main chromosomes | 2,438 / 2,438 | 2,083 of 2,113 | 30: 29 touching, 0 outside the genome, 1 empty file, 0 unexplained | 2,070 | 410 | 0 / 2.5e-11 / 2.5e-11 / 3.7e-12 | 0.98563 / 0.99997 | 444 ms / 77 ms |
+| AR-F | as published | 512 / 510 | 2,048 of 2,113 | 65: 7 touching, 58 outside the genome, 0 empty file, 0 unexplained | 0 | 36 | 0 / 2.5e-11 / 2.9e-11 / 1.6e-11 (GIGGLE's table) | 0.98916 / 0.98847 | 167 ms / 50 ms |
+| AR-F | main chromosomes | 510 / 510 | 2,106 of 2,113 | 7: 7 touching, 0 outside the genome, 0 empty file, 0 unexplained | 2,092 | 36 | 0 / 2.2e-11 / 3.3e-11 / 1.5e-11 | 0.99873 / 0.99865 | 150 ms / 50 ms |
+
+Index build, as published: GIGGLE 60 s (`giggle index -s`, one thread), `Atlas.make` 5.8 s (7,501,074 intervals); main chromosomes: GIGGLE 58 s (`giggle index -s`, one thread), `Atlas.make` 5.5 s (7,418,656 intervals). GIGGLE's search time includes reading its index from disk; `Atlas.giggle` runs on an index in memory.
+
+What differs, and why:
+
+- **Intervals that touch.** GIGGLE indexes an interval as `[start, end + 1)` (`src/giggle_index.c`), so it reads the BED end as inclusive and counts a query interval and a track interval that touch without sharing a base: for example the query `chr15:61750346-61750585` and `chr15:61750585-61750842` in SRX1079383. genomeblocks follows the BED definition (half-open), as its specification states. GIGGLE's counts equal an independent count by the closed rule on 2,112 of 2,113 tracks, and genomeblocks' a half-open count on 2,113; the track left is the empty file below.
+- **Chromosomes outside the genome.** genomeblocks drops rows on chromosomes missing from `chrom_sizes`, with a warning; GIGGLE indexes and counts every row (and strips a leading `chr`, where genomeblocks raises a `ValueError` naming both styles). In the files as published 82,418 track rows in 2,058 tracks, and 77 rows of the AR+F query, lie on unplaced or alternative contigs. They change the counts, the track sizes and the query's mean length (317.55 against 310.33 bp), so no 2 × 2 table is the same; there, GIGGLE's own tables were put through genomeblocks' statistics. On the main chromosomes these differences vanish.
+- **GIGGLE's floor.** GIGGLE stops the probability of the observed table at 1e-200 (`src/kfunc.c`), so the p-value of a strongly enriched track stays near 1e-202 and its score saturates (at most 2,847 here); among such tracks its order follows the odds ratio. For example SRX2545040 AR LNCAP has a point probability of 10^-5,793: GIGGLE prints p = 8.5e-202 and score 2,558, genomeblocks gives log10 p = -5,793 and score 73,695. genomeblocks keeps the published definition, log2 odds ratio × −log10 p, computed in log space. This is why the rank correlation of the scores is lower over all tracks than below the floor, and why the top 20 differ.
+- **A GIGGLE defect: empty files.** In a sorted bulk index (`giggle index -s`) the return value of the first read of a file is ignored (`giggle_bulk_insert_prime_pqs`), so an empty file gets the first interval of the file before it: GIGGLE gives all 14 empty files a size of 1, and SRX1272813 an overlap with AR+F. genomeblocks gives 0 intervals and 0 overlaps.
+- **Floating point.** On the same table the p-values and scores differ in about the 11th digit. GIGGLE prints 17 significant digits; its long-double sums are what limit the agreement: for the largest difference (SRX7785396), an exact computation at 60 digits puts genomeblocks closer to the exact p-value than GIGGLE.
+
+### Expression: edgeR, DESeq2, tximport
+{: #real-expression }
+
+`Expression` against R 4.5.3 with edgeR 4.10.7, limma 3.68.5, DESeq2 1.50.2 and tximport 1.38.2, both sides reading the same files. TMM was compared with its default, every `ref=`, the trims (0.2, 0.1) and (0.4, 0), and `lib_size=`; DESeq2 size factors with `estimateSizeFactorsForMatrix`, and with `estimateSizeFactors` on a `DESeqDataSet` for integer counts; CPM and log-CPM raw and TMM-normalised with priors 0.5, 2 and 5; `filter_by_expr` with and without `group`, with normalised library sizes and with other cut-offs. Transcript sets were read against `tximport(txOut=TRUE)`, and `to_genes` compared with `summarizeToGene` under each `countsFromAbundance` rule; `Expression.make(files, genes=G, how=...)` gives the same arrays as `to_genes`. The numbers were measured after two fixes in 3.0.0: library sizes are summed as R's `colSums` sums them, and a featureCounts table is recognised by its header. The data:
+
+- **airway**: Bioconductor airway 1.30.0: airway smooth muscle cells, 4 donors x dexamethasone / untreated (GEO GSE52778), gene counts (Ensembl GRCh37.75)
+- **pasilla**: Bioconductor pasilla 1.38.0: Drosophila S2-DRSC cells, pasilla knock-down / untreated (GEO GSE18508), gene counts
+- **GEUVADIS salmon gene counts**: Bioconductor tximportData 1.38.0: 6 GEUVADIS lymphoblastoid samples (E-GEUV-1), salmon 0.8.2 counts summed per gene by tximport with the package's GENCODE v27 tx2gene (non-integer counts), one population, no groups
+- **macrophage gene counts (PRJEB18997)**: Bioconductor macrophage 1.26.0 (Alasoo et al. 2018, ENA PRJEB18997): human iPSC-derived macrophages, 6 donors x 4 conditions (naive, IFNg, SL1344, IFNg + SL1344), salmon 0.12.0 counts summarised per gene by tximeta (the package's gse object, GENCODE v29), non-integer
+- **airway subset featureCounts, Chr to Length columns cut (GSE52778)**: featureCounts (subread 2.1.1, -p \-\-countReadPairs) on the 8 subset BAMs and the GRCh37.75 subset GTF of Bioconductor airway 1.30.0 (GEO GSE52778), then cut -f1,7- keeping the '# Program:featureCounts' line: a table of ids and counts that has to be read as a plain matrix
+- **GEUVADIS salmon**: Bioconductor tximportData 1.38.0: 6 GEUVADIS lymphoblastoid samples (ArrayExpress E-GEUV-1, ERR188021 ...), salmon 0.8.2 quant.sf, GENCODE v27
+- **GEUVADIS RSEM**: Bioconductor tximportData 1.38.0: the same 6 GEUVADIS samples, RSEM isoforms.results, GENCODE v27
+- **GEUVADIS kallisto**: Bioconductor tximportData 1.38.0: the same 6 GEUVADIS samples, kallisto abundance.tsv (GENCODE '\|' headers), GENCODE v27
+- **macrophage salmon (PRJEB18997)**: Bioconductor macrophage 1.26.0 (ENA PRJEB18997): the 24 salmon 0.12.0 quant.sf files (GENCODE v29 index, 20 Gibbs samples, dropped), with the package's GENCODE v29 GTF
+
+
+| gene counts | genes × samples | TMM: largest absolute difference | size factors: largest absolute | CPM: largest relative | log-CPM: largest absolute | kept-gene sets | TMM: R / genomeblocks |
+|---|---|---|---|---|---|---|---|
+| airway | 63,677 × 8 | 2.2e-16 (12 variants) | 7.8e-16 | 2.2e-16 | 5.3e-15 | identical (14,224 / 15,956 / 15,926 / 17,644 genes) | 200 ms / 73 ms |
+| pasilla | 14,599 × 7 | 0 (11 variants) | 1.6e-15 | 2.2e-16 | 5.3e-15 | identical (7,416 / 7,925 / 7,919 / 8,536 genes) | 57 ms / 25 ms |
+| GEUVADIS salmon gene counts | 58,288 × 6 | 2.2e-16 (10 variants) | 7.8e-16 | 4.4e-16 | 5.3e-15 | identical (13,781 / 14,008 genes) | 166 ms / 62 ms |
+| macrophage gene counts (PRJEB18997) | 58,294 × 24 | 4.4e-16 (28 variants) | 1.3e-15 | 5.8e-16 | 6.2e-15 | identical (13,702 / 17,739 / 17,717 / 20,631 genes) | 590 ms / 254 ms |
+| airway subset featureCounts, Chr to Length columns cut (GSE52778) | 20 × 8 | 2.2e-16 (12 variants) | 1.1e-15 | 2.2e-16 | 3.6e-15 | identical (7 / 8 / 8 / 8 genes) | 3.0 ms / 2.8 ms |
+
+| transcript set | transcripts | transcript counts / abundance: largest relative | genes | gene counts, three rules: largest relative | gene abundance | gene length | to_genes: R / genomeblocks |
+|---|---|---|---|---|---|---|---|
+| GEUVADIS salmon | 200,401 / 200,401 / 200,401 | 0 / 0 | 58,288 / 58,288 / 58,288 | 1.3e-14 | 0 | 1.9e-15 | 3.0 s / 88 ms |
+| GEUVADIS RSEM | 200,401 / 200,401 / 200,401 | 0 / 0 | 58,288 / 58,288 / 58,288 | 3.1e-14 | 6.4e-16 | 34,236 cells by tximport's rule; 3.5e-15 with it | 3.0 s / 87 ms |
+| GEUVADIS kallisto | 200,401 / 200,401 / 200,401 | 0 / 0 | 58,288 / 58,288 / 58,288 | 1.0e-14 | 0 | 2.0e-15 | 3.4 s / 89 ms |
+| macrophage salmon (PRJEB18997) | 205,870 / 205,870 / 205,870 | 0 / 0 | 58,294 / 58,294 / 58,294 | 1.6e-14 | 0 | 2.0e-15 | 3.3 s / 255 ms |
+
+What differs, and why:
+
+- **RSEM effective lengths below 1** (GEUVADIS RSEM). tximport raises them to 1 for `type="rsem"`, a rule of its importer; genomeblocks keeps the file's 0, as its specification says. 39,863 transcript cells and 34,236 gene-length cells differ by this; counts and abundances do not. With tximport's rule applied on the genomeblocks side, every difference is rounding.
+- **Reading GEUVADIS salmon gene counts.** R's `read.delim` misrounds 3 of the 349,728 decimals of this non-integer table by one unit in the last place, where genomeblocks reads the correctly rounded values; the comparisons on this table use R's matrix.
+- **airway subset featureCounts, Chr to Length columns cut (GSE52778).** A featureCounts table cut to its ids and counts, with featureCounts' `# Program:` line kept, is the layout the two fixes of 2026-11-23 made readable: genomeblocks now reads it as a matrix of 8 samples, the same matrix R reads, and every result on it agrees with R as on the other tables.
+- **Not compared.** edgeR's other normalisation methods (TMMwsp, RLE, upperquartile) have no counterpart in genomeblocks; `estimateSizeFactors` on a `DESeqDataSet` needs integer counts and was skipped for GEUVADIS salmon gene counts, macrophage gene counts (PRJEB18997).
+
+### ROSE
+{: #real-rose }
+
+`se.call_se` against ROSE (stjude/ROSE b47150f), run unmodified with Python 3.12.12, samtools 1.22.1 and R 4.4.3, on one public sample: ENCODE ENCSR279KIX (C4-2B H3K27ac ChIP-seq) replicate 1: alignments ENCFF743JLF, pseudoreplicated peaks ENCFF553YTG, control ENCSR585FQO replicate 1 ENCFF629MMX. ROSE read the BAM files (46,748,040 paired-end 100 bp reads in the ChIP) and the UCSC hg38 refGene table (88,819 transcripts); genomeblocks read the same table with `Genes.make_ucsc(keep_alt_contigs=True)` and a bigWig made from the same BAM with `bam_to_bigwig(bam, bw, bin_size=1, extend=300, normalize='CPM')` (ROSE extends each read by 200 bp past its length). Both stitched the 47,606 peaks at 12.5 kb. ROSE's signal of a region is the per-base count of extended reads, without the bases covered by only one read, summed over the bases strictly inside the region and divided by the mapped reads in millions; genomeblocks' score is the sum of the CPM bigWig over the region. Both are reads per million × bases, so their ratio is near 1 rather than a fixed scale. Counts are ROSE / genomeblocks / shared; the cutoff is ROSE's and the lowest super-enhancer score of genomeblocks; times are ROSE to its ranked table and `call_se` on the bigWig.
+
+| run | stitched regions | signal: Pearson; Spearman | ROSE ÷ genomeblocks: min / median / max | largest relative / absolute difference | largest rank shift; top 100 shared | cutoff: ROSE / genomeblocks | super-enhancers | Jaccard: regions / base pairs | time: ROSE / genomeblocks |
+|---|---|---|---|---|---|---|---|---|---|
+| TSS exclusion 2,500 bp: `-s 12500 -t 2500` | 19,087 / 19,051 / 18,984 | 0.9999997; 0.9999972 | 0.9441 / 1.0027 / 1.0043 | 5.6 % / 1,353 | 366; 100 | 26,697.7 / 26,260.1 | 799 / 816 / 783 | 0.941 / 0.962 | 45.6 min / 3.5 s |
+| no TSS exclusion: `-s 12500 -t 0` | 24,730 / 24,730 / 24,730 | 0.9999997; 0.9999984 | 0.9441 / 1.0029 / 1.0054 | 5.6 % / 1,826 | 290; 100 | 34,264.2 / 33,691.9 | 823 / 849 / 823 | 0.969 / 0.979 | 50.5 min / 1.4 s |
+| ROSE's control (`-c`): `-s 12500 -t 2500 -c <control>` | 19,087 / 19,051 / 18,984 | 0.9922121; 0.9346578 | 0.0002 / 0.6903 / 1.0031 | 100 % / 52,141 | 17,231; 93 | 21,402.0 / 26,260.1 | 823 / 816 / 756 | 0.856 / 0.893 | 50.6 min / 3.5 s |
+
+What differs, and why:
+
+- **TSS exclusion: how ROSE stores TSS windows.** The stitching rule is the same (a gap of at most 12,500 bp joins two peaks), so without TSS exclusion both sides give the same 24,730 regions. With it, 170 regions differ (103 only in ROSE's output, 67 only in genomeblocks'), all from the way ROSE stores TSS windows: it keeps one window per position and strand, under the first gene it meets, so genes that share a TSS count once (HOXC4, HOXC5 and HOXC6 start at chr12:54,016,887); it keeps only the first row of a repeated transcript ID (NR_004400, the RNU1 genes, sits at 9 places, and ROSE uses only the copy at chr1:16,514,121); and it compares a 0-based `txStart` with peak coordinates read as closed intervals, so a peak that ends exactly 2,500 bases after a TSS stays in. genomeblocks counts distinct genes, as ROSE's own comment describes. A numpy replay of ROSE's rules gives ROSE's 19,087 regions exactly; switching one habit at a time to the genomeblocks rule: counting every gene at a shared TSS: 17 regions differ from ROSE's and 153 from genomeblocks'; also every row of a repeated transcript ID: 165 regions differ from ROSE's and 5 from genomeblocks'; also 0-based half-open windows: 170 regions differ from ROSE's and 0 from genomeblocks'.
+- **Signal.** A recount of 320 regions base by base from the BAM reproduces ROSE's numbers within 2.2e-16 and genomeblocks' within 3.1e-8 (the bigWig stores float32). Switching from ROSE's rules to genomeblocks' one at a time: the extra base ROSE gives each extended read, median ratio 0.9968 (the offset of the median ratio in the table); dropping the bases covered by only one read, up to 5.8 % in weak regions (the largest difference and the rank shifts); counting the bases [start, end) instead of start < x < end, median ratio 1.0002, up to 0.18 %; the read model (aligned span instead of read length, spliced and filtered reads), up to 0.12 %; ROSE's rounding of the density to 4 decimals, up to 0.05 %; and its rounded reads-per-million figure, ratio 0.999999.
+- **The knee.** Both sides use the published rule, the point where a line of slope 1 touches the ranked curve. ROSE finds it with R's `optimize` on the raw curve; genomeblocks takes the first point where the smoothed slope reaches 1. Each rule was also run on the other side's scores: with TSS exclusion of 2,500 bp, ROSE's rule on genomeblocks' scores gives 790 SEs (ROSE itself 799) and genomeblocks' knee on ROSE's signal gives 808; of genomeblocks' 33 extra SEs, 26 are ROSE's ranks 800–830 and 7 are regions ROSE does not have, and the 16 SEs only ROSE calls are all regions genomeblocks splits under the TSS rules; without TSS exclusion, ROSE's rule on genomeblocks' scores gives 823 SEs (ROSE itself 823) and genomeblocks' knee on ROSE's signal gives 848; of genomeblocks' 26 extra SEs, 26 are ROSE's ranks 824–850. On this sample genomeblocks' knee calls 1.1 % to 3.2 % more super-enhancers than the exact tangent on the same signal. `optimize` itself can stop slightly off the exact minimum: 823 SEs instead of 822 (without TSS exclusion), 823 SEs instead of 820 (in the control run).
+- **ROSE's control.** With `-c`, ROSE subtracts the control's signal from each region; genomeblocks has no control subtraction, so this run measures ROSE's `-c` option, not a difference in method. ROSE's signal is 0.69 of genomeblocks' at the median, 197 regions reach 0, the ranks move by up to 17,231 places, and 93 of the top 100 regions are shared.
+- **Not compared.** ROSE's gene assignment (`ROSE_geneMapper.py`), which runs after the ranked table: the ROSE runs were stopped once every super-enhancer output was written, so ROSE's time here is to its ranked table. That time includes mapping every constituent peak, which ROSE does not use, and its 5-minute polling, and the three runs shared one node with 4 CPUs each.
 
 ## Version 3
 {: .sec-green #version-3 }
@@ -732,9 +899,11 @@ The pipeline on 100k CREs and 50k loops (114,367 edges), step by step, then the 
 ## Expression
 {: .sec-navy #expression }
 
-Measured with genomeblocks 2.0.1.
+Measured with genomeblocks 3.0.0.
 
-salmon-style `quant.sf` files over GENCODE-shaped GTFs at three sizes (20,000 genes / 70,028 transcripts × 6 samples, 60,000 genes / 210,070 transcripts × 24 samples, 60,000 genes / 210,070 transcripts × 96 samples), read and summarised to genes as tximport does; the summed gene counts normalised as edgeR and DESeq2 do. Every genomeblocks number is checked against R (tximport 1.34.0, readr 2.1.6, DESeq2 1.46.0, edgeR 4.4.0, data.table 1.18.6.1); the last table gives the largest absolute difference over every entry of each matrix, at every size. Wall time, log scales, genomeblocks in colour.
+salmon-style `quant.sf` files over GENCODE-shaped GTFs at three sizes (20,000 genes / 70,028 transcripts × 6 samples, 60,000 genes / 210,070 transcripts × 24 samples, 60,000 genes / 210,070 transcripts × 96 samples), read and summarised to genes as tximport does; the summed gene counts normalised as edgeR and DESeq2 do. Every genomeblocks number is checked against R (tximport 1.38.2, readr 2.2.0, DESeq2 1.50.2, edgeR 4.10.7, data.table 1.18.6.1, limma 3.68.5, jsonlite 2.0.0); the last table gives the largest absolute difference over every entry of each matrix, at every size. Wall time, log scales, genomeblocks in colour.
+
+The comparisons on real count tables and transcript quantifications, measured with genomeblocks 3.0.0, are in [Compared with the original programs on real data](#real-expression).
 
 <figure class="gb-fig gb-chart"><div class="gb-fig-body">
 <svg class="gbc" viewBox="0 0 880 300" role="img" aria-label="expression: read quant.sf files" xmlns="http://www.w3.org/2000/svg">
@@ -752,20 +921,20 @@ salmon-style `quant.sf` files over GENCODE-shaped GTFs at three sizes (20,000 ge
 <text class="tick" x="650.0" y="274" text-anchor="middle">100M</text>
 <line class="axis" x1="64" y1="256" x2="650" y2="256"/>
 <text class="axl" x="357.0" y="294" text-anchor="middle">transcripts × samples</text>
-<g class="line"><title>R tximport (txOut)</title><polyline points="185.8,205.1 396.6,132.1 514.2,62.5"/>
-<circle cx="185.8" cy="205.1" r="4"><title>R tximport (txOut) · 420k: 428 ms</title></circle>
-<circle cx="396.6" cy="132.1" r="4"><title>R tximport (txOut) · 5M: 3.4 s</title></circle>
-<circle cx="514.2" cy="62.5" r="4"><title>R tximport (txOut) · 20M: 25 s</title></circle>
+<g class="line"><title>R tximport (txOut)</title><polyline points="185.8,210.2 396.6,135.7 514.2,86.0"/>
+<circle cx="185.8" cy="210.2" r="4"><title>R tximport (txOut) · 420k: 370 ms</title></circle>
+<circle cx="396.6" cy="135.7" r="4"><title>R tximport (txOut) · 5M: 3.1 s</title></circle>
+<circle cx="514.2" cy="86.0" r="4"><title>R tximport (txOut) · 20M: 13 s</title></circle>
 </g>
-<g class="line gb green"><title>genomeblocks (polars)</title><polyline points="185.8,227.9 396.6,147.7 514.2,86.7"/>
-<circle cx="185.8" cy="227.9" r="4"><title>genomeblocks (polars) · 420k: 223 ms</title></circle>
-<circle cx="396.6" cy="147.7" r="4"><title>genomeblocks (polars) · 5M: 2.2 s</title></circle>
-<circle cx="514.2" cy="86.7" r="4"><title>genomeblocks (polars) · 20M: 13 s</title></circle>
+<g class="line gb green"><title>genomeblocks</title><polyline points="185.8,241.6 396.6,165.3 514.2,113.8"/>
+<circle cx="185.8" cy="241.6" r="4"><title>genomeblocks · 420k: 151 ms</title></circle>
+<circle cx="396.6" cy="165.3" r="4"><title>genomeblocks · 5M: 1.3 s</title></circle>
+<circle cx="514.2" cy="113.8" r="4"><title>genomeblocks · 20M: 5.8 s</title></circle>
 </g>
-<text class="lab" x="660" y="66.5">R tximport (txOut)</text>
-<line class="leader" x1="520.2" y1="62.5" x2="656" y2="62.5"/>
-<text class="lab gbl" x="660" y="90.7">genomeblocks (polars)</text>
-<line class="leader" x1="520.2" y1="86.7" x2="656" y2="86.7"/>
+<text class="lab" x="660" y="90.0">R tximport (txOut)</text>
+<line class="leader" x1="520.2" y1="86.0" x2="656" y2="86.0"/>
+<text class="lab gbl" x="660" y="117.8">genomeblocks</text>
+<line class="leader" x1="520.2" y1="113.8" x2="656" y2="113.8"/>
 </svg>
 </div><figcaption><strong>Reading the quant.sf files</strong> — genomeblocks and tximport's readr path, which give the same numbers. x: transcript rows × samples in the run.</figcaption></figure>
 
@@ -787,43 +956,43 @@ salmon-style `quant.sf` files over GENCODE-shaped GTFs at three sizes (20,000 ge
 <text class="tick" x="650.0" y="274" text-anchor="middle">100M</text>
 <line class="axis" x1="64" y1="256" x2="650" y2="256"/>
 <text class="axl" x="357.0" y="294" text-anchor="middle">transcripts × samples</text>
-<g class="line"><title>to_genes · R summarizeToGene</title><polyline points="185.8,161.0 396.6,123.0 514.2,107.5"/>
-<circle cx="185.8" cy="161.0" r="4"><title>to_genes · R summarizeToGene · 420k: 372 ms</title></circle>
-<circle cx="396.6" cy="123.0" r="4"><title>to_genes · R summarizeToGene · 5M: 1.6 s</title></circle>
-<circle cx="514.2" cy="107.5" r="4"><title>to_genes · R summarizeToGene · 20M: 2.8 s</title></circle>
+<g class="line"><title>to_genes · R summarizeToGene</title><polyline points="185.8,158.9 396.6,119.4 514.2,106.2"/>
+<circle cx="185.8" cy="158.9" r="4"><title>to_genes · R summarizeToGene · 420k: 403 ms</title></circle>
+<circle cx="396.6" cy="119.4" r="4"><title>to_genes · R summarizeToGene · 5M: 1.8 s</title></circle>
+<circle cx="514.2" cy="106.2" r="4"><title>to_genes · R summarizeToGene · 20M: 3.0 s</title></circle>
 </g>
-<g class="line"><title>read + align + to_genes · R tximport</title><polyline points="185.8,138.7 396.6,91.6 514.2,52.6"/>
-<circle cx="185.8" cy="138.7" r="4"><title>read + align + to_genes · R tximport · 420k: 868 ms</title></circle>
-<circle cx="396.6" cy="91.6" r="4"><title>read + align + to_genes · R tximport · 5M: 5.2 s</title></circle>
-<circle cx="514.2" cy="52.6" r="4"><title>read + align + to_genes · R tximport · 20M: 23 s</title></circle>
+<g class="line"><title>read + align + to_genes · R tximport</title><polyline points="185.8,140.6 396.6,92.1 514.2,63.0"/>
+<circle cx="185.8" cy="140.6" r="4"><title>read + align + to_genes · R tximport · 420k: 808 ms</title></circle>
+<circle cx="396.6" cy="92.1" r="4"><title>read + align + to_genes · R tximport · 5M: 5.1 s</title></circle>
+<circle cx="514.2" cy="63.0" r="4"><title>read + align + to_genes · R tximport · 20M: 15 s</title></circle>
 </g>
-<g class="line gb navy"><title>to_genes · genomeblocks</title><polyline points="185.8,231.9 396.6,167.3 514.2,132.8"/>
-<circle cx="185.8" cy="231.9" r="4"><title>to_genes · genomeblocks · 420k: 25 ms</title></circle>
-<circle cx="396.6" cy="167.3" r="4"><title>to_genes · genomeblocks · 5M: 292 ms</title></circle>
-<circle cx="514.2" cy="132.8" r="4"><title>to_genes · genomeblocks · 20M: 1.1 s</title></circle>
+<g class="line gb navy"><title>to_genes · genomeblocks</title><polyline points="185.8,226.1 396.6,161.2 514.2,120.2"/>
+<circle cx="185.8" cy="226.1" r="4"><title>to_genes · genomeblocks · 420k: 31 ms</title></circle>
+<circle cx="396.6" cy="161.2" r="4"><title>to_genes · genomeblocks · 5M: 369 ms</title></circle>
+<circle cx="514.2" cy="120.2" r="4"><title>to_genes · genomeblocks · 20M: 1.8 s</title></circle>
 </g>
-<g class="line gb navy"><title>read + align + to_genes · genomeblocks</title><polyline points="185.8,154.2 396.6,101.9 514.2,64.0"/>
-<circle cx="185.8" cy="154.2" r="4"><title>read + align + to_genes · genomeblocks · 420k: 482 ms</title></circle>
-<circle cx="396.6" cy="101.9" r="4"><title>read + align + to_genes · genomeblocks · 5M: 3.5 s</title></circle>
-<circle cx="514.2" cy="64.0" r="4"><title>read + align + to_genes · genomeblocks · 20M: 15 s</title></circle>
+<g class="line gb navy"><title>read + align + to_genes · genomeblocks</title><polyline points="185.8,156.4 396.6,105.7 514.2,73.0"/>
+<circle cx="185.8" cy="156.4" r="4"><title>read + align + to_genes · genomeblocks · 420k: 443 ms</title></circle>
+<circle cx="396.6" cy="105.7" r="4"><title>read + align + to_genes · genomeblocks · 5M: 3.0 s</title></circle>
+<circle cx="514.2" cy="73.0" r="4"><title>read + align + to_genes · genomeblocks · 20M: 11 s</title></circle>
 </g>
-<text class="lab" x="660" y="56.6">read + align + to_genes · R tximport</text>
-<line class="leader" x1="520.2" y1="52.6" x2="656" y2="52.6"/>
-<text class="lab gbl" x="660" y="70.6">read + align + to_genes · genomeblocks</text>
-<line class="leader" x1="520.2" y1="66.6" x2="656" y2="66.6"/>
-<text class="lab" x="660" y="111.5">to_genes · R summarizeToGene</text>
-<line class="leader" x1="520.2" y1="107.5" x2="656" y2="107.5"/>
-<text class="lab gbl" x="660" y="136.8">to_genes · genomeblocks</text>
-<line class="leader" x1="520.2" y1="132.8" x2="656" y2="132.8"/>
+<text class="lab" x="660" y="67.0">read + align + to_genes · R tximport</text>
+<line class="leader" x1="520.2" y1="63.0" x2="656" y2="63.0"/>
+<text class="lab gbl" x="660" y="81.0">read + align + to_genes · genomeblocks</text>
+<line class="leader" x1="520.2" y1="77.0" x2="656" y2="77.0"/>
+<text class="lab" x="660" y="110.2">to_genes · R summarizeToGene</text>
+<line class="leader" x1="520.2" y1="106.2" x2="656" y2="106.2"/>
+<text class="lab gbl" x="660" y="124.2">to_genes · genomeblocks</text>
+<line class="leader" x1="520.2" y1="120.2" x2="656" y2="120.2"/>
 </svg>
 </div><figcaption><strong>Transcripts → genes</strong> (<code>length_scaled_tpm</code>, the default): the summarising step alone against <code>summarizeToGene</code>, and end to end — files to a gene table — against <code>tximport()</code>.</figcaption></figure>
 
 | normalise | 20k × 6 | 60k × 24 | 60k × 96 |
 |---|---|---|---|
-| `tmm` vs edgeR calcNormFactors | **28 ms** / 103 ms | **371 ms** / 1.3 s | **1.7 s** / 5.3 s |
-| `size_factors` vs DESeq2 | **4.9 ms** / 12 ms | **51 ms** / 179 ms | **205 ms** / 681 ms |
-| `log_cpm (tmm)` vs edgeR cpm(log=TRUE) | **1.6 ms** / 5.0 ms | **14 ms** / 40 ms | **60 ms** / 207 ms |
-| `filter_by_expr` vs edgeR filterByExpr | **2.7 ms** / 2.0 ms | **16 ms** / 22 ms | **55 ms** / 107 ms |
+| `tmm` vs edgeR calcNormFactors | **34 ms** / 112 ms | **460 ms** / 1.5 s | **2.0 s** / 5.9 s |
+| `size_factors` vs DESeq2 | **5.8 ms** / 13 ms | **65 ms** / 195 ms | **250 ms** / 794 ms |
+| `log_cpm (tmm)` vs edgeR cpm(log=TRUE) | **1.9 ms** / 6.0 ms | **17 ms** / 46 ms | **61 ms** / 217 ms |
+| `filter_by_expr` vs edgeR filterByExpr | **3.1 ms** / 2.0 ms | **18 ms** / 23 ms | **56 ms** / 111 ms |
 
 **Normalisation**: genomeblocks (bold) / R, wall time per call on the summed gene counts; columns are genes × samples. `log_cpm` takes TMM factors computed once, as R's `cpm()` takes them from the DGEList.
 
@@ -844,27 +1013,27 @@ salmon-style `quant.sf` files over GENCODE-shaped GTFs at three sizes (20,000 ge
 <text class="tick" x="650.0" y="274" text-anchor="middle">10M</text>
 <line class="axis" x1="64" y1="256" x2="650" y2="256"/>
 <text class="axl" x="357.0" y="294" text-anchor="middle">genes × samples</text>
-<g class="line"><title>R read.delim</title><polyline points="87.2,137.5 403.4,89.2 579.8,63.8"/>
-<circle cx="87.2" cy="137.5" r="4"><title>R read.delim · 120k: 91 ms</title></circle>
-<circle cx="403.4" cy="89.2" r="4"><title>R read.delim · 1.4M: 572 ms</title></circle>
-<circle cx="579.8" cy="63.8" r="4"><title>R read.delim · 5.8M: 1.5 s</title></circle>
+<g class="line"><title>R read.delim</title><polyline points="87.2,146.3 403.4,96.3 579.8,67.8"/>
+<circle cx="87.2" cy="146.3" r="4"><title>R read.delim · 120k: 65 ms</title></circle>
+<circle cx="403.4" cy="96.3" r="4"><title>R read.delim · 1.4M: 436 ms</title></circle>
+<circle cx="579.8" cy="67.8" r="4"><title>R read.delim · 5.8M: 1.3 s</title></circle>
 </g>
-<g class="line"><title>R data.table::fread</title><polyline points="87.2,195.5 403.4,157.8 579.8,141.5"/>
-<circle cx="87.2" cy="195.5" r="4"><title>R data.table::fread · 120k: 10 ms</title></circle>
-<circle cx="403.4" cy="157.8" r="4"><title>R data.table::fread · 1.4M: 42 ms</title></circle>
-<circle cx="579.8" cy="141.5" r="4"><title>R data.table::fread · 5.8M: 78 ms</title></circle>
+<g class="line"><title>R data.table::fread</title><polyline points="87.2,198.3 403.4,164.1 579.8,151.7"/>
+<circle cx="87.2" cy="198.3" r="4"><title>R data.table::fread · 120k: 9.0 ms</title></circle>
+<circle cx="403.4" cy="164.1" r="4"><title>R data.table::fread · 1.4M: 33 ms</title></circle>
+<circle cx="579.8" cy="151.7" r="4"><title>R data.table::fread · 5.8M: 53 ms</title></circle>
 </g>
-<g class="line gb green"><title>genomeblocks (polars)</title><polyline points="87.2,180.1 403.4,145.8 579.8,119.8"/>
-<circle cx="87.2" cy="180.1" r="4"><title>genomeblocks (polars) · 120k: 18 ms</title></circle>
-<circle cx="403.4" cy="145.8" r="4"><title>genomeblocks (polars) · 1.4M: 66 ms</title></circle>
-<circle cx="579.8" cy="119.8" r="4"><title>genomeblocks (polars) · 5.8M: 178 ms</title></circle>
+<g class="line gb green"><title>genomeblocks</title><polyline points="87.2,171.7 403.4,145.2 579.8,119.7"/>
+<circle cx="87.2" cy="171.7" r="4"><title>genomeblocks · 120k: 25 ms</title></circle>
+<circle cx="403.4" cy="145.2" r="4"><title>genomeblocks · 1.4M: 68 ms</title></circle>
+<circle cx="579.8" cy="119.7" r="4"><title>genomeblocks · 5.8M: 179 ms</title></circle>
 </g>
-<text class="lab" x="660" y="67.8">R read.delim</text>
-<line class="leader" x1="585.8" y1="63.8" x2="656" y2="63.8"/>
-<text class="lab gbl" x="660" y="123.8">genomeblocks (polars)</text>
-<line class="leader" x1="585.8" y1="119.8" x2="656" y2="119.8"/>
-<text class="lab" x="660" y="145.5">R data.table::fread</text>
-<line class="leader" x1="585.8" y1="141.5" x2="656" y2="141.5"/>
+<text class="lab" x="660" y="71.8">R read.delim</text>
+<line class="leader" x1="585.8" y1="67.8" x2="656" y2="67.8"/>
+<text class="lab gbl" x="660" y="123.7">genomeblocks</text>
+<line class="leader" x1="585.8" y1="119.7" x2="656" y2="119.7"/>
+<text class="lab" x="660" y="155.7">R data.table::fread</text>
+<line class="leader" x1="585.8" y1="151.7" x2="656" y2="151.7"/>
 </svg>
 </div><figcaption><strong>Reading a featureCounts matrix</strong> — genomeblocks against R's <code>read.delim</code> and <code>data.table::fread</code>.</figcaption></figure>
 
@@ -899,9 +1068,7 @@ Measured with genomeblocks 2.0.1.
 
 On the synthetic HiChIP cooler: **2.5 s** and 0.3 GB against 5.4 min for FitHiChIP; 277,102 tested pairs, 52,797 loops and 39,813 merged loops, the same as FitHiChIP's; IGV files identical but for 28 of 92,610 lines (last digit of −log10 q); P and q within 2e-06 (relative).
 
-<details class="gb-table" open><summary>HiChIP samples</summary><table><thead><tr><th>sample</th><th>tested pairs</th><th>loops</th><th>merged</th><th>FitHiChIP</th><th>genomeblocks</th><th>speed-up</th><th>same result</th><th>IGV files</th><th>FitHiChIP run</th></tr></thead><tbody><tr><td>K5K19 (4 M read pairs)</td><td>466,408</td><td>7,401</td><td>5,636</td><td>22.1 min</td><td>2.9 s</td><td>464×</td><td>yes (P, q within 8e-08)</td><td>byte-identical</td><td>IntType 3</td></tr><tr><td>CM</td><td>9,593,124</td><td>222,482</td><td>115,768</td><td>273.5 min</td><td>20 s</td><td>819×</td><td>yes</td><td>identical but for 28 of 338,250 lines (last digit of −log10 q)</td><td>IntType 5 (all four interaction types)</td></tr><tr><td>mESC</td><td>52,256,865</td><td>482,351</td><td>244,760</td><td>885.4 min</td><td>89 s</td><td>598×</td><td>yes</td><td>identical but for 1 of 727,111 lines (last digit of −log10 q)</td><td>IntType 5 (all four interaction types)</td></tr><tr><td>GM12878</td><td>36,178,586</td><td>1,115,590</td><td>398,112</td><td>1005.0 min</td><td>65 s</td><td>933×</td><td>yes</td><td>identical but for 5 of 1,513,702 lines (last digit of −log10 q)</td><td>IntType 5 (all four interaction types)</td></tr><tr><td>K562</td><td>33,197,566</td><td>1,222,113</td><td>439,048</td><td>1159.6 min</td><td>61 s</td><td>1,138×</td><td>yes</td><td>identical but for 11 of 1,661,161 lines (last digit of −log10 q)</td><td>IntType 5 (all four interaction types)</td></tr></tbody></table></details>
-
-FitHiChIP times are the wall times of the original runs (nf-core / Nextflow traces, one core); the loop sets are compared with those runs' output files. Where FitHiChIP kept its table of tested pairs, P and q are compared pair by pair.
+The HiChIP samples, measured with genomeblocks 3.0.0, are in [Compared with the original programs on real data](#real-fithichip).
 
 ## HiChIP loops (MAPS)
 {: .sec-purple #maps }
@@ -912,9 +1079,7 @@ Measured with genomeblocks 2.0.1.
 
 On the synthetic HiChIP pairs: **4.7 s** and 0.9 GB against 49 s for MAPS (after 19 s writing its per-chromosome input files); 162,412 tested bin pairs and 23,941 reported loops, the same as MAPS's; expected within 5e-15, P and fdr within 6e-14 (relative).
 
-<details class="gb-table" open><summary>HiChIP samples</summary><table><thead><tr><th>sample</th><th>tested bin pairs</th><th>loops</th><th>MAPS</th><th>genomeblocks</th><th>speed-up</th><th>same result</th><th>MAPS run</th></tr></thead><tbody><tr><td>K5K19 (6.4 M pairs)</td><td>352,678</td><td>396</td><td>53 s</td><td>11 s</td><td>4.9×</td><td>yes (P, fdr within 8e-14)</td><td>MAPS with VGAM 1.1-2</td></tr><tr><td>CM (114 M pairs)</td><td>6,804,225</td><td>61,894</td><td>15.1 min</td><td>99 s</td><td>9.2×</td><td>yes (P, fdr within 2e-10)</td><td>MAPS with VGAM 1.1-2 (1.1-14 stops on this sample)</td></tr></tbody></table></details>
-
-MAPS times are MAPS.py + regression + formatting on the per-chromosome files feather would write from the same pairs; genomeblocks' include reading the pairs file.
+The HiChIP samples, measured with genomeblocks 3.0.0, are in [Compared with the original programs on real data](#real-maps).
 
 ## Hi-C / HiChIP loops (Mustache)
 {: .sec-purple #mustache }
@@ -925,9 +1090,7 @@ Measured with genomeblocks 2.0.1.
 
 On a synthetic 5 kb cooler (chr21 + chr22, 1,488 planted loops): **8.0 s** and 1.2 GB against 73 s for Mustache; 660 loops, the same as Mustache's, FDR within 2e-12 (relative; 653 identical to the bit).
 
-<details class="gb-table" open><summary>HiChIP samples</summary><table><thead><tr><th>sample</th><th>loops</th><th>Mustache</th><th>genomeblocks</th><th>speed-up</th><th>same loops</th><th>FDR (max rel. diff.)</th><th>Mustache run</th></tr></thead><tbody><tr><td>CM HiChIP 10 kb</td><td>4,290</td><td>10.5 min</td><td>41 s</td><td>15×</td><td>yes</td><td>3e-12</td><td>iPSC-CM H3K27ac HiChIP, cooler balance (ICE); mustache -p 4</td></tr><tr><td>CM HiChIP 5 kb</td><td>760</td><td>20.3 min</td><td>2.3 min</td><td>8.9×</td><td>yes</td><td>2e-12</td><td>iPSC-CM H3K27ac HiChIP, cooler balance (ICE); mustache -p 4</td></tr><tr><td>K5K19 HiChIP 5 kb (subset)</td><td>0</td><td>15.7 min</td><td>2.7 s</td><td>351×</td><td>yes</td><td>0e+00</td><td>small HiChIP subset: every block under Mustache&#x27;s 10 000 tested pixels; mustache -p 4</td></tr><tr><td>GM12878 HiChIP 5 kb</td><td>2,159</td><td>21.1 min</td><td>2.4 min</td><td>8.8×</td><td>yes</td><td>7e-12</td><td>GM12878 H3K27ac HiChIP, cooler balance (ICE); mustache -p 4</td></tr></tbody></table></details>
-
-Mustache times are the wall times of `mustache -p 4` on the same balanced coolers; the loop sets and FDRs are compared with those runs' output files.
+The HiChIP samples, measured with genomeblocks 3.0.0, are in [Compared with the original programs on real data](#real-mustache).
 
 ## Hi-C loops (HiCCUPS)
 {: .sec-purple #hiccups }
@@ -938,9 +1101,7 @@ Measured with genomeblocks 2.0.1.
 
 On the synthetic Hi-C map (8 threads / workers): **10 s** against 2.7 min for Juicer; 182 merged loops, Juicer's output files all byte-identical; with the cooler's own balancing weights 11 s.
 
-<details class="gb-table" open><summary>Samples</summary><table><thead><tr><th>sample</th><th>merged loops</th><th>Juicer</th><th>genomeblocks</th><th>speed-up</th><th>output files</th><th>note</th></tr></thead><tbody><tr><td>CM</td><td>21,413</td><td>35.8 min (32 threads)</td><td>3.0 min (32 workers)</td><td>12×</td><td>same rows; only fdrBL, fdrDonut, fdrH, fdrV differ</td><td>CM HiChIP H3K27ac, 114M pairs</td></tr></tbody></table></details>
-
-Juicer ran with several threads here. Its CPU path updates the shared FDR histograms without a lock (`GPUOutputContainer.updateHistograms` is synchronized per tile), so the q-value columns (`fdrBL/Donut/H/V`) of a multi-threaded run lose counts and change from run to run; every other column, the pixel and loop sets and the thresholds match. genomeblocks reproduces the single-thread run byte for byte (synthetic map).
+The runs on a HiChIP sample, measured with genomeblocks 3.0.0, are in [Compared with the original programs on real data](#real-hiccups).
 
 ## Import cost
 {: .sec-navy #import }

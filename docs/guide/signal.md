@@ -523,7 +523,7 @@ axes, *_ = sd.compare_heatmap(cre_mesc, cre_hesc, [], S=S_u, samples=["ATAC", "H
 ## Super-enhancers
 {: .sec-green }
 
-`call_se` runs ROSE on a peak `Loci`: peaks closer than `stitch` bp are
+`call_se` does ROSE's job on a peak `Loci`: peaks closer than `stitch` bp are
 stitched into regions, each region is scored by its summed signal (the mean
 over the tracks), and the regions above the slope-1 knee of the ranked
 scores are the super-enhancers. `exclude_tss=w` with `tss=` a `Genes` is
@@ -555,6 +555,17 @@ With `exclude_tss=500`, the three peaks that lie wholly inside a TSS ± 500 bp
 window (around 1,000, 2,000 and 10,999) are dropped before stitching. The
 four peaks left are more than 2 kb apart, so each is a region of its own.
 `genes` is the `Genes` read in the `plot_heatmap` section above.
+
+`call_se` reads the signal from bigWigs and has no control subtraction: ROSE's
+`-c` option, which subtracts a control's reads from each region, has no
+counterpart, so give the track you want ranked. Against ROSE itself on a public
+H3K27ac ChIP-seq sample, the stitched regions are the same without TSS
+exclusion; with it, a few differ where ROSE's code stores its TSS windows. The
+scores follow ROSE's signal closely and differ mainly where ROSE leaves out the
+bases covered by only one read. Both find the knee by the published slope-1
+rule, by different methods, and on this sample `call_se` calls a few more
+super-enhancers. The [Benchmarks]({{ '/benchmarks/' | relative_url }}#real-rose)
+page gives the numbers and the cause of every difference.
 
 ---
 

@@ -16,8 +16,9 @@ PLAC-seq, from a pairs file or a matrix and peaks), Mustache 1.3.3
 (`hiccups`, Hi-C, from an `.mcool`). Each returns a result object whose
 tables are [`Pairs`]({{ '/api/bedpe/' | relative_url }}) and whose `write`
 produces the original tool's files. The
-[benchmarks]({{ '/benchmarks/' | relative_url }}#loops) compare each with the
-original tool.
+[benchmarks]({{ '/benchmarks/' | relative_url }}#real-data) compare each with the
+original program on real HiChIP samples: the same loops on every sample, with
+differences only in the last digits of the statistics.
 {: .fs-5 .fw-300 }
 
 ```python
@@ -123,10 +124,11 @@ steps[-1], list(R.timings)
 FitHiChIP's own definitions are kept where they differ from the obvious
 choice: the diagonal counts twice in the coverage, bins shorter than 2 bp have
 none, and the first bin of the coverage table sorted by name (e.g.
-`chr1:0-5000`) is never tested. The [benchmarks]({{ '/benchmarks/' | relative_url }}#loops)
-compare the result with FitHiChIP on a synthetic cooler and on HiChIP samples:
-the same tested pairs, loops and merged loops; `p` and `p_adj` agree to 1e-7–1e-5
-(relative), the order of FitHiChIP's own differences between two machines.
+`chr1:0-5000`) is never tested. The [benchmarks]({{ '/benchmarks/' | relative_url }}#real-fithichip)
+compare the result with FitHiChIP on a synthetic cooler and on five HiChIP samples:
+the same tested pairs, loops and merged loops; `p` and `p_adj` differ by
+floating-point rounding, which moves the last printed digit of −log10 q on a
+few lines of FitHiChIP's IGV files.
 
 ## `FitHiChIP`
 
@@ -148,9 +150,11 @@ The result.
 in FitHiChIP's format, the loop tables as TSV and, with `tested=True`, every
 tested pair as Parquet; it returns the paths. Every coordinate written is an
 integer: the IGV files hold 2-bp anchors `c − 1`, `c + 1` around the bin
-centre `c = (start + end) // 2`, as FitHiChIP writes them, so `Pairs.make`
-reads 2-bp anchors back from them; the bins themselves are in the TSVs and in
-`R.loops`.
+centre `c = (start + end) // 2`, as FitHiChIP writes them wherever the bin
+width is even; on a bin of odd width, such as a chromosome's cut last bin,
+FitHiChIP writes a `.5` midpoint and genomeblocks the integer centre.
+`Pairs.make` reads 2-bp anchors back from these files; the bins themselves are
+in the TSVs and in `R.loops`.
 
 ## `maps`
 
@@ -197,9 +201,10 @@ sorted(R.write("out", "sample.5k"))           # MAPS's sample.5k.2.sig3Dinteract
 and sums. `write(outdir, prefix, *, tested=False)` writes
 `{prefix}.{fdr}.sig3Dinteractions.bedpe` and, with `tested=True`, the tested
 pairs as Parquet. On the same pairs and peaks MAPS tests the same bin pairs
-with the same counts and calls the same loops; expected, p and p_adj agree to
-~1e-13 except where VGAM stops one iteration early (≤ 1e-7, see the
-benchmark). Not ported: feather's mapping and filtering, the
+with the same counts and calls the same loops; expected, p and p_adj differ by
+floating-point rounding, so MAPS's BEDPE differs only in the last digits of
+`fdr` (scipy's Poisson tail against R's `pgamma`) and, on a few lines, of
+`expected` ([benchmarks]({{ '/benchmarks/' | relative_url }}#real-maps)). Not ported: feather's mapping and filtering, the
 negative-binomial model, the blacklist file.
 
 ## `hiccups`
@@ -215,7 +220,11 @@ cooler: expected by distance, the lower-left / donut / horizontal / vertical bac
 FDR thresholds, clustering and the merge across resolutions, with Juicer's defaults per resolution. Window sums
 run on float64 summed-area tables; the pixels whose float32 sum could differ from Juicer's, and every reported
 pixel, are re-summed in Juicer's cell order, so with Juicer's own normalisation vectors (a `balance` column
-holding them, `divisive=True`, from `juicer_tools dump norm`) its four output files come out byte for byte.
+holding them, `divisive=True`, from `juicer_tools dump norm`) its output files match a single-thread Juicer
+run byte for byte, except where Java 11, on which that Juicer ran, prints a subnormal float32 `fdr*` value in
+a longer form than the shortest one genomeblocks writes (`2.9E-44` against `3.0E-44`, the same value). A
+multi-threaded Juicer run changes its
+own `fdr*` columns from run to run ([benchmarks]({{ '/benchmarks/' | relative_url }}#real-hiccups)).
 `workers=` forks processes over the search tiles; the result does not depend on it.
 
 | argument | meaning |
@@ -253,7 +262,9 @@ mustache(contacts, *, resolution=None, chroms=None, max_distance=None, pt=0.2, s
 Mustache's multi-scale loop caller (Roayaei Ardakany et al. 2020) on a balanced matrix: per-diagonal local
 z-scores, a difference-of-Gaussian scale space in overlapping 2000-bin blocks, an exponential p per scale,
 BH within each block, Mustache's sparsity and diagonal-enrichment filters. It calls the loops Mustache 1.3.3
-calls with its defaults (`mustache -f cool -r res -o out.tsv`), FDRs within 1e-11. `balance` is the
+calls with its defaults (`mustache -f cool -r res -o out.tsv`), at the same detection scales, with FDRs equal
+to rounding; BH comes from `stats.bh` (R's arithmetic), so about a third of the FDR values differ from
+Mustache's in the last bit ([benchmarks]({{ '/benchmarks/' | relative_url }}#real-mustache)). `balance` is the
 bin-table column of the balancing weights (Mustache's `-norm`; `True` = `weight`) or `False` for raw counts.
 `chroms` names the chromosomes to scan (default: every chromosome longer than 1 Mb). `max_distance` is
 Mustache's `-d`: `None` takes Mustache's default for the resolution, and a given value is raised to 200 bins,

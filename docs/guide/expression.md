@@ -274,7 +274,8 @@ A transcript-level table aligned to a `Genes` summarises over
 `transcripts.gene` in a few `np.add.at` calls, and reproduces
 `tximport::summarizeToGene` to floating-point precision (the test suite pins
 the numbers against tximport, and the [Benchmarks]({{ '/benchmarks/' | relative_url }})
-page measures it at GENCODE scale):
+page measures it at GENCODE scale and
+[on public salmon, RSEM and kallisto sets]({{ '/benchmarks/' | relative_url }}#real-expression)):
 
 | `how` | gene counts | tximport |
 |---|---|---|

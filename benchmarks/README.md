@@ -30,7 +30,9 @@ github.com/ryanlayer/giggle), `macs3` and the `intervaltree` package.
 `bench_signal.py`, for a quick run. `bench_expression.py` runs R through
 `GB_RSCRIPT=/path/Rscript:/other/Rscript` (the first Rscript with the step's
 packages is used; steps without one are skipped and listed) and
-`GB_BENCH_EXPR=20000x6,60000x24` picks its sizes. `bench_loops.py` runs
+`GB_BENCH_EXPR=20000x6,60000x24` picks its sizes; `GB_EXPR_REAL=sheet.json` (gene count
+matrices with group labels, and salmon / RSEM / kallisto files with their GTF; format in the
+script's docstring) adds the real-data comparison, `GB_BENCH_PARTS=real` runs it alone. `bench_loops.py` runs
 FitHiChIP when `FITHICHIP_HOME` names its directory (`FITHICHIP_EXEC`, e.g.
 `singularity exec fithichip.sif`, prefixes the call; without it genomeblocks is
 timed alone) and compares real samples with existing FitHiChIP runs listed in
@@ -42,7 +44,13 @@ juicer_tools_2.13.06.jar (`JAVA` for the java), with `GB_BENCH_THREADS` threads 
 output + dumped vectors) via `GB_BENCH_HICCUPS_REAL=samples.tsv`. `bench_mustache.py` runs Mustache when `MUSTACHE` names its
 command (`MUSTACHE_EXEC` prefixes it; `GB_BENCH_THREADS`, default 4, sets both tools' cores) and compares real
 samples with existing Mustache runs listed in `GB_BENCH_MUSTACHE_REAL=samples.tsv` (name, cool, mustache_tsv,
-mustache_seconds, note).
+mustache_seconds, note). `validate_giggle.py` compares `Atlas.giggle` with GIGGLE's `search -s` (`GIGGLE` names
+the binary, `GIGGLE_COMMIT` is recorded with it): hand-written cases of each counting rule, and real collections
+and queries listed in `GB_VALIDATE_GIGGLE=samples.tsv` (name, tracks, query, chrom_sizes, meta). `validate_rose.py`
+compares `se.call_se` with ROSE (github.com/stjude/ROSE; `GB_ROSE_HOME` a checkout, run with the python3, Rscript
+and samtools on PATH) on one ChIP-seq sample named by `GB_ROSE_BAM`, `GB_ROSE_PEAKS`, `GB_ROSE_ANNOT` (a UCSC
+refGene table), optional `GB_ROSE_CONTROL`, and `GB_ROSE_WORK` (bigWig and ROSE outputs); `GB_ROSE_RUN` starts
+ROSE's runs, otherwise their outputs are reused.
 
 Seven scripts time genomeblocks alone, without competitors, and are run by name
 (`./run_all.sh intervals loci_api`). Their real-data parts read the tables named by
@@ -59,6 +67,8 @@ and a `genes.gtf`), `GB_BENCH_GTF` (a GTF / GFF3 annotation) or
 | `bench_loci.py` | intersect, merge, BED parsing, single-query latency and the first call against later calls (what a `Loci` keeps for interval work), against pyranges, bioframe, bedtools, intervaltree and a naive loop |
 | `bench_signal.py` | bigWig → matrix: genomeblocks against pybigtools and pyBigWig readers and deepTools `computeMatrix`; scaling with the number of regions; processes vs threads vs deepTools `-p` |
 | `bench_atlas.py` | `Atlas.make`; `Atlas.giggle` against the number of tracks, next to a per-track `Loci` loop, pyranges, bedtools and GIGGLE (when available); GIGGLE's agreement with exact counts and with `Atlas.giggle`; `Atlas.load`; `Atlas.enrich` |
+| `validate_giggle.py` | `Atlas.giggle` vs GIGGLE `search -s` on the same sorted, bgzipped files — overlap counts traced to the closed / half-open rule and to chromosomes outside the genome, odds ratio, the three Fisher p-values and the score on identical tables, GIGGLE's 1e-200 floor and its phantom interval for an empty file, rank correlation and top 20, wall time |
+| `validate_rose.py` | `se.call_se` vs ROSE on one real sample, with `-t 2500`, `-t 0` and a control — stitched regions replayed through ROSE's TSS rules one at a time, signal per region re-counted base by base from the BAM under ROSE's rules and then genomeblocks', ranks, each side's cutoff rule on both sides' scores, SE sets (Jaccard), wall time |
 | `bench_motifs.py` | `scan_motifs_matrix` against FIMO, MOODS, lightmotif re-striped per motif, Biopython and numpy, with the hit-count agreement; the whole library; workers |
 | `bench_pairs.py` | `count_pairs` / `count_pairs_2d` vs cooler cload, a polars parse-only floor and a per-pair loop |
 | `bench_architecture.py` | the Architecture pipeline step by step (`make`, `add_mcool`, `normalize`, `annotate`, `strength`, `prime_hubs`, `gene_anchors`), `components` and `pagerank`, save / load |
@@ -69,7 +79,7 @@ and a `genes.gtf`), `GB_BENCH_GTF` (a GTF / GFF3 annotation) or
 | `bench_mustache.py` | Hi-C / HiChIP loop calling: `mustache()` vs Mustache 1.3.3 on the same balanced cooler — loop sets, FDR / detection scale, Mustache's output file, wall time and memory with the same cores; synthetic cooler (built on first run), plus real samples on request |
 | `bench_hiccups.py` | Hi-C loop calling: `hiccups` vs juicer_tools 2.13.06 `hiccups --cpu` on the same matrix and SCALE vectors — merged loops, postprocessed / enriched pixels, thresholds compared file by file, wall time and memory; synthetic Hi-C with planted loops, plus real samples on request |
 | `bench_import.py` | import cost of each entry point |
-| `bench_expression.py` | reading salmon / featureCounts tables, tximport-style summarising and TMM / size factors / CPM / filterByExpr against R's tximport, edgeR and DESeq2 — exactness (max \|Δ\|) and time; generates its own GTF-scale data |
+| `bench_expression.py` | reading salmon / featureCounts tables, tximport-style summarising and TMM / size factors / CPM / filterByExpr against R's tximport, edgeR and DESeq2 — exactness (max \|Δ\|) and time; generates its own GTF-scale data, plus real count matrices and transcript quantifications on request (every TMM `ref` / trim / `lib_size` option, log-CPM priors, kept-gene sets, each `countsFromAbundance` rule) |
 | `bench_intervals.py` | the interval kernels on raw columns: the pair-listing cases (with ruranges as a check when it can be imported), single windows, layers, the real tables of `GB_BENCH_REAL`, and the measurements behind two implementation choices |
 | `bench_loci_api.py` | the interval methods of `Loci` through the public API: construction, `sort`, `merge`, `take`, `slop`, `uid`; `overlap_pairs` / `overlap_any` / `count_overlaps` / `nearest` on the real tables, first and later calls, one or two Genomes; `overlap_rows` for single regions |
 | `bench_atlas_index.py` | the Atlas interval index built from the columns of `GB_BENCH_REAL/atlas.npz`, and one `Atlas.giggle` query |

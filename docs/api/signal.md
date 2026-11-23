@@ -483,7 +483,11 @@ The nearest gene of each region, within a distance, is
 Only positive values take part. The ranked curve is normalised to the unit
 square, curves of 50 or more points are smoothed with a uniform filter of
 `max(11, m // 200)` points, and the knee is the first point where the slope
-reaches 1. `order` is sorted by value, highest first (stable).
+reaches 1. `order` is sorted by value, highest first (stable). This is the
+published rule, the point where a line of slope 1 touches the ranked curve;
+ROSE finds that point with R's `optimize` on the raw curve, and on a real
+H3K27ac sample the smoothed rule here called 1 to 3 % more super-enhancers
+([benchmarks]({{ '/benchmarks/' | relative_url }}#real-rose)).
 `descending=False` finds the knee of the low end: the same rule runs on the
 mirrored values, `order` is ascending and `cutoff` counts the values below
 the knee.
@@ -535,7 +539,17 @@ se.stitch_peaks(peaks).to_records()        # the ROSE default, 12.5 kb
 
 Each stitched region is scored by its summed signal (`signal` with
 `span=True`, `n_bins=1`, `agg="sum"`), averaged over the tracks: the total
-ROSE ranks by. The super-enhancers are the regions above `knee(score)`.
+ROSE ranks by, read from a bigWig instead of from the reads. The
+super-enhancers are the regions above `knee(score)`. There is no control
+subtraction (ROSE's `-c`); pass the track you want ranked. On a public
+H3K27ac sample, against ROSE itself, the stitched regions are the same without
+TSS exclusion, and the scores follow ROSE's signal closely, differing mainly
+where ROSE leaves out the bases covered by only one read. With `exclude_tss`,
+a few regions differ where ROSE's code stores its TSS windows (one gene per
+position and strand, the first row of a repeated transcript ID, a
+closed-interval window edge); `call_se` counts distinct genes, as ROSE's own
+comment describes ([benchmarks]({{ '/benchmarks/' | relative_url }}#real-rose)).
+
 Returns a new `Loci` in genome order with the columns `n_peaks` (int64),
 `score` (float64) and `rank` (int64; 1 is the strongest, 0 a score of 0 or
 less). The no-knee warning of `knee` passes through. Raises `TypeError` when

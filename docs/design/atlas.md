@@ -153,6 +153,16 @@ in log space give `log10_p`, which stays finite where `p` underflows, so the
 score `log2(odds_ratio) · (−log10 p)` keeps growing for large queries.
 `odds_ratio` is GIGGLE's own formula on its own cells.
 
+Against GIGGLE's own program (`search -s`) on ChIP-Atlas tracks, the same
+2 × 2 table gives the same odds ratio to the bit, and p-values and scores
+equal to floating-point rounding. The counts and the scores differ in three
+places, by design: GIGGLE reads the BED end as inclusive, so it counts
+intervals that touch without sharing a base; GIGGLE stops the p-value at a
+floor of about 1e-200, so its scores saturate; and the atlas drops rows on
+chromosomes outside `chrom_sizes`, which GIGGLE counts. GIGGLE also gives an
+empty file the first interval of the file before it. The measurements are on
+the [Benchmarks]({{ '/benchmarks/' | relative_url }}#real-giggle) page.
+
 `enrich` draws from one `np.random.default_rng(seed)` created per call, with
 `seed=0` by default, so a run repeats exactly and the global NumPy generator
 is never touched. With `weights`, the observed side is a weighted bootstrap

@@ -10,6 +10,7 @@
 #   GIGGLE=/path/to/giggle  (github.com/ryanlayer/giggle, built from source)
 #   FIMO=/path/to/fimo      (MEME suite: micromamba create -c bioconda meme)
 #   GB_RSCRIPT=/path/Rscript:/other/Rscript  (R with tximport / DESeq2 / edgeR, for bench_expression)
+#   GB_EXPR_REAL=sheet.json  (bench_expression on real count matrices and transcript quantifications)
 #   FITHICHIP_HOME=/path/to/FitHiChIP [FITHICHIP_EXEC="singularity exec img.sif"]  (bench_loops; else gb only)
 #   GB_BENCH_LOOPS_REAL=samples.tsv  (bench_loops on real samples against existing FitHiChIP runs)
 #   MAPS_HOME=/path/to/MAPS [MAPS_PYTHON=python MAPS_RSCRIPT=Rscript]  (bench_maps; else gb only)

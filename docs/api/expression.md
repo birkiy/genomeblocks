@@ -15,7 +15,9 @@ Layers are read-only float64 arrays of shape `(n, m)`; `counts` is the
 default layer when present. With `genes=` the rows line up exactly: an input
 feature that matches no row is dropped and counted, and a row the input did
 not quantify is NaN. Transcript tables summarise to genes as tximport does;
-normalisation follows edgeR and DESeq2. See the
+normalisation follows edgeR and DESeq2; on real data both agree with R to
+rounding (see the [benchmarks]({{ '/benchmarks/' | relative_url }}#real-expression)).
+See the
 [Expression guide]({{ '/guide/expression/' | relative_url }}) for the workflow.
 {: .fs-5 .fw-300 }
 
@@ -233,7 +235,11 @@ of `HOW`) sets the counts:
 | `"length_scaled_tpm"` | gene TPM × the gene's mean length over samples, then rescaled the same way | `"lengthScaledTPM"` |
 
 The per-sample totals of the rescaling ignore NaN, so a gene with no
-quantified transcript leaves the other genes' counts unchanged. `to_genes`
+quantified transcript leaves the other genes' counts unchanged. On salmon,
+RSEM and kallisto sets the gene tables equal `summarizeToGene`'s to rounding
+under each `how`; an RSEM effective length below 1 stays as the file gives it,
+where tximport's importer raises it to 1, so those lengths differ
+([benchmarks]({{ '/benchmarks/' | relative_url }}#real-expression)). `to_genes`
 raises `ValueError` without a `Genes` alignment at transcript level, for `how`
 not in `HOW`, without `counts` and `tpm` layers (for the two TPM modes), and
 without `length` (for `"length_scaled_tpm"`).
@@ -280,7 +286,9 @@ out rows with any NaN. `cpm` raises `ValueError` for an unknown `norm` and
 when both `norm` and `factors` are given; `tmm` raises `ValueError` when a
 library size is not positive; `size_factors` raises `ValueError` when no row
 is positive in every sample. The test suite pins every rule against edgeR and
-DESeq2 on a reference matrix.
+DESeq2 on a reference matrix; on real count tables the factors, CPM and log-CPM
+agree with edgeR and DESeq2 to rounding, and the kept-gene sets are identical
+([benchmarks]({{ '/benchmarks/' | relative_url }}#real-expression)).
 
 ```python
 E.lib_size, E.tmm().round(3), E.size_factors().round(3)
