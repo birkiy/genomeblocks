@@ -210,7 +210,7 @@ class View:
         g = L.genome
         names = set(L.genome.names[c] for c in np.unique(L.codes))
         if G is not None:
-            names |= set(G.genes.chroms)
+            names |= set(G.spans.chroms)
         for t in self._tracks:
             if t["type"] == "points":
                 for _, ch, _, _ in t["raw"]:
@@ -227,7 +227,7 @@ class View:
                     m = L.ends[L.codes == g.code[c]]
                     n = int(m.max()) if len(m) else 0
                     if G is not None:
-                        gm = G.genes.ends[G.genes.codes == g.code[c]]
+                        gm = G.spans.ends[G.spans.codes == g.code[c]]
                         n = max(n, int(gm.max()) if len(gm) else 0)
                 n += 250_000
             sizes.append(int(n))
@@ -277,28 +277,30 @@ class View:
 
         # genes: one transcript per gene (the canonical isoform when selected, else the longest)
         if G is not None:
-            from .genes import tss_base
-            T, F, GG = G.transcripts, G.features, G.genes
-            gremap = np.array([cidx.get(n, -1) for n in GG.genome.names], np.int64)   # Genes may have their own Genome
+            S, F, Lk, GG = G.spans, G.features, G.links, G.genes
+            tsp, tgene = G.transcripts["span"], G.transcripts["gene"]
+            gremap = np.array([cidx.get(n, -1) for n in S.genome.names], np.int64)   # Genes may have their own Genome
             tx = G.representative()
-            tx = tx[np.lexsort((T.starts[tx], gremap[T.codes[tx]]))]
-            tx = tx[gremap[T.codes[tx]] >= 0]
-            ex = F.cols["kind"] == 0
-            f_tx, f_s, f_e = F.cols["transcript"][ex], F.starts[ex], F.ends[ex]       # tables are 0-based
+            tx = tx[tx >= 0]
+            tx = tx[np.lexsort((S.starts[tsp[tx]], gremap[S.codes[tsp[tx]]]))]
+            tx = tx[gremap[S.codes[tsp[tx]]] >= 0]
+            ex = Lk["kind"] == 0
+            f_tx, f_s, f_e = Lk["transcript"][ex], F.starts[Lk["feature"][ex]], F.ends[Lk["feature"][ex]]   # 0-based
             o = np.lexsort((f_s, f_tx))
             f_tx, f_s, f_e = f_tx[o], f_s[o], f_e[o]
             lo, hi = np.searchsorted(f_tx, tx), np.searchsorted(f_tx, tx, side="right")
             ex_idx = np.concatenate([np.arange(a, b) for a, b in zip(lo, hi)]) if len(tx) else np.zeros(0, int)
-            gstart = T.starts[tx]
-            gi = T.cols["gene"][tx]
-            D["genes"] = {"chrom": _pack(gremap[T.codes[tx]], np.uint8), "start": _pack(_delta(gstart), np.int32),
-                          "len": _pack(T.ends[tx] - gstart, np.uint32), "strand": _pack(T.strands[tx], np.uint8),
+            sp = tsp[tx]
+            gstart = S.starts[sp]
+            gi = tgene[tx]
+            D["genes"] = {"chrom": _pack(gremap[S.codes[sp]], np.uint8), "start": _pack(_delta(gstart), np.int32),
+                          "len": _pack(S.ends[sp] - gstart, np.uint32), "strand": _pack(S.strands[sp], np.uint8),
                           "nex": _pack(hi - lo, np.uint16),
                           "exStart": _pack(f_s[ex_idx] - np.repeat(gstart, hi - lo), np.int32),
                           "exLen": _pack(f_e[ex_idx] - f_s[ex_idx], np.uint32),
-                          # the TSS base, as Architecture.support: start on '+', end - 1 on '-'
-                          "tss": _pack(tss_base(GG.starts[gi], GG.ends[gi], GG.strands[gi]), np.int32),
-                          "names": GG.cols["gene_name"][gi].astype(str).tolist()}
+                          # the gene's TSS base: G.tss row G.genes.tss
+                          "tss": _pack(G.tss.starts[GG["tss"][gi]], np.int32),
+                          "names": GG["gene_name"][gi].astype(str).tolist()}
             parts["genes"] = sum(len(v["b"]) for v in D["genes"].values() if isinstance(v, dict)) + \
                 len(json.dumps(D["genes"]["names"]))
 
