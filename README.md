@@ -3,59 +3,61 @@ Genomeblocks
 
 Fluent building blocks for regulatory genomics, as columnar tables.
 
-- `Loci`: interval tables with set algebra (`& | - ^`), `slop` / `sort` / `merge` / `nearest`, indexed lookups and signal extraction.
-- `Genes`: GTF / GFF3 / UCSC gene models as three linked tables (genes, transcripts, features); annotation and ATAC-supported isoforms.
-- `Expression`: RNA-seq quantifications (salmon, kallisto, RSEM, featureCounts, STAR, HTSeq, nf-core, any matrix) as a features × samples table on the gene rows; tximport-style summarising, TMM / size factors / CPM.
-- `Pairs` and `Architecture`: BEDPE loops and the chromatin-contact graph over CREs — Hi-C weights from `.mcool`, O/E normalisation, hubs.
-- `signal`: bigWig signal cubes, TMM normalisation, heatmaps, bigWig writing (from values or a BAM, CPM / RPKM / BPM / RPGC); `motifs`: motif scanning with any engine; `Atlas`: GIGGLE-style enrichment.
+- `Loci`: interval tables, each interval stored once, with set algebra (`& | - ^`), `slop` / `sort` / `merge` / `nearest`, region lookups, signal extraction and motif scanning.
+- `Genes`: GTF / GFF3 / UCSC gene models as gene, transcript and feature records over distinct intervals; annotation, nearest genes, promoters and ATAC-supported isoforms.
+- `Expression`: RNA-seq quantifications (salmon, kallisto, RSEM, featureCounts, STAR, HTSeq, nf-core, any matrix) as a features × samples table on the gene records; tximport-style summarising, TMM / size factors / CPM.
+- `Pairs`, `Contacts` and `Architecture`: BEDPE loops with their anchors held once, `.cool` / `.mcool` matrices, and the chromatin-contact graph over CREs, weighted by raw contacts, with hubs; the loop callers `fithichip`, `maps`, `mustache` and `hiccups`.
+- `signal`: bigWig signal cubes, TMM normalisation, heatmaps, bigWig writing; `motifs`: motif scanning, contrasts and clustering; `stats`: BH, Fisher, rate ratios; `Atlas`: exact GIGGLE enrichment.
 - `browser`, `igv_html`, `View`: a matplotlib region view, a shareable IGV page and a one-file interactive browser.
 
-Every table hands itself to pandas, polars, Arrow, bioframe, pyranges, pybedtools, AnnData, duckdb, seaborn and friends, and takes their frames back. The heavy work runs through swappable backends (numpy / cgranges / ncls / bioframe / pyranges / bedtools for intervals, pybigtools / pyBigWig / pure Python for bigWigs, MOODS / lightmotif / Biopython for motifs, graph-tool / scipy / igraph / networkx for graphs, ...) with the same answer whichever engine runs.
+Every table hands itself to pandas, polars, Arrow, duckdb, seaborn and friends, and is built back from pandas, polars, Arrow, bioframe, PyRanges, pybedtools and AnnData frames. Each family of operations runs on one library: numpy kernels for intervals, pybigtools for bigWigs, lightmotif for motifs, polars for text files, graph-tool for graphs and cooler for contact matrices.
 
 📖 **Documentation**: [birkiy.github.io/genomeblocks](https://birkiy.github.io/genomeblocks/) — start with the [quickstart](https://birkiy.github.io/genomeblocks/quickstart/).
 
 Quick Start
 -----------
 
+On the example files that the [quickstart](https://birkiy.github.io/genomeblocks/quickstart/) writes:
+
 ```python
 import genomeblocks as gb
 
-cre = (gb.Loci.make("atac.narrowPeak")          # a table: numpy columns, row = join key
-         .slop(100).sort().merge())
+cre = gb.Loci.make("atac_peaks.narrowPeak").slop(100).merge()   # numpy columns, row = join key
+se = gb.Loci.from_records([("chr1", 0, 2500), ("chr1", 9000, 12000)])
+cre & se                                         # rows of cre overlapping se
 
-se = cre & gb.as_loci("H3K27ac_SE.bed")          # anything interval-like goes in
+genes = gb.Genes.make("genes.gtf")               # 0-based tables, GTF or GFF3
+labels = genes.annotations(cre)                  # Promoter-TSS / Exonic / Intronic / ...
 
-genes = gb.Genes.make("gencode.v38.annotation.gtf")   # 0-based tables, GTF or GFF3
-labels = genes.annotations(se)                   # Promoter-TSS / Exonic / Intronic / ...
+A = (gb.Architecture.make(cre, gb.Pairs.make("loops.bedpe"), r=200)
+       .add_mcool("hic.cool")                    # raw contacts in ep.w
+       .annotate(genes).strength().prime_hubs())
 
-A = (gb.Architecture.make(cre, "loops.bedpe", r=2500)
-       .add_mcool("hic.mcool", resolution=5000)
-       .normalize().annotate(genes).strength())
-hubs = A.prime_hubs()
-
-S = cre.signal(["atac.bw", "h3k27ac.bw"], n_bins=200, flank=3000)   # (rows, tracks, bins)
-cre.to_polars(); A.to_pandas(); genes.to_arrow()                    # and back: Loci.from_frame(df)
-cre.intersect(se, backend="bioframe")             # or: with gb.use_backend(intervals="pyranges"): ...
+S = cre.signal(["ATAC.bw", "H3K27ac.bw"], n_bins=50, flank=1000)              # (rows, tracks, bins)
+M = cre.scan_motifs_matrix("genome.fa", "motifs.jaspar", r=100, threshold=7.0)   # rows × motifs
+cre.to_polars(); A.to_pandas(); genes.to_arrow()                              # and back: Loci.from_frame(df)
 ```
 
 Setup
 -----
 
+graph-tool has no pip distribution and comes from conda-forge; everything else, lightmotif included, comes from pip:
+
 ```bash
-pip install genomeblocks                 # every default backend except a motif engine
-pip install "genomeblocks[motifs]"       # + MOODS, the motif engine (compiled at install)
-pip install "genomeblocks[lightmotif]"   # or lightmotif (prebuilt wheels); same hits
-pip install "genomeblocks[all]"          # + polars, pysam, logomaker and every other engine
+conda create -n genomeblocks -c conda-forge python=3.12 graph-tool
+conda activate genomeblocks
+pip install genomeblocks                 # every requirement except graph-tool
+pip install "genomeblocks[all]"          # + pysam (BAM), logomaker (logos), anndata / xarray / pyliftover
 ```
 
-The conda package (recipe in `conda-recipe/`, for Bioconda) ships MOODS. The conda-only engines (graph-tool, cgranges, bedtools) are optional extras; `environment.yml` builds the full development environment:
+Without graph-tool, everything works except the graph methods of `Architecture` (`graph`, `components`, `pagerank`, the spring layout of `draw`). `environment.yml` builds the full development environment from a clone:
 
 ```bash
 conda env create -f environment.yml
 conda activate genomeblocks
 ```
 
-`gb.backends()` lists what is installed and what each family uses. See [the documentation](https://birkiy.github.io/genomeblocks/) for installation details, the concepts, module guides, interoperability, backends and the API reference.
+The Bioconda recipe in `conda-recipe/` cannot be merged until lightmotif, which is on PyPI only, has a conda package. See [the documentation](https://birkiy.github.io/genomeblocks/) for installation details, the concepts, module guides, interoperability and the API reference.
 
 License
 -------

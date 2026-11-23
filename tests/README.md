@@ -1,39 +1,70 @@
 # Tests
 
-Fast, synthetic tests for genomeblocks 2.0 — no external genome, bigWig or
-ChIP-Atlas data. Every fixture is a tiny file written into a temporary
-directory or a small in-memory table (see [`conftest.py`](conftest.py)).
+Fast, synthetic tests for genomeblocks 3: no external genome, bigWig, contact
+matrix or ChIP-Atlas data. Every fixture is a tiny file written into a
+temporary directory (BED, GTF, BEDPE, bigWig, FASTA, motif, cooler, BAM and
+quantification files) or a small in-memory table; the shared ones are in
+[`conftest.py`](conftest.py). Expected values come from brute-force oracles
+written in the tests, from cases worked out by hand, or from literal outputs
+of the reference tool a function reproduces (R, Juicer, FitHiChIP, MAPS,
+Mustache), never from the implementation under test.
 
 ## Running
 
+The suite needs every requirement of the package, graph-tool included, plus
+the `test` extra. graph-tool has no pip distribution, so use the conda
+environment of the repository:
+
 ```bash
-pip install -e ".[test]"      # pytest and the optional libraries the tests touch
-pytest                         # from the repo root
+conda env create -f environment.yml && conda activate genomeblocks
+pytest                                    # from the repository root
+pytest tests/test_loci_intervals.py       # one file
+pytest -k giggle                          # tests whose name matches
 ```
 
-Each family runs on its one engine (numpy interval kernels, pybigtools,
-lightmotif, polars, graph-tool, the indexed / in-memory FASTA sources).
+`environment.yml` and the `test` extra (`pip install -e ".[test]"`) install
+the optional libraries the tests touch: pysam, logomaker, anndata, xarray,
+pyliftover, bioframe, pyranges, pybedtools, duckdb, seaborn, plotly and
+altair. Run the full suite with all of them installed; some tests skip when
+one is missing.
 
 ## Coverage
 
 | file | what |
 | --- | --- |
-| `test_api.py` | public surface, lazy exports, import cost |
-| `test_locus.py` | `Locus`, `parse_region` / `parse_regions` (units, split views) |
-| `test_loci.py` | `Loci.make` (headers, kept columns, bad files), set algebra vs brute force, zero-length rule, merge / nearest, table ergonomics, protocols (polars, Arrow, duckdb, narwhals), round trips (pandas, polars, Arrow, bioframe, pyranges, parquet, BED, AnnData), sequences |
-| `test_interop.py` | `as_loci` on every input, lenient column names, CSV / TSV readers, file order, nulls, cube converters, liftover |
-| `test_genes.py` | 0-based GTF / GFF3 / genePred tables, Ensembl spellings, duplicate gene ids, UCSC layouts, `from_frame`, annotation, `select_isoforms`, `to_gtf` / `to_bed12` / save / load, table protocols |
-| `test_bedpe.py` | `Pairs` (headers, frames, filters, overlaps, protocols), pairs-file format detection, `count_pairs` vs brute force |
-| `test_architecture.py` | `make`, normalize / prune / annotate / strength / hubs / support, views, graph algorithms vs brute force, exports, `add_mcool` (equal split, `weights=` peak mask and fallback, the self-contact pixel, contact conservation), `draw` |
-| `test_signal.py` | bigWig binning vs brute force (every stat, fractional bins, chromosome edges), `signal()` inputs and handles, multiprocess parity, `tmm` |
-| `test_signal_draw.py` | `plot_heatmap` / `plot_profiles` / `compare_heatmap` / `plot_motif_heatmap` headless |
-| `test_motifs.py` | motif formats, `Library` as a table, scanning finds the planted sites, masked / profile scans, statistics, FASTA sources agree |
-| `test_atlas.py` | `Atlas.make` inputs, columnar bin ranges, search / bootstrap on any interval input, metadata, save / load, table protocols |
-| `test_browser.py` | `browser()` with every track kind (incl. BAM), `igv_html`, `View` payload (0-based genes, TSS) |
-| `test_loops.py` | R `smooth.spline(cv = TRUE)` and `p.adjust` parity, possible-pair counting vs brute force, the merging rule, planted loops found, FitHiChIP's tested-pair definition, its IGV format |
-| `test_maps.py` | VGAM's zero-truncated Poisson fit, MAPS's p-value and R number formatting, its peak-bin quirk, clusters, planted loops, MAPS's tested bin pairs and bedpe on synthetic pairs, cooler input |
-| `test_mustache.py` | Mustache's distance rules, blocks and scales, band Gaussians equal to scipy on the full block, local / diagonal normalisation, BH, planted loops, its output file, weights as an array |
-| `test_hiccups.py` | Juicer's background kernel to the bit, the float32 recheck, FDR thresholds and q-values, Poisson pmf, Java float strings and HashSet order, clustering and the resolution merge, expected, planted loops, search restriction, workers |
-| `test_bam.py` | BAM pileups, `se.stitch_peaks` / `call_se`, HiChIP short-range tracks |
-| `test_columnar.py` | the table contract on every container; seaborn / plotly / altair take a Loci; no hidden global state |
+| `test_api.py` | the public surface: every name of `gb.__all__` resolves, removed names stay gone, and `import genomeblocks` stays light |
+| `test_props.py` | `Props`, the read-only column dict, and the `freeze` helper |
+| `test_genome.py` | `Genome`: codes, natural rank, sizes, naming-style verdicts |
+| `test_locus.py` | `Locus`: fields, ordering, hashing, parsing, units and validation |
+| `test_intervals.py` | the interval kernels (`genomeblocks._intervals`) against brute force |
+| `test_loci_intervals.py` | the interval side of `Loci`: set algebra, overlaps, nearest, merge, coverage, subtract, complement, the naming check |
+| `test_loci_tables.py` | the table side of `Loci`: constructors, readers, one interval per row, read-only state, exports and protocols |
+| `test_columnar.py` | the table contract every container keeps; seaborn, plotly and altair take a `Loci`; no hidden global state |
+| `test_interop.py` | signal cubes handed to pandas, xarray and AnnData |
+| `test_genes.py` | `Genes` and `GeneView`: GTF / GFF3 / genePred tables, records over distinct intervals, annotation, nearest genes, promoters, isoform selection, save / load |
+| `test_expression.py` | `Expression` and the quantification readers: every format, id matching to `Genes` / `Loci`, tximport summarising, edgeR / DESeq2 normalisation, save / load |
+| `test_pairs.py` | `Pairs`: anchors held once, constructors, filters, overlaps, exports, save / load |
+| `test_bedpe.py` | `Pairs` from BEDPE files and pairs-file counting |
+| `test_count_pairs.py` | `bedpe.count_pairs`, `count_pairs_2d`, `read_pairs_chunks` and the `Loci` forwarders against a brute-force counter |
+| `test_architecture.py` | `Architecture`: construction, views, lookups, contact weights from a cooler, hubs, gene anchors, graph algorithms, drawing, exports and persistence |
+| `test_contacts.py` | `Contacts`: matrices, balancing, expected, lookup, virtual 4C and decay against a known dense matrix |
+| `test_atlas.py` | `Atlas`: the interval index, GIGGLE scores, the Monte-Carlo test, summaries, persistence and the table protocols |
+| `test_view.py` | `View` and `view.view_html`: inputs, tracks, regions, the page written |
+| `test_bigwig_handle.py` | `PyBigToolsHandle` and `open_bigwig`: values and binned statistics under the bin rule, against the fixture records |
+| `test_fasta_sources.py` | `open_fasta`, `IndexedSource`, `MemorySource` and `read_fasta` against a plain-string parse of the fixture FASTA |
+| `test_library.py` | `Library`, `Block`, `load_motifs` and p-value cutoffs: formats, log-odds, scans against brute force |
+| `test_motifs.py` | `genomeblocks.motifs` and `motifs_draw`: scanning, enrichment, contrasts, distances, clustering, archetypes, logo heights |
+| `test_signal.py` | `genomeblocks.signal`: cubes against a brute-force reduction of the fixture bigWigs, strand order, profiles, row order, TMM, bigWig writing |
+| `test_signal_draw.py` | `genomeblocks.signal_draw`, headless: each figure draws the numbers of its numeric twin |
+| `test_stats.py` | `genomeblocks.stats`: BH, Fisher, rate ratios, top-k, matched backgrounds and balance against R and exact arithmetic |
+| `test_se.py` | `genomeblocks.se`: the knee, stitching, ROSE-style super-enhancers against a brute-force signal sum |
+| `test_bam.py` | BAM pileups, stitching and super-enhancers, HiChIP short-range tracks, BAM to bigWig |
+| `test_bam_functions.py` | `genomeblocks.bam`: pileups and BAM to bigWig against a brute-force walk of each read's CIGAR |
+| `test_hichip.py` | `genomeblocks.hichip`: short-range ends, fragments, per-base depth, the writers and the MACS3 call |
+| `test_browser.py` | `browserview.browser`, its numeric twin `browser_data`, and `igv.igv_html` |
+| `test_loop_callers.py` | the contracts of the four loop callers: result objects, inputs, defaults, the naming check, `workers`, `progress`, empty results and the files `write` produces |
+| `test_loops.py` | FitHiChIP's model: R `smooth.spline` parity, the pieces FitHiChIP defines, planted loops |
+| `test_maps.py` | MAPS: VGAM / R parity of the pieces, MAPS's quirks, and MAPS on a small pairs file |
+| `test_mustache.py` | Mustache: block layout and distance rules, the band scale space against scipy, normalisation and BH, planted loops against Mustache 1.3.3's calls |
+| `test_hiccups.py` | HiCCUPS: the kernel, thresholds, Poisson, Java numbers and HashSet order against juicer_tools 2.13.06, planted loops end to end |
 | `test_functional.py` | end to end: peaks → genes → architecture → signal → motifs → enrichment → views |
