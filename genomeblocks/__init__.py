@@ -28,6 +28,7 @@ _EXPORTS: Dict[str, tuple] = {
     "Loci": (".loci", "Loci"),
     "Genes": (".genes", "Genes"),
     "Pairs": (".bedpe", "Pairs"),
+    "Contacts": (".contacts", "Contacts"),
     "Architecture": (".architecture", "Architecture"),
     "Atlas": (".atlas", "Atlas"),
     "Expression": (".expression", "Expression"),
