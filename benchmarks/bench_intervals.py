@@ -170,8 +170,9 @@ def raw_pairs(q, r):
 
 
 def ruranges(q, r, sort):
-    i, j = RR.chromsweep_numpy_u32_i64(q.codes, q.starts, q.ends, r.codes, r.starts, r.ends, 0, "all", sort, False)
-    return i.astype(np.int64), j.astype(np.int64)
+    """The raw ruranges call (its own index arrays; the codes are already uint32): what is timed.
+    ``same`` compares values, so its results need no conversion."""
+    return RR.chromsweep_numpy_u32_i64(q.codes, q.starts, q.ends, r.codes, r.starts, r.ends, 0, "all", sort, False)
 
 
 def same(x, y):
