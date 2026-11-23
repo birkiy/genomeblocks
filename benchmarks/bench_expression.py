@@ -376,4 +376,4 @@ if __name__ == "__main__":
     if prev.exists():                                   # a partial re-run keeps the versions the other parts recorded
         r_versions = {**json.loads(prev.read_text()).get("meta", {}).get("r_versions", {}), **r_versions}
     rec.save(sizes=[{"n_genes": a, "n_samples": b} for a, b in SIZES], r_versions=r_versions,
-             rscript={"tximport": r_tx, "edgeR": r_edger})
+             rscript={"tximport": Path(r_tx).name if r_tx else None, "edgeR": Path(r_edger).name if r_edger else None})

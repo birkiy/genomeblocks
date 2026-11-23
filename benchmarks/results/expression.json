@@ -54,8 +54,8 @@
    "data.table": "1.18.6.1"
   },
   "rscript": {
-   "tximport": "/home/ualtintas/micromamba/envs/gb_bench_r/bin/Rscript",
-   "edgeR": "/home/ualtintas/micromamba/envs/gb_bench_r/bin/Rscript"
+   "tximport": "Rscript",
+   "edgeR": "Rscript"
   }
  },
  "rows": [
