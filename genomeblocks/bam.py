@@ -20,7 +20,7 @@ import os
 
 import numpy as np
 
-from ._cores import half_cores
+from ._cores import Progress, half_cores
 
 # A/C/G/T in the order ``pysam.count_coverage`` returns them.
 BASES = ("A", "C", "G", "T")
@@ -249,7 +249,7 @@ def bam_to_bigwig(bam: str, path: str, *, bin_size: int = 1, normalize: str | No
     """
     import operator
     from .genome import _check_names
-    from .signal import _progress, _write_bigwig
+    from .signal import _write_bigwig
     if normalize is not None and normalize not in NORMALIZE:
         raise ValueError(f"normalize must be one of {', '.join(map(str, NORMALIZE))}")
     if normalize == "RPGC" and not effective_genome_size:
@@ -283,7 +283,7 @@ def bam_to_bigwig(bam: str, path: str, *, bin_size: int = 1, normalize: str | No
     if workers is None:
         workers = half_cores()
     workers = max(1, min(int(workers), len(args) or 1))
-    bar = _progress(progress, len(want))
+    bar = Progress(progress, len(want))
     if len(want) > len(todo):                            # chromosomes without a mapped read: nothing to count
         bar.update(len(want) - len(todo))
     try:

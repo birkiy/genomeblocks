@@ -25,7 +25,7 @@ from typing import Dict, Optional
 import numpy as np
 
 from . import _intervals as K
-from ._props import Props, freeze
+from ._props import Props, freeze, own
 from ._table import TableMixin
 from .genome import Genome, _check_names, _factorize, read_sizes
 from .locus import Locus
@@ -35,12 +35,6 @@ _SCODE = {".": 0, "+": 1, "-": 2}
 _CORE_NAMES = ("chrom", "start", "end", "strand")
 _BUILD = "Loci.make / Loci.from_frame / Loci.from_records"
 _MODES = ("any", "center", "fraction")
-
-
-def _frozen(a: np.ndarray) -> np.ndarray:
-    """``a`` marked read-only (no copy): for arrays built here and handed to a table."""
-    a.flags.writeable = False
-    return a
 
 
 class LocusView(Locus):
@@ -119,7 +113,7 @@ class Loci(TableMixin):
         codes = freeze(codes, np.int32)
         starts, ends = freeze(starts, np.int64), freeze(ends, np.int64)
         n = len(starts)
-        strands = _frozen(np.zeros(n, np.int8)) if strands is None else freeze(strands, np.int8)
+        strands = own(np.zeros(n, np.int8)) if strands is None else freeze(strands, np.int8)
         if not (len(codes) == len(ends) == len(strands) == n):
             raise ValueError("codes, starts, ends and strands must have the same length")
         props = _columns(cols, n)
@@ -153,7 +147,7 @@ class Loci(TableMixin):
         keep = np.ones(len(codes), bool)
         keep[rep] = False
         self._codes, self._starts, self._ends, self._strands = (
-            _frozen(a[keep]) for a in (codes, self._starts, self._ends, self._strands))
+            own(a[keep]) for a in (codes, self._starts, self._ends, self._strands))
         self._cols = Props({k: v[keep] for k, v in self._cols.items()})
 
     @classmethod
@@ -177,8 +171,7 @@ class Loci(TableMixin):
 
     def __setstate__(self, state):
         self.__dict__.update(state)
-        for k in ("_codes", "_starts", "_ends", "_strands"):
-            self.__dict__[k].flags.writeable = False
+        own(*(self.__dict__[k] for k in ("_codes", "_starts", "_ends", "_strands")))
 
     @property
     def cols(self) -> Props:
@@ -381,9 +374,9 @@ class Loci(TableMixin):
 
     def _take_rows(self, idx, is_sorted=None) -> "Loci":
         """Rows ``idx`` (a mask, or row numbers already known to be distinct), copied."""
-        return Loci._new(self._genome, _frozen(self._codes[idx]), _frozen(self._starts[idx]),
-                         _frozen(self._ends[idx]), _frozen(self._strands[idx]),
-                         {k: _frozen(v[idx]) for k, v in self._cols.items()}, is_sorted=is_sorted)
+        return Loci._new(self._genome, own(self._codes[idx]), own(self._starts[idx]),
+                         own(self._ends[idx]), own(self._strands[idx]),
+                         {k: own(v[idx]) for k, v in self._cols.items()}, is_sorted=is_sorted)
 
     def copy(self) -> "Loci":
         """A new table on the same read-only arrays, with its own ``cols`` mapping."""
@@ -533,7 +526,7 @@ class Loci(TableMixin):
     def uid(self) -> np.ndarray:
         """``chrom:start-end(strand)`` per row (built once, read-only)."""
         if self._uid is None:
-            self._uid = _frozen(_join_uid(self.chroms, self._starts, self._ends, STRANDS[self._strands]))
+            self._uid = own(_join_uid(self.chroms, self._starts, self._ends, STRANDS[self._strands]))
         return self._uid
 
     @property
@@ -601,11 +594,15 @@ class Loci(TableMixin):
             self._indexes["used"] = used
         return used
 
+    def _used_names(self) -> list:
+        """Names of the chromosomes the rows use, in code order."""
+        names = self._genome.names
+        return [names[c] for c in self._used_codes().tolist()]
+
     def _known_names(self) -> list:
         """The names another table's or a region's chromosomes are checked against: those the rows
         use, and those with a size in the Genome."""
-        names = self._genome.names
-        known = dict.fromkeys(names[c] for c in self._used_codes().tolist())
+        known = dict.fromkeys(self._used_names())
         known.update(dict.fromkeys(self._genome._sizes))
         return list(known)
 
@@ -640,7 +637,7 @@ class Loci(TableMixin):
             twin._cols = o._cols
             return twin
         lut = np.fromiter((g._add(name) for name in o_names), np.int32, len(o_names))
-        twin = Loci._new(g, _frozen(lut[o._codes]) if len(o._codes) else o._codes, o._starts, o._ends,
+        twin = Loci._new(g, own(lut[o._codes]) if len(o._codes) else o._codes, o._starts, o._ends,
                          o._strands, o._cols, is_sorted=o._sorted)
         form = o._form()                                 # same rows: only the chromosome keys change
         rank, o_rank = g.rank, o._genome.rank
@@ -764,9 +761,9 @@ class Loci(TableMixin):
                 f"subtract: rows {int(row[a])} and {int(row[b])} overlap and both leave the piece "
                 f"{self._genome.names[codes[b]]}:{int(s[b])}-{int(e[b])}({STRANDS[strands[b]]}); a Loci holds "
                 f"each interval once: merge() first")
-        cols = {k: _frozen(v[row]) for k, v in self._cols.items() if k != "source_row"}
-        cols["source_row"] = _frozen(row.astype(np.int64, copy=False))
-        return Loci._new(self._genome, _frozen(codes), _frozen(s), _frozen(e), _frozen(strands), cols)
+        cols = {k: own(v[row]) for k, v in self._cols.items() if k != "source_row"}
+        cols["source_row"] = own(row.astype(np.int64, copy=False))
+        return Loci._new(self._genome, own(codes), own(s), own(e), own(strands), cols)
 
     def complement(self, chrom_sizes=None) -> "Loci":
         """The genome not covered by any row (bedtools complement), one row per gap.
@@ -791,8 +788,8 @@ class Loci(TableMixin):
         c, s, e = K.complement(self._codes, self._starts, self._ends, lens)
         # (code, start) order -> genome order: a stable reorder of whole chromosomes, no re-sort of the gaps
         o = np.argsort(g.rank[c], kind="stable") if len(c) else np.zeros(0, np.int64)
-        return Loci._new(g, _frozen(c[o].astype(np.int32)), _frozen(s[o]), _frozen(e[o]),
-                         _frozen(np.zeros(len(o), np.int8)), is_sorted=True)
+        return Loci._new(g, own(c[o].astype(np.int32)), own(s[o]), own(e[o]),
+                         own(np.zeros(len(o), np.int8)), is_sorted=True)
 
     def __add__(self, other: "Loci") -> "Loci":
         """Set union: the rows of ``self``, then the rows of ``other`` whose interval is not already
@@ -811,8 +808,8 @@ class Loci(TableMixin):
             keep[rep] = False
             codes, starts, ends, strands = codes[keep], starts[keep], ends[keep], strands[keep]
             cols = {k: v[keep] for k, v in cols.items()}
-        out = Loci._new(g, _frozen(codes), _frozen(starts), _frozen(ends), _frozen(strands),
-                        {k: _frozen(v) for k, v in cols.items()})
+        out = Loci._new(g, own(codes), own(starts), own(ends), own(strands),
+                        {k: own(v) for k, v in cols.items()})
         if rep is None:
             out._indexes["form"] = (g.rank, form)
         return out
@@ -847,7 +844,7 @@ class Loci(TableMixin):
                     f"{what}: rows {a} and {b} would both become {self._genome.names[self._codes[b]]}:"
                     f"{int(starts[b])}-{int(ends[b])}({STRANDS[self._strands[b]]}); a Loci holds each "
                     f"interval once: merge() first")
-        return Loci._new(self._genome, self._codes, _frozen(starts), _frozen(ends), self._strands,
+        return Loci._new(self._genome, self._codes, own(starts), own(ends), self._strands,
                          Props(self._cols))
 
     def slop(self, n: int) -> "Loci":
@@ -902,9 +899,9 @@ class Loci(TableMixin):
         base = rank << K.STRIDE_BITS
         code = np.empty(len(g.names), np.int32)
         code[g.rank] = np.arange(len(g.names), dtype=np.int32)
-        out = Loci._new(g, _frozen(code[rank]), _frozen(gs - base), _frozen(ge - base),
-                        _frozen(self._strands[row]), is_sorted=True)
-        out._indexes["form"] = (g.rank, K.IntervalForm(len(gs), None, _frozen(gs), _frozen(ge), False))
+        out = Loci._new(g, own(code[rank]), own(gs - base), own(ge - base),
+                        own(self._strands[row]), is_sorted=True)
+        out._indexes["form"] = (g.rank, K.IntervalForm(len(gs), None, own(gs), own(ge), False))
         return out
 
     def nearest(self, other: "Loci"):
@@ -1213,12 +1210,28 @@ def _some(names, k: int = 3) -> str:
     return ", ".join(map(str, names[:k])) + (", …" if len(names) > k else "")
 
 
-def _strand_codes(symbols) -> np.ndarray:
-    """int8 strand codes of a column of symbols: '+' 1, '-' 2, anything else 0."""
-    symbols = np.asarray(symbols, dtype=object)
-    out = np.zeros(len(symbols), np.int8)
-    out[symbols == "+"] = 1
-    out[symbols == "-"] = 2
+def _need_loci(x, what: str = "loci") -> Loci:
+    """``x`` when it is a Loci, else ``TypeError`` naming ``what`` and the constructors."""
+    if not isinstance(x, Loci):
+        raise TypeError(f"{what} must be a Loci, not {type(x).__name__}; build one with {_BUILD}")
+    return x
+
+
+def _strand_codes(symbols, *, as_text: bool = False, numeric: bool = False) -> np.ndarray:
+    """int8 strand codes of a column of symbols: '+' 1, '-' 2, anything else 0.
+
+    ``as_text`` compares the text of each symbol (a frame column: missing values, categories,
+    numbers); ``numeric`` also reads '1' / '-1' as '+' / '-' (other libraries' strand columns)."""
+    v = np.asarray(symbols, dtype=object)
+    if as_text or numeric:
+        v = v.astype(str)
+    plus, minus = v == "+", v == "-"
+    if numeric:
+        plus |= v == "1"
+        minus |= v == "-1"
+    out = np.zeros(len(v), np.int8)
+    out[plus] = 1
+    out[minus] = 2
     return out
 
 

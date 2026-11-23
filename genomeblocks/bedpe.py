@@ -16,29 +16,16 @@ from typing import Iterator, Optional, Tuple
 
 import numpy as np
 
+from ._cores import Progress
+from .backends.tables import _first_data_line, _open_text, read_text
 from .genome import Genome, _check_names
-from ._props import Props, freeze
+from ._props import Props, freeze, own
 from ._table import TableMixin
-from .loci import STRANDS, Loci
+from .loci import STRANDS, Loci, _need_loci, _strand_codes
 from .locus import Locus
 
 _BEDPE = ["chrom1", "start1", "end1", "chrom2", "start2", "end2", "name", "score", "strand1", "strand2"]
 _ON_DUPLICATE = ("raise", "first")
-
-
-def _ro(x: np.ndarray) -> np.ndarray:
-    """Mark an array this module just made (or a view of a read-only one) read-only, without a copy."""
-    x.flags.writeable = False
-    return x
-
-
-def _strand_codes(values) -> np.ndarray:
-    """Strand symbols -> int8 codes (0 '.', 1 '+', 2 '-'); unknown symbols are 0."""
-    v = np.asarray(values, dtype=object).astype(str)
-    out = np.zeros(len(v), np.int8)
-    out[v == "+"] = 1
-    out[v == "-"] = 2
-    return out
 
 
 def _check_on_duplicate(on_duplicate):
@@ -60,8 +47,8 @@ def _anchors_of(genome: Genome, codes, starts, ends, strands):
         new[1:] = (c[1:] != c[:-1]) | (s[1:] != s[:-1]) | (e[1:] != e[:-1]) | (t[1:] != t[:-1])
     row = np.empty(len(order), np.int64)
     row[order] = np.cumsum(new) - 1
-    anchors = Loci(_ro(c[new]), _ro(s[new]), _ro(e[new]), _ro(t[new]), genome=genome, is_sorted=True)
-    return anchors, _ro(row)
+    anchors = Loci(own(c[new]), own(s[new]), own(e[new]), own(t[new]), genome=genome, is_sorted=True)
+    return anchors, own(row)
 
 
 def _repeats(a: np.ndarray, b: np.ndarray) -> np.ndarray:
@@ -80,30 +67,21 @@ def _repeat_error(anchors: Loci, a, b, rows, fix: str) -> ValueError:
                       f"{anchors[int(a[i])].uid} to {anchors[int(b[i])].uid}; {fix}")
 
 
-def _first_data_line(filename) -> Tuple[int, list]:
-    """(header lines before the first data line, its tab-separated fields; [] when there is none).
+def _names_line(fields) -> bool:
+    """A column-name header line of a BEDPE: a coordinate column (start1 end1 start2 end2) that is
+    not a number."""
+    for i in (1, 2, 4, 5):
+        if i < len(fields):
+            try:
+                float(fields[i])
+            except ValueError:
+                return True
+    return False
 
-    Header lines: blank, ``#``, ``track`` and ``browser`` lines, and lines whose coordinate columns
-    (start1 end1 start2 end2) are not numbers (a column-name header)."""
-    import gzip
 
-    def number(x):
-        try:
-            float(x)
-        except ValueError:
-            return False
-        return True
-
-    skip = 0
-    with (gzip.open(filename, "rt") if str(filename).endswith(".gz") else open(filename)) as f:
-        for line in f:
-            fields = line.rstrip("\r\n").split("\t")
-            if (not line.strip() or line.startswith(("#", "track", "browser"))
-                    or not all(number(fields[i]) for i in (1, 2, 4, 5) if i < len(fields))):
-                skip += 1
-                continue
-            return skip, fields
-    return skip, []
+def _bedpe_error(filename, exc) -> ValueError:
+    return ValueError(f"{filename}: cannot read as BEDPE (tab-separated chrom1 start1 end1 chrom2 start2 end2, "
+                      f"then name score strand1 strand2): {exc}")
 
 
 def _coordinates(column, filename, skip):
@@ -191,7 +169,7 @@ class Pairs(TableMixin):
                 raise _repeat_error(anchors, a, b, rows, fix)
             keep = np.ones(n, bool)
             keep[rows] = False
-            a, b = _ro(a[keep]), _ro(b[keep])
+            a, b = own(a[keep]), own(b[keep])
             cols = {k: np.asarray(v)[keep] for k, v in cols.items()}
         return cls._new(anchors, a, b, cols, filename)
 
@@ -208,9 +186,9 @@ class Pairs(TableMixin):
         its first row is kept."""
         _check_on_duplicate(on_duplicate)
         g = genome if genome is not None else Genome()
-        skip, first = _first_data_line(filename)
+        skip, first = _first_data_line(filename, None, is_header=_names_line, eol="\r\n")
         if not first:
-            P = cls._new(Loci(genome=g), _ro(np.zeros(0, np.int64)), _ro(np.zeros(0, np.int64)),
+            P = cls._new(Loci(genome=g), own(np.zeros(0, np.int64)), own(np.zeros(0, np.int64)),
                          filename=str(filename), meta={"truncated": 0})
             return P
         ncol = len(first)
@@ -218,13 +196,7 @@ class Pairs(TableMixin):
             raise ValueError(f"{filename}: a BEDPE needs at least 6 columns (chrom1 start1 end1 chrom2 start2 "
                              f"end2), found {ncol} on line {skip + 1}")
         import polars as pl
-        try:
-            df = pl.read_csv(filename, separator="\t", has_header=False, skip_rows=skip, infer_schema_length=0,
-                             quote_char=None, truncate_ragged_lines=True)
-        except Exception as e:                           # noqa: BLE001 — polars has many error classes
-            raise ValueError(f"{filename}: cannot read as BEDPE (tab-separated chrom1 start1 end1 chrom2 "
-                             f"start2 end2, then name score strand1 strand2): {e}") from None
-        df.columns = [f"c{i}" for i in range(df.width)]
+        df = read_text(filename, range(ncol), skip, error=_bedpe_error)
         for i in (0, 3):
             if df[f"c{i}"].null_count():
                 k = int(np.flatnonzero(df[f"c{i}"].is_null().to_numpy())[0])
@@ -239,10 +211,7 @@ class Pairs(TableMixin):
         codes = g.encode(np.concatenate([df["c0"].to_numpy(), df["c3"].to_numpy()]))
 
         def strand(i):
-            if i >= df.width:
-                return None
-            s = df[f"c{i}"]
-            return ((s == "+").cast(pl.Int8) + (s == "-").cast(pl.Int8) * 2).fill_null(0).to_numpy()
+            return _strand_codes(df[f"c{i}"].to_numpy()) if i < df.width else None
         cols = {}
         if ncol > 6:
             cols["name"] = df["c6"].to_numpy()
@@ -264,7 +233,7 @@ class Pairs(TableMixin):
         if used.all():
             return self
         row = np.cumsum(used) - 1
-        return Pairs._new(self._anchors.take(used), _ro(row[self._a]), _ro(row[self._b]), self.cols,
+        return Pairs._new(self._anchors.take(used), own(row[self._a]), own(row[self._b]), self.cols,
                           self.filename, self.meta)
 
     @classmethod
@@ -291,7 +260,7 @@ class Pairs(TableMixin):
 
         def strand(k):
             c = low.get(k)
-            return None if c is None else _strand_codes(pdf[c])
+            return None if c is None else _strand_codes(pdf[c], as_text=True)
         used = set(names) | {low.get("strand1"), low.get("strand2")}
         extra = {str(k): pdf[k].to_numpy() for k in cols if k not in used}
         return cls._from_ends(g, (codes[:n], pdf[names[1]].to_numpy(np.int64), pdf[names[2]].to_numpy(np.int64),
@@ -316,8 +285,8 @@ class Pairs(TableMixin):
                         raise ValueError(f"row {int(r[1:][dup][0])} is selected more than once: a Pairs holds "
                                          f"each loop once; to repeat values, index the arrays "
                                          f"(P.distance[rows])")
-            a, b = _ro(self._a[idx]), _ro(self._b[idx])
-            cols = {k: _ro(np.asarray(v)[idx]) for k, v in self.cols.items()}
+            a, b = own(self._a[idx]), own(self._b[idx])
+            cols = {k: own(np.asarray(v)[idx]) for k, v in self.cols.items()}
         return Pairs._new(self._anchors, a, b, cols, self.filename, dict(self.meta))
 
     # ── shape ─────────────────────────────────────────────────────────────
@@ -593,24 +562,20 @@ _OTHER_COMPRESSION = (".bz2", ".xz", ".zip", ".zst")
 _PAIRS_NAMES = ("chrom1", "pos1", "chrom2", "pos2")
 
 
-def _open_pairs(filename, mode: str):
+def _open_pairs(filename, mode: str = "rt"):
     """A pairs file, plain text or gzip; another compression raises (polars reads a .bz2 as empty)."""
-    import gzip
-    low = str(filename).lower()
-    if low.endswith(_OTHER_COMPRESSION):
+    if str(filename).lower().endswith(_OTHER_COMPRESSION):
         raise ValueError(f"{filename}: pairs files are read as plain text or gzip (.gz, .bgz); "
                          f"decompress it first")
-    return gzip.open(filename, mode) if low.endswith(_GZIP) else open(filename, mode)
+    return _open_text(filename, mode, suffixes=_GZIP, any_case=True)
 
 
 def _first_pairs_fields(filename) -> list:
     """The tab-separated fields of the first data line (blank and ``#`` lines skipped)."""
-    with _open_pairs(filename, "rt") as f:
-        for line in f:
-            if line.startswith("#") or not line.strip():
-                continue
-            return line.rstrip("\r\n").split("\t")
-    raise ValueError(f"No data lines in {filename}")
+    fields = _first_data_line(filename, None, header=("#",), eol="\r\n", opener=_open_pairs)[1]
+    if not fields:
+        raise ValueError(f"No data lines in {filename}")
+    return fields
 
 
 def _pairs_format(fields: list) -> str:
@@ -629,6 +594,17 @@ def _pairs_format(fields: list) -> str:
 def _detect_pairs_format(filename: str) -> str:
     """The format of a pairs file, sniffed from its first data line."""
     return _pairs_format(_first_pairs_fields(filename))
+
+
+def _known_format(format: str, fields: list, instead: str) -> str:
+    """``format`` (``"auto"``: sniffed from the first data line ``fields``); an unknown one raises,
+    naming the known ones and ``instead``, the columns to pass in its place."""
+    if format == "auto":
+        format = _pairs_format(fields)
+    if format not in PAIRS_FORMAT_COLUMNS:
+        raise ValueError(f"Unknown pairs format: {format!r}. Known: {sorted(PAIRS_FORMAT_COLUMNS)}, "
+                         f"or pass {instead}.")
+    return format
 
 
 def read_pairs_chunks(filename: str, *, format: str = "auto", columns: Optional[Tuple[int, int, int, int]] = None,
@@ -651,16 +627,23 @@ def read_pairs_chunks(filename: str, *, format: str = "auto", columns: Optional[
             raise ValueError(f"columns must be four 0-based column numbers (chrom1, pos1, chrom2, pos2), "
                              f"not {tuple(columns)}")
     else:
-        if format == "auto":
-            format = _pairs_format(fields)
-        if format not in PAIRS_FORMAT_COLUMNS:
-            raise ValueError(f"Unknown pairs format: {format!r}. Known: {sorted(PAIRS_FORMAT_COLUMNS)}, "
-                             f"or pass columns=(c1, p1, c2, p2).")
-        use = PAIRS_FORMAT_COLUMNS[format]
+        use = PAIRS_FORMAT_COLUMNS[_known_format(format, fields, "columns=(c1, p1, c2, p2)")]
+    return _read_pairs(filename, fields, use, _PAIRS_NAMES, chunksize)
+
+
+def _read_pairs(filename, fields: list, use: tuple, names: tuple, chunksize: int, *, cut_wide: bool = False):
+    """The one reader of pairs files: batches of ``chunksize`` rows (the last one shorter) holding
+    the 0-based columns ``use`` of every data row as ``names``, positions (names that start with
+    ``pos``) int64 and the others ``pl.String``; ``fields`` is the first data line.
+
+    Lines that start with ``#`` are skipped and blank lines dropped; a row lacking one of the
+    columns, a position that is not an integer and a row with more fields than the first data line
+    raise ``ValueError``; ``cut_wide`` cuts the wider rows instead. The first line is checked when
+    the call is made."""
     if max(use) >= len(fields):
         raise ValueError(f"{filename}: the first data line has {len(fields)} fields, so no column {max(use)} "
-                         f"(columns chrom1, pos1, chrom2, pos2 = {use}, 0-based)")
-    return _pairs_batches(str(filename), use, len(fields), chunksize)
+                         f"(columns {', '.join(names)} = {use}, 0-based)")
+    return _pairs_batches(str(filename), use, names, len(fields), chunksize, cut_wide)
 
 
 def _text_blocks(filename):
@@ -712,15 +695,16 @@ def _wide_row(block, ncol: int):
     return int(np.count_nonzero(data[:wide[0]])) if len(wide) else None
 
 
-def _pairs_batches(filename: str, use: tuple, ncol: int, chunksize: int):
+def _pairs_batches(filename: str, use: tuple, names: tuple, ncol: int, chunksize: int, cut_wide: bool):
     """Parsed text blocks re-cut into batches of ``chunksize`` rows (zero-copy slices)."""
     import polars as pl
     last = ncol - 1
     schema = {f"c{i}": pl.String for i in range(ncol)}
-    # The last column is read with the needed ones: polars cuts a wider row without a word, and
-    # "every row has its last field and the block holds last tabs per row" proves there is none.
+    # Unless wider rows are cut, the last column is read with the needed ones: polars cuts a wider
+    # row without a word, and "every row has its last field and the block holds last tabs per row"
+    # proves there is none.
     opts = dict(separator="\t", has_header=False, comment_prefix="#", quote_char=None, schema=schema,
-                columns=sorted(set(use) | {last}))
+                columns=sorted(set(use) if cut_wide else set(use) | {last}), truncate_ragged_lines=cut_wide)
     full = b"\t" * last + b"\n"                          # a line of ncol empty fields
     pending, have, row = [], 0, 0
     for block in _text_blocks(filename):
@@ -736,13 +720,14 @@ def _pairs_batches(filename: str, use: tuple, ncol: int, chunksize: int):
             continue
         except Exception as e:                           # noqa: BLE001 — polars has many error classes
             raise ValueError(f"{filename}: cannot read as a tab-separated pairs file: {e}") from None
-        tabs = int(np.count_nonzero(np.frombuffer(block, np.uint8) == 9))
-        if tabs != last * df.height or df[f"c{last}"].null_count():    # comment lines, short rows, or a wide one
-            wide = _wide_row(block, ncol)
-            if wide is not None:
-                raise ValueError(f"{filename}: data row {row + wide + 1} has more fields than the first "
-                                 f"data line ({ncol})")
-        batch = _pairs_frame(df, use, filename, row)
+        if not cut_wide:
+            tabs = int(np.count_nonzero(np.frombuffer(block, np.uint8) == 9))
+            if tabs != last * df.height or df[f"c{last}"].null_count():    # comment lines, short rows, or a wide one
+                wide = _wide_row(block, ncol)
+                if wide is not None:
+                    raise ValueError(f"{filename}: data row {row + wide + 1} has more fields than the first "
+                                     f"data line ({ncol})")
+        batch = _pairs_frame(df, use, names, filename, row)
         row += df.height
         if batch.height:
             pending.append(batch)
@@ -759,9 +744,9 @@ def _pairs_batches(filename: str, use: tuple, ncol: int, chunksize: int):
         yield pending[0] if len(pending) == 1 else pl.concat(pending, rechunk=False)
 
 
-def _pairs_frame(df, use: tuple, filename: str, row: int):
-    """One parsed block as chrom1, pos1, chrom2, pos2: blank lines dropped, malformed rows raise
-    (``row`` = data rows before the block, for the line in the message)."""
+def _pairs_frame(df, use: tuple, names: tuple, filename: str, row: int):
+    """One parsed block as ``names``: blank lines dropped, malformed rows raise (``row`` = data rows
+    before the block, for the line in the message)."""
     import polars as pl
     cols = [df[f"c{c}"] for c in use]
     if any(s.null_count() for s in cols):
@@ -770,11 +755,11 @@ def _pairs_frame(df, use: tuple, filename: str, row: int):
         short = np.flatnonzero(null.any(axis=1) & ~blank)
         if len(short):
             raise ValueError(f"{filename}: data row {row + int(short[0]) + 1} lacks column(s) of "
-                             f"chrom1, pos1, chrom2, pos2 = {use} (0-based)")
+                             f"{', '.join(names)} = {use} (0-based)")
         keep = pl.Series(~blank)
         cols = [s.filter(keep) for s in cols]
     out = []
-    for name, s in zip(_PAIRS_NAMES, cols):
+    for name, s in zip(names, cols):
         if name.startswith("pos"):
             v = s.cast(pl.Int64, strict=False)
             if v.null_count():
@@ -872,7 +857,6 @@ def count_pairs(loci, pairs_file: str, *, target_chrom: Optional[str] = None, fo
     ``progress``: None, True (a bar) or ``callable(done, total)`` with the pairs read (total None).
     """
     import pandas as pd
-    from .signal import _need_loci, _progress
     _need_loci(loci)
     W = _Windows(loci, "loci")
     batches = read_pairs_chunks(pairs_file, format=format, columns=columns, chunksize=chunksize)
@@ -881,7 +865,7 @@ def count_pairs(loci, pairs_file: str, *, target_chrom: Optional[str] = None, fo
     acc = np.zeros((n, 0), np.int64)                     # windows x file chromosomes
     target = np.zeros(n, np.int64)
     seen = 0
-    bar = _progress(progress, None)
+    bar = Progress(progress, None)
     try:
         for chunk in batches:
             f1, f2 = chroms.encode(chunk["chrom1"]), chroms.encode(chunk["chrom2"])
@@ -928,7 +912,6 @@ def count_pairs_2d(loci_a, pairs_file: str, *, loci_b=None, format: str = "auto"
     ``loci_a._check`` (naming check, its names added to ``loci_a.genome``). Overlapping windows in
     either table raise; ``verbose`` and ``progress`` as :func:`count_pairs`."""
     import scipy.sparse as sp
-    from .signal import _need_loci, _progress
     _need_loci(loci_a, "loci_a")
     same = loci_b is None or loci_b is loci_a
     if not same:
@@ -943,7 +926,7 @@ def count_pairs_2d(loci_a, pairs_file: str, *, loci_b=None, format: str = "auto"
     n_a, n_b = len(loci_a), len(loci_b)
     keys_acc, counts_acc = [], []
     seen = 0
-    bar = _progress(progress, None)
+    bar = Progress(progress, None)
     try:
         for chunk in batches:
             f1, f2 = chroms.encode(chunk["chrom1"]), chroms.encode(chunk["chrom2"])
@@ -982,7 +965,6 @@ def pair_2d_block(mat, loci_a, loci_b, chrom_a: str, chrom_b: str):
     """Dense int64 block of a ``count_pairs_2d`` matrix for one chromosome pair:
     (block, windows of loci_a on chrom_a, windows of loci_b on chrom_b). A chromosome with no
     window gives an empty dimension; a name the table's Genome lacks raises."""
-    from .signal import _need_loci
     _need_loci(loci_a, "loci_a")
     _need_loci(loci_b, "loci_b")
     _check_shape(mat, loci_a, loci_b)
@@ -1006,7 +988,6 @@ def pair_2d_to_frame(mat, loci_a, loci_b):
     """The stored non-zero cells of a ``count_pairs_2d`` matrix as a new long DataFrame
     (chrom1 start1 end1 chrom2 start2 end2 count), in the matrix's COO order."""
     import pandas as pd
-    from .signal import _need_loci
     _need_loci(loci_a, "loci_a")
     _need_loci(loci_b, "loci_b")
     _check_shape(mat, loci_a, loci_b)

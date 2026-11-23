@@ -31,8 +31,9 @@ from typing import List, Optional, Sequence
 
 import numpy as np
 
-from .._props import freeze
-from .._table import TableMixin
+from .._props import freeze, own
+from .._table import FrameTable
+from .tables import _open_text
 
 _ACGT_FROM_LM = [0, 1, 3, 2]                    # lightmotif columns are A C T G N
 _BAD = re.compile(r"[^ACGTN]")
@@ -132,7 +133,7 @@ def threshold_from_pvalue(lo_matrix, pvalue: float, *, resolution: float = 1e-3)
 
 # ── the library ────────────────────────────────────────────────────────────
 
-class Library(TableMixin):
+class Library(FrameTable):
     """Motifs as (W x 4) count matrices plus their names.
 
     As a table (name, description, width, consensus): ``len``, ``shape``,
@@ -182,16 +183,6 @@ class Library(TableMixin):
         return pd.DataFrame({"name": self.names, "description": self.descriptions, "width": self.widths,
                              "consensus": [self.consensus(i) for i in range(len(self))]})
 
-    def to_arrow(self):
-        import pyarrow as pa
-        return pa.Table.from_pandas(self.to_pandas(), preserve_index=False)
-
-    def head(self, n: int = 5):
-        return self.to_pandas().head(n)
-
-    def tail(self, n: int = 5):
-        return self.to_pandas().tail(n)
-
     def describe(self):
         import pandas as pd
         w = self.widths
@@ -236,9 +227,7 @@ class Library(TableMixin):
         if self._lo is None:
             self._lo = [None] * len(self)
         if self._lo[i] is None:
-            lo = _logodds_matrix(self.counts[i], self.pseudocount)
-            lo.flags.writeable = False
-            self._lo[i] = lo
+            self._lo[i] = own(_logodds_matrix(self.counts[i], self.pseudocount))
         return self._lo[i]
 
     def _cutoff(self, i: int, pvalue: float) -> float:
@@ -395,7 +384,7 @@ def _read_meme(path, nsites: float = 100.0):
     """MEME (minimal or full) -> (names, counts, descriptions). Probabilities are
     scaled by the motif's ``nsites`` (100 when absent) to give counts."""
     names, counts, descs = [], [], []
-    with _open_text(path) as f:
+    with _open_text(path, any_case=True) as f:
         lines = f.read().splitlines()
     i = 0
     while i < len(lines):
@@ -453,7 +442,7 @@ def load_motifs(src, format: str = "jaspar") -> Library:
         if not names:
             raise ValueError(f"{path}: no {format} motifs found; pass format= for another layout "
                              f"({', '.join(repr(f) for f in _FORMATS)})")
-        return Library(names, [_owned(c) for c in counts], descs)
+        return Library(names, [own(c) for c in counts], descs)
     if isinstance(src, np.ndarray):
         src = [src]
     if isinstance(src, (list, tuple)) and src and all(isinstance(a, (np.ndarray, list, tuple)) for a in src):
@@ -467,7 +456,7 @@ def load_motifs(src, format: str = "jaspar") -> Library:
             if a.ndim == 2 and np.allclose(a.sum(1), 1.0):
                 a *= 100.0
             names.append(str(k))
-            counts.append(_owned(a))
+            counts.append(own(a))
         return Library(names, counts)
     items = list(src) if not hasattr(src, "counts") else [src]
     names, counts, descs = [], [], []
@@ -481,23 +470,11 @@ def load_motifs(src, format: str = "jaspar") -> Library:
             a = np.asarray(c, np.float64)[:, _ACGT_FROM_LM]
             names.append(_lm_name(m, len(names)))
             descs.append(getattr(m, "description", "") or "")
-        counts.append(_owned(a))
+        counts.append(own(a))
     return Library(names, counts, descs)
 
 
 _FORMATS = ("jaspar", "jaspar16", "transfac", "uniprobe", "meme")
-
-
-def _owned(a: np.ndarray) -> np.ndarray:
-    """Freeze a float64 matrix this module built (no caller holds it), so the
-    Library shares it instead of copying it."""
-    a.flags.writeable = False
-    return a
-
-
-def _open_text(path):
-    import gzip
-    return gzip.open(path, "rt") if str(path).lower().endswith(".gz") else open(path)
 
 
 def _num(tok: str, path, what) -> float:
@@ -528,7 +505,7 @@ def _read_jaspar(path):
         descs.append(desc)
         counts.append(np.array([by[b] for b in "ACGT"], np.float64).T)
 
-    with _open_text(path) as f:
+    with _open_text(path, any_case=True) as f:
         for raw in f:
             line = raw.strip()
             if not line:
@@ -573,7 +550,7 @@ def _read_transfac(path):
             counts.append(m)
         cur.clear()
 
-    with _open_text(path) as f:
+    with _open_text(path, any_case=True) as f:
         for raw in f:
             line = raw.rstrip("\n")
             if not line.strip():
@@ -611,7 +588,7 @@ def _read_uniprobe(path):
         elif rows:
             raise ValueError(f"{path}: motif {name!r} needs rows A: C: G: T:")
 
-    with _open_text(path) as f:
+    with _open_text(path, any_case=True) as f:
         for raw in f:
             line = raw.strip()
             if not line:
@@ -656,8 +633,7 @@ class Block:
         self.rows = freeze(keep, np.int64)                           # block window -> input row
         offsets = np.zeros(len(keep) + 1, np.int64)
         np.cumsum(np.fromiter((len(seqs[i]) for i in keep), np.int64, len(keep)), out=offsets[1:])
-        offsets.flags.writeable = False
-        self.offsets = offsets
+        self.offsets = own(offsets)
         self.text = "".join(seqs[i] for i in keep)
         self._striped = None
 

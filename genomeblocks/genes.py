@@ -27,7 +27,7 @@ from typing import Optional
 import numpy as np
 
 from ._props import Props, freeze
-from ._table import TableMixin
+from ._table import FrameTable
 from .genome import Genome
 from .loci import STRANDS, Loci
 from .locus import Locus
@@ -475,7 +475,7 @@ class GeneView(Locus):
         return f"Gene({self.gene_name}, {self.chrom}:{self.start:,}-{self.end:,}({self.strand}), {self.gene_type})"
 
 
-class Genes(TableMixin):
+class Genes(FrameTable):
     """A gene annotation: record tables ``genes`` / ``transcripts`` / ``links``
     pointing by row into the distinct-interval tables ``spans`` / ``tss`` /
     ``features``.
@@ -1169,12 +1169,6 @@ class Genes(TableMixin):
     @property
     def columns(self) -> list:
         return list(self.take(np.zeros(0, np.int64)).to_pandas("genes").columns)
-
-    def head(self, n: int = 5):
-        return self.to_pandas("genes").head(n)
-
-    def tail(self, n: int = 5):
-        return self.to_pandas("genes").tail(n)
 
     def describe(self):
         """One-table summary of the six tables."""

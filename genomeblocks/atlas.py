@@ -27,10 +27,10 @@ from typing import TYPE_CHECKING, Iterable, List, Optional, Sequence, Union
 
 import numpy as np
 
-from ._cores import half_cores
+from ._cores import Progress, half_cores
 from ._intervals import Layers, _rank, _runs_of
-from ._props import freeze
-from ._table import TableMixin
+from ._props import freeze, own
+from ._table import FrameTable
 from .genome import _check_names, read_sizes
 
 if TYPE_CHECKING:                                   # names used in annotations only
@@ -45,11 +45,7 @@ _ALTERNATIVES = ("two-sided", "greater", "less")
 _Z95 = NormalDist().inv_cdf(0.975)                  # GIGGLE odds-ratio interval at ci = 0.95
 
 
-def _not_loci(what: str) -> TypeError:
-    return TypeError(f"{what} must be a Loci; build one with Loci.make(path) or Loci.from_frame(df)")
-
-
-class Atlas(TableMixin):
+class Atlas(FrameTable):
     """Interval index over many BED files for exact GIGGLE and Monte-Carlo enrichment.
 
     As a table it is its track table (``name``, ``n_intervals``, ``mean_len`` + metadata):
@@ -172,8 +168,7 @@ class Atlas(TableMixin):
                     h.update(np.ascontiguousarray(x).tobytes())
                 digests[j] = (len(o), h.digest())
 
-        tick, close = _reporter(progress, len(files), "atlas files")
-        try:
+        with Progress(progress, len(files), "atlas files") as step:
             if workers > 1 and len(files) > 1:
                 import multiprocessing
                 from concurrent.futures import ProcessPoolExecutor
@@ -181,16 +176,11 @@ class Atlas(TableMixin):
                                          mp_context=multiprocessing.get_context("spawn")) as ex:
                     for done, table in enumerate(ex.map(_read_bed, files), 1):   # in file order
                         take(done - 1, table)
-                        if tick:
-                            tick(done)
+                        step()
             else:
                 for done, p in enumerate(files, 1):
                     take(done - 1, _read_bed(p))
-                    if tick:
-                        tick(done)
-        finally:
-            if close:
-                close()
+                    step()
 
         if n_drop[0]:
             warnings.warn(f"{n_drop[0]:,} rows in {n_drop[1]} tracks lie on chromosomes chrom_sizes lacks "
@@ -211,7 +201,7 @@ class Atlas(TableMixin):
         if not int(n_int.sum()):
             raise ValueError("Atlas index is empty: no BED interval falls on the given chromosomes")
         atlas = cls(chrom_names=chrom_names, chrom_sizes=sizes, **index_arrays, track_names=names,
-                    track_n_intervals=_frozen(n_int), track_mean_len=_frozen(mean_len))
+                    track_n_intervals=own(n_int), track_mean_len=own(mean_len))
         if meta is not None:
             atlas.attach_meta(meta, id_col=meta_id_col, columns=meta_columns, sep=meta_sep)
         if duplicate_of is not None:
@@ -354,11 +344,10 @@ class Atlas(TableMixin):
         per track, sorted by ``giggle_score`` descending."""
         import pandas as pd
         from . import stats
-        from .loci import Loci
-        if not isinstance(query, Loci):
-            raise _not_loci("query")
-        if ref is not None and not isinstance(ref, Loci):
-            raise _not_loci("ref")
+        from .loci import _need_loci
+        _need_loci(query, "query")
+        if ref is not None:
+            _need_loci(ref, "ref")
         if alternative not in _ALTERNATIVES:
             raise ValueError(f"alternative must be 'two-sided', 'greater' or 'less', got {alternative!r}")
         (qc, qs, qe), _ = self._rows(query, "query")
@@ -435,20 +424,17 @@ class Atlas(TableMixin):
         ``contrast``, per iteration and pair in order: A's then B's observed draw, then A's
         and B's null (one pool draw of ``nA + nB``, A first)."""
         import pandas as pd
-        from .loci import Loci
+        from .loci import _need_loci
 
-        single = isinstance(query, Loci)
+        single = not isinstance(query, dict)
         if single:
-            groups = {"query": query}
-        elif isinstance(query, dict):
-            for g, v in query.items():
-                if not isinstance(v, Loci):
-                    raise _not_loci(f"query group {g!r}")
-            groups = dict(query)
+            groups = {"query": _need_loci(query, "query")}
         else:
-            raise _not_loci("query")
-        if pool is not None and not isinstance(pool, Loci):
-            raise _not_loci("pool")
+            for g, v in query.items():
+                _need_loci(v, f"query group {g!r}")
+            groups = dict(query)
+        if pool is not None:
+            _need_loci(pool, "pool")
         pairs = None
         if contrast is not None:
             pairs = []
@@ -541,8 +527,7 @@ class Atlas(TableMixin):
         def pooled(idx):
             return self._region_counts(*(x[idx] for x in pcols))
 
-        tick, close = _reporter(progress, n, "atlas enrich")
-        try:
+        with Progress(progress, n, "atlas enrich") as step:
             if pairs is None:
                 obs = {g: np.zeros((n, n_tracks), np.int64) for g in groups}
                 null = {g: np.zeros((n, n_tracks), np.int64) for g in groups}
@@ -560,8 +545,7 @@ class Atlas(TableMixin):
                     else:
                         for g in groups:
                             null[g][i] = shuffled(g, drawn[g])
-                    if tick:
-                        tick(i + 1)
+                    step()
             else:
                 ratio = [np.zeros((n, n_tracks)) for _ in pairs]
                 for i in range(n):
@@ -573,11 +557,7 @@ class Atlas(TableMixin):
                         else:
                             na, nb = shuffled(a, ia), shuffled(b, ib)
                         ratio[p][i] = np.log2((oa + 1.0) / (na + 1.0)) - np.log2((ob + 1.0) / (nb + 1.0))
-                    if tick:
-                        tick(i + 1)
-        finally:
-            if close:
-                close()
+                    step()
 
         n_track = np.array(self.track_n_intervals)
         frames: List["pd.DataFrame"] = []
@@ -686,8 +666,8 @@ class Atlas(TableMixin):
         out = Atlas(chrom_names=self.chrom_names, chrom_sizes=self.chrom_sizes, starts=starts, ends=ends,
                     track_ids=track_ids, layer_offsets=layer_offsets,
                     track_names=[t for t, k in zip(self.track_names, keep) if k],
-                    track_n_intervals=_frozen(self.track_n_intervals[keep]),
-                    track_mean_len=_frozen(self.track_mean_len[keep]))
+                    track_n_intervals=own(self.track_n_intervals[keep]),
+                    track_mean_len=own(self.track_mean_len[keep]))
         if self.meta is not None:
             out.meta = self.meta[keep].copy()
         return out
@@ -738,15 +718,15 @@ class Atlas(TableMixin):
             chrom_names = [str(x) for x in d["chrom_names"].tolist()]
             sizes = {c: int(s) for c, s in zip(chrom_names, d["chrom_sizes"].tolist())}
             offsets = d["layer_offsets"]
-            starts = {c: _frozen(d[f"starts_{i}"]) for i, c in enumerate(chrom_names)}
-            ends = {c: _frozen(d[f"ends_{i}"]) for i, c in enumerate(chrom_names)}
-            track_ids = {c: _frozen(d[f"track_ids_{i}"]) for i, c in enumerate(chrom_names)}
+            starts = {c: own(d[f"starts_{i}"]) for i, c in enumerate(chrom_names)}
+            ends = {c: own(d[f"ends_{i}"]) for i, c in enumerate(chrom_names)}
+            track_ids = {c: own(d[f"track_ids_{i}"]) for i, c in enumerate(chrom_names)}
             atlas = cls(chrom_names=chrom_names, chrom_sizes=sizes, starts=starts, ends=ends,
                         track_ids=track_ids,
-                        layer_offsets={c: _frozen(offsets[i].copy()) for i, c in enumerate(chrom_names)},
+                        layer_offsets={c: own(offsets[i].copy()) for i, c in enumerate(chrom_names)},
                         track_names=[str(x) for x in d["track_names"].tolist()],
-                        track_n_intervals=_frozen(d["track_n_intervals"]),
-                        track_mean_len=_frozen(d["track_mean_len"]))
+                        track_n_intervals=own(d["track_n_intervals"]),
+                        track_mean_len=own(d["track_mean_len"]))
         meta_path = os.path.join(path, "meta.parquet")
         if os.path.isfile(meta_path):
             atlas.meta = _read_meta(meta_path)
@@ -769,16 +749,6 @@ class Atlas(TableMixin):
             for c in m.columns:
                 df[str(c)] = m[c].to_numpy()
         return df
-
-    def to_arrow(self):
-        import pyarrow as pa
-        return pa.Table.from_pandas(self.to_pandas(), preserve_index=False)
-
-    def head(self, n: int = 5):
-        return self.to_pandas().head(n)
-
-    def tail(self, n: int = 5):
-        return self.to_pandas().tail(n)
 
     def describe(self):
         import pandas as pd
@@ -832,12 +802,6 @@ class Atlas(TableMixin):
 # ---- the index layout ------------------------------------------------------
 
 
-def _frozen(a: np.ndarray) -> np.ndarray:
-    """Freeze an array this module built (no copy)."""
-    a.flags.writeable = False
-    return a
-
-
 def _by_start_end(starts, ends) -> np.ndarray:
     """Positions of one chromosome's rows by (start, end): one stable sort of a packed key, so rows
     that share both keep their order."""
@@ -851,15 +815,15 @@ def _layered(s, e, t):
     """One chromosome's entries (int32 / int32 / uint32), given in (start, end, track id) order,
     stored layer by layer: (starts, ends, track ids, 6 int64 offsets), each frozen."""
     if not len(s):
-        return (_frozen(np.zeros(0, np.int32)), _frozen(np.zeros(0, np.int32)),
-                _frozen(np.zeros(0, np.uint32)), _frozen(np.zeros(_N_BLOCKS + 1, np.int64)))
+        return (own(np.zeros(0, np.int32)), own(np.zeros(0, np.int32)),
+                own(np.zeros(0, np.uint32)), own(np.zeros(_N_BLOCKS + 1, np.int64)))
     lay = Layers(s, e)
     sizes = np.zeros(_N_BLOCKS, np.int64)                   # fewer layers leave empty blocks
     sizes[:len(lay.ranks)] = [len(r) for r in lay.ranks]
     sizes[-1] = len(lay.rest)
     offsets = np.concatenate(([0], np.cumsum(sizes)))
     perm = np.concatenate([*lay.ranks, lay.rest])
-    return _frozen(s[perm]), _frozen(e[perm]), _frozen(t[perm]), _frozen(offsets)
+    return own(s[perm]), own(e[perm]), own(t[perm]), own(offsets)
 
 
 def _index(buckets, keep_track, chrom_names):
@@ -927,21 +891,6 @@ def _weights(weights, groups, kept, single) -> dict:
     return out
 
 
-def _reporter(progress, total: int, desc: str):
-    """(tick(done) or None, close() or None) for ``progress``: None, True (a stderr bar) or a
-    callable(done, total)."""
-    if progress is None or progress is False:
-        return None, None
-    if progress is True:
-        import sys
-        from tqdm import tqdm
-        bar = tqdm(total=total, desc=desc, file=sys.stderr)
-        return (lambda done: bar.update(done - bar.n)), bar.close
-    if callable(progress):
-        return (lambda done: progress(done, total)), None
-    raise TypeError("progress must be None, True or a callable(done, total)")
-
-
 # ---- persistence helpers ---------------------------------------------------
 
 
@@ -961,35 +910,21 @@ def _read_meta(path):
 # ---- reading BED files -----------------------------------------------------
 
 
-def _open_text(path):
-    import gzip
-    return gzip.open(path, "rt") if str(path).endswith(".gz") else open(path)
-
-
-def _header_lines(path) -> int:
-    """Leading ``#`` / ``track`` / ``browser`` / blank lines."""
-    skip = 0
-    with _open_text(path) as f:
-        for line in f:
-            if line.strip() and not line.startswith(("#", "track", "browser")):
-                break
-            skip += 1
-    return skip
+def _bed_error(path, exc) -> ValueError:
+    return ValueError(f"{path}: cannot read as a tab-separated BED file: {exc}")
 
 
 def _read_bed(path):
     """(distinct chromosome names, codes into them, starts int64, ends int64) of one BED file."""
     import polars as pl
+
+    from .backends.tables import _first_data_line, read_text
     empty = ([], np.zeros(0, np.int64), np.zeros(0, np.int64), np.zeros(0, np.int64))
-    skip = _header_lines(path)
-    try:
-        df = pl.read_csv(path, separator="\t", has_header=False, skip_rows=skip, columns=[0, 1, 2],
-                         infer_schema=False, quote_char=None, truncate_ragged_lines=True)
-        df.columns = ["chrom", "start", "end"]     # by position: polars' default names differ by version
-    except pl.exceptions.NoDataError:
+    skip, fields = _first_data_line(path, None)
+    if not fields:
         return empty
-    except Exception as e:                                  # noqa: BLE001 — polars has many error classes
-        raise ValueError(f"{path}: cannot read as a tab-separated BED file: {e}") from None
+    df = read_text(path, [0, 1, 2], skip, error=_bed_error)
+    df.columns = ["chrom", "start", "end"]
     df = df.filter(pl.any_horizontal(pl.all().is_not_null()))          # blank lines
     if not len(df):
         return empty

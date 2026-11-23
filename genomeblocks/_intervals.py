@@ -17,6 +17,8 @@ from __future__ import annotations
 
 import numpy as np
 
+from ._props import own
+
 STRIDE_BITS = 40
 STRIDE = np.int64(1) << STRIDE_BITS          # > any chromosome length (1.1e12)
 _I64 = np.int64
@@ -35,17 +37,6 @@ def _no_pairs():
 def _index_dtype(*sizes):
     """int32 indices for scipy's compiled passes when every size fits, else int64."""
     return np.int32 if max(sizes) < 2**31 - 1 else _I64
-
-
-def _readonly(*arrays):
-    for a in arrays:
-        if a is not None:
-            a.flags.writeable = False
-
-
-def _frozen(a):
-    a.flags.writeable = False
-    return a
 
 
 def _by_row(x, order):
@@ -260,7 +251,7 @@ class IntervalForm:
             if bool((order[1:] > order[:-1]).all()):
                 order = None
         nested = n > 1 and bool((ge[1:] < ge[:-1]).any())
-        _readonly(order, gs, ge)
+        own(order, gs, ge)
         return cls(n, order, gs, ge, nested)
 
     def _kept(self, slot, build):
@@ -278,22 +269,22 @@ class IntervalForm:
     @property
     def _sorted_ends(self):
         """Axis ends in ascending order: the end column itself when the table is not nested."""
-        return self._kept("_ends", lambda: _frozen(np.sort(self.ge)) if self.nested else self.ge)
+        return self._kept("_ends", lambda: own(np.sort(self.ge)) if self.nested else self.ge)
 
     @property
     def _run_max(self):
         """Running maximum of the ends in start order: the end column itself when not nested."""
-        return self._kept("_reach", lambda: _frozen(np.maximum.accumulate(self.ge)) if self.nested else self.ge)
+        return self._kept("_reach", lambda: own(np.maximum.accumulate(self.ge)) if self.nested else self.ge)
 
     @property
     def _run_argmax(self):
         """First position of the running maximum of the ends."""
-        return self._kept("_reach_at", lambda: _frozen(running_argmax(self.ge)))
+        return self._kept("_reach_at", lambda: own(running_argmax(self.ge)))
 
     @property
     def _zero_starts(self):
         """Axis starts of the zero-length rows, ascending."""
-        return self._kept("_zeros", lambda: _frozen(self.gs[self.ge == self.gs]))
+        return self._kept("_zeros", lambda: own(self.gs[self.ge == self.gs]))
 
     @property
     def _group_lowest(self):
@@ -309,7 +300,7 @@ class IntervalForm:
             shift *= m                                           # each group below every later group
             low = np.minimum.accumulate((self.order - shift)[::-1])[::-1]
             low += shift
-            return _frozen(low)
+            return own(low)
         return self._kept("_lowest", build)
 
     def _to_rows(self, x):
@@ -486,7 +477,7 @@ class IntervalForm:
             return self
         delta <<= STRIDE_BITS
         gs, ge = self.gs + delta, self.ge + delta
-        _readonly(gs, ge)
+        own(gs, ge)
         return IntervalForm(self.n, self.order, gs, ge, self.nested)
 
 
@@ -541,7 +532,7 @@ class Layers:
             pos, s, e = pos[keep], s[keep], e[keep]
         self.rest = pos
         self._rest = (s, e, np.maximum.accumulate(e)) if len(pos) else None
-        _readonly(self.rest, *self.ranks, *(x for cols in self._cols for x in cols),
+        own(self.rest, *self.ranks, *(x for cols in self._cols for x in cols),
                   *(self._rest or ()))
 
     def _hits(self, s, e):

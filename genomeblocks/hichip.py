@@ -24,18 +24,10 @@ from typing import Iterator
 import numpy as np
 
 from .genome import Genome, _check_names, read_sizes
-from .loci import Loci
-
-_BUILD = "build one with Loci.make, Loci.from_frame or Loci.from_records"
+from .loci import Loci, _need_loci
 
 # HiC-Pro allValidPairs: readID chr1 pos1 strand1 chr2 pos2 strand2 size [frag1 frag2 mapq1 mapq2 ...]
 _AVP = {"chr1": 1, "pos1": 2, "strand1": 3, "chr2": 4, "pos2": 5, "strand2": 6}
-
-
-def _need_loci(x, what: str) -> Loci:
-    if not isinstance(x, Loci):
-        raise TypeError(f"{what} must be a Loci, not {type(x).__name__}: {_BUILD}")
-    return x
 
 
 def _weights(L: Loci, count) -> np.ndarray | None:

@@ -42,8 +42,7 @@ def _axes_grid(ax, shape, what):
 def group_mask(loci, rows) -> np.ndarray:
     """Boolean mask over ``loci`` for one group: a boolean mask (returned as is), row numbers,
     or a ``Loci`` matched by chromosome, start and end (strand ignored)."""
-    from .loci import Loci
-    from .signal import _need_loci
+    from .loci import Loci, _need_loci
     _need_loci(loci)
     n = len(loci)
     if isinstance(rows, Loci):
@@ -203,7 +202,8 @@ def compare_heatmap(a, b, bigwigs, *, a_name: str = "A", b_name: str = "B", comm
         ``(axes, union, S, groups)``: the Axes array of ``plot_heatmap``, the union ``Loci``, the
         cube plotted, and ``{block name: boolean mask over union}``.
     """
-    from .signal import _need_loci, signal, tmm
+    from .loci import _need_loci
+    from .signal import signal, tmm
     _need_loci(a, "a")
     b = a._check(_need_loci(b, "b"))
     a_only, b_only, common = a - b, b - a, a & b

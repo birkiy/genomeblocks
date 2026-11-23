@@ -18,16 +18,9 @@ import warnings
 import numpy as np
 
 from . import _intervals as K
-from .loci import Loci
+from .loci import Loci, _need_loci
 
-_BUILD = "build one with Loci.make, Loci.from_frame or Loci.from_records"
 _FIXED = ("span", "n_bins", "agg")                       # what call_se reads, not the caller's choice
-
-
-def _need_loci(x, what: str) -> Loci:
-    if not isinstance(x, Loci):
-        raise TypeError(f"{what} must be a Loci, not {type(x).__name__}: {_BUILD}")
-    return x
 
 
 def knee(values, *, descending: bool = True) -> tuple[int, np.ndarray]:

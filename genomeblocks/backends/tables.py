@@ -13,21 +13,33 @@ from typing import Dict, Sequence
 import numpy as np
 
 
-def _open_text(path):
-    return gzip.open(path, "rt") if str(path).endswith(".gz") else open(path)
+_HEADER = ("#", "track", "browser")
 
 
-def _first_data_line(path, max_lines: int = 50):
-    """(header lines before it, tab-separated fields of the first data line; [] when none)."""
+def _open_text(path, mode: str = "rt", *, suffixes=(".gz",), any_case: bool = False):
+    """A text file, plain or gzip: gzip when the name ends with one of ``suffixes`` (compared in
+    lower case with ``any_case``)."""
+    name = str(path).lower() if any_case else str(path)
+    return gzip.open(path, mode) if name.endswith(suffixes) else open(path, mode)
+
+
+def _first_data_line(path, max_lines: int | None = 50, *, header=_HEADER, is_header=None, eol: str = "\n",
+                     opener=_open_text):
+    """(header lines before it, tab-separated fields of the first data line; [] when none).
+
+    Header lines: blank lines, lines starting with one of ``header``, and lines whose fields
+    ``is_header`` holds for. More than ``max_lines`` of them (None: no limit) count as no data line.
+    Fields are the line without the trailing ``eol`` characters, split at tabs."""
     skip = 0
-    with _open_text(path) as f:
+    with opener(path) as f:
         for line in f:
-            if not line.strip() or line.startswith(("#", "track", "browser")):
+            fields = line.rstrip(eol).split("\t")
+            if not line.strip() or line.startswith(header) or (is_header is not None and is_header(fields)):
                 skip += 1
-                if skip > max_lines:
+                if max_lines is not None and skip > max_lines:
                     break
                 continue
-            return skip, line.rstrip("\n").split("\t")
+            return skip, fields
     return skip, []
 
 
@@ -50,6 +62,22 @@ def _parse_error(path, exc, column=None) -> ValueError:
         f"Loci.from_frame(polars.read_csv(path, separator='\\t'))")
 
 
+def read_text(path, columns: Sequence[int], skip: int, *, error=_parse_error):
+    """Columns ``columns`` (0-based) of a headerless TSV after ``skip`` header lines, as a polars
+    frame of strings named ``c<column>`` in file order. Rows longer than needed are cut, missing
+    fields are null, a ``#`` inside a data field is data (as for bedtools / UCSC). A file polars
+    cannot read raises ``error(path, exception)`` (a ``ValueError``)."""
+    import polars as pl
+    order = sorted(set(columns))                     # polars returns columns in file order
+    try:
+        df = pl.read_csv(path, separator="\t", has_header=False, skip_rows=skip, columns=order,
+                         infer_schema_length=0, quote_char=None, truncate_ragged_lines=True)
+        df.columns = [f"c{c}" for c in order]        # by position: polars' default names differ by version
+    except Exception as e:                           # noqa: BLE001 — polars has many error classes
+        raise error(path, e) from None
+    return df
+
+
 def read_columns(path, columns: Sequence[int], *, ints: Sequence[int] = (),
                  floats: Sequence[int] = ()) -> Dict[int, np.ndarray]:
     """Columns ``columns`` (0-based) of a headerless TSV as numpy arrays.
@@ -64,17 +92,10 @@ def read_columns(path, columns: Sequence[int], *, ints: Sequence[int] = (),
         return {c: np.zeros(0, np.int64 if c in ints else (np.float64 if c in floats else object))
                 for c in columns}
     import polars as pl
-    order = sorted(set(columns))                     # polars returns columns in file order
-    names = {c: f"c{c}" for c in order}
-    try:
-        df = pl.read_csv(path, separator="\t", has_header=False, skip_rows=skip, columns=order,
-                         infer_schema_length=0, quote_char=None, truncate_ragged_lines=True)
-        df.columns = [names[c] for c in order]       # by position: polars' default names differ by version
-    except Exception as e:                           # noqa: BLE001 — polars has many error classes
-        raise _parse_error(path, e) from None
+    df = read_text(path, columns, skip)
     out = {}
     for c in columns:
-        s = df[names[c]]
+        s = df[f"c{c}"]
         if c in ints:
             try:
                 out[c] = s.cast(pl.Int64).to_numpy()

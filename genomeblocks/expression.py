@@ -45,8 +45,8 @@ from typing import Dict, List, Optional
 
 import numpy as np
 
-from ._props import Props, freeze
-from ._table import TableMixin
+from ._props import Props, freeze, own
+from ._table import FrameTable
 
 LEVELS = ("gene", "transcript", "loci")
 HOW = ("counts", "scaled_tpm", "length_scaled_tpm")
@@ -71,13 +71,6 @@ _FILE_TAILS = (".gz", ".txt", ".tsv", ".csv", ".tab", ".counts", ".count", ".gen
 _GZIP = (".gz", ".bgz")
 _OTHER_COMPRESSION = (".bz2", ".xz", ".zst", ".zstd", ".lz4", ".lzma", ".7z")
 _IGNORED = "ignored non-numeric column(s)"
-
-
-def _own(a: np.ndarray) -> np.ndarray:
-    """Mark an array this module just created read-only, so the constructor
-    shares it instead of copying it a second time."""
-    a.flags.writeable = False
-    return a
 
 
 # ── input files ─────────────────────────────────────────────────────────────
@@ -758,7 +751,7 @@ def _summarise(layers: Dict[str, np.ndarray], target: np.ndarray, n_targets: int
             scale = np.where(tot > 0, lib / tot, 0.0)
         out["counts"] = new * scale
     for k in out:
-        out[k] = _own(np.where(none, np.nan, out[k]))
+        out[k] = own(np.where(none, np.nan, out[k]))
     return out
 
 
@@ -791,7 +784,7 @@ def _row_ids(rows, level):
 def _row_names(rows, level):
     if _is_genes(rows):
         if level == "transcript":
-            return _own(rows.genes["gene_name"][rows.transcripts["gene"]])
+            return own(rows.genes["gene_name"][rows.transcripts["gene"]])
         return rows.genes["gene_name"]
     return None
 
@@ -824,7 +817,7 @@ def _object_array(v) -> np.ndarray:
     """``v`` as a read-only 1-D object array (a read-only object array is shared, anything else copied once)."""
     if isinstance(v, np.ndarray):
         return freeze(v, object)
-    return _own(_list_to_object(list(v)))
+    return own(_list_to_object(list(v)))
 
 
 def _list_to_object(v: list) -> np.ndarray:
@@ -835,7 +828,7 @@ def _list_to_object(v: list) -> np.ndarray:
 
 # ── the table ───────────────────────────────────────────────────────────────
 
-class Expression(TableMixin):
+class Expression(FrameTable):
     """A features x samples matrix aligned to the records of a Genes or the rows of a Loci.
 
     ``E.counts``, ``E.tpm``, ``E.length`` and ``E.layers[name]`` are
@@ -963,8 +956,8 @@ class Expression(TableMixin):
                 raise ValueError(f"{len(sample_names)} sample_names for {len(t.samples)} samples")
             t.samples = [str(s) for s in sample_names]
         # every array of t was made by the reader: marked read-only in place, the constructor shares them
-        E = cls({k: _own(v) for k, v in t.layers.items()}, t.samples, ids=_own(t.ids),
-                names=None if t.names is None else _own(t.names),
+        E = cls({k: own(v) for k, v in t.layers.items()}, t.samples, ids=own(t.ids),
+                names=None if t.names is None else own(t.names),
                 level=t.level,
                 filename=paths[0] if len(paths) == 1 else os.path.commonpath([os.path.abspath(p) for p in paths]),
                 meta={"format": t.fmt, "sources": len(paths)})
@@ -1078,20 +1071,20 @@ class Expression(TableMixin):
                 raise ValueError("level= must be 'loci' (or None) with loci=")
             match_level = want = "loci"
         else:
-            own = self.level
+            have = self.level
             if want is None:
-                want = "gene" if own in (None, "gene", "transcript") else own
+                want = "gene" if have in (None, "gene", "transcript") else have
             if want not in ("gene", "transcript"):
                 raise ValueError(f"level must be 'gene' or 'transcript' with genes=, got {want!r}")
-            if own == "gene" and want == "transcript":
+            if have == "gene" and want == "transcript":
                 raise ValueError("a gene-level table cannot be aligned to transcripts")
-            match_level = "transcript" if own == "transcript" else want
+            match_level = "transcript" if have == "transcript" else want
         idx, rule, n_hit = _match(self._ids, rows, match_level, key)
         if n_hit == 0:
             raise ValueError(f"none of the {len(self._ids)} input ids matches the {match_level} table (tried {rule!r}); "
                              f"first ids: {self._ids[:3].tolist()} — pass key= to name the id kind")
         n_rows = _record_count(rows, match_level)
-        unmatched = _own(self._ids[idx < 0])
+        unmatched = own(self._ids[idx < 0])
         if strict and len(unmatched):
             raise ValueError(f"{len(unmatched)} of {len(self._ids)} input ids match no {match_level} row "
                              f"(first: {unmatched[:3].tolist()}); strict=False keeps going")
@@ -1411,12 +1404,6 @@ class Expression(TableMixin):
         """The sample names (the columns of the matrix)."""
         return self.sample_names
 
-    def head(self, n: int = 5):
-        return self.to_pandas().head(n)
-
-    def tail(self, n: int = 5):
-        return self.to_pandas().tail(n)
-
     def describe(self, *, min_value: Optional[float] = None):
         """A one-column summary; with ``min_value``, the rows of the default
         layer at or above it per sample (min / median / max over samples)."""
@@ -1517,13 +1504,13 @@ class Expression(TableMixin):
             meta = json.load(f)
         s = pq.read_table(os.path.join(path, "samples.parquet")).to_pandas().set_index("sample")
         feats = pq.read_table(os.path.join(path, "features.parquet"))
-        ids = _own(_list_to_object(feats.column("id").to_pylist()))
-        names = (_own(_list_to_object(feats.column("gene_name").to_pylist()))
+        ids = own(_list_to_object(feats.column("id").to_pylist()))
+        names = (own(_list_to_object(feats.column("gene_name").to_pylist()))
                  if "gene_name" in feats.schema.names else None)
         layers = {}
         for k in meta["layers"]:
             t = pq.read_table(os.path.join(path, f"{k}.parquet"))
-            layers[k] = _own(np.column_stack([t.column(c).to_numpy(zero_copy_only=False) for c in s.index.tolist()])
+            layers[k] = own(np.column_stack([t.column(c).to_numpy(zero_copy_only=False) for c in s.index.tolist()])
                              .astype(np.float64, copy=False)) if len(s) else np.zeros((len(ids), 0))
         level = meta.get("level")
         E = cls(layers, s, ids=ids, names=names, level=level, filename=meta.get("filename"),
@@ -1565,13 +1552,13 @@ class Expression(TableMixin):
 def _frozen_part(part: np.ndarray) -> np.ndarray:
     """A subset of a held array: a view of it is read-only already; a copy
     (mask, index array) is new and is marked read-only in place."""
-    return part if not isinstance(part, np.ndarray) or not part.flags.writeable else _own(part)
+    return part if not isinstance(part, np.ndarray) or not part.flags.writeable else own(part)
 
 
 def _dense_t(m) -> np.ndarray:
     """A (samples x features) AnnData matrix, dense or sparse, as a new (features x samples) float64 array."""
     m = m.toarray() if hasattr(m, "toarray") else np.asarray(m)
-    return _own(np.array(m.T, dtype=np.float64))
+    return own(np.array(m.T, dtype=np.float64))
 
 
 def _genes_error(G, key) -> KeyError:

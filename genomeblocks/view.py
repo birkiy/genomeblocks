@@ -38,14 +38,13 @@ import numpy as np
 
 from ._props import freeze
 from .genome import _check_names, _sort_key, read_sizes
-from .loci import Loci
+from .loci import _BUILD, Loci, _need_loci
 from .locus import Locus
 
 _HERE = Path(__file__).resolve().parent
 _AUTO = ["#46a8e4", "#ffa600", "#2a9d8f", "#d1495b", "#6a4c93", "#577590"]
 _MAX_CHROMS = 256                                       # chromosome codes travel as uint8
 _PAD = 250_000                                          # extent past the last CRE / gene without a size
-_BUILD_LOCI = "build one with Loci.make(path) or Loci.from_frame(df)"
 _TWO_LOCI = re.compile(r"\s+(?=[^\s:]+:)")              # whitespace before the next 'chrom:'
 
 
@@ -117,9 +116,7 @@ class View:
                                 f"build one with Architecture.make(cre, pairs)")
             L = architecture.loci
         elif cre is not None:
-            if not isinstance(cre, Loci):
-                raise TypeError(f"cre must be a Loci, not {type(cre).__name__}; {_BUILD_LOCI}")
-            L = cre
+            L = _need_loci(cre, "cre")
         else:
             raise ValueError("pass an Architecture or cre= (a Loci)")
         if not L.is_sorted:
@@ -191,7 +188,7 @@ class View:
         for _, v in items:
             if not (isinstance(v, Loci) or (isinstance(v, np.ndarray) and v.dtype == bool)):
                 raise TypeError(f"intervals {name!r}: a set is a Loci or a boolean mask over the CRE rows, "
-                                f"not {type(v).__name__}; {_BUILD_LOCI}")
+                                f"not {type(v).__name__}; build one with {_BUILD}")
         raw = []
         for k, v in items:
             si = self._sample(k) if (k is None or k in dict(self.samples) or color is None) else None

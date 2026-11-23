@@ -69,6 +69,7 @@ from typing import Optional, Sequence, Union
 
 import numpy as np
 
+from ._cores import Progress
 from .bedpe import Pairs
 from .genome import Genome, _check_names
 
@@ -142,11 +143,11 @@ def mustache(contacts, *, resolution: Optional[int] = None, chroms: Optional[Uni
             does not depend on it.
         progress: ``None``, ``True`` (a bar) or ``callable(done, total)``, called after each of the 4 steps.
     """
-    from .loops import _Progress, _bin_pairs, _contacts
+    from .loops import _bin_pairs, _contacts
     if not 0 < pt <= 1:
         raise ValueError("pt must be in (0, 1]")
     T = {}
-    with _Progress(progress, 4, "mustache") as step:
+    with Progress(progress, 4, "mustache") as step:
         t0 = time.perf_counter()
         C = _contacts(contacts, resolution)
         col = C._column(balance)

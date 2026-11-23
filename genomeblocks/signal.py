@@ -19,49 +19,10 @@ from typing import List, Tuple
 
 import numpy as np
 
-from ._cores import cores, half_cores
+from ._cores import Progress, cores, half_cores
+from .loci import _need_loci
 
-_LOCI_HINT = "build one with Loci.make, Loci.from_frame or Loci.from_records"
 _AGGS = ("mean", "min", "max", "sum", "std", "coverage")
-
-
-def _need_loci(x, what: str = "loci"):
-    from .loci import Loci
-    if not isinstance(x, Loci):
-        raise TypeError(f"{what} must be a Loci, not {type(x).__name__}: {_LOCI_HINT}")
-    return x
-
-
-class _Progress:
-    """Progress of a long call: ``True`` a tqdm bar, a callable ``(done, total)``, ``None`` silent."""
-    __slots__ = ("_bar", "_fn", "_done", "_total")
-
-    def __init__(self, progress, total: int):
-        self._bar, self._fn, self._done, self._total = None, None, 0, None if total is None else int(total)
-        if progress is True:
-            from tqdm import tqdm
-            self._bar = tqdm(total=self._total, dynamic_ncols=True)
-        elif callable(progress):
-            self._fn = progress
-        elif progress is not None and progress is not False:
-            raise TypeError(f"progress must be None, True or a callable(done, total), "
-                            f"not {type(progress).__name__}")
-
-    def update(self, k: int) -> None:
-        self._done += int(k)
-        if self._bar is not None:
-            self._bar.update(int(k))
-        elif self._fn is not None:
-            self._fn(self._done, self._total)
-
-    def close(self) -> None:
-        if self._bar is not None:
-            self._bar.close()
-
-
-def _progress(progress, total: int) -> _Progress:
-    """One progress reporter for ``progress=None | True | callable(done, total)``."""
-    return _Progress(progress, total)
 
 
 def _available_ram_bytes() -> int:
@@ -219,7 +180,7 @@ def signal(loci, bigwigs, *, n_bins: int = 200, flank: int = 3_000, agg: str = "
             import warnings
             warnings.warn("rows on chromosomes a bigWig lacks stay 0: " + "; ".join(lacking),
                           UserWarning, stacklevel=2)
-        bar = _progress(progress, n_loci * n_tracks)
+        bar = Progress(progress, n_loci * n_tracks)
         try:
             if workers <= 1:
                 step = 512

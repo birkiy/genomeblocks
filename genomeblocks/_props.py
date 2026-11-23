@@ -22,6 +22,16 @@ def freeze(values, dtype=None):
     return out
 
 
+def own(a, *more):
+    """``a`` (and ``more``), arrays the caller just built and nobody else holds, marked read-only
+    in place (no copy), so ``freeze`` and the owners share them instead of copying; None entries
+    are skipped. Returns ``a``."""
+    for x in (a, *more):
+        if x is not None:
+            x.flags.writeable = False
+    return a
+
+
 def _frozen_error(keys):
     names = ", ".join(repr(k) for k in sorted(keys, key=str))
     return ValueError(f"{names}: frozen key of this Props; it cannot be rebound or "

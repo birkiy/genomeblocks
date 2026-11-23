@@ -61,13 +61,15 @@ from typing import Optional, Tuple
 
 import numpy as np
 
+from ._cores import Progress
 from ._hiccups import HiCCUPS, hiccups
 from ._maps import MAPS, maps
 from ._mustache import Mustache, mustache
+from ._props import own
 from .bedpe import Pairs
 from .contacts import Contacts
 from .genome import Genome, _check_names, read_sizes
-from .loci import Loci
+from .loci import Loci, _need_loci
 
 __all__ = ["fithichip", "maps", "mustache", "hiccups", "FitHiChIP", "MAPS", "Mustache", "HiCCUPS"]
 
@@ -148,9 +150,9 @@ def fithichip(contacts, peaks: Loci, *, resolution: Optional[int] = None, chrom_
 
     from .stats import bh
 
-    _need_loci(peaks, "fithichip")
+    _need_loci(peaks, "fithichip: peaks")
     T = {}
-    with _Progress(progress, 7, "fithichip") as step:
+    with Progress(progress, 7, "fithichip") as step:
         t0 = time.perf_counter()
         C = _contacts(contacts, resolution)
         binsize = C.resolution
@@ -304,12 +306,6 @@ def _contacts(contacts, resolution) -> Contacts:
     return Contacts.open(contacts, resolution=resolution)
 
 
-def _need_loci(peaks, caller: str) -> None:
-    if not isinstance(peaks, Loci):
-        raise TypeError(f"{caller}: peaks must be a Loci, not {type(peaks).__name__}; build one with "
-                        f"Loci.make(path) or Loci.from_frame(df)")
-
-
 def _meet(peaks: Loci, against, allowed, where: str) -> np.ndarray:
     """Bool per row of ``peaks``: on a chromosome of ``allowed``. The naming check against ``against`` (a
     naming-style mismatch raises); one ``UserWarning`` with the count of the other rows."""
@@ -338,49 +334,15 @@ def _bin_pairs(genome: Genome, code1, bin1, code2, bin2, interval, cols, *, dist
     rank = genome.rank
     key = np.concatenate([(rank[code1] << 40) | bin1, (rank[code2] << 40) | bin2])
     u, inv = np.unique(key, return_inverse=True)
-    inv = inv.astype(np.int64, copy=False)
-    inv.flags.writeable = False
+    inv = own(inv.astype(np.int64, copy=False))
     codes = np.argsort(rank).astype(np.int32)[u >> 40]
     bins = u & ((1 << 40) - 1)
     starts, ends = interval(codes, bins)
     anchors = Loci(codes, starts, ends, genome=genome, is_sorted=True)
-    cols = {k: _ro(np.asarray(v)) for k, v in cols.items()}
+    cols = {k: own(np.asarray(v)) for k, v in cols.items()}
     if distinct:
         return Pairs._new(anchors, inv[:n], inv[n:], cols)
     return Pairs(anchors, inv[:n], inv[n:], cols)
-
-
-def _ro(x: np.ndarray) -> np.ndarray:
-    """``x`` (an array this module just made) marked read-only, so ``Props`` stores it without a copy."""
-    x.flags.writeable = False
-    return x
-
-
-class _Progress:
-    """``progress=None | True | callable(done, total)``: ``step()`` after each step of ``timings``."""
-
-    def __init__(self, progress, total: int, desc: str):
-        if not (progress is None or progress is False or progress is True or callable(progress)):
-            raise TypeError("progress is None, True or callable(done, total)")
-        self.fn = progress if callable(progress) else None
-        self.total, self.done, self.bar = total, 0, None
-        if progress is True:
-            from tqdm.auto import tqdm
-            self.bar = tqdm(total=total, desc=desc, dynamic_ncols=True)
-
-    def __enter__(self):
-        return self.step
-
-    def __exit__(self, *exc):
-        if self.bar is not None:
-            self.bar.close()
-
-    def step(self):
-        self.done += 1
-        if self.bar is not None:
-            self.bar.update(1)
-        elif self.fn is not None:
-            self.fn(self.done, self.total)
 
 
 # ── pieces ─────────────────────────────────────────────────────────────────

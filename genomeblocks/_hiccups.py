@@ -82,6 +82,7 @@ from typing import Dict, Optional, Sequence, Union
 
 import numpy as np
 
+from ._cores import Progress
 from .bedpe import Pairs
 from .genome import Genome
 
@@ -187,7 +188,7 @@ def hiccups(contacts, *, resolutions: Sequence[int] = (5000, 10000, 25000), bala
     """
     import pandas as pd
 
-    from .loops import _contacts, _Progress
+    from .loops import _contacts
 
     T = {}
     res_list = [int(r) for r in resolutions]
@@ -204,7 +205,7 @@ def hiccups(contacts, *, resolutions: Sequence[int] = (5000, 10000, 25000), bala
     enriched, pixels, thr_tables = {}, {}, {}
     names = sizes = None
     counts = []
-    with _Progress(progress, 5 * len(res_list) + 1, "hiccups") as step:
+    with Progress(progress, 5 * len(res_list) + 1, "hiccups") as step:
         for res in res_list:
             P = params[res]
             t0 = time.perf_counter()

@@ -36,3 +36,18 @@ class TableMixin:
     @property
     def shape(self):
         return (len(self), len(self.columns))
+
+
+class FrameTable(TableMixin):
+    """A table whose rows are its ``to_pandas()`` frame: ``to_arrow``, ``head`` and ``tail`` come
+    from that frame."""
+
+    def to_arrow(self):
+        import pyarrow as pa
+        return pa.Table.from_pandas(self.to_pandas(), preserve_index=False)
+
+    def head(self, n: int = 5):
+        return self.to_pandas().head(n)
+
+    def tail(self, n: int = 5):
+        return self.to_pandas().tail(n)

@@ -146,14 +146,6 @@ def _col(df, name) -> np.ndarray:
     return s.to_numpy()
 
 
-def _strand_codes(values) -> np.ndarray:
-    v = np.asarray(values).astype(str)
-    out = np.zeros(len(v), np.int8)
-    out[(v == "+") | (v == "1")] = 1
-    out[(v == "-") | (v == "-1")] = 2
-    return out
-
-
 def loci_from_frame(df, chrom=None, start=None, end=None, strand=None, *, keep=True,
                     genome: Optional[Genome] = None, on_duplicate: str = "raise"):
     """Loci from any table :func:`frame` accepts; row order kept.
@@ -166,7 +158,7 @@ def loci_from_frame(df, chrom=None, start=None, end=None, strand=None, *, keep=T
     position. ``keep=True`` keeps every other column (a list keeps those).
     A repeated interval raises unless ``on_duplicate='first'``."""
     import narwhals as nw
-    from .loci import Loci, _encode
+    from .loci import Loci, _encode, _strand_codes
     if on_duplicate not in ("raise", "first"):
         raise ValueError(f"on_duplicate is 'raise' or 'first', not {on_duplicate!r}")
     f = df if isinstance(df, nw.DataFrame) else frame(df)
@@ -203,7 +195,7 @@ def loci_from_frame(df, chrom=None, start=None, end=None, strand=None, *, keep=T
         extra = []
     codes = _encode(g, _col(f, c).astype(object), stacklevel=5) if len(f) else np.zeros(0, np.int32)
     return Loci(codes, _col(f, s).astype(np.int64), _col(f, e).astype(np.int64),
-                _strand_codes(_col(f, d)) if d is not None else None,
+                _strand_codes(_col(f, d), numeric=True) if d is not None else None,
                 genome=g, cols={str(k): _col(f, k) for k in extra}, on_duplicate=on_duplicate)
 
 
@@ -511,7 +503,8 @@ def liftover(L, chain_file: str, *, min_match: float = 0.95, verbose: bool = Tru
         from pyliftover import LiftOver
     except ImportError:
         raise ImportError("Loci.liftover needs pyliftover: pip install pyliftover") from None
-    from .loci import _SCODE, STRANDS, Loci, _frozen, _repeated
+    from ._props import own
+    from .loci import _SCODE, STRANDS, Loci, _repeated
     key = (os.path.abspath(chain_file), os.path.getmtime(chain_file), os.path.getsize(chain_file))
     lo = _LIFTOVER_CACHE.get(key)
     if lo is None:
@@ -555,8 +548,7 @@ def liftover(L, chain_file: str, *, min_match: float = 0.95, verbose: bool = Tru
         raise ValueError(f"liftover: rows {int(rows[a])} and {int(rows[b])} both lift to "
                          f"{ch[b]}:{st[b]}-{en[b]}({STRANDS[strands[b]]}); a Loci holds each interval once: "
                          f"merge() first")
-    out = Loci._new(g, _frozen(codes), _frozen(starts), _frozen(ends), _frozen(strands),
-                    {"source_row": _frozen(rows)})
+    out = Loci._new(g, own(codes), own(starts), own(ends), own(strands), {"source_row": own(rows)})
     if verbose:
         print(f"[INFO] liftover: {len(L)} → {len(out)} ({len(L) - len(out)} dropped, min_match={min_match})")
     return out

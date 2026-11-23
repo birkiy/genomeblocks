@@ -84,10 +84,11 @@ from typing import Dict, Optional, Sequence, Tuple
 
 import numpy as np
 
+from ._cores import Progress
 from .bedpe import PAIRS_FORMAT_COLUMNS, Pairs
 from .contacts import Contacts
 from .genome import Genome
-from .loci import Loci
+from .loci import Loci, _need_loci
 
 # strand columns (0-based) of the pairs layouts genomeblocks.bedpe knows
 PAIRS_STRAND_COLUMNS = {"allvalidpairs": (3, 6), "pairs": (5, 6), "juicer": (1, 5)}
@@ -187,9 +188,9 @@ def maps(pairs_or_cool, peaks: Loci, *, features, resolution: int = 5000, binnin
     """
     import pandas as pd
 
-    from .loops import _Progress, _bin_pairs, _contacts, _meet, _need_loci
+    from .loops import _bin_pairs, _contacts, _meet
 
-    _need_loci(peaks, "maps")
+    _need_loci(peaks, "maps: peaks")
     T = {}
     B = int(resolution)
     chroms = list(chroms) if chroms is not None else [f"chr{i}" for i in range(1, 23)] + ["chrX"]
@@ -197,7 +198,7 @@ def maps(pairs_or_cool, peaks: Loci, *, features, resolution: int = 5000, binnin
     rng = float(binning_range) / float(B)                 # MAPS's BIN_RANGE (a float)
     max_d = int(np.floor(rng))
 
-    with _Progress(progress, 5, "maps") as step:
+    with Progress(progress, 5, "maps") as step:
         # ── genomic features ──
         t0 = time.perf_counter()
         feat = _read_features(features, chroms, B)
@@ -345,55 +346,22 @@ def _read_features(features, chroms, B) -> Dict[str, tuple]:
     return out
 
 
-def _pairs_reader(filename, format, columns, strand_columns, chunksize):
+def _maps_pairs(filename, format, columns, strand_columns, chunksize):
     """Batches of ``chunksize`` rows of chrom1, pos1, chrom2, pos2, strand1, strand2 as polars frames
-    (strings; positions int64), parsed from the file's text blocks (plain or gzip) as
-    ``bedpe.read_pairs_chunks`` reads them, so a large file is never held whole."""
-    import polars as pl
-
-    from .bedpe import _first_pairs_fields, _pairs_format, _text_blocks
+    (strings; positions int64), streamed by ``bedpe``'s pairs reader. Rows wider than the first data
+    line are cut, as MAPS reads them."""
+    from .bedpe import _first_pairs_fields, _known_format, _read_pairs
     fields = _first_pairs_fields(filename)
     if columns is None:
-        if format == "auto":
-            format = _pairs_format(fields)
-        if format not in PAIRS_FORMAT_COLUMNS:
-            raise ValueError(f"Unknown pairs format: {format!r}. Known: {sorted(PAIRS_FORMAT_COLUMNS)}, "
-                             f"or pass columns=(c1, p1, c2, p2) and strand_columns=(s1, s2).")
+        format = _known_format(format, fields, "columns=(c1, p1, c2, p2) and strand_columns=(s1, s2)")
         columns = PAIRS_FORMAT_COLUMNS[format]
         if strand_columns is None:
             strand_columns = PAIRS_STRAND_COLUMNS[format]
     elif strand_columns is None:
         raise ValueError("MAPS needs strands: pass strand_columns=(s1, s2) with columns=")
     use = tuple(int(c) for c in (*columns, *strand_columns))
-    if max(use) >= len(fields):
-        raise ValueError(f"{filename}: the first data line has {len(fields)} fields, so no column {max(use)} "
-                         f"(chrom1, pos1, chrom2, pos2, strand1, strand2 = {use}, 0-based)")
-    names = ("chrom1", "pos1", "chrom2", "pos2", "strand1", "strand2")
-    schema = {f"c{i}": pl.String for i in range(len(fields))}
-    pick = [pl.col(f"c{c}").cast(pl.Int64 if n.startswith("pos") else pl.String).alias(n)
-            for c, n in zip(use, names)]
-    pending, have = [], 0
-    for block in _text_blocks(filename):
-        try:
-            df = pl.read_csv(block, separator="\t", has_header=False, comment_prefix="#", quote_char=None,
-                             schema=schema, columns=sorted(set(use)), truncate_ragged_lines=True).select(pick)
-        except pl.exceptions.NoDataError:                # a block of comment lines only
-            continue
-        except Exception as e:                           # noqa: BLE001 — polars has many error classes
-            raise ValueError(f"{filename}: cannot read as a tab-separated pairs file: {e}") from None
-        if df.null_count().sum_horizontal().item():
-            df = df.filter(~pl.all_horizontal(pl.all().is_null()))          # blank lines
-            if df.null_count().sum_horizontal().item():
-                raise ValueError(f"{filename}: a data row lacks one of the columns chrom1, pos1, chrom2, pos2, "
-                                 f"strand1, strand2 = {use} (0-based)")
-        pending.append(df)
-        have += df.height
-        while have >= chunksize:
-            whole = pending[0] if len(pending) == 1 else pl.concat(pending, rechunk=False)
-            yield whole.slice(0, chunksize)
-            pending, have = [whole.slice(chunksize)], have - chunksize
-    if have:
-        yield pending[0] if len(pending) == 1 else pl.concat(pending, rechunk=False)
+    return _read_pairs(filename, fields, use, ("chrom1", "pos1", "chrom2", "pos2", "strand1", "strand2"),
+                       chunksize, cut_wide=True)
 
 
 def _codes(series, lut: dict) -> np.ndarray:
@@ -410,7 +378,7 @@ def _scan_pairs(filename, chroms, B, short_cutoff, max_d, format, columns, stran
     nbmax = 1 << 22                                        # bins per chromosome in the key
     keys, kcnt, short_keys = [], [], []
     totals = np.zeros(len(chroms), np.int64)
-    for ch in _pairs_reader(filename, format, columns, strand_columns, chunksize):
+    for ch in _maps_pairs(filename, format, columns, strand_columns, chunksize):
         c1 = _codes(ch["chrom1"], cidx)
         c2 = _codes(ch["chrom2"], cidx)
         ok = (c1 >= 0) & (c1 == c2)

@@ -56,12 +56,6 @@ def _locus_text(loci) -> str:
     return " ".join(f"{x.chrom}:{x.start + 1}-{x.end}" for x in loci)
 
 
-def _used_names(L: Loci) -> list:
-    names = L.genome.names
-    used = np.flatnonzero(np.bincount(L.codes, minlength=len(names))) if len(L) else []
-    return [names[c] for c in used]
-
-
 def _bed_loci(L: Loci) -> str:
     """BED6, name = uid, score 0."""
     return "\n".join(f"{c}\t{s}\t{e}\t{n}\t0\t{d}" for c, s, e, n, d in
@@ -197,7 +191,7 @@ def igv_html(path, *, regions, loci=None, genes=None, signal=None, architecture=
     regions = list(regions)
     region_loci = [_loci_of(r) for r in regions]
     windows = [(x.chrom, max(0, x.start - flank), x.end + flank) for rl in region_loci for x in rl]
-    names = list(dict.fromkeys([c for c, _, _ in windows] + [n for L in loci.values() for n in _used_names(L)]))
+    names = list(dict.fromkeys([c for c, _, _ in windows] + [n for L in loci.values() for n in L._used_names()]))
     tracks, sizes = [], {}
 
     def add(name, text, cfg):

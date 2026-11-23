@@ -21,42 +21,13 @@ import numpy as np
 if TYPE_CHECKING:
     import pandas as pd
 
-from ._cores import half_cores
+from ._cores import Progress, half_cores
 from .backends.motifs import Block, Library, load_motifs, write_meme  # noqa: F401  (re-exported)
 
 _ALTERNATIVES = ("two-sided", "greater", "less")
 
 
 # ── shared helpers ─────────────────────────────────────────────────────────
-
-class _progress:
-    """Progress over ``total`` units: ``True`` shows a tqdm bar, a callable is
-    called as ``progress(done, total)`` after each update, ``None`` / ``False``
-    report nothing."""
-
-    def __init__(self, progress, total: int):
-        self.total, self.done = total, 0
-        self._bar = self._fn = None
-        if progress is True:
-            from tqdm import tqdm
-            self._bar = tqdm(total=total, dynamic_ncols=True)
-        elif callable(progress):
-            self._fn = progress
-        elif progress not in (None, False):
-            raise TypeError(f"progress must be None, True or a callable(done, total), "
-                            f"not {type(progress).__name__}")
-
-    def update(self, k: int = 1):
-        self.done += k
-        if self._bar is not None:
-            self._bar.update(k)
-        elif self._fn is not None:
-            self._fn(self.done, self.total)
-
-    def close(self):
-        if self._bar is not None:
-            self._bar.close()
-
 
 def _check_alternative(alternative):
     if alternative not in _ALTERNATIVES:
@@ -161,7 +132,7 @@ def _count_matrix(seqs, lib, thr, both, workers, progress):
     workers = _workers(workers, n_m, len(seqs))
     chunk = max(1, n_m // (workers * 4)) if workers > 1 else max(1, min(64, n_m))
     batches = [np.arange(k, min(k + chunk, n_m)) for k in range(0, n_m, chunk)]
-    bar = _progress(progress, len(batches))
+    bar = Progress(progress, len(batches))
     try:
         if workers == 1:
             _init(seqs, mats, thr, both)
@@ -202,10 +173,8 @@ def scan_motifs_matrix(loci, fasta, motifs, *, format: str = "jaspar", r: int = 
         progress: None, True (a bar) or callable(done, total) over motif batches.
     """
     import pandas as pd
-    from .loci import Loci
-    if not isinstance(loci, Loci):
-        raise TypeError(f"loci must be a Loci, not {type(loci).__name__}; build one with "
-                        f"Loci.make(path) or Loci.from_frame(df)")
+    from .loci import _need_loci
+    _need_loci(loci)
     lib = load_motifs(motifs, format=format)
     thr = _thresholds(lib, threshold, pvalue)
     seqs = _windows(loci, fasta, r)
@@ -243,7 +212,7 @@ def bootstrap_enrichment(groups: dict, ref: "pd.DataFrame", *, boot: int = 100, 
     for df in groups.values():
         all_motifs.update(df.columns)
     cols = sorted(all_motifs)
-    bar = _progress(progress, (1 + len(groups)) * boot)
+    bar = Progress(progress, (1 + len(groups)) * boot)
 
     def _boot_mean(mat):
         arr = mat.reindex(columns=cols, fill_value=0.0).to_numpy(copy=False, dtype=float)
@@ -447,7 +416,7 @@ def _pwm_distance_matrix(pwms, *, min_overlap=5, workers=None, progress=None):
         workers = 1
 
     if workers == 1:
-        bar = _progress(progress, len(pairs))
+        bar = Progress(progress, len(pairs))
         try:
             for i, j in pairs:
                 D[i, j] = D[j, i] = 1.0 - _pwm_similarity(pwms[i], pwms[j], min_overlap=min_overlap)
@@ -457,7 +426,7 @@ def _pwm_distance_matrix(pwms, *, min_overlap=5, workers=None, progress=None):
         return D
     chunk = max(1, len(pairs) // (workers * 4))
     batches = [pairs[k:k + chunk] for k in range(0, len(pairs), chunk)]
-    bar = _progress(progress, len(batches))
+    bar = Progress(progress, len(batches))
     try:
         with ProcessPoolExecutor(max_workers=workers, initializer=_pwm_worker_init,
                                  initargs=(pwms, min_overlap)) as ex:

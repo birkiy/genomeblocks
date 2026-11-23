@@ -32,12 +32,11 @@ from typing import Optional
 
 import numpy as np
 
-from ._props import Props, freeze
-from ._table import TableMixin
-from .loci import Loci, LocusView
+from ._props import Props, freeze, own
+from ._table import FrameTable
+from .loci import Loci, LocusView, _need_loci
 from .locus import Locus
 
-_BUILD_LOCI = "build one with Loci.make / Loci.from_frame"
 _FORMAT = "genomeblocks.Architecture/2"
 
 
@@ -57,18 +56,6 @@ class _EdgeProps(Props):
         super().update({k: freeze(v, np.float64) for k, v in dict(*args, **kwargs).items()})
 
 
-def _own(a: np.ndarray) -> np.ndarray:
-    """A fresh array this module just built, marked read-only in place (no second copy)."""
-    a.flags.writeable = False
-    return a
-
-
-def _need_loci(x, what: str = "loci") -> Loci:
-    if not isinstance(x, Loci):
-        raise TypeError(f"{what} must be a Loci, not {type(x).__name__}; {_BUILD_LOCI}")
-    return x
-
-
 def _need_genes(x):
     from .genes import Genes
     if not isinstance(x, Genes):
@@ -84,20 +71,13 @@ def _region_of(region) -> Locus:
     raise TypeError(f"a region is a string 'chr1:1,000-2,000' or a Locus, not {type(region).__name__}")
 
 
-def _used_names(L: Loci) -> list:
-    g = L.genome
-    if not len(L):
-        return []
-    return [g.names[c] for c in np.flatnonzero(np.bincount(L.codes, minlength=len(g.names))).tolist()]
-
-
 def _meet(loci: Loci, other: Loci):
     """``other`` re-coded onto ``loci.genome`` after the naming check of request 1.1 against the
     chromosomes ``loci``'s rows use: another naming style raises; returns ``(twin, mask of the twin's
     rows on chromosomes loci lacks)`` for the caller's own counted warning."""
     from .genome import _check_names
-    names = _used_names(other)
-    lacking = _check_names(names, _used_names(loci)) if names else []
+    names = other._used_names()
+    lacking = _check_names(names, loci._used_names()) if names else []
     with warnings.catch_warnings():                  # its row count is replaced by the caller's warning
         warnings.simplefilter("ignore", UserWarning)
         twin = loci._check(other)
@@ -164,7 +144,7 @@ def _first_rank(labels, active):
     return out
 
 
-class Architecture(TableMixin):
+class Architecture(FrameTable):
     """CRE interaction graph stored as a vertex table (the Loci) + an edge table.
 
     As a table it is its edge table: ``shape``, ``columns``, ``head()``,
@@ -184,7 +164,7 @@ class Architecture(TableMixin):
             ep = _EdgeProps(ep or {})
         else:
             src, tgt, order = self._canonical_order(src, tgt)
-            ep = _EdgeProps({k: _own(np.asarray(v, np.float64)[order]) for k, v in (ep or {}).items()})
+            ep = _EdgeProps({k: own(np.asarray(v, np.float64)[order]) for k, v in (ep or {}).items()})
         self._src, self._tgt = src, tgt
         self.ep = ep
         self.vp = Props(vp or {})
@@ -227,8 +207,7 @@ class Architecture(TableMixin):
             raise ValueError(f"{len(rep)} repeated edge{'s' if len(rep) != 1 else ''}; the first is "
                              f"{uid[lo[k]]} – {uid[hi[k]]}. An Architecture holds each edge once: sum the "
                              f"weights of each edge first")
-        lo.flags.writeable = False
-        hi.flags.writeable = False
+        own(lo, hi)
         return lo, hi, order
 
     # ── read-only state ───────────────────────────────────────────────────
@@ -270,7 +249,7 @@ class Architecture(TableMixin):
         anc, off = _meet(loci, P.anchors)
         if off.any():
             bad = off[P.a] | off[P.b]
-            names = _used_names(anc.take(off))
+            names = anc.take(off)._used_names()
             warnings.warn(f"{int(bad.sum())} loop{'s' if bad.sum() != 1 else ''} with an anchor on chromosomes "
                           f"the CREs lack ({_some(names)}): they link nothing", UserWarning, stacklevel=2)
         g = loci.genome
@@ -288,8 +267,8 @@ class Architecture(TableMixin):
         win_of[o] = np.cumsum(new) - 1
         first = o[new]
         mid = cen[first]
-        W = Loci._new(g, _own(codes[first]), _own(np.maximum(mid - r, 0)), _own(mid + r),
-                      _own(np.zeros(len(first), np.int8)), is_sorted=True)
+        W = Loci._new(g, own(codes[first]), own(np.maximum(mid - r, 0)), own(mid + r),
+                      own(np.zeros(len(first), np.int8)), is_sorted=True)
         wi, ci = W.overlap_pairs(loci)
         ptr = np.searchsorted(wi, np.arange(len(W) + 1))
         wa, wb = win_of[pa], win_of[pb]
@@ -309,8 +288,8 @@ class Architecture(TableMixin):
         n = max(len(loci), 1)
         key = np.unique(lo * n + hi)
         A = cls(loci, key // n, key % n, name=name)
-        A.ep["w"] = _own(np.zeros(A.n_links))
-        A.ep["d"] = _own(A._distance())
+        A.ep["w"] = own(np.zeros(A.n_links))
+        A.ep["d"] = own(A._distance())
         A._bin_size = P.bin_size()
         if verbose:
             n_map = int(mapped.sum())
@@ -413,8 +392,8 @@ class Architecture(TableMixin):
         """Edges ``sel`` (slice → zero-copy) sharing the Loci and the vertex columns."""
         v = Architecture.__new__(Architecture)
         v._loci, v.name = self._loci, name
-        v._src, v._tgt = _own(self._src[sel]), _own(self._tgt[sel])
-        v.ep = _EdgeProps({k: _own(a[sel]) for k, a in self.ep.items()})
+        v._src, v._tgt = own(self._src[sel]), own(self._tgt[sel])
+        v.ep = _EdgeProps({k: own(a[sel]) for k, a in self.ep.items()})
         v.vp = self.vp                               # shared: same rows, same columns
         v._bin_size = self._bin_size
         v._reset()
@@ -600,7 +579,7 @@ class Architecture(TableMixin):
         if off.any():
             n_off = int(off[pos].sum())
             warnings.warn(f"{n_off} gene{'s' if n_off != 1 else ''} on chromosomes the CREs lack "
-                          f"({_some(_used_names(W.take(off)))}): they have no anchor", UserWarning, stacklevel=2)
+                          f"({_some(W.take(off)._used_names())}): they have no anchor", UserWarning, stacklevel=2)
         if mode == "overlap":
             wi, ci = W.overlap_pairs(L)
             if linked:
@@ -779,7 +758,7 @@ class Architecture(TableMixin):
             q = weights[self._src[e]] * weights[self._tgt[e]]
             tot = np.bincount(inv, q, len(ukey))[inv]
             w[e] = np.where(tot > 0, count[inv] * q / np.where(tot > 0, tot, 1.0), count[inv] / n_share[inv])
-        self.ep[name] = _own(w)
+        self.ep[name] = own(w)
         self._gt = None
         if verbose:
             skip = (f"; {n_diag} edge{'s' if n_diag != 1 else ''} with both CREs in one bin left at 0 "
@@ -813,7 +792,7 @@ class Architecture(TableMixin):
         with np.errstate(invalid="ignore", divide="ignore"):
             n = w / np.maximum(exp, 1e-12)
         n[~np.isfinite(n)] = 0.0
-        self.ep[name] = _own(n)
+        self.ep[name] = own(n)
         self.fit = fit
         self._gt = None
         if verbose:
@@ -831,9 +810,9 @@ class Architecture(TableMixin):
         keep = self.ep[dist_prop] > 0
         n0 = int((~keep).sum())
         if n0:
-            self._src, self._tgt = _own(self._src[keep]), _own(self._tgt[keep])
+            self._src, self._tgt = own(self._src[keep]), own(self._tgt[keep])
             for k in list(self.ep):
-                self.ep[k] = _own(self.ep[k][keep])
+                self.ep[k] = own(self.ep[k][keep])
             self._reset()
         if verbose:
             print(f"[INFO] prune: removed {n0} zero-distance edges → {self.n_links} edges.")
@@ -869,8 +848,8 @@ class Architecture(TableMixin):
             sel = order[first]
             gene[idx[sel]] = pg[sel]
             n_assigned = int((pg[sel] != "").sum())
-        self.vp.annot = _own(LABELS[lab])
-        self.vp[name] = _own(gene)
+        self.vp.annot = own(LABELS[lab])
+        self.vp[name] = own(gene)
         if verbose:
             on = self.degree > 0
             print(f"[INFO] Annotated {int(on.sum())} loci: {int((is_prom & on).sum())} promoter CREs | "
@@ -885,7 +864,7 @@ class Architecture(TableMixin):
             raise ValueError(f"edge column {key!r} not found; have: {', '.join(self.ep) or 'none'}")
         n = len(self._loci)
         w = self.ep[key]
-        self.vp[name] = _own(np.bincount(self._src, w, n) + np.bincount(self._tgt, w, n))
+        self.vp[name] = own(np.bincount(self._src, w, n) + np.bincount(self._tgt, w, n))
         if verbose:
             print(f"[INFO] Summed ep.{key} → vp.{name} (node strength).")
         return self
@@ -922,8 +901,8 @@ class Architecture(TableMixin):
         hub[rows[:cutoff]] = True
         rank = np.full(n, -1, np.int64)
         rank[rows] = np.arange(1, len(rows) + 1)
-        self.vp.primehub = _own(hub)
-        self.vp.primehub_rank = _own(rank)
+        self.vp.primehub = own(hub)
+        self.vp.primehub_rank = own(rank)
         if verbose:
             hr = rows[:cutoff]
             prom = np.char.find(np.asarray(self.vp.annot, str)[hr], "Promoter") >= 0
@@ -957,7 +936,7 @@ class Architecture(TableMixin):
         as ``vp[name]``."""
         import graph_tool.all as gt
         comp, _ = gt.label_components(self.graph())
-        c = _own(_first_rank(np.asarray(comp.a, np.int64), self.degree > 0))
+        c = own(_first_rank(np.asarray(comp.a, np.int64), self.degree > 0))
         self.vp[name] = c
         return c
 
@@ -971,7 +950,7 @@ class Architecture(TableMixin):
             w = g.new_ep("double", vals=np.asarray(self.ep[weight] if isinstance(weight, str) else weight,
                                                    np.float64))
         pr = gt.pagerank(g, damping=damping, weight=w, epsilon=1e-10)
-        p = _own(np.array(pr.a, np.float64))
+        p = own(np.array(pr.a, np.float64))
         self.vp[name] = p
         return p
 
@@ -1015,15 +994,6 @@ class Architecture(TableMixin):
         """The edge table as a DataFrame (same as :meth:`edges_frame`)."""
         return self.edges_frame()
 
-    def to_arrow(self):
-        """The edge table as a pyarrow Table."""
-        import pyarrow as pa
-        return pa.Table.from_pandas(self.edges_frame(), preserve_index=False)
-
-    def to_polars(self):
-        import polars as pl
-        return pl.from_arrow(self.to_arrow())
-
     @property
     def columns(self) -> list:
         return ["src", "tgt", "uid1", "uid2", "chrom1", "chrom2", "cis"] + list(self.ep)
@@ -1031,12 +1001,6 @@ class Architecture(TableMixin):
     @property
     def shape(self):
         return (self.n_links, len(self.columns))
-
-    def head(self, n: int = 5):
-        return self.edges_frame().head(n)
-
-    def tail(self, n: int = 5):
-        return self.edges_frame().tail(n)
 
     def _summary(self, key: Optional[str]) -> list:
         b = self._block_ranges()
@@ -1226,8 +1190,8 @@ def _centre_pairs(W: Loci, L: Loci, rows: np.ndarray):
     new[1:] = (rk[o][1:] != rk[o][:-1]) | (cen[o][1:] != cen[o][:-1])
     pt = np.cumsum(new) - 1                                    # point of each CRE, in o order
     first = o[new]
-    P = Loci._new(g, _own(codes[first]), _own(cen[first]), _own(cen[first] + 1),
-                  _own(np.zeros(len(first), np.int8)), is_sorted=True)
+    P = Loci._new(g, own(codes[first]), own(cen[first]), own(cen[first] + 1),
+                  own(np.zeros(len(first), np.int8)), is_sorted=True)
     wi, pi = W.overlap_pairs(P)
     ptr = np.searchsorted(pt, np.arange(len(first) + 1))       # CREs of point p: o[ptr[p]:ptr[p+1]]
     k, pos = _expand(ptr, pi)
