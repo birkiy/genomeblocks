@@ -622,189 +622,389 @@ PAIRS_FORMAT_COLUMNS = {
 }
 
 
-def _detect_pairs_format(filename: str) -> str:
+_TEXT_BLOCK = 1 << 24                    # bytes of text parsed at a time, cut at a line end
+_GZIP = (".gz", ".bgz")
+_OTHER_COMPRESSION = (".bz2", ".xz", ".zip", ".zst")
+_PAIRS_NAMES = ("chrom1", "pos1", "chrom2", "pos2")
+
+
+def _open_pairs(filename, mode: str):
+    """A pairs file, plain text or gzip; another compression raises (polars reads a .bz2 as empty)."""
     import gzip
-    op = gzip.open if str(filename).endswith(".gz") else open
-    with op(filename, "rt") as f:
+    low = str(filename).lower()
+    if low.endswith(_OTHER_COMPRESSION):
+        raise ValueError(f"{filename}: pairs files are read as plain text or gzip (.gz, .bgz); "
+                         f"decompress it first")
+    return gzip.open(filename, mode) if low.endswith(_GZIP) else open(filename, mode)
+
+
+def _first_pairs_fields(filename) -> list:
+    """The tab-separated fields of the first data line (blank and ``#`` lines skipped)."""
+    with _open_pairs(filename, "rt") as f:
         for line in f:
             if line.startswith("#") or not line.strip():
                 continue
-            fields = line.rstrip("\n").split("\t")
-            num = lambda s: s.lstrip("-").isdigit()                      # noqa: E731
-            # Juicer medium: readname str1 chr1 pos1 frag1 str2 chr2 pos2 frag2 ... with the
-            # strands as +/- or as SAM flags (0 forward, 16 reverse)
-            if (len(fields) >= 8 and fields[1] in ("+", "-", "0", "16") and fields[5] in ("+", "-", "0", "16")
-                    and num(fields[3]) and num(fields[7]) and not num(fields[2]) and not num(fields[6])):
-                return "juicer"
-            if len(fields) >= 7 and fields[3] in ("+", "-"):
-                return "allvalidpairs"
-            return "pairs"
+            return line.rstrip("\r\n").split("\t")
     raise ValueError(f"No data lines in {filename}")
+
+
+def _pairs_format(fields: list) -> str:
+    """The format a first data line shows: Juicer medium, HiC-Pro allValidPairs, else 4DN pairs."""
+    num = lambda s: s.lstrip("-").isdigit()                              # noqa: E731
+    # Juicer medium: readname str1 chr1 pos1 frag1 str2 chr2 pos2 frag2 ... with the
+    # strands as +/- or as SAM flags (0 forward, 16 reverse)
+    if (len(fields) >= 8 and fields[1] in ("+", "-", "0", "16") and fields[5] in ("+", "-", "0", "16")
+            and num(fields[3]) and num(fields[7]) and not num(fields[2]) and not num(fields[6])):
+        return "juicer"
+    if len(fields) >= 7 and fields[3] in ("+", "-"):
+        return "allvalidpairs"
+    return "pairs"
+
+
+def _detect_pairs_format(filename: str) -> str:
+    """The format of a pairs file, sniffed from its first data line."""
+    return _pairs_format(_first_pairs_fields(filename))
 
 
 def read_pairs_chunks(filename: str, *, format: str = "auto", columns: Optional[Tuple[int, int, int, int]] = None,
                       chunksize: int = 2_000_000) -> Iterator:
-    """Stream a pairs file as DataFrames of chrom1, pos1, chrom2, pos2 (categorical chroms)."""
-    import pandas as pd
+    """Stream a pairs file (``.gz`` too) as polars batches of ``chunksize`` rows with the columns
+    chrom1, pos1, chrom2, pos2 (chromosomes ``pl.String``, positions int64).
+
+    ``columns`` (0-based chrom1, pos1, chrom2, pos2) overrides ``format``. Only lines that start
+    with ``#`` are skipped. A row with more fields than the first data line, a missing field or a
+    non-integer position raises ``ValueError``. The format and the first line are checked when the
+    call is made; the file stays open while the batches are read.
+    """
+    chunksize = int(chunksize)
+    if chunksize < 1:
+        raise ValueError(f"chunksize must be at least 1, not {chunksize}")
+    fields = _first_pairs_fields(filename)
     if columns is not None:
-        usecols = list(columns)
+        use = tuple(int(c) for c in columns)
+        if len(use) != 4 or min(use) < 0:
+            raise ValueError(f"columns must be four 0-based column numbers (chrom1, pos1, chrom2, pos2), "
+                             f"not {tuple(columns)}")
     else:
         if format == "auto":
-            format = _detect_pairs_format(filename)
+            format = _pairs_format(fields)
         if format not in PAIRS_FORMAT_COLUMNS:
             raise ValueError(f"Unknown pairs format: {format!r}. Known: {sorted(PAIRS_FORMAT_COLUMNS)}, "
                              f"or pass columns=(c1, p1, c2, p2).")
-        usecols = list(PAIRS_FORMAT_COLUMNS[format])
-    order = sorted(range(4), key=lambda k: usecols[k])
-    names = ["chrom1", "pos1", "chrom2", "pos2"]
-    reader = pd.read_csv(filename, sep="\t", header=None, comment="#", usecols=usecols,
-                         dtype={usecols[0]: "category", usecols[1]: "int64",
-                                usecols[2]: "category", usecols[3]: "int64"},
-                         chunksize=chunksize, engine="c")
-    for ch in reader:
-        ch.columns = [names[k] for k in order]
-        yield ch[names]
+        use = PAIRS_FORMAT_COLUMNS[format]
+    if max(use) >= len(fields):
+        raise ValueError(f"{filename}: the first data line has {len(fields)} fields, so no column {max(use)} "
+                         f"(columns chrom1, pos1, chrom2, pos2 = {use}, 0-based)")
+    return _pairs_batches(str(filename), use, len(fields), chunksize)
+
+
+def _text_blocks(filename):
+    """The file's bytes in blocks of about ``_TEXT_BLOCK`` bytes, each ending at a line end."""
+    with _open_pairs(filename, "rb") as f:
+        rest = b""
+        while True:
+            buf = f.read(_TEXT_BLOCK)
+            if not buf:
+                break
+            cut = buf.rfind(b"\n") + 1
+            if cut == 0:                                 # a line longer than the block
+                rest += buf
+                continue
+            yield b"".join((rest, memoryview(buf)[:cut])) if rest or cut < len(buf) else buf
+            rest = buf[cut:]
+        if rest:
+            yield rest
+
+
+def _pairs_batches(filename: str, use: tuple, ncol: int, chunksize: int):
+    """Parsed text blocks re-cut into batches of ``chunksize`` rows (zero-copy slices)."""
+    import polars as pl
+    schema = {f"c{i}": pl.String for i in range(ncol + 1)}       # one column more holds wider rows
+    read = sorted(set(use) | {ncol})
+    pending, have, row = [], 0, 0
+    for block in _text_blocks(filename):
+        try:
+            df = pl.read_csv(block, separator="\t", has_header=False, comment_prefix="#", quote_char=None,
+                             schema=schema, columns=read)
+        except pl.exceptions.NoDataError:                # a block of comment lines only
+            continue
+        except Exception as e:                           # noqa: BLE001 — polars has many error classes
+            raise ValueError(f"{filename}: cannot read as a tab-separated pairs file: {e}") from None
+        batch = _pairs_frame(df, use, ncol, filename, row)
+        row += df.height
+        if batch.height:
+            pending.append(batch)
+            have += batch.height
+        if have >= chunksize:
+            whole = pending[0] if len(pending) == 1 else pl.concat(pending, rechunk=False)
+            k = 0
+            while have - k >= chunksize:
+                yield whole.slice(k, chunksize)
+                k += chunksize
+            pending = [whole.slice(k)] if k < have else []
+            have -= k
+    if have:
+        yield pending[0] if len(pending) == 1 else pl.concat(pending, rechunk=False)
+
+
+def _pairs_frame(df, use: tuple, ncol: int, filename: str, row: int):
+    """One parsed block as chrom1, pos1, chrom2, pos2: blank lines dropped, malformed rows raise
+    (``row`` = data rows before the block, for the line in the message)."""
+    import polars as pl
+    wide = df[f"c{ncol}"]
+    if wide.null_count() < df.height:
+        k = int(np.flatnonzero(wide.is_not_null().to_numpy())[0])
+        raise ValueError(f"{filename}: data row {row + k + 1} has more fields than the first data line ({ncol})")
+    cols = [df[f"c{c}"] for c in use]
+    if any(s.null_count() for s in cols):
+        null = np.column_stack([s.is_null().to_numpy() for s in cols])
+        blank = null.all(axis=1)                         # an empty line
+        short = np.flatnonzero(null.any(axis=1) & ~blank)
+        if len(short):
+            raise ValueError(f"{filename}: data row {row + int(short[0]) + 1} lacks column(s) of "
+                             f"chrom1, pos1, chrom2, pos2 = {use} (0-based)")
+        keep = pl.Series(~blank)
+        cols = [s.filter(keep) for s in cols]
+    out = []
+    for name, s in zip(_PAIRS_NAMES, cols):
+        if name.startswith("pos"):
+            v = s.cast(pl.Int64, strict=False)
+            if v.null_count():
+                k = int(np.flatnonzero(v.is_null().to_numpy())[0])
+                raise ValueError(f"{filename}: {name} {s[k]!r} is not an integer (data row near {row + k + 1})")
+            s = v
+        out.append(s.alias(name))
+    return pl.DataFrame(out)
 
 
 class _Windows:
-    """Windows sorted on the genome axis for vectorised position lookup."""
+    """The non-empty windows of a Loci in genome order, for a vectorised lookup of the window
+    holding a position. Windows on one chromosome that overlap raise: an end would belong to two."""
 
-    def __init__(self, loci: Loci):
-        self.loci = loci
-        g = loci.genome
-        self.key = loci.codes.astype(np.int64) * (1 << 40) + loci.starts
-        self.order = np.argsort(self.key, kind="stable")
-        self.key, self.ends = self.key[self.order], loci.ends[self.order]
-        self.codes = loci.codes[self.order]
-        self.genome = g
+    def __init__(self, loci: Loci, what: str):
+        rank = loci.genome.rank
+        keep = np.flatnonzero(loci.ends > loci.starts)   # an empty window holds no position
+        key = rank[loci.codes[keep]] << 40
+        key += loci.starts[keep]
+        order = np.argsort(key, kind="stable")
+        self.rows = keep[order]
+        self.key = key[order]
+        self.ranks = rank[loci.codes[self.rows]]
+        self.ends = loci.ends[self.rows]
+        bad = np.flatnonzero((self.ranks[1:] == self.ranks[:-1]) & (loci.starts[self.rows[1:]] < self.ends[:-1]))
+        if len(bad):
+            i, j = int(self.rows[bad[0]]), int(self.rows[bad[0] + 1])
+            raise ValueError(f"windows of {what} overlap: row {i} ({loci._uid_of(i)}) and row {j} "
+                             f"({loci._uid_of(j)}); each contact end counts for one window, so merge "
+                             f"them first ({what}.merge())")
 
-    def locate(self, chroms, pos) -> np.ndarray:
-        """Row of the window holding each (chrom, pos); -1 if none."""
-        chroms = chroms.astype("category")
-        lut = np.array([self.genome.code.get(str(c), -1) for c in chroms.cat.categories] + [-1], np.int64)
-        c = lut[chroms.cat.codes.to_numpy()]
-        i = np.searchsorted(self.key, c * (1 << 40) + pos, side="right") - 1
+    def locate(self, ranks: np.ndarray, pos: np.ndarray) -> np.ndarray:
+        """Row of the window holding each position (``ranks``: chromosome rank, -1 unknown); -1 if none."""
+        if not len(self.key):
+            return np.full(len(pos), -1, np.int64)
+        key = ranks << 40
+        key += pos
+        i = np.searchsorted(self.key, key, side="right") - 1
         j = np.maximum(i, 0)
-        ok = (c >= 0) & (i >= 0) & (self.codes[j] == c) & (pos < self.ends[j])
-        return np.where(ok, self.order[j], -1)
+        ok = (ranks >= 0) & (i >= 0) & (self.ranks[j] == ranks) & (pos < self.ends[j])
+        return np.where(ok, self.rows[j], -1)
+
+
+class _FileChroms:
+    """The chromosome names of a pairs file, coded in order of appearance, with the rank each has
+    in the windows' Genome (-1 for a name it lacks). New names run the naming check against the
+    names the windows use (another style raises)."""
+
+    def __init__(self, tables):
+        self.tables = tables
+        self.genome = tables[0].genome
+        g = self.genome
+        used = np.unique(np.concatenate([L._used_codes() for L in tables]))
+        self.window_names = [g.names[c] for c in used.tolist()]
+        self.code: dict = {}
+        self.rank = np.zeros(0, np.int64)
+
+    def encode(self, chroms) -> np.ndarray:
+        """File codes (int32) of a ``pl.String`` column of chromosome names."""
+        import polars as pl
+        c = chroms.replace_strict(self.code, default=-1, return_dtype=pl.Int32)
+        if (c == -1).any():
+            for name in chroms.filter(c == -1).unique(maintain_order=True).to_list():
+                self.code[name] = len(self.code)
+            _check_names(self.window_names, list(self.code))
+            g, rank = self.genome, self.genome.rank
+            self.rank = np.fromiter((int(rank[g.code[n]]) if n in g.code else -1 for n in self.code),
+                                    np.int64, len(self.code))
+            c = chroms.replace_strict(self.code, default=-1, return_dtype=pl.Int32)
+        return c.to_numpy()
+
+    def warn_lacking(self, filename) -> None:
+        """One UserWarning with the number of windows on chromosomes the file never named."""
+        lacking = [n for n in self.window_names if n not in self.code]
+        if not lacking:
+            return
+        g = self.genome
+        codes = [g.code[n] for n in lacking]
+        rows = sum(int(np.isin(L.codes, codes).sum()) for L in self.tables)
+        shown = ", ".join(lacking[:3]) + (", …" if len(lacking) > 3 else "")
+        warnings.warn(f"{rows} window{'s' if rows != 1 else ''} on chromosomes {filename} does not name "
+                      f"({shown}): they count 0", UserWarning, stacklevel=3)
 
 
 def count_pairs(loci, pairs_file: str, *, target_chrom: Optional[str] = None, format: str = "auto",
                 columns: Optional[Tuple[int, int, int, int]] = None, chunksize: int = 2_000_000,
-                verbose: bool = True):
+                verbose: bool = True, progress=None):
     """Contacts landing in each window of ``loci``, split by partner chromosome.
 
-    One streaming pass. For each pair, each end inside a window counts once
-    for that window under the other end's chromosome (a cis pair with both
-    ends in windows counts once per end). Windows on a chromosome must not
-    overlap. Returns a DataFrame aligned to the rows of ``loci``: chrom, start,
-    end, uid, then 'count' (with ``target_chrom``) or one column per partner
-    chromosome with at least one contact.
+    One streaming pass. Each end inside a window counts once for that window under the other end's
+    chromosome (a cis pair with both ends in windows counts once per end); windows on one
+    chromosome must not overlap (``ValueError`` before the file is read). Returns a new DataFrame
+    aligned to the rows of ``loci``: chrom, start, end, uid, then 'count' (with ``target_chrom``)
+    or one int64 column per partner chromosome with at least one contact, sorted by name.
+    ``progress``: None, True (a bar) or ``callable(done, total)`` with the pairs read (total None).
     """
     import pandas as pd
-    from .interop import as_loci
-    loci = as_loci(loci)
-    W = _Windows(loci)
+    from .signal import _need_loci, _progress
+    _need_loci(loci)
+    W = _Windows(loci, "loci")
+    batches = read_pairs_chunks(pairs_file, format=format, columns=columns, chunksize=chunksize)
+    chroms = _FileChroms([loci])
     n = len(loci)
-    names: dict = {}
-    mat = np.zeros((n, 0), np.int64)
+    acc = np.zeros((n, 0), np.int64)                     # windows x file chromosomes
     target = np.zeros(n, np.int64)
-    n_seen = 0
-    for chunk in read_pairs_chunks(pairs_file, format=format, columns=columns, chunksize=chunksize):
-        n_seen += len(chunk)
-        for self_c, self_p, other_c in (("chrom1", "pos1", "chrom2"), ("chrom2", "pos2", "chrom1")):
-            w = W.locate(chunk[self_c], chunk[self_p].to_numpy(np.int64))
-            other = chunk[other_c].astype("category")
-            other_names = [str(c) for c in other.cat.categories] + ["nan"]
+    seen = 0
+    bar = _progress(progress, None)
+    try:
+        for chunk in batches:
+            f1, f2 = chroms.encode(chunk["chrom1"]), chroms.encode(chunk["chrom2"])
+            w1 = W.locate(chroms.rank[f1], chunk["pos1"].to_numpy())
+            w2 = W.locate(chroms.rank[f2], chunk["pos2"].to_numpy())
+            h1, h2 = w1 >= 0, w2 >= 0
             if target_chrom is not None:
-                hit = (w >= 0) & np.array([c == target_chrom for c in other_names])[other.cat.codes.to_numpy()]
-                target += np.bincount(w[hit], minlength=n)
-                continue
-            p_lut = np.array([names.setdefault(c, len(names)) for c in other_names], np.int64)
-            if len(names) > mat.shape[1]:
-                mat = np.pad(mat, ((0, 0), (0, len(names) - mat.shape[1])))
-            hit = w >= 0
-            p = p_lut[other.cat.codes.to_numpy()][hit]
-            P = mat.shape[1]
-            mat += np.bincount(w[hit] * P + p, minlength=n * P).reshape(n, P)
-        if verbose:
-            print(f"[INFO] processed {n_seen:,} pairs", end="\r")
+                t = chroms.code.get(target_chrom, -1)
+                h1 &= f2 == t
+                h2 &= f1 == t
+                target += np.bincount(w1[h1], minlength=n)
+                target += np.bincount(w2[h2], minlength=n)
+            else:
+                P = len(chroms.code)
+                if P > acc.shape[1]:
+                    acc = np.pad(acc, ((0, 0), (0, P - acc.shape[1])))
+                keys = np.concatenate((w1[h1] * P + f2[h1], w2[h2] * P + f1[h2]))
+                np.add.at(acc.reshape(-1), keys, 1)
+            seen += chunk.height
+            bar.update(chunk.height)
+    finally:
+        bar.close()
+    chroms.warn_lacking(pairs_file)
     if verbose:
-        print(f"\n[INFO] processed {n_seen:,} pairs total")
-    out = pd.DataFrame({"chrom": loci.chroms.astype(str), "start": loci.starts, "end": loci.ends,
-                        "uid": loci.uid})
+        print(f"[INFO] count_pairs: {seen:,} pairs read from {pairs_file}")
+    out = {"chrom": loci.chroms.astype(str), "start": loci.starts, "end": loci.ends, "uid": loci.uid}
     if target_chrom is not None:
         out["count"] = target
     else:
-        for chrom in sorted(names):
-            col = mat[:, names[chrom]]
+        for name in sorted(chroms.code):
+            col = acc[:, chroms.code[name]]
             if col.any():
-                out[chrom] = col
-    return out
+                out[name] = col
+    return pd.DataFrame(out)
 
 
 def count_pairs_2d(loci_a, pairs_file: str, *, loci_b=None, format: str = "auto",
                    columns: Optional[Tuple[int, int, int, int]] = None, chunksize: int = 2_000_000,
-                   verbose: bool = True):
-    """Window-to-window contact counts as a ``scipy.sparse.csr_matrix``
-    (rows of ``loci_a`` x rows of ``loci_b``; ``loci_b=None`` uses ``loci_a``,
-    which makes the matrix symmetric). One streaming pass; both orientations
-    of every pair are counted, so a pair inside one window adds 2 to its
-    diagonal cell in the symmetric case."""
+                   verbose: bool = True, progress=None):
+    """Window-to-window contact counts as a new int64 ``scipy.sparse.csr_matrix`` (rows of
+    ``loci_a`` x rows of ``loci_b``; ``loci_b=None`` uses ``loci_a``, a symmetric matrix). One
+    streaming pass; both orientations of every pair are counted, so with ``loci_b=None`` a pair
+    inside one window adds 2 to its diagonal cell. A ``loci_b`` on another Genome goes through
+    ``loci_a._check`` (naming check, its names added to ``loci_a.genome``). Overlapping windows in
+    either table raise; ``verbose`` and ``progress`` as :func:`count_pairs`."""
     import scipy.sparse as sp
-    from .interop import as_loci
-    loci_a = as_loci(loci_a)
-    same = loci_b is None
-    loci_b = loci_a if same else loci_a._check(loci_b)
-    Wa = _Windows(loci_a)
-    Wb = Wa if same else _Windows(loci_b)
+    from .signal import _need_loci, _progress
+    _need_loci(loci_a, "loci_a")
+    same = loci_b is None or loci_b is loci_a
+    if not same:
+        _need_loci(loci_b, "loci_b")
+        loci_b = loci_a._check(loci_b)
+    else:
+        loci_b = loci_a
+    Wa = _Windows(loci_a, "loci_a")
+    Wb = Wa if same else _Windows(loci_b, "loci_b")
+    batches = read_pairs_chunks(pairs_file, format=format, columns=columns, chunksize=chunksize)
+    chroms = _FileChroms([loci_a] if same else [loci_a, loci_b])
     n_a, n_b = len(loci_a), len(loci_b)
-    rows_acc, cols_acc, data_acc = [], [], []
-    n_seen = 0
-    for chunk in read_pairs_chunks(pairs_file, format=format, columns=columns, chunksize=chunksize):
-        n_seen += len(chunk)
-        p1 = chunk["pos1"].to_numpy(np.int64)
-        p2 = chunk["pos2"].to_numpy(np.int64)
-        a1, a2 = Wa.locate(chunk["chrom1"], p1), Wa.locate(chunk["chrom2"], p2)
-        b1, b2 = (a1, a2) if same else (Wb.locate(chunk["chrom1"], p1), Wb.locate(chunk["chrom2"], p2))
-        keys = []
-        for ga, gb in ((a1, b2), (a2, b1)):
-            ok = (ga >= 0) & (gb >= 0)
-            keys.append(ga[ok] * n_b + gb[ok])
-        keys = np.concatenate(keys)
-        if keys.size:
-            uk, uc = np.unique(keys, return_counts=True)
-            rows_acc.append(uk // n_b)
-            cols_acc.append(uk % n_b)
-            data_acc.append(uc.astype(np.int64))
-        if verbose:
-            print(f"[INFO] processed {n_seen:,} pairs", end="\r")
+    keys_acc, counts_acc = [], []
+    seen = 0
+    bar = _progress(progress, None)
+    try:
+        for chunk in batches:
+            f1, f2 = chroms.encode(chunk["chrom1"]), chroms.encode(chunk["chrom2"])
+            r1, r2 = chroms.rank[f1], chroms.rank[f2]
+            p1, p2 = chunk["pos1"].to_numpy(), chunk["pos2"].to_numpy()
+            a1, a2 = Wa.locate(r1, p1), Wa.locate(r2, p2)
+            b1, b2 = (a1, a2) if same else (Wb.locate(r1, p1), Wb.locate(r2, p2))
+            k1, k2 = (a1 >= 0) & (b2 >= 0), (a2 >= 0) & (b1 >= 0)
+            keys = np.concatenate((a1[k1] * n_b + b2[k1], a2[k2] * n_b + b1[k2]))
+            if keys.size:
+                uk, uc = np.unique(keys, return_counts=True)
+                keys_acc.append(uk)
+                counts_acc.append(uc.astype(np.int64))
+            seen += chunk.height
+            bar.update(chunk.height)
+    finally:
+        bar.close()
+    chroms.warn_lacking(pairs_file)
     if verbose:
-        print(f"\n[INFO] processed {n_seen:,} pairs total")
-    if not data_acc:
+        print(f"[INFO] count_pairs_2d: {seen:,} pairs read from {pairs_file}")
+    if not keys_acc:
         return sp.csr_matrix((n_a, n_b), dtype=np.int64)
-    coo = sp.coo_matrix((np.concatenate(data_acc), (np.concatenate(rows_acc), np.concatenate(cols_acc))),
-                        shape=(n_a, n_b), dtype=np.int64)
-    coo.sum_duplicates()
-    return coo.tocsr()
+    keys = np.concatenate(keys_acc)
+    coo = sp.coo_matrix((np.concatenate(counts_acc), (keys // n_b, keys % n_b)), shape=(n_a, n_b), dtype=np.int64)
+    return coo.tocsr()                                   # sums the cells repeated across batches
+
+
+def _check_shape(mat, loci_a, loci_b) -> None:
+    want = (len(loci_a), len(loci_b))
+    if tuple(mat.shape) != want:
+        raise ValueError(f"mat has shape {tuple(mat.shape)}, not (len(loci_a), len(loci_b)) = {want}: "
+                         f"pass the tables count_pairs_2d counted it for")
 
 
 def pair_2d_block(mat, loci_a, loci_b, chrom_a: str, chrom_b: str):
-    """Dense block of a ``count_pairs_2d`` matrix for one chromosome pair:
-    (block, windows of loci_a on chrom_a, windows of loci_b on chrom_b)."""
-    ra = np.flatnonzero(loci_a.codes == loci_a.genome.code.get(chrom_a, -1))
-    cb = np.flatnonzero(loci_b.codes == loci_b.genome.code.get(chrom_b, -1))
+    """Dense int64 block of a ``count_pairs_2d`` matrix for one chromosome pair:
+    (block, windows of loci_a on chrom_a, windows of loci_b on chrom_b). A chromosome with no
+    window gives an empty dimension; a name the table's Genome lacks raises."""
+    from .signal import _need_loci
+    _need_loci(loci_a, "loci_a")
+    _need_loci(loci_b, "loci_b")
+    _check_shape(mat, loci_a, loci_b)
+    rows = []
+    for L, chrom, what in ((loci_a, chrom_a, "loci_a"), (loci_b, chrom_b, "loci_b")):
+        code = L.genome.code.get(chrom)
+        if code is None:
+            names = L.genome.names
+            raise ValueError(f"{chrom!r} is not a chromosome of the Genome of {what} "
+                             f"({', '.join(names[:5])}{', …' if len(names) > 5 else ''})")
+        rows.append(np.flatnonzero(L.codes == code))
+    ra, cb = rows
     if not len(ra) or not len(cb):
-        return np.zeros((len(ra), len(cb)), np.int64), loci_a.take(ra), loci_b.take(cb)
-    return mat[ra, :][:, cb].toarray(), loci_a.take(ra), loci_b.take(cb)
+        block = np.zeros((len(ra), len(cb)), np.int64)
+    else:
+        block = mat.tocsr()[ra][:, cb].toarray().astype(np.int64, copy=False)
+    return block, loci_a.take(ra), loci_b.take(cb)
 
 
 def pair_2d_to_frame(mat, loci_a, loci_b):
-    """Non-zero cells of a ``count_pairs_2d`` matrix as a long DataFrame
-    (chrom1 start1 end1 chrom2 start2 end2 count)."""
+    """The stored non-zero cells of a ``count_pairs_2d`` matrix as a new long DataFrame
+    (chrom1 start1 end1 chrom2 start2 end2 count), in the matrix's COO order."""
     import pandas as pd
+    from .signal import _need_loci
+    _need_loci(loci_a, "loci_a")
+    _need_loci(loci_b, "loci_b")
+    _check_shape(mat, loci_a, loci_b)
     coo = mat.tocoo()
     r, c = coo.row.astype(np.int64), coo.col.astype(np.int64)
-    return pd.DataFrame({"chrom1": loci_a.chroms[r].astype(str), "start1": loci_a.starts[r],
-                         "end1": loci_a.ends[r], "chrom2": loci_b.chroms[c].astype(str),
-                         "start2": loci_b.starts[c], "end2": loci_b.ends[c], "count": coo.data})
+    return pd.DataFrame({"chrom1": loci_a.genome.decode(loci_a.codes[r]), "start1": loci_a.starts[r],
+                         "end1": loci_a.ends[r], "chrom2": loci_b.genome.decode(loci_b.codes[c]),
+                         "start2": loci_b.starts[c], "end2": loci_b.ends[c],
+                         "count": coo.data.astype(np.int64)})

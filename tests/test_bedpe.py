@@ -64,7 +64,7 @@ def test_pairs_file_formats(tmp_path):
     assert _detect_pairs_format(str(tmp_path / "t.juicer")) == "juicer"
     for f in ("t.pairs", "t.avp", "t.juicer"):
         ch = next(read_pairs_chunks(str(tmp_path / f)))
-        assert list(ch.columns) == ["chrom1", "pos1", "chrom2", "pos2"] and ch["chrom2"].tolist() == ["chr2"]
+        assert list(ch.columns) == ["chrom1", "pos1", "chrom2", "pos2"] and ch["chrom2"].to_list() == ["chr2"]
     with pytest.raises(ValueError, match="Unknown pairs format"):
         next(read_pairs_chunks(str(tmp_path / "t.pairs"), format="nope"))
 

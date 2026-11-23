@@ -36,7 +36,7 @@ class _Progress:
     __slots__ = ("_bar", "_fn", "_done", "_total")
 
     def __init__(self, progress, total: int):
-        self._bar, self._fn, self._done, self._total = None, None, 0, int(total)
+        self._bar, self._fn, self._done, self._total = None, None, 0, None if total is None else int(total)
         if progress is True:
             from tqdm import tqdm
             self._bar = tqdm(total=self._total, dynamic_ncols=True)
