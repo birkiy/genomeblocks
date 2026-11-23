@@ -272,29 +272,32 @@ def _draw_genes(ax, genes, chrom, start, end, color, show_labels=True, max_trans
     (the canonical one when selected, else the longest); ``None`` shows every
     isoform.
     """
-    G, T, F = genes.genes, genes.transcripts, genes.features
-    gi = G.overlap_rows(chrom, start, end)
+    G, T, Lk, S, F = genes.genes, genes.transcripts, genes.links, genes.spans, genes.features
+    g_s, g_e, t_s, t_e = S.starts[G['span']], S.ends[G['span']], S.starts[T['span']], S.ends[T['span']]
+    hit = np.zeros(len(S), bool)
+    hit[S.overlap_rows(f"{chrom}:{start}-{end}")] = True
+    gi = np.flatnonzero(hit[G['span']])
     ax.set_yticks([])
     if not len(gi):
         ax.set_ylim(0, 1)
         return
-    gi = gi[np.lexsort((-G.ends[gi], G.starts[gi]))]
+    gi = gi[np.lexsort((-g_e[gi], g_s[gi]))]
     gene_rank = {g: k for k, g in enumerate(gi.tolist())}
-    tx = np.flatnonzero(np.isin(T.cols['gene'], gi))
+    tx = np.flatnonzero(np.isin(T['gene'], gi))
     if not len(tx):
         ax.set_ylim(0, 1)
         return
-    tlen = (T.ends - T.starts)[tx]
-    is_canon = np.zeros(len(T), bool)
-    canon = G.cols.get('canonical')
+    tlen = (t_e - t_s)[tx]
+    is_canon = np.zeros(len(T['gene']), bool)
+    canon = G.get('canonical')
     if canon is not None:
         c = np.asarray(canon)
         is_canon[c[c >= 0]] = True
-    g_rank = np.array([gene_rank[g] for g in T.cols['gene'][tx].tolist()])
+    g_rank = np.array([gene_rank[g] for g in T['gene'][tx].tolist()])
     order = np.lexsort((-tlen, ~is_canon[tx], g_rank))         # gene, canonical first, then longest
     tx = tx[order]
     if max_transcripts_per_gene is not None:
-        g_of = T.cols['gene'][tx]
+        g_of = T['gene'][tx]
         first = np.r_[True, g_of[1:] != g_of[:-1]]
         starts_of_run = np.where(first, np.arange(len(g_of)), 0)
         rank = np.arange(len(g_of)) - np.maximum.accumulate(starts_of_run)
@@ -304,7 +307,7 @@ def _draw_genes(ax, genes, chrom, start, end, color, show_labels=True, max_trans
     gap = (end - start) * 0.1
     rows_end: list = []
     row_of = np.empty(len(tx), np.int64)
-    for k, (ts, te) in enumerate(zip(T.starts[tx].tolist(), T.ends[tx].tolist())):
+    for k, (ts, te) in enumerate(zip(t_s[tx].tolist(), t_e[tx].tolist())):
         for i, rend in enumerate(rows_end):
             if ts > rend + gap:
                 rows_end[i] = te
@@ -315,21 +318,21 @@ def _draw_genes(ax, genes, chrom, start, end, color, show_labels=True, max_trans
             rows_end.append(te)
     n_rows = max(1, len(rows_end))
     yc = (n_rows - 1 - row_of) + 0.5                              # row 0 on top
-    row_of_tx = np.full(len(T), -1, np.int64)
+    row_of_tx = np.full(len(T['gene']), -1, np.int64)
     row_of_tx[tx] = np.arange(len(tx))
 
     for k, t in enumerate(tx.tolist()):
-        gx0, gx1 = max(int(T.starts[t]), start), min(int(T.ends[t]), end)
+        gx0, gx1 = max(int(t_s[t]), start), min(int(t_e[t]), end)
         ax.plot([gx0, gx1], [yc[k], yc[k]], color=color, linewidth=1, zorder=1)
 
-    fm = row_of_tx[F.cols['transcript']] >= 0
+    fm = row_of_tx[Lk['transcript']] >= 0
     for kind, half, z in ((0, 0.12, 2), (1, 0.24, 3)):            # exons thin, CDS tall
-        sel = fm & (F.cols['kind'] == kind)
+        sel = fm & (Lk['kind'] == kind)
         if not sel.any():
             continue
-        x0 = np.maximum(F.starts[sel], start)
-        x1 = np.minimum(F.ends[sel], end)
-        yk = yc[row_of_tx[F.cols['transcript'][sel]]]
+        x0 = np.maximum(F.starts[Lk['feature'][sel]], start)
+        x1 = np.minimum(F.ends[Lk['feature'][sel]], end)
+        yk = yc[row_of_tx[Lk['transcript'][sel]]]
         ok = x1 > x0
         patches = [Rectangle((a, y - half), b - a, 2 * half)
                    for a, b, y in zip(x0[ok].tolist(), x1[ok].tolist(), yk[ok].tolist())]
@@ -337,15 +340,15 @@ def _draw_genes(ax, genes, chrom, start, end, color, show_labels=True, max_trans
             ax.add_collection(PatchCollection(patches, facecolor=color, edgecolor='none', zorder=z))
 
     if show_labels:
-        names = G.cols['gene_name']
-        ids = G.cols['gene_id']
-        g_of = T.cols['gene'][tx]
+        names = G['gene_name']
+        ids = G['gene_id']
+        g_of = T['gene'][tx]
         first = np.r_[True, g_of[1:] != g_of[:-1]]
         for k in np.flatnonzero(first).tolist():
             g = int(g_of[k])
             lbl = str(names[g] or ids[g])
-            arrow = '→' if G.strands[g] == 1 else ('←' if G.strands[g] == 2 else '')
-            ax.text(max(int(G.starts[g]), start) - 100, yc[k] + 0.14, f"{arrow} {lbl}".strip(),
+            arrow = '→' if G['strand'][g] == 1 else ('←' if G['strand'][g] == 2 else '')
+            ax.text(max(int(g_s[g]), start) - 100, yc[k] + 0.14, f"{arrow} {lbl}".strip(),
                     fontsize=7, color='#222', ha='left', va='bottom', clip_on=True)
     ax.set_ylim(0, n_rows + 1)
 

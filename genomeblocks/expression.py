@@ -453,19 +453,19 @@ def _candidates(rows, level, key: str):
     from .genes import Genes
     if isinstance(rows, Genes):
         if level == "transcript":
-            tid = rows.transcripts.cols["transcript_id"]
+            tid = rows.transcripts["transcript_id"]
             base = [("transcript_id", tid, None), ("transcript_id, pipe header cut", tid, _pipe_cut),
                     ("transcript_id, version stripped", _strip_version(tid), _strip_version),
                     ("transcript_id, pipe header cut + version stripped", _strip_version(tid),
                      lambda a: _strip_version(_pipe_cut(a)))]
             by_name = []
         else:
-            gid = rows.genes.cols["gene_id"]
+            gid = rows.genes["gene_id"]
             base = [("gene_id", gid, None), ("gene_id, pipe header cut", gid, _pipe_cut),
                     ("gene_id, version stripped", _strip_version(gid), _strip_version),
                     ("gene_id, pipe header cut + version stripped", _strip_version(gid),
                      lambda a: _strip_version(_pipe_cut(a)))]
-            by_name = [("gene_name", rows.genes.cols["gene_name"], None)]
+            by_name = [("gene_name", rows.genes["gene_name"], None)]
         if key == "auto":
             return base + by_name
         if key in ("gene_id", "transcript_id", "id"):
@@ -639,8 +639,8 @@ class Expression(TableMixin):
         self.level = level
         self.rows = rows
         if rows is not None:
-            if len(self.table) != n:
-                raise ValueError(f"Expression: {n} rows for a {self.level} table of {len(self.table)}; "
+            if _row_count(rows, level) != n:
+                raise ValueError(f"Expression: {n} rows for a {self.level} table of {_row_count(rows, level)}; "
                                  f"build with Expression.make(..., genes=) or .align()")
         self.filename = filename
         self.meta = dict(meta or {})
@@ -803,13 +803,13 @@ class Expression(TableMixin):
         if n_hit == 0:
             raise ValueError(f"none of the {len(self.ids)} input ids matches the {match_level} table (tried {rule!r}); "
                              f"first ids: {self.ids[:3].tolist()} — pass key= to name the id kind")
-        table = _row_table(rows, match_level)
+        n_rows = _row_count(rows, match_level)
         unmatched = self.ids[idx < 0]
         if strict and len(unmatched):
             raise ValueError(f"{len(unmatched)} of {len(self.ids)} input ids match no {match_level} row "
                              f"(first: {unmatched[:3].tolist()}); strict=False keeps going")
         n_dup = int(n_hit - len(np.unique(idx[idx >= 0])))
-        layers = _summarise(self.layers, idx, len(table), how="counts")
+        layers = _summarise(self.layers, idx, n_rows, how="counts")
         E = Expression(layers, self._samples, ids=_row_ids(rows, match_level), names=_row_names(rows, match_level),
                        rows=rows, level=match_level, filename=self.filename,
                        meta={**self.meta, "key_rule": rule, "rows": _rows_label(rows, match_level)}, unmatched=unmatched)
@@ -818,7 +818,7 @@ class Expression(TableMixin):
             print(f"[INFO] Aligned to {_rows_label(rows, match_level)} by {rule}: {n_hit:,}/{len(self.ids):,} input ids matched"
                   + (f" ({len(unmatched):,} dropped)" if len(unmatched) else "")
                   + (f", {n_dup:,} shared a row and were summed" if n_dup else "")
-                  + f"; {miss:,} of {len(table):,} rows not quantified")
+                  + f"; {miss:,} of {n_rows:,} rows not quantified")
         if match_level == "transcript" and want == "gene":
             E = E.to_genes(how=how, verbose=verbose)
         return E
@@ -839,9 +839,9 @@ class Expression(TableMixin):
             raise ValueError("to_genes needs a transcript-level table aligned to a Genes (Expression.make(..., "
                              "genes=genes, level='transcript'))")
         G = self.rows
-        target = G.transcripts.cols["gene"].astype(np.int64)
-        layers = _summarise(self.layers, target, len(G.genes), how=how, fill="tximport")
-        E = Expression(layers, self._samples, ids=G.genes.cols["gene_id"], names=G.genes.cols["gene_name"],
+        target = G.transcripts["gene"]
+        layers = _summarise(self.layers, target, len(G), how=how, fill="tximport")
+        E = Expression(layers, self._samples, ids=G.genes["gene_id"], names=G.genes["gene_name"],
                        rows=G, level="gene", filename=self.filename,
                        meta={**self.meta, "counts_from": how, "rows": "genes.genes"}, unmatched=self.unmatched)
         if verbose:
@@ -993,7 +993,7 @@ class Expression(TableMixin):
         from .genes import Genes
         if isinstance(self.rows, Genes) and self.level == "gene":
             try:
-                return int(self.rows._key_index()[key])
+                return int(self.rows.rows([key])[0])
             except KeyError:
                 pass
         if self.rows is not None and self.level == "loci":
@@ -1027,7 +1027,8 @@ class Expression(TableMixin):
         ix = self._key_index()
         from .genes import Genes
         if isinstance(self.rows, Genes) and self.level == "gene":
-            ix = {**ix, **self.rows._key_index()}
+            g, ng = self.rows.genes, len(self.rows)
+            ix = {**ix, **dict(zip(g["gene_name"].tolist(), range(ng))), **dict(zip(g["gene_id"].tolist(), range(ng)))}
         get = ix.get
         keys = [keys] if isinstance(keys, str) else list(np.asarray(keys, dtype=object).tolist())
         rows = np.fromiter((get(k, -1) if k not in (None, "") else -1 for k in keys), np.int64, len(keys))
@@ -1309,10 +1310,17 @@ def _row_table(rows, level):
     return rows
 
 
+def _row_count(rows, level) -> int:
+    from .genes import Genes
+    if isinstance(rows, Genes):
+        return len(rows.transcripts["gene"]) if level == "transcript" else len(rows)
+    return len(rows)
+
+
 def _row_ids(rows, level):
     from .genes import Genes
     if isinstance(rows, Genes):
-        return rows.transcripts.cols["transcript_id"] if level == "transcript" else rows.genes.cols["gene_id"]
+        return rows.transcripts["transcript_id"] if level == "transcript" else rows.genes["gene_id"]
     return rows.cols["name"] if "name" in rows.cols else rows.uid
 
 
@@ -1320,8 +1328,8 @@ def _row_names(rows, level):
     from .genes import Genes
     if isinstance(rows, Genes):
         if level == "transcript":
-            return rows.genes.cols["gene_name"][rows.transcripts.cols["gene"]]
-        return rows.genes.cols["gene_name"]
+            return rows.genes["gene_name"][rows.transcripts["gene"]]
+        return rows.genes["gene_name"]
     return None
 
 

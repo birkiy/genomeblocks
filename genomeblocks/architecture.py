@@ -417,10 +417,9 @@ class Architecture(TableMixin):
         if mode not in ("overlap", "center"):
             raise ValueError(f"mode must be 'overlap' or 'center', got {mode!r}")
         from .backends.intervals import overlap_pairs
-        from .genes import tss_base
         G, L = genes.genes, self.loci
-        tss = tss_base(G.starts, G.ends, G.strands)
-        win = L._check(Loci(G.codes, np.maximum(tss - r, 0), tss + r + 1, genome=G.genome))
+        starts = np.unique(G["tss"])                                  # one window per distinct gene start
+        win = L._check(genes.tss.take(starts).slop(r))
         gi, ci = overlap_pairs(win, L)
         if mode == "center":
             c = L.centers[ci]
@@ -429,11 +428,17 @@ class Architecture(TableMixin):
         if linked:
             ok = self.degree[ci] > 0
             gi, ci = gi[ok], ci[ok]
+        pos = np.searchsorted(starts, G["tss"])                       # window row -> the genes that start there
+        by = np.argsort(pos, kind="stable")
+        b = np.searchsorted(pos[by], np.arange(len(starts) + 1))
+        n = b[gi + 1] - b[gi]
+        gi = by[np.repeat(b[gi], n) + np.arange(n.sum()) - np.repeat(np.cumsum(n) - n, n)]
+        ci = np.repeat(ci, n)
         o = np.lexsort((L.starts[ci], gi))
         gi, ci = gi[o], ci[o]
         cut = np.flatnonzero(np.diff(gi)) + 1
-        names = G.cols["gene_name"]
-        ids = G.cols["gene_id"]
+        names = G["gene_name"]
+        ids = G["gene_id"]
         out = {}
         for grp in np.split(np.arange(len(gi)), cut) if len(gi) else []:
             k = gi[grp[0]]
@@ -590,7 +595,7 @@ class Architecture(TableMixin):
         is_prom = lab == 5
         gene = np.full(len(L), "", dtype=object)
         pr = np.flatnonzero(is_prom)
-        gene[pr] = genes.nearest_tss(L.take(pr))[0]
+        gene[pr] = genes.nearest(L.take(pr))["gene_name"].fillna("").to_numpy(object)
         src, tgt, w = self.src.astype(np.int64), self.tgt.astype(np.int64), self.ep[key]
         eligible = is_prom & (gene != "")
         c1 = ~is_prom[src] & eligible[tgt]
