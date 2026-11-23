@@ -11,8 +11,8 @@ at, each a one-click button; users can still type any locus or gene name.
     ...          architecture=A, title="MYC enhancer hubs")
 
 Size is the only limit: signal and loops are embedded for the listed
-regions only (± ``flank``), CREs and genes for the whole genome. The
-function prints the size of every track.
+regions only (± ``flank``), interval tracks and genes for the whole genome.
+The returned dict gives the size of every track.
 """
 from __future__ import annotations
 
@@ -20,51 +20,70 @@ import base64
 import gzip
 import html
 import json
-from typing import Dict, Optional, Sequence
+import os
+import re
+import warnings
 
 import numpy as np
 
-from .locus import parse_region, parse_regions
+from .genes import Genes
+from .genome import _check_names
+from .loci import STRANDS, Loci
+from .locus import Locus
 
 IGV_VERSION = "3.8.9"
 IGV_CDN = f"https://cdn.jsdelivr.net/npm/igv@{IGV_VERSION}/dist/igv.min.js"
 _PALETTE = ["#1f6f8b", "#d1495b", "#2a9d8f", "#e9a03b", "#6a4c93", "#577590"]
+_NEXT_LOCUS = re.compile(r"\s+(?=[^\s:]+:)")          # whitespace before the next 'chrom:'
 
 
 def _uri(text: str) -> str:
     return "data:application/gzip;base64," + base64.b64encode(gzip.compress(text.encode(), 9)).decode()
 
 
-_region = parse_region          # 'chr1:1,000-2,000', 'chr1:1.2-1.5 Mb', a tuple or a Locus
+def _loci_of(region) -> list:
+    """The loci of one region: a Locus, or a string holding one or two (``'chr1:… chr7:…'``)."""
+    if isinstance(region, Locus):
+        return [Locus.parse(region)]
+    if isinstance(region, str):
+        return [Locus.parse(part) for part in _NEXT_LOCUS.split(region.strip())]
+    raise TypeError(f"a region is a string ('chr1:1,000-2,000', two loci for a split view) or a Locus, "
+                    f"not {type(region).__name__}; build Locus(chrom, start, end)")
 
 
-def _windows(regions, flank):
-    """Every locus of every region (a region string may hold two), ± flank."""
-    return [(c, max(0, a - flank), b + flank) for r in regions for c, a, b in parse_regions(r)]
+def _locus_text(loci) -> str:
+    """igv.js locus string, 1-based: ``chr1:1001-2000`` (two loci joined by a space)."""
+    return " ".join(f"{x.chrom}:{x.start + 1}-{x.end}" for x in loci)
 
 
-def _bed_loci(L, names=None) -> str:
-    ch = L.chroms
-    nm = L.uid if names is None else names
-    strand = np.array([".", "+", "-"], dtype=object)[L.strands]
+def _used_names(L: Loci) -> list:
+    names = L.genome.names
+    used = np.flatnonzero(np.bincount(L.codes, minlength=len(names))) if len(L) else []
+    return [names[c] for c in used]
+
+
+def _bed_loci(L: Loci) -> str:
+    """BED6, name = uid, score 0."""
     return "\n".join(f"{c}\t{s}\t{e}\t{n}\t0\t{d}" for c, s, e, n, d in
-                     zip(ch, L.starts.tolist(), L.ends.tolist(), nm, strand))
+                     zip(L.chroms, L.starts.tolist(), L.ends.tolist(), L.uid, STRANDS[L.strands]))
 
 
-def _bed12_genes(genes) -> str:
-    """One BED12 line per gene (its canonical isoform when selected, else the
-    longest; exons as blocks, thick = CDS) — ``Genes.to_bed12``."""
-    return genes.to_bed12()
-
-
-def _bedgraph(bw, windows, bin_size) -> str:
-    """Mean signal in ``bin_size`` bins over the windows, as bedGraph text.
-    ``bw`` is a path or an open pybigtools handle."""
+def _bedgraph(label, bw, windows, bin_size, names) -> str:
+    """Mean signal in ``bin_size`` bins over the windows (clipped to the chromosome), as
+    bedGraph text without the zero bins. ``names`` (the regions' and the interval tracks'
+    chromosomes) are checked against the file: another naming style raises; windows on a
+    chromosome the file lacks are left out with one warning."""
     from .backends.bigwig import open_bigwig
     out = []
     h = open_bigwig(bw)
     try:
         sizes = h.chroms()
+        _check_names(names, sizes)
+        lacking = list(dict.fromkeys(c for c, _, _ in windows if c not in sizes))
+        if lacking:
+            warnings.warn(f"signal track {label!r}: the bigWig lacks {', '.join(lacking[:3])}"
+                          f"{', ...' if len(lacking) > 3 else ''}; those windows are left out",
+                          UserWarning, stacklevel=3)
         for c, a, b in windows:
             if c not in sizes:
                 continue
@@ -75,7 +94,8 @@ def _bedgraph(bw, windows, bin_size) -> str:
             out += [f"{c}\t{s}\t{e}\t{x:.3g}" for s, e, x in zip(edges[:-1].tolist(), edges[1:].tolist(), v.tolist())
                     if x > 0]
     finally:
-        h.close()
+        if h is not bw:
+            h.close()
     return "\n".join(out)
 
 
@@ -89,23 +109,29 @@ def _bigwig_sizes(signal) -> dict:
             for c, n in h.chroms().items():
                 sizes[c] = max(sizes.get(c, 0), int(n))
         finally:
-            h.close()
+            if h is not sig:
+                h.close()
     return sizes
 
 
 def _extent_sizes(tables, windows, flank) -> dict:
-    """Chromosome sizes guessed from the loci tables (last end + flank) and the windows."""
+    """Chromosome sizes guessed from the interval tables (last end + flank) and the windows."""
     sizes = {}
     for L in tables:
-        for c in np.unique(L.chroms):
-            sizes[c] = max(sizes.get(c, 0), int(L.ends[L.chroms == c].max()) + flank)
+        if not len(L):
+            continue
+        names = L.genome.names
+        last = np.full(len(names), -1, np.int64)
+        np.maximum.at(last, L.codes, L.ends)
+        for c in np.flatnonzero(last >= 0).tolist():
+            sizes[names[c]] = max(sizes.get(names[c], 0), int(last[c]) + flank)
     for c, _, b in windows:
         sizes[c] = max(sizes.get(c, 0), int(b))
     return sizes
 
 
 def _interact(A, windows, score) -> str:
-    """Edges with at least one end in a window, as BEDPE (score = ep[score])."""
+    """Edges with at least one end in a window, as BEDPE (score = ``A.ep[score]``)."""
     L = A.loci
     keep = np.zeros(A.n_links, bool)
     for c, a, b in windows:
@@ -115,50 +141,63 @@ def _interact(A, windows, score) -> str:
         inw = (L.codes == code) & (L.ends > a) & (L.starts < b)
         keep |= inw[A.src] | inw[A.tgt]
     s, t = A.src[keep], A.tgt[keep]
-    w = A.ep[score][keep] if score in A.ep else np.ones(keep.sum())
-    ch = L.chroms
+    w = np.asarray(A.ep[score])[keep]
+    ch, st, en = L.chroms, L.starts, L.ends
     return "\n".join(
-        f"{ch[i]}\t{L.starts[i]}\t{L.ends[i]}\t{ch[j]}\t{L.starts[j]}\t{L.ends[j]}\t.\t{x:.3g}"
+        f"{ch[i]}\t{st[i]}\t{en[i]}\t{ch[j]}\t{st[j]}\t{en[j]}\t.\t{x:.3g}"
         for i, j, x in zip(s.tolist(), t.tolist(), w.tolist()))
 
 
-def igv_html(path: str, *, regions: Sequence, loci: Optional[Dict] = None, genes=None,
-             signal: Optional[Dict[str, str]] = None, architecture=None, score: str = "n",
-             chrom_sizes: Optional[Dict[str, int]] = None, genome_id: Optional[str] = None,
-             flank: int = 250_000, bin_size: int = 50, title: str = "Genome browser",
-             notes: Optional[Dict[str, str]] = None, igv_js: str = "cdn",
-             standalone: bool = True, subtitle: Optional[str] = None) -> dict:
+def igv_html(path, *, regions, loci=None, genes=None, signal=None, architecture=None, score: str = "w",
+             chrom_sizes=None, genome_id: str | None = None, flank: int = 250_000, bin_size: int = 50,
+             title: str = "Genome browser", subtitle: str | None = None, notes=None, igv_js: str = "cdn",
+             standalone: bool = True) -> dict:
     """Write a single HTML file that opens an IGV browser on ``regions``.
 
     Args:
-        regions: loci to offer as one-click buttons (strings, tuples or Locus).
-            Two regions joined by a space ('chr1:… chr7:…') open side by side,
-            which is how a trans loop is shown.
-        loci: {track name: intervals} (a Loci or anything :func:`~genomeblocks.as_loci`
-            takes) — embedded genome-wide.
-        genes: a Genes — one gene model per gene, genome-wide.
-        signal: {track name: bigWig path or open handle} — embedded around
-            ``regions`` only.
-        architecture: an Architecture — loops touching ``regions`` as arcs.
-        score: edge column shown as arc height (default O/E ``n``).
-        chrom_sizes: {chrom: length}; default: the sizes declared by the
-            bigWigs, and for chromosomes no bigWig names, the extent of the
-            loci (+ ``flank``) and of ``regions``.
-        genome_id: e.g. 'hg38' to use igv.js's hosted genome (sequence,
-            ideogram) instead of embedded chromosome sizes. Needs internet.
-        notes: optional {region: one-line note} shown next to each button.
-        igv_js: 'cdn' (load igv.js from jsDelivr; the page stays small), a path
-            to a local igv.min.js to embed it (~1.5 MB; the file then works
-            fully offline), or any other URL.
-        standalone: write a full HTML document (False: page content only, for
-            hosts that add their own <html>/<head>, e.g. a Claude artifact).
+        regions: region strings or Locus objects, one button each; the page opens on the
+            first. A string holding two regions ('chr1:… chr7:…') opens them side by side
+            (a trans loop). Tuples are not regions.
+        loci: {track name: Loci}, embedded genome-wide as BED (name = uid).
+        genes: a Genes, one BED12 line per gene (``Genes.to_bed12``), searchable.
+        signal: {track name: bigWig path, handle or pybigtools reader}, mean per
+            ``bin_size`` bin around ``regions`` (± ``flank``) only.
+        architecture: an Architecture; edges touching ``regions`` (± ``flank``) as arcs.
+        score: edge column drawn as arc height (the raw-contact ``w``; ``n`` after
+            ``Architecture.normalize``).
+        chrom_sizes: {chrom: length}; default: the extent of the interval tables
+            (last end + ``flank``) and of the regions, overridden by the sizes the
+            bigWigs declare.
+        genome_id: e.g. 'hg38' to use igv.js's hosted genome (sequence, ideogram)
+            instead of embedded chromosome sizes. Needs internet.
+        notes: {str(region): one-line note} shown on the region's button.
+        igv_js: 'cdn' (igv.js from jsDelivr), the path of a local igv.min.js to embed
+            (~1.5 MB; the file then works offline), or any other script URL.
+        standalone: a full HTML document (False: page content only, for hosts that add
+            their own <html>/<head>).
     Returns:
-        sizes of the embedded tracks in bytes.
+        {track name: data-URI length in characters, "total": page length}.
     """
-    from .interop import as_loci
-    loci = {k: as_loci(v) for k, v in (loci or {}).items()}
-    signal = signal or {}
-    windows = _windows(regions, flank) if regions else []
+    from .architecture import Architecture
+    loci = dict(loci or {})
+    for name, L in loci.items():
+        if not isinstance(L, Loci):
+            raise TypeError(f"loci[{name!r}] is a {type(L).__name__}, not a Loci; build one with "
+                            f"Loci.make(path) or Loci.from_frame(df)")
+    if genes is not None and not isinstance(genes, Genes):
+        raise TypeError(f"genes is a {type(genes).__name__}, not a Genes; build one with Genes.make(path)")
+    if architecture is not None:
+        if not isinstance(architecture, Architecture):
+            raise TypeError(f"architecture is a {type(architecture).__name__}, not an Architecture; "
+                            f"build one with Architecture.make(loci, pairs)")
+        if score not in architecture.ep:
+            raise KeyError(f"score {score!r} is not an edge column of the architecture; its edge columns: "
+                           f"{', '.join(map(str, architecture.ep)) or 'none'}")
+    signal = dict(signal or {})
+    regions = list(regions)
+    region_loci = [_loci_of(r) for r in regions]
+    windows = [(x.chrom, max(0, x.start - flank), x.end + flank) for rl in region_loci for x in rl]
+    names = list(dict.fromkeys([c for c, _, _ in windows] + [n for L in loci.values() for n in _used_names(L)]))
     tracks, sizes = [], {}
 
     def add(name, text, cfg):
@@ -168,7 +207,7 @@ def igv_html(path: str, *, regions: Sequence, loci: Optional[Dict] = None, genes
 
     k = 0
     for name, sig in signal.items():
-        add(name, _bedgraph(sig, windows, bin_size),
+        add(name, _bedgraph(name, sig, windows, bin_size, names),
             {"type": "wig", "format": "bedgraph", "color": _PALETTE[k % len(_PALETTE)], "height": 60,
              "autoscale": True})
         k += 1
@@ -181,37 +220,29 @@ def igv_html(path: str, *, regions: Sequence, loci: Optional[Dict] = None, genes
             {"type": "interact", "format": "bedpe", "color": "#d1495b", "arcType": "nested",
              "height": 120, "showBlocks": True})
     if genes is not None:
-        add("genes", _bed12_genes(genes), {"type": "annotation", "format": "bed", "displayMode": "EXPANDED",
-                                           "searchable": True, "color": "#333333", "height": 120})
+        add("genes", genes.to_bed12(), {"type": "annotation", "format": "bed", "displayMode": "EXPANDED",
+                                        "searchable": True, "color": "#333333", "height": 120})
 
+    cfg = {"locus": _locus_text(region_loci[0]) if region_loci else None,
+           "tracks": tracks, "showSampleNames": False, "showChromosomeWidget": True}
     if genome_id:
-        genome = genome_id
+        cfg["genome"] = genome_id
+        cs = None
     else:
         if chrom_sizes is None:
             tables = list(loci.values()) + ([architecture.loci] if architecture is not None else [])
             chrom_sizes = {**_extent_sizes(tables, windows, flank), **_bigwig_sizes(signal)}
-        cs = "\n".join(f"{c}\t{n}" for c, n in chrom_sizes.items())
+        cs = "\n".join(f"{c}\t{int(n)}" for c, n in chrom_sizes.items())
         # chromosome sizes only (no sequence). igv.js 3.8.9 mishandles a data URI
         # here, so the page hands them over as an in-memory File instead.
-        genome = {"id": "custom", "name": title, "format": "chromsizes"}
+        cfg["reference"] = {"id": "custom", "name": title, "format": "chromsizes"}
 
-    first = regions[0] if regions else None
-    cfg = {"locus": " ".join(f"{c}:{a + 1}-{b}" for c, a, b in parse_regions(first)) if first is not None else None,
-           "tracks": tracks, "showSampleNames": False, "showChromosomeWidget": True}
-    if isinstance(genome, str):
-        cfg["genome"] = genome
-    else:
-        cfg["reference"] = genome
-
-    def loc(r):
-        return " ".join(f"{c}:{a + 1}-{b}" for c, a, b in parse_regions(r))
     notes = notes or {}
     buttons = "".join(
-        f'<button type="button" class="go" data-locus="{html.escape(loc(r))}">'
+        f'<button type="button" class="go" data-locus="{html.escape(_locus_text(rl))}">'
         f'<span class="lbl">{html.escape(str(r))}</span>'
         f'{"<span class=note>" + html.escape(notes[str(r)]) + "</span>" if str(r) in notes else ""}</button>'
-        for r in regions)
-    import os
+        for r, rl in zip(regions, region_loci))
     if igv_js != "cdn" and os.path.isfile(igv_js):
         with open(igv_js) as f:
             script = f"<script>{f.read()}</script>"
@@ -219,12 +250,10 @@ def igv_html(path: str, *, regions: Sequence, loci: Optional[Dict] = None, genes
         script = f'<script src="{IGV_CDN if igv_js == "cdn" else igv_js}"></script>'
 
     page = _PAGE.format(title=html.escape(title), buttons=buttons, script=script,
-                        config=json.dumps(cfg), n_regions=len(regions),
-                        sizes=json.dumps(None if genome_id else cs),
+                        config=json.dumps(cfg), n_regions=len(regions), sizes=json.dumps(cs),
                         sub=html.escape(subtitle) if subtitle else "",
                         tracks=", ".join(t["name"] for t in tracks))
     if not standalone:
-        import re
         page = re.sub(r"<!doctype html>\s*<html[^>]*>\s*<head>|</head>\s*<body>|</body>\s*</html>\s*$", "", page)
         page = re.sub(r'<meta [^>]*>\s*', "", page)
     with open(path, "w") as f:
