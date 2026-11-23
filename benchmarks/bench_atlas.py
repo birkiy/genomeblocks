@@ -1,24 +1,30 @@
 #!/usr/bin/env python3
-"""Atlas (GIGGLE-style) enrichment: one sparse mat-vec vs per-track loops.
+"""Atlas (GIGGLE) enrichment: one layered interval index vs per-track loops and GIGGLE.
 
-Index: 500 peak files (median 12k peaks; 7.4M peaks total) tiled at 1 kb into
-a single bin x track CSR matrix. Query: 20k peaks.
+Index: 500 peak files (median 12k peaks; 7.4M peaks total) held as their exact
+intervals, per chromosome in four layers plus a remainder. Query: 20k peaks.
 
 Parts:
-  build     Atlas.make: time, nnz, resident bytes vs BED bytes
-  query     search() time vs number of tracks, against
+  build     Atlas.make: time, index bytes vs BED bytes, at 1 and 3 workers
+  query     Atlas.giggle() time vs number of tracks, against
               - GIGGLE (C, on-disk index; part "giggle")
-              - per-track cgranges loop (Loci indexes prebuilt, reused)
+              - per-track overlap_any loop (one Loci per track, layers kept)
               - pyranges overlap() per track (vectorised join)
               - bedtools intersect -C (all files in one call)
-  accuracy  bin-level counts vs exact interval counts (Spearman), by bin size
-  bootstrap Atlas.bootstrap(n=100) per-iteration cost
+  giggle    GIGGLE index + search at each collection size, and its agreement with
+            exact interval counts and with Atlas.giggle at full size
+  load      Atlas.load of the saved index, and a fresh interpreter that loads and queries
+  enrich    Atlas.enrich(n=10, 100) cost per iteration
+
+``GB_BENCH_TRACKS=10,50`` sets the collection sizes (default 10, 50, 100, 250, 500);
+the atlas is built from as many tracks as the largest size.
 """
 from __future__ import annotations
 
 import glob
 import os
 import subprocess
+import sys
 import time
 from pathlib import Path
 
@@ -28,18 +34,15 @@ from common import DATA, Recorder, timeit
 
 from genomeblocks import Atlas, Loci
 
-TRACKS = sorted(glob.glob(str(DATA / "atlas" / "track_*.bed")))
+T_SWEEP = [int(x) for x in os.environ.get("GB_BENCH_TRACKS", "10,50,100,250,500").split(",")]
+TRACKS = sorted(glob.glob(str(DATA / "atlas" / "track_*.bed")))[:max(T_SWEEP)]
 QUERY = str(DATA / "atlas_query.bed")
 CS = str(DATA / "hg38.chrom.sizes")
-T_SWEEP = [10, 50, 100, 250, 500]
+INDEX = DATA / "atlas_index"
 
 
-def sub_atlas(a: Atlas, T: int) -> Atlas:
-    return Atlas(bin_size=a.bin_size, chrom_names=a.chrom_names,
-                 chrom_sizes=a.chrom_sizes, chrom_offsets=a.chrom_offsets,
-                 n_bins=a.n_bins, track_names=a.track_names[:T],
-                 track_n_peaks=a.track_n_peaks[:T], track_n_bins=a.track_n_bins[:T],
-                 M=a.M[:, :T].tocsr())
+def read(path) -> Loci:
+    return Loci.make(str(path), on_duplicate="first")
 
 
 def exact_counts(Q: Loci, tracks: list) -> np.ndarray:
@@ -50,40 +53,40 @@ def exact_counts(Q: Loci, tracks: list) -> np.ndarray:
     return out
 
 
+def index_bytes(a: Atlas) -> int:
+    return int(sum(d[c].nbytes for d in (a.starts, a.ends, a.track_ids, a.layer_offsets) for c in d))
+
+
 def part_build(rec):
     print("\n== build ==")
-    bed_bytes = sum(__import__("os").path.getsize(p) for p in TRACKS)
+    bed_bytes = sum(os.path.getsize(p) for p in TRACKS)
     n_peaks = sum(sum(1 for _ in open(p)) for p in TRACKS)
-    for bs in (200, 1000, 5000):
-        for w in (1, 3):
-            if bs != 1000 and w == 1:
-                continue
-            t0 = time.perf_counter()
-            a = Atlas.make(TRACKS, chromsizes=CS, bin_size=bs, workers=w, verbose=False)
-            dt = time.perf_counter() - t0
-            mem = a.M.data.nbytes + a.M.indices.nbytes + a.M.indptr.nbytes
-            rec.add(part="build", bin_size=bs, workers=w, seconds=dt,
-                    nnz=int(a.M.nnz), index_bytes=int(mem), bed_bytes=int(bed_bytes),
-                    n_peaks=int(n_peaks), n_tracks=len(TRACKS))
-            if bs == 1000 and w == 3:
-                a.save(str(DATA / "atlas_1kb.npz"))
+    for w in (1, 3):
+        t0 = time.perf_counter()
+        a = Atlas.make(TRACKS, chrom_sizes=CS, workers=w)
+        dt = time.perf_counter() - t0
+        rec.add(part="build", workers=w, seconds=dt, n_intervals=int(np.sum(a.track_n_intervals)),
+                index_bytes=index_bytes(a), bed_bytes=int(bed_bytes), n_peaks=int(n_peaks),
+                n_tracks=len(TRACKS))
+        if w == 3:
+            a.save(str(INDEX))
 
 
 def part_query(rec):
     import pyranges as pr
     print("\n== query vs #tracks ==")
-    A = Atlas.load(str(DATA / "atlas_1kb.npz"))
-    Q = Loci.make(QUERY)
-    loci_tracks = [Loci.make(p) for p in TRACKS]
+    A = Atlas.load(str(INDEX))
+    Q = read(QUERY)
+    loci_tracks = [read(p) for p in TRACKS]
     gq = pr.read_bed(QUERY)
     for T in T_SWEEP:
-        a = sub_atlas(A, T)
-        tq = timeit(lambda: a.search(Q), repeat=5)
-        rec.add(part="query", engine="Atlas.search (incl. Fisher + DataFrame)",
+        a = A.subset(A.track_names[:T])
+        tq = timeit(lambda: a.giggle(Q), repeat=5)
+        rec.add(part="query", engine="Atlas.giggle (incl. Fisher + DataFrame)",
                 n_tracks=T, seconds=tq["median"], runs=tq["runs"])
-        qb = a._bins_union(a._intervals_to_bin_ranges(Q))
-        tq = timeit(lambda: a._overlap_counts(qb), repeat=5)
-        rec.add(part="query", engine="Atlas sparse row-sum only", n_tracks=T,
+        (qc, qs, qe), _ = a._rows(Q, "query")
+        tq = timeit(lambda: a._pair_counts(qc, qs, qe), repeat=5)
+        rec.add(part="query", engine="Atlas pair count only", n_tracks=T,
                 seconds=tq["median"], runs=tq["runs"])
         rep = 3 if T <= 100 else 1
         tq = timeit(lambda: exact_counts(Q, loci_tracks[:T]), repeat=rep,
@@ -107,27 +110,6 @@ def part_query(rec):
                     n_tracks=T, seconds=tq["median"], runs=tq["runs"])
 
 
-def part_accuracy(rec):
-    from scipy.stats import spearmanr
-    print("\n== accuracy by bin size ==")
-    Q = Loci.make(QUERY)
-    loci_tracks = [Loci.make(p) for p in TRACKS]
-    exact = exact_counts(Q, loci_tracks)
-    for bs in (200, 1000, 5000):
-        a = Atlas.make(TRACKS, chromsizes=CS, bin_size=bs, workers=3, verbose=False)
-        df = a.search(Q)
-        by = dict(zip(df["name"], df["overlaps"]))
-        ov = np.array([by[n] for n in a.track_names])
-        rho = spearmanr(ov, exact).statistic
-        # do the enrichment rankings agree with an exact interval-level test?
-        top_exact = set(np.argsort(-exact / a.track_n_peaks)[:25])
-        top_atlas = set(np.argsort(-ov / a.track_n_bins)[:25])
-        tq = timeit(lambda: a.search(Q), repeat=5)
-        rec.add(part="accuracy", bin_size=bs, spearman_counts=float(rho),
-                top25_overlap=len(top_exact & top_atlas), seconds=tq["median"],
-                runs=tq["runs"], nnz=int(a.M.nnz))
-
-
 GIGGLE = os.environ.get("GIGGLE", "giggle")
 
 
@@ -144,10 +126,10 @@ def _giggle_inputs():
     if not q.exists():
         with open(q, "wb") as fh:
             subprocess.run(["bgzip", "-c", QUERY], stdout=fh, check=True)
-    return sorted(gz.glob("track_*.bed.gz")), q
+    return sorted(gz.glob("track_*.bed.gz"))[:len(TRACKS)], q
 
 
-def _giggle_search(idx, q, cwd):
+def _giggle_query(idx, q, cwd):
     out = subprocess.run([GIGGLE, "search", "-i", idx, "-q", str(q), "-s"], cwd=cwd,
                          capture_output=True, text=True, check=True).stdout
     rows = {}
@@ -182,59 +164,59 @@ def part_giggle(rec):
         size = sum(f.stat().st_size for f in (base / idir).rglob("*") if f.is_file())
         rec.add(part="giggle", kind="build", n_tracks=T, seconds=tb["median"], runs=tb["runs"],
                 index_bytes=int(size))
-        ts = timeit(lambda: _giggle_search(idir, q, base), repeat=5)
+        ts = timeit(lambda: _giggle_query(idir, q, base), repeat=5)
         rec.add(part="giggle", kind="query", engine="GIGGLE search -s (CLI)", n_tracks=T,
                 seconds=ts["median"], runs=ts["runs"])
     # agreement at full size: GIGGLE vs exact interval counts and vs Atlas
-    res = _giggle_search(f"i{T_SWEEP[-1]}", q, base)
+    res = _giggle_query(f"i{T_SWEEP[-1]}", q, base)
     names = [Path(p).name.replace(".bed", "") for p in TRACKS]
     g_ov = np.array([res[n][0] for n in names])
     g_sc = np.array([res[n][1] for n in names])
-    Q = Loci.make(QUERY)
-    exact = exact_counts(Q, [Loci.make(p) for p in TRACKS])
-    A = Atlas.load(str(DATA / "atlas_1kb.npz"))
-    df = A.search(Q)
-    a_sc = df.set_index("name").loc[A.track_names, "giggle_score"].to_numpy()
+    Q = read(QUERY)
+    exact = exact_counts(Q, [read(p) for p in TRACKS])
+    A = Atlas.load(str(INDEX))
+    df = A.giggle(Q).set_index("name").loc[A.track_names]
+    a_ov = df["n_overlaps"].to_numpy()
+    a_sc = df["giggle_score"].to_numpy()
     top_g = set(np.argsort(-g_sc)[:25]); top_a = set(np.argsort(-a_sc)[:25])
     rec.add(part="giggle", kind="agreement", n_tracks=len(TRACKS),
             seconds=0.0, spearman_overlaps_vs_exact=float(spearmanr(g_ov, exact).statistic),
+            overlaps_equal_atlas=bool(np.array_equal(g_ov, a_ov)),
             spearman_score_vs_atlas=float(spearmanr(g_sc, a_sc).statistic),
             top25_shared_with_atlas=len(top_g & top_a))
 
 
 def part_load(rec):
-    """Cold, one-shot use (like a CLI call): load the saved index, then search.
+    """Cold, one-shot use (like a CLI call): load the saved index, then query.
 
     GIGGLE's search is a CLI that opens its on-disk index each call, so this
     is the like-for-like comparison to it; ``query`` times a loaded Atlas.
     """
-    import sys
-    print("\n== cold load + search ==")
-    npz = str(DATA / "atlas_1kb.npz")
-    t = timeit(lambda: Atlas.load(npz), repeat=3)
-    rec.add(part="load", kind="Atlas.load (npz)", n_tracks=len(TRACKS), seconds=t["median"],
+    print("\n== cold load + query ==")
+    path = str(INDEX)
+    t = timeit(lambda: Atlas.load(path), repeat=3)
+    rec.add(part="load", kind="Atlas.load (directory)", n_tracks=len(TRACKS), seconds=t["median"],
             runs=t["runs"])
     code = ("from genomeblocks import Atlas, Loci; "
-            f"Atlas.load({npz!r}).search(Loci.make({QUERY!r}))")
+            f"Atlas.load({path!r}).giggle(Loci.make({QUERY!r}, on_duplicate='first'))")
     t = timeit(lambda: subprocess.run([sys.executable, "-W", "ignore", "-c", code], check=True),
                repeat=3)
-    rec.add(part="load", kind="fresh python: import + load + search", n_tracks=len(TRACKS),
+    rec.add(part="load", kind="fresh python: import + load + giggle", n_tracks=len(TRACKS),
             seconds=t["median"], runs=t["runs"])
 
 
-def part_bootstrap(rec):
-    print("\n== bootstrap ==")
-    A = Atlas.load(str(DATA / "atlas_1kb.npz"))
-    Q = Loci.make(QUERY)
+def part_enrich(rec):
+    print("\n== enrich ==")
+    A = Atlas.load(str(INDEX))
+    Q = read(QUERY)
     for n in (10, 100):
-        t = timeit(lambda: A.bootstrap(Q, n=n, seed=0, verbose=False), repeat=3)
-        rec.add(part="bootstrap", n_iter=n, n_tracks=len(A), seconds=t["median"],
+        t = timeit(lambda: A.enrich(Q, n=n, seed=0), repeat=3)
+        rec.add(part="enrich", n_iter=n, n_tracks=len(A), seconds=t["median"],
                 runs=t["runs"], per_iter=t["median"] / n)
 
 
 if __name__ == "__main__":
-    import sys
-    parts = sys.argv[1:] or ["build", "query", "giggle", "load", "accuracy", "bootstrap"]
+    parts = sys.argv[1:] or ["build", "query", "giggle", "load", "enrich"]
     rec = Recorder("atlas")
     for p in parts:
         globals()[f"part_{p}"](rec)

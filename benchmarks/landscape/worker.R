@@ -175,11 +175,11 @@ if (task == "annotation") {
   }
   run("GenomicFeatures DIY labels (gene-level TSS)", "labels", function() diy(reduce(prom_gene), "gf_labels_gene.tsv"))
   run("GenomicFeatures DIY labels (transcript-level TSS)", "labels", function() diy(reduce(prom_tx), "gf_labels_tx.tsv"))
-  run("GenomicRanges distanceToNearest (gene-level TSS windows)", "nearest_tss", function() {
+  run("GenomicRanges distanceToNearest (gene-level TSS windows)", "nearest_gene", function() {
     h <- distanceToNearest(P, prom_gene)
     save(data.table(idx = queryHits(h) - 1L, gap = mcols(h)$distance), "gr_nearest_tss_gene.tsv")
   })
-  run("GenomicRanges distanceToNearest (transcript-level TSS windows)", "nearest_tss", function() {
+  run("GenomicRanges distanceToNearest (transcript-level TSS windows)", "nearest_gene", function() {
     h <- distanceToNearest(P, prom_tx)
     save(data.table(idx = queryHits(h) - 1L, gap = mcols(h)$distance), "gr_nearest_tss_tx.tsv")
   })
@@ -196,7 +196,7 @@ if (task == "annotation") {
   if (requireNamespace("ChIPpeakAnno", quietly = TRUE)) {
     suppressPackageStartupMessages(library(ChIPpeakAnno))
     names(tx) <- mcols(tx)$tx_name
-    run("ChIPpeakAnno annotatePeakInBatch", "nearest_tss", function() {
+    run("ChIPpeakAnno annotatePeakInBatch", "nearest_gene", function() {
       a <- annotatePeakInBatch(P, AnnotationData = tx, output = "nearestLocation", FeatureLocForDistance = "TSS", PeakLocForDistance = "middle")
       tss <- ifelse(as.character(mcols(a)$feature_strand) == "+", mcols(a)$start_position, mcols(a)$end_position)
       save(data.table(idx = as.integer(mcols(a)$peak), tss1 = tss), "chippeakanno_nearest.tsv")

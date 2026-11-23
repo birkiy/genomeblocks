@@ -245,7 +245,7 @@
     "pip",
     "bioconda"
    ],
-   "data_model": "columnar tables (numpy columns; the row is the join key) with swappable backends",
+   "data_model": "columnar tables (numpy columns; the row is the join key), one engine per family",
    "license": "MIT",
    "first_published": {
     "year": 2025,
@@ -330,7 +330,7 @@
     "motif_clustering": true,
     "logo_plot": true,
     "de_novo_discovery": false,
-    "multi_engine": true,
+    "multi_engine": false,
     "web_only": false,
     "index_collection": true,
     "enrichment_search": true,
@@ -453,7 +453,7 @@
     "linked_views": false,
     "publication_export": true
    },
-   "notes": "Columnar tables for peaks, genes, signal, motifs, enrichment, loops / contact graphs and RNA-seq in one API; de testing is planned for 2.1.",
+   "notes": "Columnar tables for peaks, genes, signal, motifs, enrichment, loops / contact graphs and RNA-seq in one API; no differential-expression test of its own.",
    "confidence": "high"
   },
   {
@@ -11917,7 +11917,7 @@
     "masked_scanning": false,
     "attribution_motifs": false
    },
-   "notes": "Lookahead-filtration scanner used as the backend of motifmatchr, TOBIAS and the genomeblocks bioconda build; last commit 2019-05.",
+   "notes": "Lookahead-filtration scanner used as the backend of motifmatchr and TOBIAS; last commit 2019-05.",
    "confidence": "high"
   },
   {
@@ -16465,7 +16465,7 @@
     "virtual_4c": false,
     "contact_qc": false
    },
-   "notes": "connected_components and sparse linear algebra on an adjacency matrix: genomeblocks' pip-default graph backend.",
+   "notes": "connected_components and sparse linear algebra on an adjacency matrix.",
    "confidence": "high"
   },
   {

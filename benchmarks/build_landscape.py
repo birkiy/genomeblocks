@@ -12,8 +12,8 @@ Inputs
                            that time each, and genomeblocks' status read from
                            its source code (the grade's coverage)
   results/*.json           the main suite (loci, signal, atlas, motifs, pairs,
-                           genes, architecture, expression, backends, shortrange,
-                           and the loop callers: loops, maps, mustache, hiccups)
+                           genes, architecture, expression, shortrange, and
+                           the loop callers: loops, maps, mustache, hiccups)
                            and results/landscape.json (bench_landscape.py)
 Outputs
   docs/benchmarks/landscape.md                the page
@@ -153,12 +153,19 @@ SKIP_ENGINES = re.compile(r"naive|numpy sliding|pandas\.read_csv|pandas chunked|
 
 
 def tool_of(engine: str):
-    if engine is None or SKIP_ENGINES.search(engine):
+    if engine is None or SKIP_ENGINES.findall(engine):
         return None
     for pat, name in ENGINE_TOOL:
-        if re.search(pat, engine):
+        if re.findall(pat, engine):
             return name
     return None
+
+
+def task_key(theme, task):
+    """The task key of a result row. Results of genomeblocks 2.0 name the annotation theme's nearest-gene task after
+    the 2.0 call it timed (``Genes.nearest`` replaces it in 3.0): every nearest task of that theme is read as
+    ``nearest_gene``, so old and new rows land in one task."""
+    return "nearest_gene" if theme == "annotation" and str(task).startswith("nearest") else task
 
 
 def load(name):
@@ -185,9 +192,7 @@ def collect():
     rows, stab, skipped = [], [], []
 
     def add(theme, task, engine, n, seconds, acc, detail="", source="", **kw):
-        # genomeblocks run through one of its backends is genomeblocks' answer (its time is the time of its fastest
-        # backend), not the backend library's: the library is credited only where it was run on its own
-        t = "genomeblocks" if "through genomeblocks' backend" in str(engine) else tool_of(engine)
+        t = tool_of(engine)
         if t is None or seconds is None:
             return
         rows.append(dict(theme=theme, task=task, tool=t, engine=engine, n=n, seconds=float(seconds), accuracy=acc,
@@ -199,17 +204,17 @@ def collect():
             part = r["part"]
             if r.get("error") and r.get("seconds") is None:
                 if part != "stability" and r.get("engine") not in (None, "—"):
-                    skipped.append(dict(theme=PART_THEME.get(part, part), task=r.get("task"), engine=r["engine"],
+                    skipped.append(dict(theme=PART_THEME.get(part, part), task=task_key(PART_THEME.get(part, part), r.get("task")), engine=r["engine"],
                                         tool=tool_of(r["engine"]) or r["engine"], error=r["error"]))
                 continue
             if part == "stability":
                 t = tool_of(r["engine"])
                 if t:
-                    stab.append(dict(theme=r["theme"], task=r["task"], tool=t, engine=r["engine"], variant=r["variant"], stable=bool(r["stable"]),
+                    stab.append(dict(theme=r["theme"], task=task_key(r["theme"], r["task"]), tool=t, engine=r["engine"], variant=r["variant"], stable=bool(r["stable"]),
                                      error=r.get("error")))
                 continue
             theme = PART_THEME.get(part, part)
-            add(theme, r["task"], r["engine"], r.get("n"), r.get("seconds"), r.get("accuracy"), r.get("detail", ""), "landscape")
+            add(theme, task_key(theme, r["task"]), r["engine"], r.get("n"), r.get("seconds"), r.get("accuracy"), r.get("detail", ""), "landscape")
     d = load("loci")
     if d:
         for r in d["rows"]:
@@ -217,26 +222,6 @@ def collect():
             if task is None or r["engine"] == "genomeblocks (cgranges, warm index)":
                 continue
             add("intervals", task, r["engine"], r["n"], r["seconds"], _acc_from(r), "", "loci")
-    d = load("backends")
-    if d:
-        for r in d["rows"]:
-            if r.get("seconds") is None:
-                continue
-            p, op = r["part"], r["op"]
-            eng = r["engine"] if r["engine"] != "genomeblocks" else "genomeblocks"
-            via = f"{eng} (through genomeblocks' backend)" if eng != "genomeblocks" else "genomeblocks"
-            if p == "intervals" and op == "A & B":
-                add("intervals", "overlap_pairs", via, r["n"], r["seconds"], _acc_from(r), "", "backends")
-            elif p == "intervals" and op.startswith("nearest"):
-                add("intervals", "nearest", via, r["n"], r["seconds"], _acc_from(r), "", "backends")
-            elif p == "bigwig" and eng != "genomeblocks":
-                add("signal", "region_matrix", via, r["n"], r["seconds"], _acc_from(r), "", "backends")
-            elif p == "motifs":
-                add("motifs", "scan_logodds", via, r["n"], r["seconds"], _acc_from(r), "", "backends")
-            elif p == "fasta":
-                add("intervals", "getfasta", "genomeblocks (indexed FASTA reader)" if eng == "genomeblocks" else via, r["n"], r["seconds"], _acc_from(r), "", "backends")
-            elif p == "graph" and not op.startswith("build"):
-                add("graph3d", op.split(" ")[0], via, r["n"], r["seconds"], _acc_from(r), "", "backends")
     d = load("signal")
     if d:
         for r in d["rows"]:
@@ -275,10 +260,10 @@ def collect():
                 add("annotation", "parse_gtf", "genomeblocks Genes.make", r["n"], r["seconds"], None, "", "genes")
             elif s.startswith("annotations ("):
                 eng = s[len("annotations ("):-1]
-                # genomeblocks' labels on each of its interval backends: genomeblocks' answer, not the backend library's
-                add("annotation", "labels", "genomeblocks labels" if eng == "genomeblocks" else f"genomeblocks labels ({eng} backend)", r["n"], r["seconds"], None, "", "genes")
+                if eng == "genomeblocks":              # 2.0's runs on its other interval engines: v3 has one engine
+                    add("annotation", "labels", "genomeblocks labels", r["n"], r["seconds"], None, "", "genes")
             elif s == "nearest_genes":
-                add("annotation", "nearest_tss", "genomeblocks nearest_genes", r["n"], r["seconds"], None, "", "genes")
+                add("annotation", "nearest_gene", "genomeblocks nearest_genes", r["n"], r["seconds"], None, "", "genes")
             elif s.startswith("select_isoforms"):
                 add("annotation", "isoform_selection", "genomeblocks " + s, r["n"], r["seconds"], None, "", "genes")
     d = load("architecture")
@@ -286,7 +271,7 @@ def collect():
         for r in d["rows"]:
             s = r["step"]
             if r.get("engine"):
-                continue                                   # the graph engines come from backends.json
+                continue                                   # 2.0's per-engine graph runs: v3 has one graph engine
             task = {"make": "contact_graph", "add_mcool": "read_cool_mcool", "normalize": "oe_normalisation",
                     "annotate": "anchor_gene_annotation", "prime_hubs": "hub_mining"}.get(s.split(" ")[0])
             if task:
@@ -349,7 +334,7 @@ def usability(tool):
         "CI": (tool.get("tests_ci") or {}).get("ci"),
         "active (12 mo)": tool.get("active_12m"),
         "peer-reviewed": tool.get("peer_reviewed"),
-        "open license": (bool(tool.get("license")) and not re.search(r"propriet|commercial|unknown", tool["license"], re.I)) if tool.get("license") is not None else None,
+        "open license": (bool(tool.get("license")) and not re.findall(r"propriet|commercial|unknown", tool["license"], re.I)) if tool.get("license") is not None else None,
         "library API": tool.get("interface") in ("library", "mixed"),
     }
     known = {k: v for k, v in items.items() if v is not None}
@@ -712,6 +697,27 @@ def fsc(v):
     return "–" if v is None else f"{v:.2f}"
 
 
+def measured_note(sources):
+    """The paragraph that says on which genomeblocks version the tables were measured (each results file records it
+    under env.versions.genomeblocks) and, for results older than 3.0, what the 2.0 names in their rows stand for."""
+    import textwrap
+    by = defaultdict(list)
+    for s in sorted(sources):
+        v = (((load(s) or {}).get("env") or {}).get("versions") or {}).get("genomeblocks") or "an unrecorded version"
+        by[v].append(f"`{s}.json`")
+    parts = [f"{v} ({', '.join(names)})" for v, names in sorted(by.items())]
+    text = ("The numbers in the tables below were measured on genomeblocks " + (", ".join(parts[:-1]) + " and " if len(parts) > 1 else "")
+            + parts[-1] + ", the version each results file records.")
+    if any(v[:2] in ("1.", "2.") for v in by):
+        text += (" Rows measured before 3.0 name genomeblocks' calls and engines as they were then: 2.0 chose an engine per call (the "
+                 "engine names in parentheses such as cgranges, ncls or MOODS), and its "
+                 "`Atlas.search`, `Atlas.bootstrap` and nearest-TSS / `nearest_genes` calls of `Genes` are `Atlas.giggle`, "
+                 "`Atlas.enrich` and `Genes.nearest` in 3.0, which give other numbers (exact interval counts; signed distances to "
+                 "the gene start). Version 3 runs one engine per family: the numpy interval kernels, graph-tool, lightmotif and "
+                 "pybigtools.")
+    return textwrap.fill(text, 79, break_on_hyphens=False)
+
+
 def page(rows, stab, scores, task_scores, summary, skipped=(), grades=None):
     grades = grades or {}
     tools = {t["name"]: t for t in TOOLS["tools"]}
@@ -807,6 +813,7 @@ GenomicInteractions, igraph, pytximport, PyDESeq2, RNAnorm) were run by
 cluster nodes with the same CPU model as the main suite's machine (Intel Xeon
 Gold 6130, 6 CPUs per job; the parts are single-threaded except where noted).
 """)
+    md.append(measured_note({r["source"] for r in rows} | ({"landscape"} if stab else set())))
     # per-theme sections
     tasks_by_theme = defaultdict(set)
     for r in rows:
@@ -954,7 +961,7 @@ def build():
         "tasks": {f"{th} | {task}": v for (th, task), v in task_scores.items()},
         "summary": summary}, indent=1, default=float))
     unmatched = sorted({r.get("engine") for d in (load(n) for n in ("landscape",)) if d for r in d["rows"]
-                        if r.get("part") != "stability" and tool_of(r.get("engine")) is None and not (r.get("engine") and SKIP_ENGINES.search(r["engine"]))})
+                        if r.get("part") != "stability" and tool_of(r.get("engine")) is None and not (r.get("engine") and SKIP_ENGINES.findall(r["engine"]))})
     if unmatched:
         print("[landscape] engines without an inventory tool:", unmatched)
     print(f"[landscape] {len(rows)} rows, {len(scores)} (tool, theme) scores, figure rows {len(figure_rows(scores, summary, grades))}")

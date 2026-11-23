@@ -6,8 +6,8 @@
              loop of data/loops.bedpe on those chromosomes (5 bins to 2 Mb apart), balanced with cooler's ICE.
              Mustache runs when MUSTACHE is set (its command, e.g. the ``mustache`` of an env holding
              mustache-hic; MUSTACHE_EXEC is an optional command prefix such as "singularity exec img.sif"),
-             with ``-p`` = GB_BENCH_THREADS (default 4), the threads genomeblocks gets. Without it only
-             genomeblocks is timed.
+             with ``-p`` = GB_BENCH_THREADS (default 4), the processes genomeblocks gets (``workers=``). Without
+             it only genomeblocks is timed.
   real       GB_BENCH_MUSTACHE_REAL=samples.tsv, one row per sample with the columns name, cool (a cooler URI
              with a weight column), mustache_tsv (Mustache's output on that cooler with its defaults),
              mustache_seconds (its wall time) and an optional note. genomeblocks is timed and compared with
@@ -93,11 +93,11 @@ def time_gb(cool, repeat=3):
     warm-up run."""
     code = f"""
 import json, statistics, time
-from genomeblocks._mustache import mustache
-mustache({cool!r}, threads={THREADS}, verbose=False)
+import genomeblocks as gb
+gb.mustache({cool!r}, workers={THREADS}, verbose=False)
 ts = []
 for _ in range({repeat}):
-    t = time.perf_counter(); mustache({cool!r}, threads={THREADS}, verbose=False); ts.append(time.perf_counter() - t)
+    t = time.perf_counter(); gb.mustache({cool!r}, workers={THREADS}, verbose=False); ts.append(time.perf_counter() - t)
 hwm = next(int(l.split()[1]) for l in open("/proc/self/status") if l.startswith("VmHWM"))
 print(json.dumps({{"seconds": statistics.median(ts), "runs": ts, "peak_mb": hwm / 1024}}))
 """
@@ -143,7 +143,7 @@ def compare(res, ref_tsv, tmp: Path, planted=None):
 
 
 if __name__ == "__main__":
-    from genomeblocks._mustache import mustache
+    import genomeblocks as gb
     rec = Recorder("mustache")
     parts = os.environ.get("GB_BENCH_PARTS", "synthetic,real").split(",")
     if "synthetic" in parts:
@@ -160,14 +160,14 @@ if __name__ == "__main__":
                 print("[skip] Mustache: set MUSTACHE (and MUSTACHE_EXEC) to compare")
             rec.add(part="synthetic", impl="genomeblocks", threads=THREADS, **time_gb(str(COOL)))
             if ref:
-                res = mustache(str(COOL), threads=THREADS)
+                res = gb.mustache(str(COOL), workers=THREADS)
                 rec.add(part="synthetic", impl="Mustache", threads=THREADS, **ref)
                 rec.add(part="synthetic", impl="agreement", **compare(res, ref_tsv, Path(d), planted))
     if "real" in parts and REAL:
         import pandas as pd
         for s in pd.read_table(REAL).fillna("").itertuples():
             t = time_gb(s.cool, repeat=1)
-            res = mustache(s.cool, threads=THREADS)
+            res = gb.mustache(s.cool, workers=THREADS)
             with tempfile.TemporaryDirectory(dir=DATA) as d:
                 agree = compare(res, s.mustache_tsv, Path(d))
             rec.add(part="real", sample=s.name, threads=THREADS, seconds=t["seconds"], peak_mb=t["peak_mb"],

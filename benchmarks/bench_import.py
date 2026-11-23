@@ -16,12 +16,12 @@ from common import Recorder
 STMTS = [
     ("import genomeblocks", "import genomeblocks"),
     ("+ Locus", "from genomeblocks import Locus"),
-    ("+ Loci (pulls signal, motifs, atlas, bedpe)", "from genomeblocks import Loci"),
+    ("+ Loci", "from genomeblocks import Loci"),
     ("+ Genes", "from genomeblocks import Genes"),
-    ("+ browser (matplotlib)", "from genomeblocks import browser"),
-    ("+ Architecture (graph-tool)", "from genomeblocks import Architecture"),
-    ("everything", "from genomeblocks import Loci, Genes, Atlas, browser, Architecture, "
-                   "load_motifs, compare_heatmap, coverage"),
+    ("+ browser", "from genomeblocks import browser"),
+    ("+ Architecture", "from genomeblocks import Architecture"),
+    ("everything", "from genomeblocks import Loci, Genes, Pairs, Contacts, Atlas, Expression, "
+                   "Architecture, browser, View, load_motifs"),
 ]
 
 

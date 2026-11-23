@@ -6,10 +6,11 @@ pairs, and the synthetic GTF. Runs the README pipeline step by step:
 
     make -> add_mcool -> normalize -> annotate -> strength -> prime_hubs
 
-plus the graph algorithms (components, pagerank) through each installed
-graph backend, and save / load. Every step works on the edge table, so
-there is no object-vs-array comparison left to make; the point is the cost
-of each step at this size.
+then gene_anchors, the graph algorithms on graph-tool (components, pagerank),
+and save / load. ``annotate``, ``strength`` and ``prime_hubs`` use the raw
+contacts ``w`` (their default); ``pagerank`` weighs edges by the O/E column
+that ``normalize`` writes. Every step works on the edge table; the point is
+the cost of each step at this size.
 """
 from __future__ import annotations
 
@@ -21,7 +22,6 @@ import tempfile
 
 from common import DATA, Recorder, timeit, tool
 
-import genomeblocks as gb
 from genomeblocks import Architecture, Genes, Loci
 
 MCOOL = DATA / "hic_5kb.mcool"
@@ -63,7 +63,7 @@ if __name__ == "__main__":
     t = timeit(quiet(lambda: A.normalize(verbose=False)), repeat=3)
     rec.add(step="normalize (power-law O/E)", seconds=t["median"], runs=t["runs"], n_edges=A.n_links)
 
-    t = timeit(quiet(lambda: A.annotate(genes, key="n", verbose=False)), repeat=3)
+    t = timeit(quiet(lambda: A.annotate(genes, verbose=False)), repeat=3)
     rec.add(step="annotate (labels + genes)", seconds=t["median"], runs=t["runs"], n_vertices=A.n_loci)
 
     t = timeit(quiet(lambda: A.strength(verbose=False)), repeat=5)
@@ -72,16 +72,13 @@ if __name__ == "__main__":
     t = timeit(quiet(lambda: A.prime_hubs(verbose=False)), repeat=3)
     rec.add(step="prime_hubs (elbow on strength)", seconds=t["median"], runs=t["runs"])
 
-    t = timeit(lambda: A.support(genes, r=5000), repeat=3)
-    rec.add(step="support (CREs per TSS ± 5 kb)", seconds=t["median"], runs=t["runs"])
+    t = timeit(lambda: A.gene_anchors(genes, r=5000), repeat=3)
+    rec.add(step="gene_anchors (CREs per TSS ± 5 kb)", seconds=t["median"], runs=t["runs"])
 
-    for b in gb.backends.families()["graph"]:
-        if not gb.backends.installed("graph", b):
-            continue
-        t = timeit(lambda: A.components(backend=b), repeat=3)
-        rec.add(step="components", engine=b, seconds=t["median"], runs=t["runs"], n_edges=A.n_links)
-        t = timeit(lambda: A.pagerank("n", backend=b), repeat=3)
-        rec.add(step="pagerank (O/E weights)", engine=b, seconds=t["median"], runs=t["runs"], n_edges=A.n_links)
+    t = timeit(lambda: A.components(), repeat=3)
+    rec.add(step="components", seconds=t["median"], runs=t["runs"], n_edges=A.n_links)
+    t = timeit(lambda: A.pagerank("n"), repeat=3)
+    rec.add(step="pagerank (O/E weights)", seconds=t["median"], runs=t["runs"], n_edges=A.n_links)
 
     with tempfile.TemporaryDirectory() as td:
         t = timeit(lambda: A.save(f"{td}/A"), repeat=3)

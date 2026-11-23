@@ -89,6 +89,18 @@ GenomicInteractions, igraph, pytximport, PyDESeq2, RNAnorm) were run by
 cluster nodes with the same CPU model as the main suite's machine (Intel Xeon
 Gold 6130, 6 CPUs per job; the parts are single-threaded except where noted).
 
+The numbers in the tables below were measured on genomeblocks 2.0.0
+(`architecture.json`, `atlas.json`, `genes.json`, `loci.json`, `motifs.json`,
+`pairs.json`, `shortrange.json`, `signal.json`) and 2.0.1 (`expression.json`,
+`hiccups.json`, `landscape.json`, `loops.json`, `maps.json`, `mustache.json`),
+the version each results file records. Rows measured before 3.0 name
+genomeblocks' calls and engines as they were then: 2.0 chose an engine per call
+(the engine names in parentheses such as cgranges, ncls or MOODS), and its
+`Atlas.search`, `Atlas.bootstrap` and nearest-TSS / `nearest_genes` calls of
+`Genes` are `Atlas.giggle`, `Atlas.enrich` and `Genes.nearest` in 3.0, which
+give other numbers (exact interval counts; signed distances to the gene start).
+Version 3 runs one engine per family: the numpy interval kernels, graph-tool,
+lightmotif and pybigtools.
 
 ## Interval operations
 {: .sec-navy #intervals }
@@ -120,7 +132,7 @@ Core jobs: **C1** Overlap join, all A x B pairs (timed); **C2** Overlap filter /
 
 | Tool | Overall | Accuracy | Scalability | Stability | Usability | tasks | perturbation tests |
 |---|---|---|---|---|---|---|---|
-| **genomeblocks** | 0.97 | 1.00 | 1.00 | 1.00 | 0.90 | 12 | 6 |
+| **genomeblocks** | 0.97 | 1.00 | 1.00 | 1.00 | 0.90 | 10 | 6 |
 | GenomicRanges + IRanges | 0.97 | 1.00 | 0.89 | 1.00 | 1.00 | 7 | 6 |
 | plyranges | 0.96 | 1.00 | 0.86 | 1.00 | 1.00 | 7 | 6 |
 | valr | 0.95 | 1.00 | 0.83 | 1.00 | 1.00 | 7 | 6 |
@@ -225,19 +237,6 @@ Scored at n = 1M; fastest 243 ms.
 | GenomicRanges | GenomicRanges + IRanges | 10k | 33 ms | 1.00 | identical (10,054) | landscape |
 | plyranges | plyranges | 10k | 41 ms | 1.00 | identical (10,054) | landscape |
 | bedtools genomecov -bg (CLI) | bedtools | 10k | 20 s | 1.00 | reference | landscape |
-
-### `getfasta`
-{: .no_toc }
-
-Scored at n = 10k; fastest 5.4 ms.
-
-| Engine (as run) | Tool | n | time | accuracy | detail | source |
-|---|---|---|---|---|---|---|
-| **memory (through genomeblocks&#x27; backend)** | genomeblocks | 10k | 5.4 ms | 1.00 |  | backends |
-| **genomeblocks (indexed FASTA reader)** | genomeblocks | 10k | 37 ms | 1.00 |  | backends |
-| **pysam (through genomeblocks&#x27; backend)** | genomeblocks | 10k | 40 ms | 1.00 |  | backends |
-| **pyfaidx (through genomeblocks&#x27; backend)** | genomeblocks | 10k | 135 ms | 1.00 |  | backends |
-| **biopython (through genomeblocks&#x27; backend)** | genomeblocks | 10k | 5.0 s | 1.00 |  | backends |
 
 ### `intersect`
 {: .no_toc }
@@ -372,7 +371,6 @@ Scored at n = 1M; fastest 722 ms.
 | BEDOPS closest-features (CLI) | BEDOPS | 1M | 1.6 s | 1.00 | 999,934/1,000,000 rows agree | landscape |
 | bedtools closest (CLI) | bedtools | 1M | 2.0 s | 1.00 | reference | landscape |
 | pyranges 1.5.0 | pyranges (1.x) | 1M | 2.7 s | 1.00 | 1,828,167/1,828,167 rows agree | landscape |
-| **genomeblocks** | genomeblocks | 100k | 30 ms | 1.00 |  | backends |
 | **genomeblocks** | genomeblocks | 100k | 37 ms | 1.00 | 100,000/100,000 rows agree with bedtools closest | landscape |
 | valr | valr | 100k | 75 ms | 1.00 | 100,000/100,000 rows agree | landscape |
 | polars-bio 0.36.2 | polars-bio | 100k | 147 ms | 1.00 | 100,000/100,000 rows agree | landscape |
@@ -380,28 +378,17 @@ Scored at n = 1M; fastest 722 ms.
 | BiocPy genomicranges 0.9.0 | BiocPy genomicranges / iranges | 100k | 175 ms | 1.00 | 100,000/100,000 rows agree | landscape |
 | pyranges 1.5.0 | pyranges (1.x) | 100k | 183 ms | 1.00 | 105,435/105,435 rows agree | landscape |
 | bedtools closest (CLI) | bedtools | 100k | 209 ms | 1.00 | reference | landscape |
-| **bioframe (through genomeblocks&#x27; backend)** | genomeblocks | 100k | 228 ms | 1.00 |  | backends |
 | plyranges | plyranges | 100k | 262 ms | 1.00 | 100,000/100,000 rows agree | landscape |
 | GenomicRanges | GenomicRanges + IRanges | 100k | 265 ms | 1.00 | 100,000/100,000 rows agree | landscape |
-| **pyranges (through genomeblocks&#x27; backend)** | genomeblocks | 100k | 392 ms | 1.00 |  | backends |
-| **bedtools (through genomeblocks&#x27; backend)** | genomeblocks | 100k | 1.8 s | 1.00 |  | backends |
-| **genomeblocks** | genomeblocks | 10k | 3.2 ms | 1.00 |  | backends |
 | **genomeblocks** | genomeblocks | 10k | 4.1 ms | 1.00 | 10,000/10,000 rows agree with bedtools closest | landscape |
 | valr | valr | 10k | 16 ms | 1.00 | 10,000/10,000 rows agree | landscape |
 | BiocPy genomicranges 0.9.0 | BiocPy genomicranges / iranges | 10k | 19 ms | 1.00 | 10,000/10,000 rows agree | landscape |
 | polars-bio 0.36.2 | polars-bio | 10k | 19 ms | 1.00 | 10,000/10,000 rows agree | landscape |
 | pyranges 1.5.0 | pyranges (1.x) | 10k | 22 ms | 1.00 | 10,046/10,046 rows agree | landscape |
 | BEDOPS closest-features (CLI) | BEDOPS | 10k | 33 ms | 1.00 | 10,000/10,000 rows agree | landscape |
-| **bioframe (through genomeblocks&#x27; backend)** | genomeblocks | 10k | 37 ms | 1.00 |  | backends |
 | bedtools closest (CLI) | bedtools | 10k | 39 ms | 1.00 | reference | landscape |
 | GenomicRanges | GenomicRanges + IRanges | 10k | 74 ms | 1.00 | 10,000/10,000 rows agree | landscape |
 | plyranges | plyranges | 10k | 92 ms | 1.00 | 10,000/10,000 rows agree | landscape |
-| **pyranges (through genomeblocks&#x27; backend)** | genomeblocks | 10k | 214 ms | 1.00 |  | backends |
-| **bedtools (through genomeblocks&#x27; backend)** | genomeblocks | 10k | 290 ms | 1.00 |  | backends |
-| **genomeblocks** | genomeblocks | 1k | 695 µs | 1.00 |  | backends |
-| **bioframe (through genomeblocks&#x27; backend)** | genomeblocks | 1k | 20 ms | 1.00 |  | backends |
-| **bedtools (through genomeblocks&#x27; backend)** | genomeblocks | 1k | 126 ms | 1.00 |  | backends |
-| **pyranges (through genomeblocks&#x27; backend)** | genomeblocks | 1k | 190 ms | 1.00 |  | backends |
 
 ### `overlap_count`
 {: .no_toc }
@@ -443,38 +430,6 @@ Scored at n = 1M; fastest 115 ms.
 | BEDOPS bedmap --count (CLI) | BEDOPS | 10k | 32 ms | 1.00 | 10,000/10,000 intervals agree | landscape |
 | bedtools intersect -c (CLI) | bedtools | 10k | 36 ms | 1.00 | reference | landscape |
 | pyranges 0.1.4 | pyranges (0.x) | 10k | 78 ms | 1.00 | 10,000/10,000 intervals agree | landscape |
-
-### `overlap_pairs`
-{: .no_toc }
-
-Scored at n = 1M; fastest 288 ms.
-
-| Engine (as run) | Tool | n | time | accuracy | detail | source |
-|---|---|---|---|---|---|---|
-| **ncls (through genomeblocks&#x27; backend)** | genomeblocks | 1M | 288 ms | 1.00 |  | backends |
-| **genomeblocks** | genomeblocks | 1M | 291 ms | 1.00 |  | backends |
-| **bioframe (through genomeblocks&#x27; backend)** | genomeblocks | 1M | 966 ms | 1.00 |  | backends |
-| **pyranges (through genomeblocks&#x27; backend)** | genomeblocks | 1M | 1.3 s | 1.00 |  | backends |
-| **cgranges (through genomeblocks&#x27; backend)** | genomeblocks | 1M | 1.4 s | 1.00 |  | backends |
-| **bedtools (through genomeblocks&#x27; backend)** | genomeblocks | 1M | 9.3 s | 1.00 |  | backends |
-| **genomeblocks** | genomeblocks | 100k | 11 ms | 1.00 |  | backends |
-| **ncls (through genomeblocks&#x27; backend)** | genomeblocks | 100k | 20 ms | 1.00 |  | backends |
-| **bioframe (through genomeblocks&#x27; backend)** | genomeblocks | 100k | 83 ms | 1.00 |  | backends |
-| **cgranges (through genomeblocks&#x27; backend)** | genomeblocks | 100k | 97 ms | 1.00 |  | backends |
-| **pyranges (through genomeblocks&#x27; backend)** | genomeblocks | 100k | 131 ms | 1.00 |  | backends |
-| **bedtools (through genomeblocks&#x27; backend)** | genomeblocks | 100k | 670 ms | 1.00 |  | backends |
-| **genomeblocks** | genomeblocks | 10k | 1.2 ms | 1.00 |  | backends |
-| **ncls (through genomeblocks&#x27; backend)** | genomeblocks | 10k | 2.3 ms | 1.00 |  | backends |
-| **cgranges (through genomeblocks&#x27; backend)** | genomeblocks | 10k | 9.3 ms | 1.00 |  | backends |
-| **bioframe (through genomeblocks&#x27; backend)** | genomeblocks | 10k | 13 ms | 1.00 |  | backends |
-| **pyranges (through genomeblocks&#x27; backend)** | genomeblocks | 10k | 57 ms | 1.00 |  | backends |
-| **bedtools (through genomeblocks&#x27; backend)** | genomeblocks | 10k | 102 ms | 1.00 |  | backends |
-| **genomeblocks** | genomeblocks | 1k | 347 µs | 1.00 |  | backends |
-| **ncls (through genomeblocks&#x27; backend)** | genomeblocks | 1k | 897 µs | 1.00 |  | backends |
-| **cgranges (through genomeblocks&#x27; backend)** | genomeblocks | 1k | 1.2 ms | 1.00 |  | backends |
-| **bioframe (through genomeblocks&#x27; backend)** | genomeblocks | 1k | 7.1 ms | 1.00 |  | backends |
-| **bedtools (through genomeblocks&#x27; backend)** | genomeblocks | 1k | 30 ms | 1.00 |  | backends |
-| **pyranges (through genomeblocks&#x27; backend)** | genomeblocks | 1k | 57 ms | 1.00 |  | backends |
 
 ### `point_lookup`
 {: .no_toc }
@@ -625,7 +580,7 @@ Capability checklist: `read_bed`, `overlap`, `set_algebra`, `merge`, `slop`, `so
 
 | Tool | Platform | Interface | Install | Since | Last release | Active | Checklist | Usability | Notes |
 |---|---|---|---|---|---|---|---|---|---|
-| **genomeblocks** | Python | library | pip · conda | 2025 | 2.0.1 2026-10 | yes | 75% | 0.90 | Columnar tables for peaks, genes, signal, motifs, enrichment, loops / contact graphs and RNA-seq in one API; de testing is planned for 2.1. |
+| **genomeblocks** | Python | library | pip · conda | 2025 | 2.0.1 2026-10 | yes | 75% | 0.90 | Columnar tables for peaks, genes, signal, motifs, enrichment, loops / contact graphs and RNA-seq in one API; no differential-expression test of its own. |
 | pybedtools | Python | library | pip · conda | 2011 | 0.12.1 2026-08 | yes | 85% | 1.00 | Requires the bedtools binary; IntervalFile.all_hits gives an in-memory index; to_dataframe/from_dataframe for pandas; pybedtools.parallel for multi-process shuffles. |
 | pyranges (0.x) | Python | library | pip · conda | 2020 | 0.1.6 2026-10 | yes | 80% | 1.00 | Legacy line still released (0.1.6, 2026-10) but README says v1 &#x27;will soon replace&#x27; it; nb_cpu multiprocessing via ray; stats module (jaccard/forbes/fisher); features.tss()/tes()/introns() from GTF. |
 | bedtools | C/C++ | cli | conda | 2010 | v2.31.1 2023-11 | yes | 70% | 0.90 | Reference CLI for genome arithmetic; set ops limited to subtract/complement (union = cat|sort|merge); &#x27;closest&#x27; against a TSS BED is the annotation use; last tagged release 2023 but repo pushed 2026-06; genomecov -bg -scale is the classic BAM-&gt;bedGraph route; GitHub push 2026-06 but no release since 2023-11; pybedtools wraps it; Primitives only: fisher (2x2 on one pair), jaccard, reldist, shuffle (-incl/-excl backgrounds) and pairtobed -type either/both for loop anchors; collection ranking must be scripted. |
@@ -740,22 +695,12 @@ Scored at n = 100k; fastest 98 ms.
 | **genomeblocks labels** | genomeblocks | 100k | 98 ms | – |  | genes |
 | GenomicFeatures DIY labels (transcript-level TSS) | GenomicFeatures + txdbmaker | 100k | 140 ms | 1.00 | reference for the classes (transcript-level TSS windows) | landscape |
 | GenomicFeatures DIY labels (gene-level TSS) | GenomicFeatures + txdbmaker | 100k | 146 ms | 1.00 | reference for the classes (gene-level TSS windows) | landscape |
-| **genomeblocks labels (ncls backend)** | genomeblocks | 100k | 149 ms | – |  | genes |
 | **genomeblocks labels** | genomeblocks | 100k | 152 ms | 1.00 | 99,845/100,000 rows: same class as GenomicFeatures (gene-level TSS windows, same precedence) | landscape |
-| **genomeblocks labels (bioframe backend)** | genomeblocks | 100k | 416 ms | – |  | genes |
-| **genomeblocks labels (cgranges backend)** | genomeblocks | 100k | 461 ms | – |  | genes |
-| **genomeblocks labels (pyranges backend)** | genomeblocks | 100k | 649 ms | – |  | genes |
-| **genomeblocks labels (bedtools backend)** | genomeblocks | 100k | 2.6 s | – |  | genes |
 | ChIPseeker annotatePeak | ChIPseeker | 100k | 3.3 s | 1.00 | 100,000/100,000 rows: same class as GenomicFeatures (transcript-level TSS windows) | landscape |
 | HOMER annotatePeaks.pl -gtf (CLI) | HOMER | 100k | 89 s | 0.92 | 92,082/100,000 rows: same class as GenomicFeatures (transcript-level; HOMER&#x27;s promoter is -1 kb..+100 bp) | landscape |
 | **genomeblocks labels** | genomeblocks | 10k | 17 ms | – |  | genes |
-| **genomeblocks labels (ncls backend)** | genomeblocks | 10k | 52 ms | – |  | genes |
-| **genomeblocks labels (cgranges backend)** | genomeblocks | 10k | 168 ms | – |  | genes |
-| **genomeblocks labels (bioframe backend)** | genomeblocks | 10k | 194 ms | – |  | genes |
-| **genomeblocks labels (pyranges backend)** | genomeblocks | 10k | 426 ms | – |  | genes |
-| **genomeblocks labels (bedtools backend)** | genomeblocks | 10k | 1.4 s | – |  | genes |
 
-### `nearest_tss`
+### `nearest_gene`
 {: .no_toc }
 
 Scored at n = 100k; fastest 25 ms.
@@ -792,13 +737,13 @@ Scored at n = 100k; fastest 3.6 s.
 | Tool | Engine | task | variant | identical answer |
 |---|---|---|---|---|
 | genomeblocks | genomeblocks | labels | shuffled | yes |
-| genomeblocks | genomeblocks | nearest_tss | shuffled | yes |
-| ChIPpeakAnno | ChIPpeakAnno annotatePeakInBatch | nearest_tss | shuffled | yes |
+| genomeblocks | genomeblocks | nearest_gene | shuffled | yes |
+| ChIPpeakAnno | ChIPpeakAnno annotatePeakInBatch | nearest_gene | shuffled | yes |
 | ChIPseeker | ChIPseeker annotatePeak | labels | shuffled | yes |
 | GenomicFeatures + txdbmaker | GenomicFeatures DIY labels (gene-level TSS) | labels | shuffled | yes |
 | GenomicFeatures + txdbmaker | GenomicFeatures DIY labels (transcript-level TSS) | labels | shuffled | yes |
-| GenomicRanges + IRanges | GenomicRanges distanceToNearest (gene-level TSS windows) | nearest_tss | shuffled | yes |
-| GenomicRanges + IRanges | GenomicRanges distanceToNearest (transcript-level TSS windows) | nearest_tss | shuffled | yes |
+| GenomicRanges + IRanges | GenomicRanges distanceToNearest (gene-level TSS windows) | nearest_gene | shuffled | yes |
+| GenomicRanges + IRanges | GenomicRanges distanceToNearest (transcript-level TSS windows) | nearest_gene | shuffled | yes |
 
 ### Every tool in this theme
 {: .no_toc }
@@ -807,7 +752,7 @@ Capability checklist: `parse_gtf`, `parse_genepred`, `feature_labels`, `nearest_
 
 | Tool | Platform | Interface | Install | Since | Last release | Active | Checklist | Usability | Notes |
 |---|---|---|---|---|---|---|---|---|---|
-| **genomeblocks** | Python | library | pip · conda | 2025 | 2.0.1 2026-10 | yes | 54% | 0.90 | Columnar tables for peaks, genes, signal, motifs, enrichment, loops / contact graphs and RNA-seq in one API; de testing is planned for 2.1. |
+| **genomeblocks** | Python | library | pip · conda | 2025 | 2.0.1 2026-10 | yes | 54% | 0.90 | Columnar tables for peaks, genes, signal, motifs, enrichment, loops / contact graphs and RNA-seq in one API; no differential-expression test of its own. |
 | ChIPpeakAnno | R | library | Bioc | 2010 | 3.46.1 2026-04 | yes | 67% | 1.00 | annotatePeakInBatch (nearest TSS/gene, bindingRegion windows), assignChromosomeRegion / genomicElementDistribution pies, getEnrichedGO/PATH, binOverFeature; toGRanges reads BED/GFF/narrowPeak and TxDb/EnsDb. |
 | ChIPseeker | R | library | Bioc | 2015 | 1.48.0 2026-04 | yes | 54% | 1.00 | Most-cited R peak annotator: tssRegion-configurable promoter class, plotAnnoPie/Bar, plotDistToTSS, covplot, seq2gene + clusterProfiler enrichment; GTF must first become a TxDb (txdbmaker); 2022 Current Protocols update (10.1002/cpz1.585); Profiles/heatmaps are of peak occupancy (optionally weighted), not of bigWig signal; primarily a peak annotator; Adjacent: covplot draws genome-wide peak coverage per chromosome and TSS profiles; peak annotation, not a locus track viewer. |
 | HOMER | Perl | cli | conda | 2010 | 5.1 | yes | 54% | 0.88 | Fixed promoter-TSS class (-1 kb/+100 bp), nearest-TSS distance, -gtf custom models, -go/-genomeOntology enrichment, -hist/-annStats tables (no plotting); version 5.1 taken from the bioconda recipe (built 2026-04) because homer.ucsd.edu refused connections on 2026-10-22; No public VCS (homer.ucsd.edu, HTTP-only; version taken from bioconda); -ghist writes a matrix but plotting is external; motif thresholds are log-odds, GC-matched background enrichment. |
@@ -862,13 +807,13 @@ Core jobs: **C1** BAM -&gt; normalised coverage bigWig (CPM / RPGC, read extensi
 | deepTools | good | 0.49 | 10/10 | 0.49 | C1 0.71, C4 0.26, C7 0.51 |
 | pybigtools | good | 0.37 | 4/10 | 0.93 | C9 0.93 |
 | csaw | good | 0.36 | 4/9 (1 unknown) | 0.82 | C8 0.82 |
+| genomation | moderate | 0.31 | 4/9 (1 unknown) | 0.71 | C2 0.71 |
 | pyBigWig | moderate | 0.31 | 4/10 | 0.77 | C9 0.77 |
 | UCSC kent utilities | moderate | 0.31 | 4/10 | 0.77 | C3 0.66, C9 0.88 |
 | bedtools | moderate | 0.30 | 4/10 | 0.76 | C1 0.84, C4 0.67 |
-| genomation | moderate | 0.29 | 4/9 (1 unknown) | 0.66 | C2 0.66 |
 | rtracklayer | moderate | 0.29 | 3/10 | 0.96 | C9 0.96 |
 | pysam | moderate | 0.28 | 3/10 | 0.93 | C4 0.93 |
-| EnrichedHeatmap | low | 0.15 | 3/10 | 0.50 | C2 0.50 |
+| EnrichedHeatmap | low | 0.17 | 3/10 | 0.55 | C2 0.55 |
 | edgeR | untested | – | 1/1 (9 unknown) | 0.77 | C8 0.77 |
 | GenomicAlignments | untested | – | 2/4 (6 unknown) | 0.98 | C4 0.98 |
 | RNAnorm | untested | – | 1/1 (9 unknown) | 0.49 | C8 0.49 |
@@ -888,10 +833,10 @@ Core jobs: **C1** BAM -&gt; normalised coverage bigWig (CPM / RPGC, read extensi
 | pysam | 0.94 | 1.00 | 0.93 | – | 0.90 | 1 | 0 |
 | csaw | 0.94 | 0.99 | 0.83 | – | 1.00 | 1 | 0 |
 | edgeR | 0.92 | 1.00 | 0.77 | – | 1.00 | 1 | 0 |
-| genomation | 0.88 | 1.00 | 0.66 | 1.00 | 0.90 | 1 | 1 |
+| genomation | 0.89 | 1.00 | 0.71 | 1.00 | 0.90 | 1 | 1 |
 | WiggleTools | 0.87 | 1.00 | 1.00 | – | 0.67 | 1 | 0 |
 | bedtools | 0.87 | 1.00 | 0.74 | – | 0.90 | 3 | 0 |
-| EnrichedHeatmap | 0.84 | 1.00 | 0.50 | 1.00 | 1.00 | 1 | 1 |
+| EnrichedHeatmap | 0.86 | 1.00 | 0.55 | 1.00 | 1.00 | 1 | 1 |
 | pyBigWig | 0.81 | 1.00 | 0.77 | – | 0.70 | 2 | 0 |
 | deepTools | 0.78 | 1.00 | 0.47 | – | 1.00 | 5 | 0 |
 | RNAnorm | 0.73 | 1.00 | 0.49 | – | 0.80 | 1 | 0 |
@@ -959,16 +904,13 @@ Scored at n = 10M; fastest 18 s.
 ### `region_matrix`
 {: .no_toc }
 
-Scored at n = 10k; fastest 455 ms.
+Scored at n = 10k; fastest 642 ms.
 
 | Engine (as run) | Tool | n | time | accuracy | detail | source |
 |---|---|---|---|---|---|---|
-| **pybigtools (through genomeblocks&#x27; backend)** | genomeblocks | 10k | 455 ms | 1.00 |  | backends |
 | **genomeblocks signal (pybigtools)** | genomeblocks | 10k | 642 ms | 1.00 | max |Δ| 7.38e-06 vs per-base pyBigWig means | landscape |
-| **python (through genomeblocks&#x27; backend)** | genomeblocks | 10k | 3.1 s | 1.00 |  | backends |
 | genomation::ScoreMatrixBin | genomation | 10k | 4.8 s | 1.00 | Pearson 0.99796, max |Δ| 9.01 | landscape |
 | rtracklayer + EnrichedHeatmap::normalizeToMatrix | EnrichedHeatmap | 10k | 14 s | 1.00 | max |Δ| 6.39e-14 | landscape |
-| **pybigwig (through genomeblocks&#x27; backend)** | genomeblocks | 10k | 4.9 min | 1.00 |  | backends |
 | **genomeblocks · pybigtools (exact)** | genomeblocks | 5k | 372 ms | 1.00 | max |Δ| 0, Pearson 1.0000 | signal |
 | pybigtools values() + numpy binning | pybigtools | 5k | 951 ms | 1.00 | max |Δ| 0, Pearson 1.0000 | signal |
 | pyBigWig values() + numpy binning | pyBigWig | 5k | 1.3 s | 1.00 | max |Δ| 5.7e-06, Pearson 1.0000 | signal |
@@ -1054,7 +996,7 @@ Capability checklist: `bigwig_read`, `bigwig_write`, `region_matrix`, `region_me
 
 | Tool | Platform | Interface | Install | Since | Last release | Active | Checklist | Usability | Notes |
 |---|---|---|---|---|---|---|---|---|---|
-| **genomeblocks** | Python | library | pip · conda | 2025 | 2.0.1 2026-10 | yes | 60% | 0.90 | Columnar tables for peaks, genes, signal, motifs, enrichment, loops / contact graphs and RNA-seq in one API; de testing is planned for 2.1. |
+| **genomeblocks** | Python | library | pip · conda | 2025 | 2.0.1 2026-10 | yes | 60% | 0.90 | Columnar tables for peaks, genes, signal, motifs, enrichment, loops / contact graphs and RNA-seq in one API; no differential-expression test of its own. |
 | deepTools | Python | mixed | pip · conda | 2014 | 4.0.0 2026-09 | yes | 80% | 1.00 | De-facto standard; reference-point and scale-regions matrices, --scaleFactor / bigwigCompare for between-track scaling; 4.0.0 requires Python&gt;=3.12. |
 | DiffBind | R | library | Bioc | 2012 | 3.22.2 2026-04 | yes | 52% | 1.00 | dba.normalize: library-size, RLE, TMM, spike-in, background bins; dba.plotProfile delegates matrices/heatmaps to profileplyr. |
 | HOMER | Perl | cli | conda | 2010 | 5.1 | yes | 44% | 0.88 | Fixed promoter-TSS class (-1 kb/+100 bp), nearest-TSS distance, -gtf custom models, -go/-genomeOntology enrichment, -hist/-annStats tables (no plotting); version 5.1 taken from the bioconda recipe (built 2026-04) because homer.ucsd.edu refused connections on 2026-10-22; No public VCS (homer.ucsd.edu, HTTP-only; version taken from bioconda); -ghist writes a matrix but plotting is external; motif thresholds are log-odds, GC-matched background enrichment. |
@@ -1109,12 +1051,12 @@ Core jobs: **C1** Genome-scale PWM scan with a p-value threshold (timed); **C2**
 |---|---|---|---|---|---|
 | **genomeblocks** | best | 0.60 | 6/10 | 1.00 | C1 1.00, C2 1.00, C3 1.00, C8 1.00 |
 | MEME suite | good | 0.51 | 8/10 | 0.64 | C1 0.31, C2 0.22, C3 0.79, C5 0.83, C6 0.90, C8 0.79 |
-| HOMER | good | 0.46 | 9/10 | 0.51 | C1 0.33, C3 0.62, C5 0.48, C8 0.62 |
-| universalmotif | good | 0.39 | 9/10 | 0.43 | C1 0.36, C6 0.50 |
+| HOMER | good | 0.46 | 9/10 | 0.51 | C1 0.34, C3 0.62, C5 0.48, C8 0.62 |
+| universalmotif | good | 0.39 | 9/10 | 0.44 | C1 0.37, C6 0.50 |
 | chromVAR | moderate | 0.29 | 6/10 | 0.49 | C9 0.49 |
-| MOODS | moderate | 0.27 | 3/10 | 0.91 | C1 0.91, C2 0.90 |
+| MOODS | moderate | 0.27 | 3/10 | 0.92 | C1 0.93, C2 0.90 |
 | motifmatchr | low | 0.15 | 3/10 | 0.50 | C1 0.50 |
-| Biopython | low | 0.05 | 3/10 | 0.18 | C1 0.18 |
+| Biopython | low | 0.06 | 3/10 | 0.20 | C1 0.20 |
 | Biostrings | low | 0.00 | 1/10 | 0.00 | C1 0.00 |
 | pychromVAR | untested | – | 2/3 (7 unknown) | 1.00 | C9 1.00 |
 
@@ -1125,13 +1067,13 @@ Core jobs: **C1** Genome-scale PWM scan with a p-value threshold (timed); **C2**
 |---|---|---|---|---|---|---|---|
 | pychromVAR | 1.00 | 1.00 | 1.00 | – | 1.00 | 1 | 0 |
 | **genomeblocks** | 0.97 | 1.00 | 1.00 | – | 0.90 | 5 | 0 |
-| MOODS | 0.80 | 1.00 | 0.91 | – | 0.56 | 2 | 0 |
+| MOODS | 0.80 | 1.00 | 0.92 | – | 0.56 | 2 | 0 |
 | motifmatchr | 0.79 | 0.69 | 0.73 | – | 1.00 | 1 | 0 |
 | chromVAR | 0.79 | 0.50 | 0.97 | – | 1.00 | 1 | 0 |
-| universalmotif | 0.78 | 0.80 | 0.60 | – | 1.00 | 2 | 0 |
+| universalmotif | 0.79 | 0.80 | 0.61 | – | 1.00 | 2 | 0 |
 | HOMER | 0.78 | 0.89 | 0.61 | – | 0.88 | 4 | 0 |
 | MEME suite | 0.75 | 0.95 | 0.57 | – | 0.78 | 7 | 0 |
-| Biopython | 0.56 | 1.00 | 0.18 | – | 1.00 | 1 | 0 |
+| Biopython | 0.58 | 1.00 | 0.20 | – | 1.00 | 1 | 0 |
 | Biostrings | 0.10 | 1.00 | 0.00 | – | 0.90 | 1 | 0 |
 
 ### `db_comparison`
@@ -1204,18 +1146,15 @@ Scored at n = 1k; fastest 368 ms.
 ### `scan_logodds`
 {: .no_toc }
 
-Scored at n = 1k; fastest 37 ms.
+Scored at n = 1k; fastest 42 ms.
 
 | Engine (as run) | Tool | n | time | accuracy | detail | source |
 |---|---|---|---|---|---|---|
-| **lightmotif (through genomeblocks&#x27; backend)** | genomeblocks | 1k | 37 ms | 1.00 |  | backends |
 | **genomeblocks scan_motifs_matrix (lightmotif)** | genomeblocks | 1k | 42 ms | 1.00 | 993 hits vs 993, Pearson 1.0000 | motifs |
-| **moods (through genomeblocks&#x27; backend)** | genomeblocks | 1k | 53 ms | 1.00 |  | backends |
 | **genomeblocks scan_motifs_matrix (lightmotif)** | genomeblocks | 1k | 55 ms | 1.00 | identical: 993 hits vs the exact numpy scan | landscape |
 | **genomeblocks scan_motifs_matrix (MOODS)** | genomeblocks | 1k | 58 ms | 1.00 | 993 hits vs 993, Pearson 1.0000 | motifs |
 | MOODS (C++, all motifs per pass) | MOODS | 1k | 69 ms | 1.00 | 993 hits vs 993, Pearson 1.0000 | motifs |
 | universalmotif::scan_sequences | universalmotif | 1k | 3.2 s | 1.00 | 992 vs 993 hits, Pearson 1.0000 over motifs | landscape |
-| **biopython (through genomeblocks&#x27; backend)** | genomeblocks | 1k | 3.3 s | 1.00 |  | backends |
 | HOMER homer2 find (CLI) | HOMER | 1k | 3.9 s | 1.00 | 997 vs 993 hits, Pearson 0.9998 over motifs | landscape |
 | MEME FIMO --text (CLI) | MEME suite | 1k | 7.6 s | 1.00 | 996 hits vs 993, Pearson 0.9999 | motifs |
 | Biopython PSSM.search | Biopython | 1k | 11 s | 1.00 | 993 hits vs 993, Pearson 1.0000 | motifs |
@@ -1239,7 +1178,7 @@ Capability checklist: `parse_jaspar`, `parse_meme`, `parse_transfac`, `pwm_scan`
 
 | Tool | Platform | Interface | Install | Since | Last release | Active | Checklist | Usability | Notes |
 |---|---|---|---|---|---|---|---|---|---|
-| **genomeblocks** | Python | library | pip · conda | 2025 | 2.0.1 2026-10 | yes | 63% | 0.90 | Columnar tables for peaks, genes, signal, motifs, enrichment, loops / contact graphs and RNA-seq in one API; de testing is planned for 2.1. |
+| **genomeblocks** | Python | library | pip · conda | 2025 | 2.0.1 2026-10 | yes | 59% | 0.90 | Columnar tables for peaks, genes, signal, motifs, enrichment, loops / contact graphs and RNA-seq in one API; no differential-expression test of its own. |
 | GimmeMotifs | Python | mixed | pip · conda | 2011 | 0.18.4 2026-06 | yes | 74% | 1.00 | Most complete single Python package: FPR thresholds from genomic background, maelstrom differential across many sets, ensemble de novo (MEME/HOMER/BioProspector...), non-redundant clustered database. |
 | universalmotif | R | library | Bioc | 2024 | 1.30.1 2026-04 | yes | 70% | 1.00 | Import/export of JASPAR, MEME, TRANSFAC, HOMER, CIS-BP, UniPROBE; scan_sequences with p-value thresholds, enrich_motifs vs shuffled/background, compare_motifs + motif trees; de novo only via run_meme wrapper. |
 | MEME suite | C/C++ | mixed | conda | 2009 | 5.5.9 (bioconda) 2026-05 | yes | 67% | 0.78 | Reference toolkit (FIMO scan, SEA/AME enrichment with control sets, CentriMo positional, Tomtom comparison, STREME/MEME de novo); no public VCS, meme-suite.org TLS failed on 2026-10-22 so version is from bioconda. |
@@ -1259,7 +1198,7 @@ Capability checklist: `parse_jaspar`, `parse_meme`, `parse_transfac`, `pwm_scan`
 | gReLU | Python | library | pip | 2025 | 1.1.0 2026-03 | yes | 33% | 1.00 | Adjacent deep-learning framework; motif scanning delegated to memesuite-lite FIMO, de novo via TF-MoDISco on attributions. |
 | tangermeme | Python | library | pip | 2026 | 1.6.0 2026-10 | yes | 33% | 1.00 | Deep-learning interpretation toolkit (adjacent); FIMO/Tomtom CLI moved to memesuite-lite, so scanning keys left null; preprint bioRxiv 10.1101/2025.08.08.669296. |
 | lightmotif | Rust | library | pip | – | 0.10.1 2026-03 | yes | 30% | 0.90 | AVX2/SSE2/NEON vectorised scanning (parallel = SIMD, single-threaded); TFM-PVALUE reimplementation for p-value thresholds; no paper or CITATION.cff found. |
-| MOODS | C/C++ | library | pip · conda | 2009 | 1.9.4.1 2019-05 | no | 26% | 0.56 | Lookahead-filtration scanner used as the backend of motifmatchr, TOBIAS and the genomeblocks bioconda build; last commit 2019-05. |
+| MOODS | C/C++ | library | pip · conda | 2009 | 1.9.4.1 2019-05 | no | 26% | 0.56 | Lookahead-filtration scanner used as the backend of motifmatchr and TOBIAS; last commit 2019-05. |
 | motifStack | R | library | Bioc | 2018 | 1.56.0 2026-04 | yes | 26% | 1.00 | importMatrix reads pfm/pcm/meme/transfac/jaspar/cisbp/homer; motif trees and signatures for visualising clustered libraries. |
 | TF-MoDISco-lite | Python | mixed | pip | 2018 | 3.0.0 2026-10 | yes | 26% | 0.62 | Adjacent: de novo motifs from deep-learning attributions, not from sequence sets; arXiv DOI follows the standard arXiv DOI scheme. |
 | memesuite-lite | Python | mixed | pip | – | 0.5.0 2026-09 | yes | 22% | 0.62 | Pure-Python drop-in for FIMO and Tomtom without the MEME licence; used by gReLU and tangermeme. |
@@ -1390,7 +1329,7 @@ Capability checklist: `index_collection`, `enrichment_search`, `fisher_test`, `p
 
 | Tool | Platform | Interface | Install | Since | Last release | Active | Checklist | Usability | Notes |
 |---|---|---|---|---|---|---|---|---|---|
-| **genomeblocks** | Python | library | pip · conda | 2025 | 2.0.1 2026-10 | yes | 60% | 0.90 | Columnar tables for peaks, genes, signal, motifs, enrichment, loops / contact graphs and RNA-seq in one API; de testing is planned for 2.1. |
+| **genomeblocks** | Python | library | pip · conda | 2025 | 2.0.1 2026-10 | yes | 60% | 0.90 | Columnar tables for peaks, genes, signal, motifs, enrichment, loops / contact graphs and RNA-seq in one API; no differential-expression test of its own. |
 | ChIP-Atlas Enrichment Analysis | Web | web | web | 2018 | – | yes | 56% | 0.62 | Background = random permutation of the query (x1/x10/x100) or a user BED; filters by experiment type and cell-type class; separate Colocalization tool gives antigen x antigen partners (TSV/GML); 2022 NAR update 10.1093/nar/gkac199; Fisher test per the paper (page does not name it). |
 | LOLA | R | library | Bioc | 2015 | 1.42.0 | no | 56% | 0.90 | Fisher&#x27;s exact test against a user universe; LOLACore/LOLAExt region DBs with cell-type/antibody metadata; GitHub last commit 2020-09, Bioconductor version bumps only. |
 | LOLAweb | Web | web | web | 2018 | – | no | 48% | 0.50 | Containerised LOLA; lolaweb.databio.org refused connections on 2026-10-22; last commit 2022-04. |
@@ -1456,7 +1395,7 @@ Core jobs: **C1** Parse + deduplicate pairs from alignments; **C2** Pairs -&gt; 
 | igraph | 1.00 | 1.00 | 1.00 | – | 1.00 | 3 | 0 |
 | hictk | 0.99 | 0.98 | 0.98 | – | 1.00 | 1 | 0 |
 | cooler | 0.97 | 0.98 | 0.93 | – | 1.00 | 2 | 0 |
-| **genomeblocks** | 0.95 | 0.95 | 1.00 | – | 0.90 | 17 | 0 |
+| **genomeblocks** | 0.94 | 0.91 | 1.00 | – | 0.90 | 17 | 0 |
 | GenomicInteractions | 0.84 | 1.00 | 0.80 | – | 0.75 | 3 | 0 |
 | cooltools | 0.83 | 0.73 | 0.86 | – | 0.90 | 3 | 0 |
 | bedtools | 0.79 | 1.00 | 0.54 | – | 0.90 | 2 | 0 |
@@ -1507,15 +1446,11 @@ Scored at n = 8k; fastest 16 s.
 ### `components`
 {: .no_toc }
 
-Scored at n = 114k; fastest 14 ms.
+Scored at n = 114k; fastest 16 ms.
 
 | Engine (as run) | Tool | n | time | accuracy | detail | source |
 |---|---|---|---|---|---|---|
-| **graph-tool (through genomeblocks&#x27; backend)** | genomeblocks | 114k | 14 ms | 1.00 |  | backends |
 | **genomeblocks (graph-tool)** | genomeblocks | 114k | 16 ms | 1.00 | reference: 6,638 components | landscape |
-| **scipy (through genomeblocks&#x27; backend)** | genomeblocks | 114k | 18 ms | 1.00 |  | backends |
-| **igraph (through genomeblocks&#x27; backend)** | genomeblocks | 114k | 59 ms | 1.00 |  | backends |
-| **networkx (through genomeblocks&#x27; backend)** | genomeblocks | 114k | 447 ms | 1.00 |  | backends |
 | igraph (R) | igraph | 50k | 19 ms | 1.00 | 6,638 components of 2+ vertices | landscape |
 
 ### `contact_graph`
@@ -1633,15 +1568,11 @@ Scored at n = 114k; fastest 9.6 ms.
 ### `pagerank`
 {: .no_toc }
 
-Scored at n = 114k; fastest 106 ms.
+Scored at n = 114k; fastest 108 ms.
 
 | Engine (as run) | Tool | n | time | accuracy | detail | source |
 |---|---|---|---|---|---|---|
-| **scipy (through genomeblocks&#x27; backend)** | genomeblocks | 114k | 106 ms | 1.00 |  | backends |
 | **genomeblocks (graph-tool)** | genomeblocks | 114k | 108 ms | 1.00 | reference | landscape |
-| **graph-tool (through genomeblocks&#x27; backend)** | genomeblocks | 114k | 112 ms | 1.00 |  | backends |
-| **igraph (through genomeblocks&#x27; backend)** | genomeblocks | 114k | 148 ms | 1.00 |  | backends |
-| **networkx (through genomeblocks&#x27; backend)** | genomeblocks | 114k | 686 ms | 1.00 |  | backends |
 | igraph (R) | igraph | 50k | 160 ms | 1.00 | max |Δ| 3.24e-14 | landscape |
 
 ### `pairs_streaming`
@@ -1689,7 +1620,7 @@ Capability checklist: `read_bedpe`, `loop_region_overlap`, `pairs_streaming`, `b
 
 | Tool | Platform | Interface | Install | Since | Last release | Active | Checklist | Usability | Notes |
 |---|---|---|---|---|---|---|---|---|---|
-| **genomeblocks** | Python | library | pip · conda | 2025 | 2.0.1 2026-10 | yes | 64% | 0.90 | Columnar tables for peaks, genes, signal, motifs, enrichment, loops / contact graphs and RNA-seq in one API; de testing is planned for 2.1. |
+| **genomeblocks** | Python | library | pip · conda | 2025 | 2.0.1 2026-10 | yes | 64% | 0.90 | Columnar tables for peaks, genes, signal, motifs, enrichment, loops / contact graphs and RNA-seq in one API; no differential-expression test of its own. |
 | cLoops2 | Python | cli | pip | 2021 | 0.0.5 2023-12 | no | 76% | 0.43 | Closest end-to-end analogue of a loop-&gt;graph-&gt;hub workflow (networkx, HITS, .sif export, closest-TSS anchor classes); cLoops (2020, 10.1093/bioinformatics/btz651) is the predecessor; last commit 2025-06. |
 | HiCExplorer | Python | cli | pip · conda | 2018 | 3.7.6 2024-11 | no | 68% | 0.80 | Bins from BAM (not .pairs); .hic via hicConvertFormat; Galaxy HiCExplorer 3 server (NAR 2020, 10.1093/nar/gkaa220); PyPI stale at 2.2.1 (2019), bioconda current; last commit 2024-11. |
 | FAN-C | Python | mixed | pip · conda | 2020 | 0.9.28 2024-03 | no | 64% | 0.88 | Last commit/release 2024-03. |
@@ -1737,7 +1668,7 @@ Capability checklist: `read_bedpe`, `loop_region_overlap`, `pairs_streaming`, `b
 | HiCseg | R | library | src | 2014 | – | no | 8% | 0.43 | Adjacent (TADs); removed from CRAN and archived 2024-03-24. |
 | HiGlass | mixed | web | pip | 2018 | v2.3.5 2026-06 | yes | 8% | 0.90 | Viewer; higlass-python 1.4.0 (2026-03) for notebooks; Multiscale interactive Hi-C + track browser with linked views; Jupyter via higlass-python; needs a tile server (not a single-file export); SVG export of views. |
 | iced | Python | library | pip | 2015 | 0.6.0 2025-05 | no | 8% | 0.86 | Normalisation function only (balancing, not o/e); KR equivalents live inside Juicer/cooler/hictk. |
-| SciPy (csgraph) | Python | library | pip · conda | 2020 | 1.17 2026 | yes | 8% | 1.00 | connected_components and sparse linear algebra on an adjacency matrix: genomeblocks&#x27; pip-default graph backend. |
+| SciPy (csgraph) | Python | library | pip · conda | 2020 | 1.17 2026 | yes | 8% | 1.00 | connected_components and sparse linear algebra on an adjacency matrix. |
 | 3D-GNOME | Web | web | web | 2016 | – | ? | 4% | 0.50 | Adjacent (3D modelling); 2.0 in NAR 2020 (10.1093/nar/gkaa388); 3dgnome.cent.uw.edu.pl refused connections 2026-10-22. |
 | C3D | mixed | cli | src | 2018 | – | no | 4% | 0.29 | Predicts interactions from accessibility correlation (bash + R); last commit 2018-08. |
 | ROSE | Python | cli | src | 2013 | 1.3.2 2024-05 | yes | 4% | 0.50 | Stitching (12.5 kb) + TSS exclusion + input-subtracted rpm ranking + tangent-line knee; GitHub push 2025-11; Docker image provided; original Young-lab code was Python 2; Adjacent: SE calling only; stjude mirror of the Young-lab Bitbucket code (README commit 2025-11), Python 2 era. |
@@ -1990,7 +1921,7 @@ Capability checklist: `read_salmon_kallisto`, `read_rsem`, `read_featurecounts`,
 
 | Tool | Platform | Interface | Install | Since | Last release | Active | Checklist | Usability | Notes |
 |---|---|---|---|---|---|---|---|---|---|
-| **genomeblocks** | Python | library | pip · conda | 2025 | 2.0.1 2026-10 | yes | 54% | 0.90 | Columnar tables for peaks, genes, signal, motifs, enrichment, loops / contact graphs and RNA-seq in one API; de testing is planned for 2.1. |
+| **genomeblocks** | Python | library | pip · conda | 2025 | 2.0.1 2026-10 | yes | 54% | 0.90 | Columnar tables for peaks, genes, signal, motifs, enrichment, loops / contact graphs and RNA-seq in one API; no differential-expression test of its own. |
 | edgeR | R | library | conda · Bioc | 2010 | 4.10.7 2026-04 | yes | 62% | 1.00 | TMM/RLE/upperquartile in calcNormFactors, cpm/logCPM, filterByExpr, QL F-test; catchSalmon/catchKallisto/catchRSEM read quant dirs (transcript-level, with overdispersion), featureCounts2DGEList and readDGE for count files; no tximport-style gene summarising. |
 | RNAlysis | Python | mixed | pip | 2023 | 4.3.0 2026-08 | yes | 62% | 1.00 | GUI-first (no-code) with a Python API; TMM / median-of-ratios / RPM normalisation and low-read filters native, DESeq2 and limma-voom run through an R installation. |
 | DESeq2 | R | library | conda · Bioc | 2014 | 1.52.0 2026-04 | yes | 50% | 1.00 | Median-of-ratios size factors, NB GLM Wald/LRT, lfcShrink (apeglm/ashr/normal), vst/rlog; DESeqDataSetFromHTSeqCount reads htseq-count files, salmon/kallisto come in via tximport; BiocParallel. |
@@ -2053,7 +1984,7 @@ Capability checklist: `static_region_plot`, `bigwig_tracks`, `bam_tracks`, `gene
 
 | Tool | Platform | Interface | Install | Since | Last release | Active | Checklist | Usability | Notes |
 |---|---|---|---|---|---|---|---|---|---|
-| **genomeblocks** | Python | library | pip · conda | 2025 | 2.0.1 2026-10 | yes | 70% | 0.90 | Columnar tables for peaks, genes, signal, motifs, enrichment, loops / contact graphs and RNA-seq in one API; de testing is planned for 2.1. |
+| **genomeblocks** | Python | library | pip · conda | 2025 | 2.0.1 2026-10 | yes | 70% | 0.90 | Columnar tables for peaks, genes, signal, motifs, enrichment, loops / contact graphs and RNA-seq in one API; no differential-expression test of its own. |
 | JBrowse 2 | JavaScript | mixed | npm | 2023 | v4.3.0 (npm latest; v5.0.0-beta.17 tagged 2026-10) 2026-05 | yes | 85% | 1.00 | Web + desktop + embedded React browser; @jbrowse/cli manages configs, @jbrowse/img (jb2export) renders static SVG, .hic and bedpe arcs supported; v4.3.0 release date year inferred from the release ordering (page shows day/month only). |
 | Gosling / gos | mixed | library | pip · npm | 2022 | gosling.js 1.0.7 npm latest (2.0.0-alpha.10 tag 2026-03); gos 0.3.0 2026-03 | yes | 80% | 1.00 | Grammar-of-graphics for genomics (HiGlass-backed rendering): linked multi-view, circular layouts, bigWig/BAM/matrix/bedpe; gos Python emits standalone HTML; gos last PyPI release 2025-05. |
 | HiGlass | mixed | web | pip | 2018 | v2.3.5 2026-06 | yes | 75% | 0.90 | Viewer; higlass-python 1.4.0 (2026-03) for notebooks; Multiscale interactive Hi-C + track browser with linked views; Jupyter via higlass-python; needs a tile server (not a single-file export); SVG export of views. |

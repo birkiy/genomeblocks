@@ -1,22 +1,21 @@
 #!/usr/bin/env python3
 """Expression tables: reading quantifications, lining them up with the gene
-tables, tximport-style summarising and normalising — the two table backends
-against each other, and genomeblocks against R (tximport, edgeR, DESeq2) for
-exactness and time.
+tables, tximport-style summarising and normalising — genomeblocks against R
+(tximport, edgeR, DESeq2) for exactness and time.
 
 Data (generated here, seeded): GENCODE-shaped GTFs from make_data.gtf (20k
 genes / ~70k transcripts, and 60k genes / ~210k transcripts), salmon-style
 quant.sf files for 6 / 24 (/ 96) samples with version-less transcript ids,
 and a featureCounts matrix of the summed gene counts.
 
-  read           Expression.make over N quant.sf files: polars vs pandas tables
-                 backend; R tximport(txOut=TRUE) (readr) — same numbers?
+  read           Expression.make over N quant.sf files; R tximport(txOut=TRUE)
+                 (readr) — same numbers?
   align          E.align(genes=): the id rule over every transcript
   to_genes       to_genes(how) x 3 vs R tximport::summarizeToGene — max |Δ|
   normalise      tmm / size_factors / log_cpm / filter_by_expr vs edgeR
                  calcNormFactors / DESeq2 estimateSizeFactorsForMatrix / cpm /
                  filterByExpr — max |Δ|, disagreements
-  featurecounts  one gene x sample file: polars vs pandas vs R read.delim /
+  featurecounts  one gene x sample file: genomeblocks vs R read.delim /
                  data.table::fread
 
 R: GB_RSCRIPT="/path/Rscript:/other/Rscript" (default: Rscript on PATH); each
@@ -37,9 +36,8 @@ from pathlib import Path
 
 import numpy as np
 
-from common import DATA, Recorder, timeit
+from common import DATA, RESULTS, Recorder, timeit
 
-import genomeblocks as gb
 from genomeblocks import Expression, Genes
 
 EXPR = DATA / "expression"
@@ -181,9 +179,9 @@ def quants(n_genes: int, n_samples: int, G: Genes) -> Path:
     d.mkdir(parents=True, exist_ok=True)
     rng = np.random.default_rng(11)
     T, Gt = G.transcripts, G.genes
-    tx_ids = np.array([t.rsplit(".", 1)[0] for t in T.cols["transcript_id"]], dtype=object)
-    gene_of = T.cols["gene"]
-    n_tx, n_g = len(T), len(Gt)
+    tx_ids = np.array([t.rsplit(".", 1)[0] for t in T["transcript_id"]], dtype=object)
+    gene_of = T["gene"]
+    n_tx, n_g = len(tx_ids), len(G)
     length = np.clip(rng.lognormal(np.log(1800), 0.7, n_tx), 200, 30_000).round()
     gene_mu = rng.lognormal(3.0, 1.6, n_g)
     share = rng.gamma(1.0, 1.0, n_tx)
@@ -208,17 +206,19 @@ def quants(n_genes: int, n_samples: int, G: Genes) -> Path:
     (d / "samples.txt").write_text("\n".join(samples) + "\n")
     (d / "group.txt").write_text("\n".join(s.split("_")[0] for s in samples) + "\n")
     with open(d / "tx2gene.tsv", "w") as f:
-        f.writelines(f"{tx_ids[i]}\t{Gt.cols['gene_id'][gene_of[i]]}\n" for i in range(n_tx))
+        f.writelines(f"{tx_ids[i]}\t{Gt['gene_id'][gene_of[i]]}\n" for i in range(n_tx))
     gc = np.zeros((n_g, n_samples))
     np.add.at(gc, gene_of, counts)
     with open(d / "gene_counts.tsv", "w") as f:
         f.write("gene\t" + "\t".join(samples) + "\n")
-        f.writelines(f"{Gt.cols['gene_id'][i]}\t" + "\t".join(str(int(v)) for v in gc[i]) + "\n" for i in range(n_g))
+        f.writelines(f"{Gt['gene_id'][i]}\t" + "\t".join(str(int(v)) for v in gc[i]) + "\n" for i in range(n_g))
     with open(d / "featureCounts.txt", "w") as f:
         f.write('# Program:featureCounts v2.0.6; Command:"featureCounts" "-a" "genes.gtf"\n')
         f.write("Geneid\tChr\tStart\tEnd\tStrand\tLength\t" + "\t".join(f"bam/{s}.sorted.bam" for s in samples) + "\n")
-        chroms, starts, ends, strands = Gt.chroms, Gt.starts, Gt.ends, Gt.strand
-        f.writelines(f"{Gt.cols['gene_id'][i]}\t{chroms[i]}\t{starts[i] + 1}\t{ends[i]}\t{strands[i]}\t"
+        span = Gt["span"]
+        chroms, starts, ends = G.spans.chroms[span], G.spans.starts[span], G.spans.ends[span]
+        strands = G.spans.strand[span]
+        f.writelines(f"{Gt['gene_id'][i]}\t{chroms[i]}\t{starts[i] + 1}\t{ends[i]}\t{strands[i]}\t"
                      f"{ends[i] - starts[i]}\t" + "\t".join(str(int(v)) for v in gc[i]) + "\n" for i in range(n_g))
     return d
 
@@ -241,30 +241,22 @@ if __name__ == "__main__":
     r_tx = _rscript_with(["tximport", "data.table", "jsonlite"])
     r_edger = _rscript_with(["edgeR", "data.table", "jsonlite"])
     print(f"[R] tximport/DESeq2: {r_tx or 'not found'} · edgeR: {r_edger or 'not found'}")
-    tables = [b for b in gb.backends.families()["tables"] if gb.backends.installed("tables", b)]
     for n_genes, n_samples in SIZES:
         reps = 3 if n_samples <= 24 else 1
         G = Genes.make(str(gtf(n_genes)))
         d = quants(n_genes, n_samples, G)
         samples = [ln.strip() for ln in open(d / "samples.txt")]
         glob = [str(d / s / "quant.sf") for s in samples]          # a list keeps this order (a glob sorts)
-        n_tx = len(G.transcripts)
+        n_tx = len(G.transcripts["transcript_id"])
         size = dict(n_genes=len(G), n_transcripts=n_tx, n_samples=n_samples)
         print(f"=== {len(G):,} genes · {n_tx:,} transcripts · {n_samples} samples ===")
 
-        # read: the two table backends
-        ref = None
-        for b in tables:
-            if "read" in PARTS:
-                t = timeit(lambda: Expression.make(glob, backend=b, verbose=False), repeat=reps, warmup=1)
-            E = Expression.make(glob, backend=b, verbose=False)
-            ex = {"agrees": True} if ref is None else diff(E.counts, ref.counts) | {
-                "agrees": all(np.array_equal(E.layers[k], ref.layers[k]) for k in ref.layers)}
-            ref = ref or E
-            if "read" in PARTS:
-                rec.add(part="read", step="read quant.sf files", engine=f"genomeblocks ({b})", seconds=t["median"],
-                        runs=t["runs"], n=n_tx * n_samples, **size, **ex)
-        E_tx = ref
+        # read
+        if "read" in PARTS:
+            t = timeit(lambda: Expression.make(glob, verbose=False), repeat=reps, warmup=1)
+            rec.add(part="read", step="read quant.sf files", engine="genomeblocks", seconds=t["median"],
+                    runs=t["runs"], n=n_tx * n_samples, **size)
+        E_tx = Expression.make(glob, verbose=False)
 
         # align + summarise in genomeblocks
         A = E_tx.align(genes=G, level="transcript", verbose=False)
@@ -299,18 +291,14 @@ if __name__ == "__main__":
                 rec.add(part="normalise", step=step, engine="genomeblocks", seconds=t["median"], runs=t["runs"],
                         n=len(Eg) * n_samples, **size)
 
-        # featureCounts file: the two backends
+        # featureCounts file
         fc = str(d / "featureCounts.txt")
         if "featurecounts" in PARTS:
-            fref = None
-            for b in tables:
-                t = timeit(lambda: Expression.make(fc, backend=b, verbose=False), repeat=reps)
-                F = Expression.make(fc, backend=b, verbose=False)
-                ex = {"agrees": True} if fref is None else {"agrees": np.array_equal(F.counts, fref.counts)}
-                fref = fref or F
-                rec.add(part="featurecounts", step="read featureCounts matrix", engine=f"genomeblocks ({b})",
-                        seconds=t["median"], runs=t["runs"], n=len(F) * n_samples, **size, **ex)
-            assert np.array_equal(fref.take_samples(Eg.sample_names).counts, Eg.counts), \
+            t = timeit(lambda: Expression.make(fc, verbose=False), repeat=reps)
+            F = Expression.make(fc, verbose=False)
+            rec.add(part="featurecounts", step="read featureCounts matrix", engine="genomeblocks",
+                    seconds=t["median"], runs=t["runs"], n=len(F) * n_samples, **size)
+            assert np.array_equal(F.take_samples(Eg.sample_names).counts, Eg.counts), \
                 "featureCounts matrix differs from the summed counts"
 
         # R: tximport (+ DESeq2 size factors)
@@ -384,7 +372,7 @@ if __name__ == "__main__":
         elif not r_edger:
             rec.add(part="normalise", step="skipped", engine="R edgeR", reason="no Rscript with edgeR", **size)
 
-    prev = (EXPR.parent.parent / "results" / "expression.json")
+    prev = RESULTS / "expression.json"
     if prev.exists():                                   # a partial re-run keeps the versions the other parts recorded
         r_versions = {**json.loads(prev.read_text()).get("meta", {}).get("r_versions", {}), **r_versions}
     rec.save(sizes=[{"n_genes": a, "n_samples": b} for a, b in SIZES], r_versions=r_versions,

@@ -17,12 +17,16 @@ on contact conservation (summed edge weight / summed counts of the pixels touche
 - equal split                       ``diagonal=False`` (the new default)
 - peak mask, no diagonal            ``weights=`` the peak mask, ``diagonal=False``
 
+Every rule bins a CRE by its start, as 2.0.1 did: since 3.0 ``add_mcool`` reads the bin of a CRE's
+centre, so the rules run on the same graph over one-base loci at the CRE starts (``at_starts``).
+``centre binning`` gives it the CRE centres: the rule ``add_mcool`` follows since 3.0.
+
 The data are synthetic and seeded (one 100 Mb chromosome, 5 kb bins, written to a temporary
-directory), so the bench runs anywhere in seconds; it also times ``add_mcool`` with and without
-``weights=``. The rows with ``part = "tcell"`` are the same comparison measured on H3K27ac HiChIP of
-naive CD4, Th17 and Treg cells (5 kb coolers, FitHiChIP loops, ATAC-seq CREs; own graph = the state's
-CREs and loops, union = the CREs and loops of the three states). Those data are not part of this
-repository; the numbers are recorded here as measured.
+directory under the data folder), so the bench runs anywhere in seconds; it also times ``add_mcool``
+with and without ``weights=``. The rows with ``part = "tcell"`` are the same comparison measured with
+genomeblocks 2.0.1 on H3K27ac HiChIP of naive CD4, Th17 and Treg cells (5 kb coolers, FitHiChIP loops,
+ATAC-seq CREs; own graph = the state's CREs and loops, union = the CREs and loops of the three states).
+Those data are not part of this repository; the numbers are recorded here as measured.
 
     python bench_mcool_split.py        # writes results/mcool_split.json
 """
@@ -35,9 +39,9 @@ import tempfile
 import numpy as np
 import pandas as pd
 
-from common import Recorder, timeit
+from common import DATA, Recorder, timeit
 
-from genomeblocks import Architecture, Loci, Pairs, as_loci
+from genomeblocks import Architecture, Loci, Pairs
 from genomeblocks.se import knee
 
 BIN, NBINS, SEED = 5000, 20_000, 7
@@ -52,7 +56,9 @@ def synthesize(rng):
     b = np.repeat(cre_bins, per_bin)
     s = b * BIN + rng.integers(0, BIN, len(b))
     ln = np.clip(rng.lognormal(np.log(900), 0.4, len(b)), 200, 3000).astype(np.int64)
-    cre = as_loci(pd.DataFrame({"chrom": "chr1", "start": s, "end": s + ln})).sort().merge()
+    # repeated intervals fuse in merge() anyway: keep the first of each
+    df = pd.DataFrame({"chrom": "chr1", "start": s, "end": s + ln})
+    cre = Loci.from_frame(df, on_duplicate="first").sort().merge()
     n = len(cre)
     peak = {"A": rng.random(n) < 0.72, "B": rng.random(n) < 0.72}
     none = ~(peak["A"] | peak["B"])
@@ -116,6 +122,12 @@ def strength(A, w):
     return np.bincount(A.src, w, n) + np.bincount(A.tgt, w, n)
 
 
+def at_starts(A):
+    """A's edges over one-base loci at its CRE starts: add_mcool's centre bin is then the start bin."""
+    s = A.loci.starts
+    return Architecture.from_edges(Loci(A.loci.codes, s, s + 1, genome=A.loci.genome), A.src, A.tgt)
+
+
 def rule_strength(rule, A, cool, keys, counts, peak, atac):
     """(CRE strength, contact conservation) of graph A under one rule; peak / atac are per-row of A.loci."""
     b = A.loci.starts // BIN
@@ -150,7 +162,7 @@ def rule_strength(rule, A, cool, keys, counts, peak, atac):
         kw = {"equal split, diagonal=True": dict(diagonal=True), "ATAC-weighted": dict(weights=atac, diagonal=True),
               "peak mask": dict(weights=peak, diagonal=True), "equal split, diagonal=False": {},
               "peak mask, no diagonal": dict(weights=peak)}[rule]
-        w = quiet(lambda: A.copy().add_mcool(cool, **kw)).ep["w"]
+        w = quiet(lambda: at_starts(A).add_mcool(cool, **kw)).ep["w"]
         return strength(A, w), w.sum() / c_pixels(e, c, np.ones(len(e), bool) if kw.get("diagonal") else ~diag)
     return strength(A, w), w.sum() / c_pixels(e, c, np.ones(len(e), bool))
 
@@ -211,9 +223,10 @@ if __name__ == "__main__":
     rec = Recorder("mcool_split")
     rng = np.random.default_rng(SEED)
     cre, peak, atac, activity, lp = synthesize(rng)
-    union = Architecture.make(cre, as_pairs(np.r_[lp["A"], lp["B"]]), r=BIN // 2, verbose=False)
+    # a Pairs holds each loop once: the loops the two samples share enter the union once
+    union = Architecture.make(cre, as_pairs(np.unique(np.r_[lp["A"], lp["B"]], axis=0)), r=BIN // 2, verbose=False)
     keys, counts = pixel_counts(rng, union, lp, activity)
-    with tempfile.TemporaryDirectory() as td:
+    with tempfile.TemporaryDirectory(dir=DATA) as td:
         cool = {}
         for smp in ("A", "B"):
             cool[smp] = f"{td}/{smp}.cool"
@@ -225,7 +238,7 @@ if __name__ == "__main__":
                 loops_A=len(lp["A"]), loops_B=len(lp["B"]))
         diag = b[union.src] == b[union.tgt]
         for smp in ("A", "B"):
-            w = quiet(lambda: union.copy().add_mcool(cool[smp], diagonal=True)).ep["w"]
+            w = quiet(lambda: at_starts(union).add_mcool(cool[smp], diagonal=True)).ep["w"]
             rec.add(part="synthetic", step="self-contact", sample=smp, diagonal_edge_share=round(float(diag.mean()), 4),
                     diagonal_contact_share=round(float(w[diag].sum() / w.sum()), 4))
         for smp in ("A", "B"):
@@ -259,4 +272,5 @@ if __name__ == "__main__":
     for rule, (s_o, s_u, hub) in TCELL_IKZF2.items():
         rec.add(part="tcell", step="IKZF2 promoter (Treg)", rule=rule, strength_own=s_o, strength_union=s_u,
                 union_super_hub=hub)
-    rec.save(note="part 'tcell': recorded from H3K27ac HiChIP of naive CD4, Th17 and Treg cells (data not in the repository)")
+    rec.save(note="part 'tcell': recorded with genomeblocks 2.0.1 from H3K27ac HiChIP of naive CD4, Th17 and Treg "
+                  "cells (data not in the repository)")

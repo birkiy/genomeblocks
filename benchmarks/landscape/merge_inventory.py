@@ -50,7 +50,7 @@ ALIASES = {  # spelling differences between the parts -> one name
 GENOMEBLOCKS = {
     "name": "genomeblocks", "aka": "", "themes": ["intervals", "annotation", "signal", "motifs", "cooccupancy", "graph3d", "expression", "viewers"],
     "platform": "Python", "interface": "library", "install": ["pip", "bioconda"],
-    "data_model": "columnar tables (numpy columns; the row is the join key) with swappable backends",
+    "data_model": "columnar tables (numpy columns; the row is the join key), one engine per family",
     "license": "MIT", "first_published": {"year": 2025, "venue": "", "doi": ""},
     "repo": "https://github.com/birkiy/genomeblocks", "last_release": {"version": "2.0.1", "date": "2026-10"},
     "active_12m": True, "docs": {"site": True, "tutorial": True, "api_reference": True}, "tests_ci": {"tests": True, "ci": True},
@@ -71,7 +71,7 @@ GENOMEBLOCKS = {
         # motifs
         "parse_jaspar": True, "parse_meme": True, "parse_transfac": True, "pwm_scan": True, "pvalue_threshold": True,
         "per_position_profile": True, "enrichment_vs_background": True, "differential_enrichment": True, "motif_comparison": True,
-        "motif_clustering": True, "logo_plot": True, "de_novo_discovery": False, "multi_engine": True, "web_only": False,
+        "motif_clustering": True, "logo_plot": True, "de_novo_discovery": False, "multi_engine": False, "web_only": False,
         # cooccupancy
         "index_collection": True, "enrichment_search": True, "fisher_test": True, "permutation_null": True, "reference_background": True,
         "metadata_search": True, "pairwise_cooccupancy": False, "giggle_score": True, "scale_10k_tracks": True, "local_install": True,
@@ -91,7 +91,7 @@ GENOMEBLOCKS = {
         "config_file_driven": False, "cli": False, "programmatic_api": True, "multi_region_layout": True, "graph_network_view": True,
         "web_app": False,
     },
-    "notes": "Columnar tables for peaks, genes, signal, motifs, enrichment, loops / contact graphs and RNA-seq in one API; de testing is planned for 2.1.",
+    "notes": "Columnar tables for peaks, genes, signal, motifs, enrichment, loops / contact graphs and RNA-seq in one API; no differential-expression test of its own.",
     "confidence": "high",
 }
 
@@ -113,7 +113,7 @@ EXTRA = [  # engines the benchmarks run that the per-theme research did not list
                       "read_hic_juicer": False, "oe_normalisation": False, "loop_calling": False, "contact_graph": False, "graph_algorithms": True,
                       "hub_mining": False, "anchor_gene_annotation": False, "hichip_support": None, "graph_export": False, "arc_visualisation": False,
                       "parallel": False, "in_memory_api": True},
-     "notes": "connected_components and sparse linear algebra on an adjacency matrix: genomeblocks' pip-default graph backend.", "confidence": "high"},
+     "notes": "connected_components and sparse linear algebra on an adjacency matrix.", "confidence": "high"},
     {"name": "pyfaidx", "themes": ["intervals"], "platform": "Python", "interface": "library", "install": ["pip", "bioconda"],
      "data_model": "indexed FASTA (dict-like)", "license": "BSD-3-Clause", "first_published": {"year": 2017, "venue": "PeerJ PrePrints", "doi": "10.7287/peerj.preprints.970v1"},
      "repo": "https://github.com/mdshw5/pyfaidx", "last_release": {"version": "0.9", "date": "2025"}, "active_12m": True,

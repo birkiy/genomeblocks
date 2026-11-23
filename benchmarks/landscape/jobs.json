@@ -14,7 +14,7 @@
   "intervals": {
    "core": [
     {"id": "C1", "job": "Overlap join, all A x B pairs", "standard": "bedtools intersect -wa -wb", "checklist": ["overlap"], "tasks": ["overlap_pairs"], "genomeblocks": "yes"},
-    {"id": "C2", "job": "Overlap filter / count (-u, -c, -v)", "standard": "bedtools intersect -u/-c/-v", "checklist": ["overlap"], "tasks": ["intersect", "overlap_count"], "genomeblocks": "yes", "note": "Loci.intersect / difference (intersect -u / -v), Loci.count_overlaps (-c, since 2026-10-24)"},
+    {"id": "C2", "job": "Overlap filter / count (-u, -c, -v)", "standard": "bedtools intersect -u/-c/-v", "checklist": ["overlap"], "tasks": ["intersect", "overlap_count"], "genomeblocks": "yes", "note": "Loci.overlaps / difference (intersect -u / -v), Loci.count_overlaps (-c, since 2026-10-24)"},
     {"id": "C3", "job": "Nearest / closest (ties, k nearest, strand)", "standard": "bedtools closest -k -s", "checklist": ["nearest"], "tasks": ["nearest"], "genomeblocks": "partial", "note": "single nearest only, no k"},
     {"id": "C4", "job": "Coverage of A over B (counts, bp, fraction)", "standard": "bedtools coverage", "checklist": ["coverage"], "tasks": ["coverage"], "genomeblocks": "yes", "note": "Loci.coverage: covered bases per row (since 2026-10-24)"},
     {"id": "C5", "job": "Genome-wide depth track", "standard": "bedtools genomecov -bg", "checklist": ["coverage"], "tasks": ["genome_depth"], "genomeblocks": "yes", "note": "genomeblocks.hichip.coverage takes any intervals"},
@@ -42,7 +42,7 @@
     {"id": "C1", "job": "Gene models from GTF / GFF3", "standard": "GenomicFeatures / txdbmaker, gffutils", "checklist": ["parse_gtf"], "tasks": ["parse_gtf"], "genomeblocks": "yes"},
     {"id": "C2", "job": "Derived regions: promoters, introns, UTRs, intergenic", "standard": "GenomicFeatures", "checklist": ["derived_gene_regions"], "tasks": [], "genomeblocks": "yes"},
     {"id": "C3", "job": "Region -> feature class with priority rules", "standard": "ChIPseeker annotatePeak", "checklist": ["feature_labels"], "tasks": ["labels"], "genomeblocks": "yes"},
-    {"id": "C4", "job": "Nearest TSS / gene with signed distance", "standard": "ChIPseeker, HOMER annotatePeaks", "checklist": ["nearest_tss"], "tasks": ["nearest_tss"], "genomeblocks": "yes"},
+    {"id": "C4", "job": "Nearest TSS / gene with signed distance", "standard": "ChIPseeker, HOMER annotatePeaks", "checklist": ["nearest_tss"], "tasks": ["nearest_gene"], "genomeblocks": "yes"},
     {"id": "C5", "job": "All genes within a window (multi-gene assignment)", "standard": "ChIPpeakAnno, GREAT", "checklist": ["genes_in_window"], "tasks": ["genes_in_window"], "genomeblocks": "partial", "note": "nearest gene only"},
     {"id": "C6", "job": "Region-gene-set enrichment (regulatory domains)", "standard": "GREAT / rGREAT", "checklist": ["region_gene_enrichment"], "tasks": [], "genomeblocks": "no"},
     {"id": "C7", "job": "Custom promoter / regulatory windows", "standard": "ChIPseeker tssRegion", "checklist": ["custom_promoter_window"], "tasks": ["labels"], "genomeblocks": "yes", "note": "measured inside labels: every tool is set to TSS +/- 1 kb (not ChIPseeker's default); genomeblocks' window is symmetric"},
@@ -65,7 +65,7 @@
   },
   "signal": {
    "core": [
-    {"id": "C1", "job": "BAM -> normalised coverage bigWig (CPM / RPGC, read extension)", "standard": "deepTools bamCoverage", "checklist": ["bam_coverage"], "tasks": ["bam_to_bigwig"], "genomeblocks": "yes", "note": "gb.bam_to_bigwig: per base or per bin, CPM / RPKM / BPM / RPGC, read extension, pairs (2026-11)"},
+    {"id": "C1", "job": "BAM -> normalised coverage bigWig (CPM / RPGC, read extension)", "standard": "deepTools bamCoverage", "checklist": ["bam_coverage"], "tasks": ["bam_to_bigwig"], "genomeblocks": "yes", "note": "bam.bam_to_bigwig: per base or per bin, CPM / RPKM / BPM / RPGC, read extension, pairs (2026-11)"},
     {"id": "C2", "job": "Region x bin matrix (reference-point / scale-regions)", "standard": "deepTools computeMatrix", "checklist": ["region_matrix"], "tasks": ["region_matrix"], "genomeblocks": "yes"},
     {"id": "C3", "job": "Per-region summary over many tracks", "standard": "multiBigwigSummary, bigWigAverageOverBed", "checklist": ["region_mean", "multi_track"], "tasks": ["region_mean"], "genomeblocks": "yes"},
     {"id": "C4", "job": "Read counts per region across many BAMs", "standard": "multiBamSummary, featureCounts (SAF)", "checklist": ["multi_bam_region_counts"], "tasks": ["multi_bam_counts"], "genomeblocks": "no"},
@@ -73,7 +73,7 @@
     {"id": "C6", "job": "Sample correlation / PCA / fingerprint QC", "standard": "plotCorrelation, plotPCA, plotFingerprint", "checklist": ["sample_correlation_qc"], "tasks": [], "genomeblocks": "no"},
     {"id": "C7", "job": "Track comparison (log2 ratio / subtract vs input)", "standard": "bigwigCompare", "checklist": ["track_comparison"], "tasks": ["track_comparison"], "genomeblocks": "partial", "note": "compare_heatmap"},
     {"id": "C8", "job": "Normalisation across samples (scale factors, TMM, spike-in)", "standard": "deepTools --scaleFactors, csaw", "checklist": ["track_normalisation"], "tasks": ["track_tmm"], "genomeblocks": "yes"},
-    {"id": "C9", "job": "Write bigWig (from bedGraph / arrays)", "standard": "bedGraphToBigWig, pyBigWig", "checklist": ["bigwig_write", "bedgraph_to_bigwig"], "tasks": ["write_bigwig"], "genomeblocks": "yes", "note": "gb.write_bigwig / Loci.to_bigwig: one value per row (2026-11); hichip.to_bigwig writes coverage"},
+    {"id": "C9", "job": "Write bigWig (from bedGraph / arrays)", "standard": "bedGraphToBigWig, pyBigWig", "checklist": ["bigwig_write", "bedgraph_to_bigwig"], "tasks": ["write_bigwig"], "genomeblocks": "yes", "note": "signal.write_bigwig / Loci.to_bigwig: one value per row (2026-11); hichip.to_bigwig writes coverage"},
     {"id": "C10", "job": "Random-access bigWig reading, zoom levels", "standard": "pyBigWig, pybigtools", "checklist": ["bigwig_read"], "tasks": ["bigwig_read"], "genomeblocks": "yes"}
    ],
    "auxiliary": [
@@ -110,7 +110,7 @@
     {"id": "A5", "job": "Motif hits as genomic coordinates (BED)", "standard": "FIMO, HOMER", "checklist": ["motif_hits_genomic"], "tasks": [], "genomeblocks": "partial"},
     {"id": "A6", "job": "Motif co-occurrence / spacing (composite sites)", "standard": "SpaMo, HOMER", "checklist": ["motif_cooccurrence_spacing"], "tasks": [], "genomeblocks": "no"},
     {"id": "A7", "job": "Variant effect on motifs (SNP gain / loss)", "standard": "motifbreakR, atSNP", "checklist": ["variant_motif_effect"], "tasks": [], "genomeblocks": "no"},
-    {"id": "A8", "job": "Multi-engine scanning (swap backends)", "standard": "genomeblocks, universalmotif", "checklist": ["multi_engine"], "tasks": [], "genomeblocks": "yes"},
+    {"id": "A8", "job": "Multi-engine scanning (swap backends)", "standard": "universalmotif", "checklist": ["multi_engine"], "tasks": [], "genomeblocks": "no", "note": "one scanning engine (lightmotif) since 3.0"},
     {"id": "A9", "job": "Masked scanning (repeats / regions)", "standard": "HOMER -mask", "checklist": ["masked_scanning"], "tasks": [], "genomeblocks": "yes"},
     {"id": "A10", "job": "Deep-learning attribution -> motifs", "standard": "TF-MoDISco, tangermeme", "checklist": ["attribution_motifs"], "tasks": [], "genomeblocks": "no"}
    ]
@@ -120,8 +120,8 @@
     {"id": "C1", "job": "Index a large track collection", "standard": "GIGGLE, LOLA", "checklist": ["index_collection"], "tasks": ["index_collection"], "genomeblocks": "yes"},
     {"id": "C2", "job": "Query-vs-collection enrichment ranking", "standard": "GIGGLE, LOLA, ChIP-Atlas", "checklist": ["enrichment_search"], "tasks": ["enrichment_search"], "genomeblocks": "yes"},
     {"id": "C3", "job": "Exact overlap statistics (Fisher)", "standard": "bedtools fisher, LOLA", "checklist": ["fisher_test"], "tasks": ["enrichment_search"], "genomeblocks": "yes", "note": "measured inside enrichment_search (LOLA, genomeblocks and bedtools fisher are Fisher tests)"},
-    {"id": "C4", "job": "Permutation null with genome-aware randomisation", "standard": "regioneR permTest, GAT", "checklist": ["permutation_null"], "tasks": ["permutation_null"], "genomeblocks": "partial", "note": "query bootstrap (Atlas.bootstrap)"},
-    {"id": "C5", "job": "Custom universe / restricted background", "standard": "LOLA, regioneR", "checklist": ["reference_background"], "tasks": ["universe_enrichment"], "genomeblocks": "yes", "note": "Atlas.bootstrap(pool=universe)"},
+    {"id": "C4", "job": "Permutation null with genome-aware randomisation", "standard": "regioneR permTest, GAT", "checklist": ["permutation_null"], "tasks": ["permutation_null"], "genomeblocks": "partial", "note": "Monte-Carlo enrichment (Atlas.enrich)"},
+    {"id": "C5", "job": "Custom universe / restricted background", "standard": "LOLA, regioneR", "checklist": ["reference_background"], "tasks": ["universe_enrichment"], "genomeblocks": "yes", "note": "Atlas.enrich(pool=universe)"},
     {"id": "C6", "job": "Covariate-matched background (GC, distance, signal)", "standard": "nullranges matchRanges, GAT", "checklist": ["matched_background"], "tasks": [], "genomeblocks": "no"},
     {"id": "C7", "job": "Pairwise co-occurrence across many sets", "standard": "bedtools jaccard, intervene", "checklist": ["pairwise_cooccupancy"], "tasks": ["pairwise_cooccurrence"], "genomeblocks": "no"},
     {"id": "C8", "job": "Metadata search (TF, cell type, antigen)", "standard": "ChIP-Atlas, Cistrome DB", "checklist": ["metadata_search"], "tasks": [], "genomeblocks": "yes"},
@@ -175,7 +175,7 @@
     {"id": "C4", "job": "Library-size normalisation (size factors, TMM, upper quartile)", "standard": "DESeq2, edgeR", "checklist": ["size_factors", "tmm"], "tasks": ["size_factors", "tmm"], "genomeblocks": "yes"},
     {"id": "C5", "job": "Low-count filtering", "standard": "edgeR filterByExpr", "checklist": ["filter_by_expr"], "tasks": ["filter_by_expr"], "genomeblocks": "yes"},
     {"id": "C6", "job": "Dispersion estimation (NB, empirical Bayes)", "standard": "DESeq2, edgeR", "checklist": ["dispersion_estimation"], "tasks": ["dispersion"], "genomeblocks": "no"},
-    {"id": "C7", "job": "DE test with a design matrix (Wald, LRT, QL F, voom)", "standard": "DESeq2, edgeR, limma", "checklist": ["de_test"], "tasks": ["de_test"], "genomeblocks": "no", "note": "planned for 2.1"},
+    {"id": "C7", "job": "DE test with a design matrix (Wald, LRT, QL F, voom)", "standard": "DESeq2, edgeR, limma", "checklist": ["de_test"], "tasks": ["de_test"], "genomeblocks": "no"},
     {"id": "C8", "job": "LFC shrinkage", "standard": "apeglm, ashr", "checklist": ["lfc_shrinkage"], "tasks": ["lfc_shrinkage"], "genomeblocks": "no"},
     {"id": "C9", "job": "Variance-stabilising transforms (VST, rlog, voom)", "standard": "DESeq2, limma", "checklist": ["variance_stabilising_transform"], "tasks": ["vst"], "genomeblocks": "partial", "note": "log-CPM only"},
     {"id": "C10", "job": "Batch correction / covariates", "standard": "ComBat-seq, RUVSeq, removeBatchEffect", "checklist": ["batch_correction"], "tasks": ["batch_correction"], "genomeblocks": "no"}

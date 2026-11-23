@@ -6,7 +6,7 @@
 Same contract as worker.R: one JSON object per line per (engine, op) with the
 timed runs and the normalised answer file; inputs are read outside the clock.
 Run it with the interpreter that has the competitors (``GB_LANDSCAPE_PY``), so
-nothing here shadows the packages genomeblocks' own backends use.
+nothing here shadows the packages genomeblocks itself uses.
 """
 from __future__ import annotations
 

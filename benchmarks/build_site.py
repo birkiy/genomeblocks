@@ -58,21 +58,42 @@ def fx(r: float) -> str:
     return f"{r:,.0f}×" if r >= 10 else f"{r:.1f}×"
 
 
+def _current(r) -> bool:
+    """False for a row that times a genomeblocks engine or call that is gone (the engine choices of
+    2.0: cgranges / ncls / pandas / MOODS / pure-Python readers, the other graph engines, the
+    removed calls): results files of earlier releases still hold such rows."""
+    e, s = str(r.get("engine") or ""), str(r.get("step") or "")
+    if e.startswith("genomeblocks") and any(k in e for k in ("cgranges", "ncls", "pure-Python", "zoom",
+                                                            "(MOODS)", "(pandas)")):
+        return False
+    if e in ("igraph", "networkx", "scipy"):
+        return False
+    if s.startswith("annotations (") and s != "annotations (genomeblocks)":
+        return False
+    return not (s.endswith("parser)") or s == "nearest_genes" or s.startswith("support"))
+
+
 def load(name):
     p = RES / f"{name}.json"
-    return json.loads(p.read_text()) if p.exists() else None
+    if not p.exists():
+        return None
+    d = json.loads(p.read_text())
+    d["rows"] = [r for r in d["rows"] if _current(r)]
+    return d
 
 
-def _defaults():
-    """Each family's automatic engine on the benchmark machine: the first AUTO
-    choice that the backends bench ran."""
-    from genomeblocks.backends import AUTO
-    d = load("backends")
-    ran = {(r["part"], r["engine"]) for r in d["rows"]} if d else set()
-    return {f: next((e for e in auto if (f, e) in ran), auto[0]) for f, auto in AUTO.items()}
+def version(d) -> str:
+    return d.get("env", {}).get("versions", {}).get("genomeblocks") or "?"
 
 
-DEFAULTS = _defaults()
+SECTION_VERSION = [None]      # the genomeblocks version of the section being written (for its tiles)
+
+
+def heading(md, d, title, attrs):
+    """The section heading and the line that says which genomeblocks version the numbers come from."""
+    SECTION_VERSION[0] = version(d)
+    md.append(f"## {title}\n{{: {attrs} }}\n")
+    md.append(f"Measured with genomeblocks {SECTION_VERSION[0]}.\n")
 
 
 # ── charts ───────────────────────────────────────────────────────────────────
@@ -189,17 +210,21 @@ def pick(d, **kw):
 
 SHORT = {
     "pandas chunked parse only (I/O floor)": "parse only (I/O floor)",
+    "polars chunked parse only (I/O floor)": "parse only (I/O floor)",
     "genomeblocks count_pairs (50 kb x partner chrom)": "count_pairs · 50 kb × partner",
     "genomeblocks count_pairs (target_chrom=chr1)": "count_pairs · one partner",
     "genomeblocks count_pairs_2d (500 kb)": "count_pairs_2d · 500 kb",
     "cooler cload pairs (500 kb, CLI)": "cooler cload · 500 kb (CLI)",
     "naive per-pair loop (cgranges lookup)": "per-pair Python loop",
-    "genomeblocks scan_motifs_matrix (MOODS)": "genomeblocks · MOODS (default)",
-    "genomeblocks scan_motifs_matrix (lightmotif)": "genomeblocks · lightmotif",
+    "naive per-pair loop (overlap_rows per end)": "per-pair Python loop",
+    "genomeblocks scan_motifs_matrix (lightmotif)": "genomeblocks",
+    "genomeblocks scan_motifs_matrix": "genomeblocks",
     "MOODS (C++, all motifs per pass)": "MOODS (C++)",
     "MEME FIMO --text (CLI)": "MEME FIMO (CLI)",
-    "Atlas.search (incl. Fisher + DataFrame)": "Atlas.search (with Fisher + table)",
+    "Atlas.giggle (incl. Fisher + DataFrame)": "Atlas.giggle (with Fisher + table)",
     "make (50k loops -> graph)": "make (50k loops → graph)",
+    "genomeblocks (numpy point index)": "genomeblocks",
+    "genomeblocks · pybigtools (exact)": "genomeblocks",
 }
 
 
@@ -218,24 +243,23 @@ def sec_loci(md, tl):
     if not d:
         return
     rows = d["rows"]
-    lat = {r["engine"]: r["seconds"] for r in rows if r["op"] == "latency"}
-    gb_lat = {k: v for k, v in lat.items() if is_gb(k)}
-    gbl = min(gb_lat.values()) if gb_lat else None
-    md.append('## Loci\n{: .sec-green #loci }\n')
+    lat = {short(r["engine"]): r["seconds"] for r in rows if r["op"] == "latency"}
+    gbl = next((v for k, v in lat.items() if is_gb(k)), None)
+    heading(md, d, "Loci", ".sec-green #loci")
     if gbl and "pyranges" in lat and "bioframe" in lat:
         tl.append(("One overlap lookup", ftime(gbl),
-                   f"on 100k indexed peaks: {fx(lat['pyranges'] / gbl)} faster than pyranges, "
+                   f"on 100k peaks: {fx(lat['pyranges'] / gbl)} faster than pyranges, "
                    f"{fx(lat['bioframe'] / gbl)} than bioframe", "green"))
-        md.append(f"A single overlap query against an indexed set is the cost of every interactive question "
-                  f"(\"what overlaps this peak?\"): **{ftime(gbl)}** per lookup through the cached point index "
-                  f"({', '.join(f'{ftime(v)} with {escape(k)}' for k, v in sorted(gb_lat.items(), key=lambda kv: kv[1]))}), "
-                  f"against {ftime(lat['pyranges'])} for pyranges, which has to slice a dataframe per call.\n")
-        md.append(figure(dotplot([(k, v, is_gb(k), "per query, 100k-peak index") for k, v in lat.items()],
+        md.append(f"A single overlap query against a table that keeps its lookup structure is the cost of every "
+                  f"interactive question (\"what overlaps this peak?\"): **{ftime(gbl)}** per lookup with "
+                  f"genomeblocks, against {ftime(lat['pyranges'])} for pyranges, which has to slice a dataframe "
+                  f"per call.\n")
+        md.append(figure(dotplot([(k, v, is_gb(k), "per query, 100k peaks") for k, v in lat.items()],
                                  kind="green", label="Single overlap query latency"),
-                         "<strong>One overlap lookup</strong> against 100,000 indexed peaks (median per query; log scale)."))
+                         "<strong>One overlap lookup</strong> against 100,000 peaks (median per query; log scale)."))
     big = max(r["n"] for r in rows if r["op"] == "intersect")
     for op, title, cap in (("intersect", "A & B", "rows of A overlapping B"), ("merge", "merge", "sort + merge of A ∪ B")):
-        sel = [r for r in rows if r["op"] == op and r["n"] == big and "warm" not in r["engine"]]
+        sel = [r for r in rows if r["op"] == op and r["n"] == big]
         if not sel:
             continue
         t = {r["engine"]: r["seconds"] for r in sel}
@@ -247,11 +271,9 @@ def sec_loci(md, tl):
     t_i = {r["engine"]: r["seconds"] for r in rows if r["op"] == "intersect" and r["n"] == big}
     t_m = {r["engine"]: r["seconds"] for r in rows if r["op"] == "merge" and r["n"] == big}
     if "genomeblocks" in t_i and "pyranges" in t_i and "genomeblocks" in t_m and "pyranges" in t_m:
-        md.append(f"On whole-set operations at {fnum(big)} intervals the numpy kernel does `A & B` in "
+        md.append(f"On whole-set operations at {fnum(big)} intervals genomeblocks does `A & B` in "
                   f"{ftime(t_i['genomeblocks'])} and `merge` in {ftime(t_m['genomeblocks'])}, against "
-                  f"{ftime(t_i['pyranges'])} and {ftime(t_m['pyranges'])} for pyranges; the "
-                  f"[Backends]({{{{ '/benchmarks/#backends' | relative_url }}}}) section times the other interval engines "
-                  f"behind the same call.\n")
+                  f"{ftime(t_i['pyranges'])} and {ftime(t_m['pyranges'])} for pyranges.\n")
     sizes = sorted({r["n"] for r in rows if r["op"] == "intersect"})
     engines = []
     for r in rows:
@@ -273,10 +295,10 @@ def sec_signal(md, tl):
     d = load("signal")
     if not d:
         return
-    md.append('## Signal\n{: .sec-green #signal }\n')
+    heading(md, d, "Signal", ".sec-green #signal")
     eng = rows_where(d, part="engines")
     if eng:
-        gb = pick(d, part="engines", engine="genomeblocks · pybigtools (exact)")
+        gb = next((r for r in eng if is_gb(r["engine"])), None)
         dt = next((r for r in eng if r["engine"].startswith("deepTools")), None)
         pw = next((r for r in eng if r["engine"].startswith("pyBigWig stats") and "exact" in r["engine"]), None)
         if gb and dt:
@@ -287,7 +309,7 @@ def sec_signal(md, tl):
                       f"**{fnum(gb['rate'])} regions/s** on one core, {fx(gb['rate'] / dt['rate'])} deepTools "
                       f"`computeMatrix`" + (f" and {fx(gb['rate'] / pw['rate'])} pyBigWig's binned `stats()`" if pw else "")
                       + ". Every engine returns the same matrix (deepTools differs only at bin edges, r ≥ 0.99).\n")
-        md.append(figure(dotplot([(r["engine"], r["rate"], is_gb(r["engine"]), f"{r['n_loci']:,} regions")
+        md.append(figure(dotplot([(short(r["engine"]), r["rate"], is_gb(r["engine"]), f"{r['n_loci']:,} regions")
                                   for r in eng], kind="green", unit="rate", label="Regions per second, one core"),
                          "<strong>Regions per second</strong> into a 200-bin matrix from one bigWig, one core "
                          "(higher is better; log scale)."))
@@ -297,12 +319,9 @@ def sec_signal(md, tl):
         for r in sc:
             if r["engine"] not in names:
                 names.append(r["engine"])
-        nice = {"genomeblocks · pybigtools (exact)": "genomeblocks (default)",
-                "genomeblocks · pybigtools (zoom, exact=False)": "genomeblocks, exact=False",
-                "genomeblocks · pure-Python reader": "genomeblocks, pure-Python",
-                "pyBigWig values() + numpy binning": "pyBigWig values()"}
-        series = [(nice.get(n, n), [(r["n_loci"], r["rate"]) for r in sc if r["engine"] == n],
-                   n == "genomeblocks · pybigtools (exact)") for n in names]
+        nice = {"pyBigWig values() + numpy binning": "pyBigWig values()"}
+        series = [(nice.get(n, short(n)), [(r["n_loci"], r["rate"]) for r in sc if r["engine"] == n],
+                   is_gb(n)) for n in names]
         md.append(figure(linechart(series, kind="green", xlab="regions", label="Throughput vs number of regions"),
                          "<strong>Throughput vs number of regions</strong> (regions/s, log–log). The native path speeds "
                          "up with batch size as fixed costs amortise; per-base readers stay flat."))
@@ -323,24 +342,25 @@ def sec_signal(md, tl):
 
 def sec_atlas(md, tl):
     d = load("atlas")
-    if not d:
+    if not d or any("bin_size" in r for r in d["rows"]):     # the 1-kb bin index of 2.0 is gone: nothing to show
         return
-    md.append('## Atlas\n{: .sec-navy #atlas }\n')
+    heading(md, d, "Atlas", ".sec-navy #atlas")
     q = rows_where(d, part="query")
     if q:
         nt = max(r["n_tracks"] for r in q)
         sel = [r for r in q if r["n_tracks"] == nt]
-        s = next((r for r in sel if r["engine"].startswith("Atlas.search")), None)
-        loop = next((r for r in sel if "cgranges loop" in r["engine"]), None)
+        s = next((r for r in sel if r["engine"].startswith("Atlas.giggle")), None)
+        loop = next((r for r in sel if "overlap_any loop" in r["engine"]), None)
         if s:
             tl.append(("Enrichment vs " + f"{nt} peak files", ftime(s["seconds"]),
                        "per 20k-peak query including Fisher tests" +
                        (f": {fx(loop['seconds'] / s['seconds'])} faster than looping over the tracks" if loop else ""),
                        "navy"))
-            md.append(f"Testing a 20,000-peak query against {nt} peak files is one sparse row-sum plus a "
-                      f"vectorised Fisher test: **{ftime(s['seconds'])}** per query, including building the result "
-                      f"table" + (f", {fx(loop['seconds'] / s['seconds'])} faster than a per-track loop over "
-                                  f"prebuilt cgranges indexes" if loop else "") + ".\n")
+            md.append(f"Testing a 20,000-peak query against {nt} peak files is one count over the layered "
+                      f"interval index plus a vectorised Fisher test: **{ftime(s['seconds'])}** per query, "
+                      f"including building the result table"
+                      + (f", {fx(loop['seconds'] / s['seconds'])} faster than a per-track loop over one "
+                         f"`Loci` per track" if loop else "") + ".\n")
         md.append(figure(dotplot([(short(r["engine"]), r["seconds"], is_gb(r["engine"]), f"{nt} tracks") for r in sel],
                                  kind="navy", label=f"Query against {nt} tracks"),
                          f"<strong>One query against {nt} peak files</strong> (wall time; log scale)."
@@ -348,19 +368,16 @@ def sec_atlas(md, tl):
                             " GIGGLE was not run (it is built from source; set <code>GIGGLE=</code> to include it).")))
     b = rows_where(d, part="build")
     if b:
-        md.append('<details class="gb-table"><summary>Index build, load, accuracy</summary><table><thead><tr>'
-                  '<th>step</th><th>bin size</th><th>workers</th><th>time</th><th>index size</th></tr></thead><tbody>'
-                  + "".join(f"<tr><td>build</td><td>{r['bin_size']:,} bp</td><td>{r['workers']}</td>"
+        md.append('<details class="gb-table"><summary>Index build, load, enrich</summary><table><thead><tr>'
+                  '<th>step</th><th>workers</th><th>time</th><th>index size</th></tr></thead><tbody>'
+                  + "".join(f"<tr><td>build</td><td>{r['workers']}</td>"
                             f"<td>{ftime(r['seconds'])}</td><td>{r.get('index_bytes', 0) / 1e6:.0f} MB</td></tr>"
                             for r in b)
-                  + "".join(f"<tr><td>load ({escape(str(r.get('kind', '')))})</td><td></td><td></td>"
+                  + "".join(f"<tr><td>load ({escape(str(r.get('kind', '')))})</td><td></td>"
                             f"<td>{ftime(r['seconds'])}</td><td></td></tr>" for r in rows_where(d, part="load"))
-                  + "".join(f"<tr><td>accuracy vs exact overlaps</td><td>{r['bin_size']:,} bp</td><td></td>"
-                            f"<td>Spearman {r['spearman_counts']:.3f}</td><td>top-25 shared {r['top25_overlap']}</td></tr>"
-                            for r in rows_where(d, part="accuracy"))
-                  + "".join(f"<tr><td>bootstrap ({r['n_iter']} shuffles)</td><td></td><td></td>"
+                  + "".join(f"<tr><td>enrich ({r['n_iter']} shuffles)</td><td></td>"
                             f"<td>{ftime(r['per_iter'])} per shuffle</td><td></td></tr>"
-                            for r in rows_where(d, part="bootstrap"))
+                            for r in rows_where(d, part="enrich"))
                   + "</tbody></table></details>\n")
 
 
@@ -401,7 +418,7 @@ def sec_motifs(md, tl):
     d = load("motifs")
     if not d:
         return
-    md.append('## Motifs\n{: .sec-navy #motifs }\n')
+    heading(md, d, "Motifs", ".sec-navy #motifs")
     eng = rows_where(d, part="engines")
     if eng:
         gb = next((r for r in eng if is_gb(r["engine"])), None)
@@ -412,8 +429,7 @@ def sec_motifs(md, tl):
                        "faster than MEME FIMO" + (f", {fx(bio['seconds'] / gb['seconds'])} faster than Biopython"
                                                   if bio else ""), "navy"))
             md.append(f"Counting hits of {gb['n_motifs']} JASPAR motifs in {gb['n_seqs']:,} windows of 500 bp: "
-                      f"**{ftime(gb['seconds'])}** with genomeblocks on MOODS (the windows joined into one block, "
-                      f"the library scanned in one pass), "
+                      f"**{ftime(gb['seconds'])}** with genomeblocks, "
                       f"{fx(fimo['seconds'] / gb['seconds'])} faster than FIMO. "
                       + agree_sentence(eng) + "\n")
         md.append(figure(dotplot([(short(r["engine"]), r["seconds"], is_gb(r["engine"]), f"{r['n_seqs']:,} windows × "
@@ -439,7 +455,7 @@ def sec_pairs(md, tl):
     d = load("pairs")
     if not d:
         return
-    md.append('## Hi-C pairs\n{: .sec-purple #pairs }\n')
+    heading(md, d, "Hi-C pairs", ".sec-purple #pairs")
     rows = d["rows"]
     cp = next((r for r in rows if r["engine"].startswith("genomeblocks count_pairs (50")), None)
     cl = next((r for r in rows if r["engine"].startswith("cooler")), None)
@@ -459,7 +475,7 @@ def sec_genes(md, tl):
     d = load("genes")
     if not d:
         return
-    md.append('## Genes\n{: .sec-navy #genes }\n')
+    heading(md, d, "Genes", ".sec-navy #genes")
     m = d.get("meta", {})
     md.append(f"A GENCODE-shaped GTF with {m.get('genes', 0):,} genes, {m.get('transcripts', 0):,} transcripts and "
               f"{m.get('gtf_lines', 0):,} lines.\n")
@@ -482,7 +498,7 @@ def sec_expression(md, tl):
     d = load("expression")
     if not d:
         return
-    md.append('## Expression\n{: .sec-navy #expression }\n')
+    heading(md, d, "Expression", ".sec-navy #expression")
     rows = [r for r in d["rows"] if r.get("step") != "skipped"]
     sizes = []
     for r in rows:
@@ -493,8 +509,8 @@ def sec_expression(md, tl):
     rv = d.get("meta", {}).get("r_versions", {})
     rtxt = ", ".join(f"{k} {v}" for k, v in rv.items() if k != "R" and v)
     size_txt = ", ".join(f"{g:,} genes / {t:,} transcripts × {m} samples" for g, t, m in sizes)
-    md.append(f"salmon-style `quant.sf` files over GENCODE-shaped GTFs at three sizes ({size_txt}), read with "
-              "both table backends and summarised to genes as tximport does; the summed gene counts normalised as "
+    md.append(f"salmon-style `quant.sf` files over GENCODE-shaped GTFs at three sizes ({size_txt}), read and "
+              "summarised to genes as tximport does; the summed gene counts normalised as "
               "edgeR and DESeq2 do. Every genomeblocks number is checked against R"
               + (f" ({escape(rtxt)})" if rtxt else "") + "; the last table gives the largest absolute difference "
               "over every entry of each matrix, at every size. Wall time, log scales, genomeblocks in colour.\n")
@@ -525,7 +541,7 @@ def sec_expression(md, tl):
     if ser:
         md.append(figure(linechart(ser, kind="green", xlab="transcripts × samples", ylab="s",
                                    label="expression: read quant.sf files", yfmt=ftime, ytick=ftick),
-                         "<strong>Reading the quant.sf files</strong> — both table backends and tximport's readr "
+                         "<strong>Reading the quant.sf files</strong> — genomeblocks and tximport's readr "
                          "path, which give the same numbers. x: transcript rows × samples in the run."))
     # transcripts -> genes: the default mode and the end-to-end call, genomeblocks vs R
     rn = {"genomeblocks": "genomeblocks", "R tximport::summarizeToGene": "R summarizeToGene", "R tximport": "R tximport"}
@@ -567,7 +583,7 @@ def sec_expression(md, tl):
     if ser:
         md.append(figure(linechart(ser, kind="green", xlab="genes × samples", ylab="s",
                                    label="expression: read a featureCounts matrix", yfmt=ftime, ytick=ftick),
-                         "<strong>Reading a featureCounts matrix</strong> — both table backends against R's "
+                         "<strong>Reading a featureCounts matrix</strong> — genomeblocks against R's "
                          "<code>read.delim</code> and <code>data.table::fread</code>."))
     # exactness: steps x sizes
     ex_steps = []
@@ -601,7 +617,7 @@ def sec_expression(md, tl):
         tl.append(("to_genes vs tximport", f"max |Δ| {_fdiff(rt.get('max_abs_diff'))}",
                    f"same gene counts as summarizeToGene at {n_tx:,} transcripts × {n_samples} samples; "
                    f"{ftime(gbt['seconds'])} against {ftime(rt['seconds'])} in R", "navy"))
-    gbr = pick(d, part="read", engine="genomeblocks (polars)", n_samples=n_samples)
+    gbr = next((r for r in rows_where(d, part="read", n_samples=n_samples) if is_gb(r["engine"])), None)
     rr = pick(d, part="read", engine="R tximport (txOut)", n_samples=n_samples)
     if gbr and rr:
         tl.append(("Reading quant.sf", fx(rr["seconds"] / gbr["seconds"]),
@@ -621,62 +637,22 @@ def sec_architecture(md, tl):
     d = load("architecture")
     if not d:
         return
-    md.append('## Architecture\n{: .sec-purple #architecture }\n')
-    rows = [(short(r["step"]) + (f" · {r['engine']}" if r.get("engine") else ""), r["seconds"],
-             r.get("engine") in (None, DEFAULTS.get("graph")), "") for r in d["rows"]]
+    heading(md, d, "Architecture", ".sec-purple #architecture")
+    rows = [(short(r["step"]) + (f" · {r['engine']}" if r.get("engine") else ""), r["seconds"], True, "")
+            for r in d["rows"]]
     mk = next((r for r in d["rows"] if r["step"].startswith("make")), None)
     if mk:
         md.append(f"The pipeline on 100k CREs and 50k loops ({mk.get('n_edges', 0):,} edges), step by step, then "
-                  f"the graph algorithms on every installed graph engine and the parquet round trip:\n")
+                  f"the graph algorithms on graph-tool and the parquet round trip:\n")
     md.append(figure(dotplot(rows, kind="purple", label="Architecture steps"),
-                     "<strong>Architecture pipeline steps</strong> (wall time; log scale). Graph algorithms run "
-                     "once per installed engine, with identical results; the default engine in colour."))
-
-
-def sec_backends(md, tl):
-    d = load("backends")
-    if not d:
-        return
-    md.append('## Backends\n{: .sec-navy #backends }\n')
-    md.append("The same call through every installed engine (`backend=`); every row below returns the same "
-              "answer as the default, so the choice is only about speed and what is installed.\n")
-    rows = [r for r in d["rows"] if r.get("op") != "skipped"]
-    skipped_ = [r["engine"] for r in d["rows"] if r.get("op") == "skipped"]
-    fam_kind = {"intervals": "green", "bigwig": "green", "motifs": "navy", "fasta": "navy", "tables": "green",
-                "graph": "purple"}
-    for fam in ("intervals", "bigwig", "motifs", "fasta", "tables", "graph"):
-        sel = [r for r in rows if r["part"] == fam]
-        if not sel:
-            continue
-        ops = []
-        for r in sel:
-            if r["op"] not in ops:
-                ops.append(r["op"])
-        for op in ops:
-            if "warm" in op:
-                continue
-            at = [r for r in sel if r["op"] == op]
-            n = max(r["n"] for r in at)
-            at = [r for r in at if r["n"] == n]
-            if len(at) < 2:
-                continue
-            md.append(figure(dotplot([(r["engine"], r["seconds"], r["engine"] == DEFAULTS.get(fam),
-                                       "agrees" if r.get("agrees", True) else "DIFFERS") for r in at],
-                                     kind=fam_kind[fam], label=f"{fam}: {op}"),
-                             f"<strong>{escape(fam)} · {escape(op)}</strong>" + (f" at n = {n:,}" if n > 1 else "")
-                             + "; the default engine in colour."))
-        best = min((r for r in sel if "warm" not in r["op"]), key=lambda r: r["seconds"], default=None)
-        if best:
-            tl.append((f"{fam}: fastest engine", best["engine"], best["op"], fam_kind[fam]))
-    if skipped_:
-        md.append(f"Not installed on the benchmark machine: {', '.join(sorted(set(skipped_)))}.\n")
+                     "<strong>Architecture pipeline steps</strong> (wall time; log scale)."))
 
 
 def sec_shortrange(md, tl):
     d = load("shortrange")
     if not d:
         return
-    md.append('## HiChIP short-range track\n{: .sec-purple #shortrange }\n')
+    heading(md, d, "HiChIP short-range track", ".sec-purple #shortrange")
     tot = {r["impl"]: r for r in rows_where(d, part="total")}
     if len(tot) == 2:
         sh = next(v for k, v in tot.items() if k != "genomeblocks")
@@ -718,7 +694,7 @@ def sec_loops(md, tl):
     d = load("loops")
     if not d:
         return
-    md.append('## HiChIP loops (FitHiChIP)\n{: .sec-purple #loops }\n')
+    heading(md, d, "HiChIP loops (FitHiChIP)", ".sec-purple #loops")
     md.append("`genomeblocks.fithichip` fits FitHiChIP's peak-to-all model (equal-occupancy distance spline, "
               "coverage-bias regression, binomial test, BH, merging of adjacent loops) on the pixels of a cooler, "
               "and is compared with FitHiChIP 11.0 run on the same cooler and peaks.\n")
@@ -765,7 +741,7 @@ def sec_maps(md, tl):
     d = load("maps")
     if not d:
         return
-    md.append('## HiChIP loops (MAPS)\n{: .sec-purple #maps }\n')
+    heading(md, d, "HiChIP loops (MAPS)", ".sec-purple #maps")
     md.append("`genomeblocks.maps` reproduces MAPS (feather's short / long split, AND / XOR bin pairs, "
               "zero-truncated Poisson regression per chromosome as VGAM fits it, two-pass refit, BH, 15 kb "
               "clusters) from a pairs file, and is compared with MAPS run on the same pairs and peaks.\n")
@@ -818,7 +794,7 @@ def sec_hiccups(md, tl):
     d = load("hiccups")
     if not d:
         return
-    md.append('## Hi-C loops (HiCCUPS)\n{: .sec-purple #hiccups }\n')
+    heading(md, d, "Hi-C loops (HiCCUPS)", ".sec-purple #hiccups")
     md.append("`genomeblocks.hiccups` reproduces Juicer's HiCCUPS (`juicer_tools 2.13.06 hiccups --cpu`, the ENCODE "
               "pipeline's version) on an .mcool: expected by distance, the four local backgrounds, lambda-chunk "
               "Poisson FDR thresholds, clustering and the 5 / 10 / 25 kb merge. Fed Juicer's SCALE vectors and "
@@ -856,8 +832,6 @@ def sec_hiccups(md, tl):
                       "single-thread run byte for byte (synthetic map).\n")
 
 
-# For benchmarks/build_site.py (next to sec_loops; add sec_mustache to `secs` in build()).
-
 def _mustache_same(r):
     """True when genomeblocks and Mustache call the same loops."""
     return r.get("loops_ref") == r.get("loops_gb") == r.get("loops_shared")
@@ -867,7 +841,7 @@ def sec_mustache(md, tl):
     d = load("mustache")
     if not d:
         return
-    md.append('## Hi-C / HiChIP loops (Mustache)\n{: .sec-purple #mustache }\n')
+    heading(md, d, "Hi-C / HiChIP loops (Mustache)", ".sec-purple #mustache")
     md.append("`genomeblocks` runs Mustache's multi-scale loop caller (diagonal-wise local z-scores, "
               "difference-of-Gaussian scale space in overlapping blocks, exponential P, BH, sparsity and "
               "diagonal-enrichment filters) on the pixels of a balanced cooler, and is compared with Mustache "
@@ -905,7 +879,7 @@ def sec_import(md, tl):
     d = load("import")
     if not d:
         return
-    md.append('## Import cost\n{: .sec-navy #import }\n')
+    heading(md, d, "Import cost", ".sec-navy #import")
     base = next((r["seconds"] for r in d["rows"] if r["stmt"] == "python -c pass"), 0)
     rows = [(r["stmt"], r["seconds"], True, "") for r in d["rows"]
             if r["stmt"] != "python -c pass" and not r["stmt"].startswith("breakdown")]
@@ -919,16 +893,98 @@ def sec_import(md, tl):
                      "(cumulative statements; log scale)."))
 
 
+def _v3_rows():
+    """(block, operation, data, time, script) rows of the version 3 measurements, from the results
+    files of the version 3 scripts."""
+    out = []
+    d = load("intervals")
+    if d:
+        for case in ("1M x 1M benchmark peaks", "1M x 1M rows of 1 kb - 2.4 Mb", "10M x 10M short peaks"):
+            r = pick(d, part="pairs", case=case)
+            if r:
+                out.append(("interval kernels", "overlap pairs", f"{case.replace(' x ', ' × ')}: {r['pairs']:,} pairs",
+                            f"{ftime(r['seconds'])} (forms kept: {ftime(r['kept'])})", "bench_intervals.py"))
+        for r in rows_where(d, part="windows"):
+            out.append(("interval kernels", "one window lookup", r["case"].replace("window ", "") + " (median)",
+                        ftime(r["median_us"] * 1e-6), "bench_intervals.py"))
+    d = load("loci_api")
+    if d:
+        r = pick(d, part="build", case="Loci(...) in genome order")
+        if r:
+            out.append(("Loci", "constructor, rows in genome order", f"{r['rows']:,} rows", ftime(r["seconds"]),
+                        "bench_loci_api.py"))
+        for case, method in (("peaksA x peaksB", "overlap_pairs"), ("peaksA x peaksB", "nearest"),
+                             ("peaksA x fragments", "overlap_pairs")):
+            r = pick(d, part="pairs", case=case, genomes="one Genome", method=method)
+            if r:
+                out.append(("Loci", method, f"{r['n']:,} × {r['m']:,} rows",
+                            f"{ftime(r['seconds'])} (first call: {ftime(r['first_call'])})", "bench_loci_api.py"))
+        r = pick(d, part="windows", case="5,000 bp window as a Locus")
+        if r:
+            out.append(("Loci", "overlap_rows, 5 kb window as a Locus", f"{r['rows']:,} rows",
+                        f"{ftime(r['microseconds_per_query'] * 1e-6)} per query", "bench_loci_api.py"))
+    d = load("atlas_index")
+    if d:
+        r = pick(d, part="build")
+        if r:
+            out.append(("Atlas", "index build from the columns", f"{r['tracks']} tracks, {r['intervals']:,} intervals",
+                        ftime(r["seconds"]), "bench_atlas_index.py"))
+        for case in ("Atlas.giggle", "pair counts (layer kernel)"):
+            r = pick(d, part="query", case=case)
+            if r:
+                out.append(("Atlas", case, f"{r['rows']:,}-interval query, {r['pairs']:,} pairs",
+                            ftime(r["seconds"]), "bench_atlas_index.py"))
+    d = load("signal_cube")
+    if d:
+        for r in d["rows"]:
+            out.append(("signal", f"signal(), {r['n_bins']} bins ({r['path']} path)",
+                        f"{r['n_regions']:,} regions × {r['window_bp']:,} bp, one bigWig",
+                        f"{ftime(r['seconds'])} ({ftime(r['us_per_region'] * 1e-6)} per region)", "bench_signal_cube.py"))
+    d = load("genes_api")
+    if d:
+        m = d.get("meta", {})
+        for r in d["rows"]:
+            if r["step"] == "Genes.make":
+                data = (f"{m.get('annotation', 'GTF')}: {r['genes']:,} genes, {r['transcripts']:,} transcripts, "
+                        f"{r['links']:,} feature records")
+            else:
+                data = f"{r['n']:,} rows" if "n" in r else ""
+            out.append(("Genes", r["step"], data, ftime(r["seconds"]), "bench_genes_api.py"))
+    return out
+
+
+def sec_v3(md, tl):
+    rows = _v3_rows()
+    if not rows:
+        return
+    md.append("## Version 3\n{: .sec-green #version-3 }\n")
+    md.append("These numbers were measured on the version 3 code with the scripts named in the last column, "
+              "on the machine above, in one process. The interval tables are the benchmark peaks, MboI "
+              "fragments of hg38 and a GENCODE annotation; the times are medians of 3–5 runs after a warm-up.\n")
+    md.append("| block | operation | data | time | script |")
+    md.append("|---|---|---|---|---|")
+    md.extend(f"| {b} | {escape(op)} | {escape(data)} | {t} | `{s}` |" for b, op, data, t, s in rows)
+    md.append("")
+
+
 def build():
     md, tl = [], []
-    secs = [sec_backends, sec_loci, sec_signal, sec_atlas, sec_motifs, sec_pairs, sec_genes, sec_architecture,
+    secs = [sec_loci, sec_signal, sec_atlas, sec_motifs, sec_pairs, sec_genes, sec_architecture,
             sec_expression, sec_shortrange, sec_loops, sec_maps, sec_mustache, sec_hiccups, sec_import]
+    sec_v3(md, tl)
+    versions = []
     for s in secs:
+        n, SECTION_VERSION[0] = len(tl), None
         s(md, tl)
-    env = next((load(n)["env"] for n in ("backends", "loci", "signal", "motifs") if load(n)), {})
+        if SECTION_VERSION[0] and SECTION_VERSION[0] not in versions:
+            versions.append(SECTION_VERSION[0])
+        tl[n:] = [(a, b, f"{c} (genomeblocks {SECTION_VERSION[0]})", k) for a, b, c, k in tl[n:]]
+    env = next((load(n)["env"] for n in ("loci", "signal", "motifs") if load(n)), {})
     v = env.get("versions", {})
     gbv = v.get("genomeblocks", "")
     vtxt = ", ".join(f"{k} {val}" for k, val in v.items())
+    versions.sort()
+    others = ", ".join(versions[:-1]) + (" and " if len(versions) > 1 else "") + (versions[-1] if versions else "")
     head = f"""---
 title: Benchmarks
 layout: default
@@ -940,10 +996,11 @@ permalink: /benchmarks/
 # Benchmarks
 {{: .no_toc }}
 
-How fast each building block is against the tools people would otherwise use,
-and what each swappable backend costs, measured on genomeblocks {gbv or '2.0'}.
-Every comparison first checks that the engines return the same answer;
-timings are medians of 3–5 runs after a warm-up.
+How fast each building block is against the tools people would otherwise use.
+Each section says which genomeblocks version it was measured with: the first
+section holds the measurements made on version 3, the others were measured on
+{others}. Every comparison first checks that the tools return the same
+answer; timings are medians of 3–5 runs after a warm-up.
 {{: .fs-5 .fw-300 }}
 
 <p class="gb-env">{escape(env.get('cpu', ''))} · {env.get('cores', '?')} cores · {env.get('mem_gb', 0):.0f} GB RAM ·
@@ -974,7 +1031,7 @@ External baselines are found on `PATH` (bedtools, deepTools `computeMatrix`,
 cooler) or via `FIMO=`. The data are synthetic and seeded, laid out on real hg38
 chromosome sizes; motifs are the JASPAR CORE vertebrate collection.
 
-<p class="gb-env">Versions: {escape(vtxt)}</p>
+<p class="gb-env">Package versions of the genomeblocks {escape(gbv)} runs: {escape(vtxt)}</p>
 """
     OUT.parent.mkdir(parents=True, exist_ok=True)
     OUT.write_text(head + "\n".join(md) + tail)

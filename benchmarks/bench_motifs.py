@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Motif scanning: ``scan_motifs_matrix`` vs alternatives.
 
-Engines: genomeblocks on MOODS (the default) and on lightmotif, MEME FIMO,
-MOODS and lightmotif called directly, Biopython, numpy.
+Engines: genomeblocks (lightmotif inside), MEME FIMO, MOODS and lightmotif
+called directly, Biopython, numpy.
 
 Task: count forward-strand hits (log2-odds >= 13, pseudocount 0.1, uniform
 background — genomeblocks' defaults) of JASPAR CORE vertebrate motifs in
@@ -10,13 +10,14 @@ background — genomeblocks' defaults) of JASPAR CORE vertebrate motifs in
 
 Parts:
   engines   N=1000 windows x 100 motifs, every engine + hit-count agreement
-  library   N windows x all 1019 motifs for the fast engines
-  workers   scan_motifs_matrix process-pool scaling (N=5000, 1019 motifs)
+  library   N windows x the whole library (1019 JASPAR motifs) for the fast engines
+  workers   scan_motifs_matrix process-pool scaling (N=5000, the whole library)
   stripe    cost of striping once vs. once per motif
 """
 from __future__ import annotations
 
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -34,11 +35,15 @@ JASPAR = str(DATA / "jaspar.txt")
 
 
 def windows(genome, n, seed=0):
+    """``n`` distinct 200-bp windows on chr21 / chr22 (a Loci holds each interval once)."""
     rng = np.random.default_rng(seed)
-    out = []
+    out, seen = [], set()
     for i in range(n):
         c = "chr21" if i % 2 else "chr22"
         pos = int(rng.integers(20_000, len(genome[c]) - 20_000))
+        while (c, pos) in seen:
+            pos = int(rng.integers(20_000, len(genome[c]) - 20_000))
+        seen.add((c, pos))
         out.append(Locus(c, pos - 100, pos + 100))
     return Loci.from_records(out)
 
@@ -62,9 +67,9 @@ def logodds(counts):
 
 # ── engines: each returns {motif: total forward hits over all sequences} ─────
 
-def eng_genomeblocks(L, genome, limit, path, backend=None):
+def eng_genomeblocks(L, genome, path):
     df = scan_motifs_matrix(L, genome, path, format="jaspar16", r=R,
-                            threshold=THR, norm=False, workers=1, backend=backend, verbose=False)
+                            threshold=THR, norm=False, workers=1)
     return df.sum(axis=0).to_dict()
 
 
@@ -86,8 +91,7 @@ def eng_biopython(seqs, mats):
     for name, cnt in mats:
         lo = logodds(cnt)
         pssm = PositionSpecificScoringMatrix("ACGT", {b: lo[:, i].tolist() for i, b in enumerate("ACGT")})
-        out[name] = sum(sum(1 for _ in pssm.search(Seq(s), threshold=THR, both=False))
-                        for s in seqs)
+        out[name] = sum(int((np.asarray(pssm.calculate(Seq(s))) >= THR).sum()) for s in seqs)
     return out
 
 
@@ -121,6 +125,7 @@ def eng_numpy(seqs, mats):
 
 
 FIMO = os.environ.get("FIMO", "fimo")
+HAS_FIMO = shutil.which(FIMO) is not None
 
 
 def write_meme(mats, path):
@@ -189,14 +194,16 @@ def part_engines(rec, genome):
     write_fasta(seqs, fa); write_meme(mats, meme)
     res = {}
     engines = [
-        ("genomeblocks scan_motifs_matrix (MOODS)", lambda: eng_genomeblocks(L, genome, M, path, "moods"), 3),
-        ("genomeblocks scan_motifs_matrix (lightmotif)", lambda: eng_genomeblocks(L, genome, M, path, "lightmotif"), 3),
+        ("genomeblocks scan_motifs_matrix", lambda: eng_genomeblocks(L, genome, path), 3),
         ("MEME FIMO --text (CLI)", lambda: eng_fimo(fa, meme, mats), 3),
         ("lightmotif, re-striped per motif", lambda: eng_lightmotif_restripe(seqs, path), 3),
         ("MOODS (C++, all motifs per pass)", lambda: eng_moods(seqs, mats), 3),
         ("numpy sliding window", lambda: eng_numpy(seqs, mats), 1),
-        ("Biopython PSSM.search", lambda: eng_biopython(seqs, mats), 1),
+        ("Biopython PSSM.calculate", lambda: eng_biopython(seqs, mats), 1),
     ]
+    if not HAS_FIMO:
+        print(f"  FIMO skipped: {FIMO!r} not found (MEME suite; set FIMO=)")
+        engines = [e for e in engines if "FIMO" not in e[0]]
     ref = None
     for name, fn, rep in engines:
         t = timeit(lambda: res.__setitem__("o", fn()), repeat=rep, warmup=1 if rep > 1 else 0)
@@ -208,22 +215,21 @@ def part_engines(rec, genome):
 
 
 def part_library(rec, genome):
-    print("\n== full JASPAR library (1019 motifs) ==")
     mats = motif_counts()
+    print(f"\n== full JASPAR library ({len(mats)} motifs) ==")
     for N in (1000, 5000):
         L = windows(genome, N, seed=1)
         seqs = L.sequences(genome, r=R, upper=True)
         bp = N * 2 * R * len(mats)
-        for b, label in (("moods", "MOODS"), ("lightmotif", "lightmotif")):
-            t = timeit(lambda: eng_genomeblocks(L, genome, None, JASPAR, b), repeat=3)
-            rec.add(part="library", engine=f"genomeblocks scan_motifs_matrix ({label})",
-                    n_seqs=N, n_motifs=len(mats), seconds=t["median"], runs=t["runs"],
-                    gbp_motif_per_s=bp / t["median"] / 1e9)
+        t = timeit(lambda: eng_genomeblocks(L, genome, JASPAR), repeat=3)
+        rec.add(part="library", engine="genomeblocks scan_motifs_matrix",
+                n_seqs=N, n_motifs=len(mats), seconds=t["median"], runs=t["runs"],
+                gbp_motif_per_s=bp / t["median"] / 1e9)
         t = timeit(lambda: eng_moods(seqs, mats), repeat=3 if N == 1000 else 1)
         rec.add(part="library", engine="MOODS (C++, all motifs per pass)",
                 n_seqs=N, n_motifs=len(mats), seconds=t["median"], runs=t["runs"],
                 gbp_motif_per_s=bp / t["median"] / 1e9)
-        if N == 1000:
+        if N == 1000 and HAS_FIMO:
             td = tempfile.mkdtemp()
             fa, meme = os.path.join(td, "seqs.fa"), os.path.join(td, "motifs.meme")
             write_fasta(seqs, fa); write_meme(mats, meme)
@@ -237,11 +243,12 @@ def part_workers(rec, genome):
     print("\n== workers ==")
     N = 5000
     L = windows(genome, N, seed=2)
+    n_motifs = len(motif_counts())
     for w in (1, 2, 4, 8):
         t = timeit(lambda: scan_motifs_matrix(L, genome, JASPAR, format="jaspar16",
-                                              r=R, threshold=THR, workers=w, verbose=False),
+                                              r=R, threshold=THR, workers=w),
                    repeat=3)
-        rec.add(part="workers", workers=w, n_seqs=N, n_motifs=1019, seconds=t["median"],
+        rec.add(part="workers", workers=w, n_seqs=N, n_motifs=n_motifs, seconds=t["median"],
                 runs=t["runs"])
 
 

@@ -21,7 +21,7 @@ edgeR, DESeq2, ...) are read from their own results by build_landscape.py:
   cooccupancy   R: LOLA, regioneR; CLI: GIGGLE, bedtools fisher
   graph         R: GenomicInteractions / InteractionSet, igraph; CLI: bedtools pairtobed
   expression    Python: pytximport, pydeseq2, rnanorm
-  signal_bigwig genomeblocks' bam_to_bigwig and Loci.to_bigwig on signal C1 / C9's inputs
+  signal_bigwig genomeblocks' bam.bam_to_bigwig and Loci.to_bigwig on signal C1 / C9's inputs
   hic_loops     gb.mustache / gb.hiccups next to Mustache 1.3.3 and Juicer HiCCUPS (MUSTACHE, JUICER_TOOLS)
   stability     every theme's main task on the same data presented differently
                 (rows shuffled; chromosomes in another order): stable = identical answer
@@ -39,7 +39,8 @@ GB_LANDSCAPE_HIC (an env with cooler, cooltools, hictk, HiCExplorer), GIGGLE
 homer2), MUSTACHE / JUICER_TOOLS / JAVA (the hic_loops part's originals);
 bedtools, bgzip on PATH.
 GB_BENCH_PARTS=intervals,signal runs some parts (other parts' rows are kept);
-GB_BENCH_SIZES=10000,100000 limits the interval sizes.
+GB_BENCH_SIZES=10000,100000 limits the interval sizes; GB_BENCH_HIC_LENGTH (bp, default 40 Mb) sets the length of
+each chromosome of the simulated Hi-C map.
 """
 from __future__ import annotations
 
@@ -285,9 +286,10 @@ def part_intervals(rec):
         ref_mrg = bed_set(pd.read_csv(io.StringIO(out["m"]), sep="\t", header=None))
         rec.add(part="intervals", task="merge", engine="bedtools merge (CLI)", n=n, seconds=t, runs=runs,
                 accuracy=1.0, detail="reference", n_out=len(ref_mrg))
-        # genomeblocks (cold index, like the backends bench)
+        # genomeblocks (cold index: what a table keeps for interval work is dropped before every run)
         res = {}
-        t = timeit(lambda: res.__setitem__("i", A.take(A.overlap_any(B))), repeat=rep, setup=lambda: (A._dirty(), B._dirty()))
+        cold = lambda: (A._indexes.clear(), B._indexes.clear())
+        t = timeit(lambda: res.__setitem__("i", A.take(A.overlap_any(B))), repeat=rep, setup=cold)
         acc, d = set_score(ref_int, loci_set(res["i"]))
         rec.add(part="intervals", task="intersect", engine="genomeblocks", n=n, seconds=t["median"], runs=t["runs"],
                 accuracy=acc, detail=d, n_out=len(res["i"]))
@@ -295,7 +297,7 @@ def part_intervals(rec):
         acc, d = set_score(ref_mrg, loci_set(res["m"]))
         rec.add(part="intervals", task="merge", engine="genomeblocks", n=n, seconds=t["median"], runs=t["runs"],
                 accuracy=acc, detail=d, n_out=len(res["m"]))
-        t = timeit(lambda: res.__setitem__("d", A.nearest(B)[1]), repeat=rep, setup=lambda: (A._dirty(), B._dirty()))
+        t = timeit(lambda: res.__setitem__("d", A.nearest(B)[1]), repeat=rep, setup=cold)
         ref_gap = np.asarray(res["d"], np.int64)
         # bedtools closest as the independent reference for the gaps (it needs both files sorted the same
         # way: sorted copies made outside the clock, rows mapped back by coordinates)
@@ -356,7 +358,7 @@ def part_intervals(rec):
             except Exception as e:                               # one engine failing must not lose the others
                 rec.add(part="intervals", task=task, engine=engine, n=n, seconds=None, runs=None, accuracy=None, error=f"{type(e).__name__}: {e}"[:300])
 
-        # genomeblocks: genome-wide depth (genomeblocks.hichip.coverage takes any intervals) and, since 2026-10-24,
+        # genomeblocks: genome-wide depth (genomeblocks.hichip.coverage takes any intervals; count=None: one per row) and, since 2026-10-24,
         # Loci.count_overlaps / coverage / subtract / complement on its own numpy kernels
         from genomeblocks import hichip
         # the native answer is timed (an array aligned to A's rows, or a Loci); the table for scoring is built after
@@ -379,9 +381,8 @@ def part_intervals(rec):
             return pd.DataFrame({"chrom": np.repeat([r[0] for r in runs], [len(r[1]) for r in runs]),
                                  "start": np.concatenate([r[1] for r in runs]), "end": np.concatenate([r[2] for r in runs]),
                                  "depth": np.concatenate([r[3] for r in runs])})
-        run_gb("genome_depth", "genomeblocks hichip.coverage", lambda: list(hichip.coverage(A)), _runs_frame)
-        # bioframe and pyranges 0.x live in this environment (the main suite runs them through genomeblocks'
-        # backends; here they are called directly)
+        run_gb("genome_depth", "genomeblocks hichip.coverage", lambda: list(hichip.coverage(A, count=None)), _runs_frame)
+        # bioframe and pyranges 0.x live in this environment: called directly
         Adf = pd.read_csv(a_bed, sep="\t", header=None, usecols=[0, 1, 2], names=["chrom", "start", "end"])
         Bdf = pd.read_csv(b_bed, sep="\t", header=None, usecols=[0, 1, 2], names=["chrom", "start", "end"])
         sizes = pd.read_csv(CS, sep="\t", header=None, names=["chrom", "end"])
@@ -529,12 +530,15 @@ def part_annotation(rec):
     t = timeit(lambda: res.__setitem__("G", Genes.make(gtf)), repeat=REPEAT)
     G = res["G"]
     rec.add(part="annotation", task="parse_gtf", engine="genomeblocks Genes.make", n=sum(1 for _ in open(gtf)), seconds=t["median"],
-            runs=t["runs"], accuracy=None, n_out=len(G.transcripts))
-    t = timeit(lambda: res.__setitem__("lab", G.labels(P)), repeat=REPEAT, setup=lambda: setattr(G, "_annot", None))
+            runs=t["runs"], accuracy=None, n_out=len(G.transcripts["transcript_id"]))
+    t = timeit(lambda: res.__setitem__("lab", G.labels(P, r=r)), repeat=REPEAT, setup=lambda: setattr(G, "_annot", None))
     from genomeblocks.genes import LABELS
     gb_lab = np.array([collapse(x) for x in LABELS[res["lab"]]])
-    t2 = timeit(lambda: res.__setitem__("nt", G.nearest_tss(P)), repeat=REPEAT)
-    gb_gap = np.asarray(res["nt"][1], np.int64)
+    t2 = timeit(lambda: res.__setitem__("nt", G.nearest(P)), repeat=REPEAT)
+    # Genes.nearest gives the signed distance to the nearest gene start; the gap to that start's ± r window,
+    # what the references below measure, is max(0, |distance| - r) (-1: no gene on the chromosome)
+    dist = res["nt"]["distance"].to_numpy()
+    gb_gap = np.where(np.isnan(dist), -1, np.maximum(0, np.abs(np.nan_to_num(dist)) - r)).astype(np.int64)
     # independent references: bedtools closest to TSS windows read straight from the GTF, at both
     # levels (one TSS per gene = genomeblocks' definition; one per transcript = ChIPseeker's, HOMER's,
     # UROPA's). Both files sorted the same way, as bedtools requires; rows mapped back by coordinates.
@@ -559,10 +563,10 @@ def part_annotation(rec):
         hit = (c.iloc[:, nb + 1] >= 0).to_numpy()
         g = np.where(hit, gap(c.iloc[:, 1].to_numpy(), c.iloc[:, 2].to_numpy(), c.iloc[:, nb + 1].to_numpy(), c.iloc[:, nb + 2].to_numpy()), -1)
         refs[level] = scatter_by_coords(key, c, g, n)
-        rec.add(part="annotation", task="nearest_tss", engine=f"bedtools closest ({level}-level TSS windows, CLI)", n=n, seconds=tb, runs=runs,
+        rec.add(part="annotation", task="nearest_gene", engine=f"bedtools closest ({level}-level TSS windows, CLI)", n=n, seconds=tb, runs=runs,
                 accuracy=1.0, detail=f"reference ({len(win):,} windows)")
     same = refs["gene"] == gb_gap
-    rec.add(part="annotation", task="nearest_tss", engine="genomeblocks nearest_tss", n=n, seconds=t2["median"], runs=t2["runs"],
+    rec.add(part="annotation", task="nearest_gene", engine="genomeblocks Genes.nearest", n=n, seconds=t2["median"], runs=t2["runs"],
             accuracy=float(same.mean()), detail=f"{same.sum():,}/{n:,} rows agree with bedtools closest (gene-level TSS)")
     tx_tss = dict(zip(wins["transcript"]["tid"], zip(wins["transcript"]["chrom"], wins["transcript"]["tss"])))
 
@@ -607,10 +611,10 @@ def part_annotation(rec):
             det = f"{same.sum():,}/{len(idx):,} rows: same class as GenomicFeatures ({level}-level TSS windows)"
             if "tss1" in d:
                 a2, d2 = gap_from_tss(idx, P.chroms[idx], d["tss1"], level)
-                rec.add(part="annotation", task="nearest_tss", engine=rr["engine"], n=n, seconds=float(np.median(rr["seconds"])),
+                rec.add(part="annotation", task="nearest_gene", engine=rr["engine"], n=n, seconds=float(np.median(rr["seconds"])),
                         runs=rr["seconds"], accuracy=a2, detail=d2)
             return float(same.mean()), det
-        if rr["op"] == "nearest_tss":
+        if rr["op"] == "nearest_gene":
             if "ChIPpeakAnno" in rr["engine"]:
                 d = read_tsv(rr["out"], ["idx", "tss1"])
                 return gap_from_tss(d["idx"], P.chroms[d["idx"].to_numpy(int)], d["tss1"], level)
@@ -645,7 +649,7 @@ def part_annotation(rec):
             ts = np.array([tx_tss.get(p, ("", -1))[1] for p in pid])
             ok2 = okm & (ts >= 0)
             a2, d2 = gap_from_tss(idx[ok2], ch[ok2], ts[ok2] + 1, "transcript")
-            rec.add(part="annotation", task="nearest_tss", engine="HOMER annotatePeaks.pl -gtf (CLI)", n=n, seconds=th, runs=runs, accuracy=a2, detail=d2)
+            rec.add(part="annotation", task="nearest_gene", engine="HOMER annotatePeaks.pl -gtf (CLI)", n=n, seconds=th, runs=runs, accuracy=a2, detail=d2)
         except Exception as e:
             rec.add(part="annotation", task="labels", engine="HOMER annotatePeaks.pl -gtf (CLI)", n=n, seconds=None, runs=None, accuracy=None, error=str(e)[:300])
     # UROPA: nearest transcript start within 1 Mb
@@ -667,9 +671,9 @@ def part_annotation(rec):
             tss1 = np.where(u["feat_strand"].astype(str) == "+", fs + 1, fe).astype(float)
             ok = (idx >= 0) & np.isfinite(tss1)
             a2, d2 = gap_from_tss(idx[ok], u["peak_chr"].to_numpy()[ok], tss1[ok].astype(int), "transcript")
-            rec.add(part="annotation", task="nearest_tss", engine="UROPA (CLI)", n=n, seconds=tu, runs=runs, accuracy=a2, detail=d2)
+            rec.add(part="annotation", task="nearest_gene", engine="UROPA (CLI)", n=n, seconds=tu, runs=runs, accuracy=a2, detail=d2)
         except Exception as e:
-            rec.add(part="annotation", task="nearest_tss", engine="UROPA (CLI)", n=n, seconds=None, runs=None, accuracy=None, error=str(e)[:300])
+            rec.add(part="annotation", task="nearest_gene", engine="UROPA (CLI)", n=n, seconds=None, runs=None, accuracy=None, error=str(e)[:300])
     annotation_window_jobs(rec, pk, gtf, n)
 
 
@@ -1100,6 +1104,7 @@ def part_signal_bigwig(rec):
     bedGraph tracks (track_bedgraph) written from memory and read back over 5,000 sample positions. A part of
     its own so it runs without the competitors' environments and keeps their rows."""
     print("\n== signal_bigwig ==")
+    from genomeblocks import bam as gbam
     chroms, sizes = chrom_sizes()
     od = WORK / "signal_bigwig"
     od.mkdir(parents=True, exist_ok=True)
@@ -1111,7 +1116,7 @@ def part_signal_bigwig(rec):
         for bs in (1, 50):
             out = str(od / f"bam_{nr}_{bs}.bw")
             rec_py(rec, "signal_bigwig", "bam_to_bigwig", f"genomeblocks bam_to_bigwig(bin_size={bs})", nr,
-                   lambda bs=bs, out=out: gb.bam_to_bigwig(b0, out, bin_size=bs, workers=1),
+                   lambda bs=bs, out=out: gbam.bam_to_bigwig(b0, out, bin_size=bs, workers=1),
                    lambda p, bs=bs: coverage_score(p, t0, chroms, wins, bs), rep=rep)
     lex = sorted(zip(chroms, sizes))
     td = WORK / "signal_tracks"                       # the competitors' bedGraphs, regenerated there if missing
@@ -1199,11 +1204,11 @@ def part_motifs(rec):
         if line and not line.startswith(("motif_id", "#")):
             fimo_p[line.split("\t")[0]] = fimo_p.get(line.split("\t")[0], 0) + 1
     res = {}
-    t = timeit(lambda: res.__setitem__("a", scan_motifs_matrix(L, genome, path, format="jaspar16", r=bm.R, threshold=THR, norm=False, workers=1, verbose=False)), repeat=REPEAT)
+    t = timeit(lambda: res.__setitem__("a", scan_motifs_matrix(L, genome, path, format="jaspar16", r=bm.R, threshold=THR, norm=False, workers=1)), repeat=REPEAT)
     gb_lo = {str(k): int(v) for k, v in res["a"].sum(axis=0).to_dict().items()}
     # the p-value task scans both strands: motifmatchr always does
     t2 = timeit(lambda: res.__setitem__("p", scan_motifs_matrix(L, genome, path, format="jaspar16", r=bm.R, pvalue=PVAL, norm=False, both_strands=True,
-                                                                workers=1, verbose=False)), repeat=REPEAT)
+                                                                workers=1)), repeat=REPEAT)
     gb_p = {str(k): int(v) for k, v in res["p"].sum(axis=0).to_dict().items()}
 
     def hits_score(ref, got):
@@ -1216,11 +1221,10 @@ def part_motifs(rec):
         return max(0.0, r), f"{int(b.sum()):,} vs {int(a.sum()):,} hits, Pearson {r:.4f} over motifs"
 
     acc, d = hits_score(ref_lo, gb_lo)
-    eng = gb.backends.resolve("motifs")                     # the backend genomeblocks picks by itself (fastest installed)
-    rec.add(part="motifs", task="scan_logodds", engine=f"genomeblocks scan_motifs_matrix ({eng})", n=N, n_motifs=M, seconds=t["median"], runs=t["runs"],
+    rec.add(part="motifs", task="scan_logodds", engine="genomeblocks scan_motifs_matrix (lightmotif)", n=N, n_motifs=M, seconds=t["median"], runs=t["runs"],
             accuracy=acc, detail=d + " vs the exact numpy scan")
     acc, d = hits_score(ref_p, gb_p)
-    rec.add(part="motifs", task="scan_pvalue", engine=f"genomeblocks scan_motifs_matrix ({eng}, both strands)", n=N, n_motifs=M, seconds=t2["median"],
+    rec.add(part="motifs", task="scan_pvalue", engine="genomeblocks scan_motifs_matrix (lightmotif, both strands)", n=N, n_motifs=M, seconds=t2["median"],
             runs=t2["runs"], accuracy=acc, detail=d + " vs the exact p-value scan")
     acc, d = hits_score(ref_p, fimo_p)
     rec.add(part="motifs", task="scan_pvalue", engine="MEME FIMO --text, both strands (CLI)", n=N, n_motifs=M, seconds=tf, runs=runs,
@@ -1463,8 +1467,8 @@ def motif_new_jobs(rec, lib, mats, od, THR, PVAL, path):
         Lf, Lb = (Loci.from_frame(pd.DataFrame({"chrom": [f"{k}{i}" for i in range(n)], "start": 0, "end": width})) for k in (Path(fg).stem.lower(), Path(bg).stem.lower()))
 
         def _gb(fg=fg, bg=bg, Lf=Lf, Lb=Lb, task=task):
-            ma = scan_motifs_matrix(Lf, fg, path, format="jaspar16", r=width // 2, pvalue=PVAL, norm=False, both_strands=True, workers=1, verbose=False)
-            mb = scan_motifs_matrix(Lb, bg, path, format="jaspar16", r=width // 2, pvalue=PVAL, norm=False, both_strands=True, workers=1, verbose=False)
+            ma = scan_motifs_matrix(Lf, fg, path, format="jaspar16", r=width // 2, pvalue=PVAL, norm=False, both_strands=True, workers=1)
+            mb = scan_motifs_matrix(Lb, bg, path, format="jaspar16", r=width // 2, pvalue=PVAL, norm=False, both_strands=True, workers=1)
             f = compare_motifs_to_ref if task == "known_enrichment" else compare_motifs
             return f(ma, mb, alternative="greater", verbose=False)
 
@@ -1589,7 +1593,6 @@ def part_cooccupancy(rec):
     od.mkdir(parents=True, exist_ok=True)
     # the exact interval-level Fisher test: the reference ranking
     from scipy.stats import fisher_exact
-    from genomeblocks.atlas import _fisher_vec
     loci_tracks = [Loci.make(p) for p in tracks]
     a = np.array([int(Q.overlap_any(t).sum()) for t in loci_tracks], np.int64)
     n_t = np.array([len(t) for t in loci_tracks], np.int64)
@@ -1597,23 +1600,23 @@ def part_cooccupancy(rec):
     G = sum(read_chromsizes().values())
     # genome-wide expectation at the query's footprint: hypergeometric on 1 kb bins of the genome
     nbins = G // 1000
-    q_bins = len(Atlas.make([query], chromsizes=CS, bin_size=1000, workers=1, verbose=False).track_n_bins) and int(Atlas.make([query], chromsizes=CS, bin_size=1000, workers=1, verbose=False).track_n_bins[0])
     ref_p = np.array([fisher_exact([[a[j], len(Q) - a[j]], [max(0, int(n_t[j] - a[j])), max(0, nbins - len(Q) - int(n_t[j] - a[j]))]], alternative="greater")[1] for j in range(T)])
     ref_rank = -np.log10(np.maximum(ref_p, 1e-300))
     # designed truth: the fraction of each track drawn from the query's universe
     from make_data import make_peaks
-    universe = Loci.from_frame(make_peaks(300_000, read_chromsizes(), np.random.default_rng(7)))
+    # the universe is a set of regions: a region drawn twice is kept once
+    universe = Loci.from_frame(make_peaks(300_000, read_chromsizes(), np.random.default_rng(7)), on_duplicate="first")
     truth = np.array([t.overlap_any(universe).mean() for t in loci_tracks])
     rec.add(part="cooccupancy", task="enrichment_search", engine="exact interval Fisher (reference)", n=T, seconds=None, runs=None, accuracy=1.0,
             detail=f"Spearman with the designed truth {spearman_score(truth, ref_rank)[0]:.4f}")
     res = {}
-    t = timeit(lambda: res.__setitem__("A", Atlas.make(tracks, chromsizes=CS, bin_size=1000, workers=4, verbose=False)), repeat=1)
+    t = timeit(lambda: res.__setitem__("A", Atlas.make(tracks, chrom_sizes=CS, workers=4)), repeat=1)
     A = res["A"]
-    rec.add(part="cooccupancy", task="index_collection", engine="genomeblocks Atlas.make (1 kb bins, 4 workers)", n=T, seconds=t["median"], runs=t["runs"], accuracy=None)
-    t = timeit(lambda: res.__setitem__("s", A.search(Q)), repeat=REPEAT)
+    rec.add(part="cooccupancy", task="index_collection", engine="genomeblocks Atlas.make (4 workers)", n=T, seconds=t["median"], runs=t["runs"], accuracy=None)
+    t = timeit(lambda: res.__setitem__("s", A.giggle(Q)), repeat=REPEAT)
     s = res["s"].set_index("name").loc[names]
     acc, d = spearman_score(ref_rank, s["giggle_score"].to_numpy())
-    rec.add(part="cooccupancy", task="enrichment_search", engine="genomeblocks Atlas.search", n=T, seconds=t["median"], runs=t["runs"], accuracy=acc,
+    rec.add(part="cooccupancy", task="enrichment_search", engine="genomeblocks Atlas.giggle", n=T, seconds=t["median"], runs=t["runs"], accuracy=acc,
             detail=d + f" vs exact Fisher; vs designed truth {spearman_score(truth, s['giggle_score'].to_numpy())[0]:.4f}")
 
     def score(r):
@@ -1722,43 +1725,43 @@ def universe_reference(U, Q, tracks):
     return Qu, -np.log10(np.maximum(np.array(ref), 1e-300))
 
 
-def gb_universe_bootstrap(rec, part, A, Qu, U, names, ref_rank, nperm=100):
-    """genomeblocks' C5 row: Atlas.bootstrap with the universe as its pool, ranked by z against the reference."""
+def gb_universe_enrich(rec, part, A, Qu, U, names, ref_rank, nperm=100):
+    """genomeblocks' C5 row: Atlas.enrich with the universe as its pool, ranked by z against the reference."""
     res = {}
     try:
-        t = timeit(lambda: res.__setitem__("b", A.bootstrap(Qu, n=nperm, pool=U, seed=1, verbose=False)), repeat=1)
+        t = timeit(lambda: res.__setitem__("b", A.enrich(Qu, n=nperm, pool=U, seed=1)), repeat=1)
         b = res["b"].set_index("name").reindex(names)
         acc, d = spearman_score(ref_rank, b["z"].fillna(0).to_numpy())
-        rec.add(part=part, task="universe_enrichment", engine=f"genomeblocks Atlas.bootstrap (pool = universe, {nperm} draws)", n=len(names),
+        rec.add(part=part, task="universe_enrichment", engine=f"genomeblocks Atlas.enrich (pool = universe, {nperm} draws)", n=len(names),
                 seconds=t["median"], runs=t["runs"], accuracy=acc, detail=d + " vs the exact universe Fisher test")
     except Exception as e:
-        rec.add(part=part, task="universe_enrichment", engine="genomeblocks Atlas.bootstrap (pool = universe)", n=len(names), seconds=None,
+        rec.add(part=part, task="universe_enrichment", engine="genomeblocks Atlas.enrich (pool = universe)", n=len(names), seconds=None,
                 runs=None, accuracy=None, error=f"{type(e).__name__}: {e}"[:300])
 
 
 def part_cooccupancy_bootstrap(rec):
-    """C5 for genomeblocks alone (2026-11-12, after Atlas.bootstrap counts regions instead of distinct bins): the
-    inputs and reference of cooccupancy_universe_jobs, rebuilt from the seeded data, and Atlas.bootstrap's row. A
-    part of its own so it runs without LOLA / regioneR's R environment and keeps their rows."""
+    """C5 for genomeblocks alone (2026-11-12, after the Monte-Carlo enrichment counts regions instead of distinct
+    bins): the inputs and reference of cooccupancy_universe_jobs, rebuilt from the seeded data, and Atlas.enrich's
+    row. A part of its own so it runs without LOLA / regioneR's R environment and keeps their rows."""
     print("\n== cooccupancy_bootstrap ==")
     from common import read_chromsizes
     from make_data import make_peaks
     tracks = sorted(glob.glob(str(DATA / "atlas" / "track_*.bed")))
     names = [Path(p).stem for p in tracks]
     Q = Loci.make(str(DATA / "atlas_query.bed"))
-    U = Loci.from_frame(make_peaks(300_000, read_chromsizes(), np.random.default_rng(7)))
-    A = Atlas.make(tracks, chromsizes=CS, bin_size=1000, workers=4, verbose=False)
+    U = Loci.from_frame(make_peaks(300_000, read_chromsizes(), np.random.default_rng(7)), on_duplicate="first")
+    A = Atlas.make(tracks, chrom_sizes=CS, workers=4)
     Qu, ref_rank = universe_reference(U, Q, tracks)
     print(f"  {len(Qu):,} of {len(U):,} universe regions in the query; {len(tracks)} tracks")
     rec.add(part="cooccupancy_bootstrap", task="universe_enrichment", engine="exact Fisher in universe regions (reference)", n=len(tracks),
             seconds=None, runs=None, accuracy=1.0, detail=f"{len(Qu):,} of {len(U):,} universe regions in the query")
-    gb_universe_bootstrap(rec, "cooccupancy_bootstrap", A, Qu, U, names, ref_rank)
+    gb_universe_enrich(rec, "cooccupancy_bootstrap", A, Qu, U, names, ref_rank)
 
 
 def cooccupancy_universe_jobs(rec, A, Q, tracks, names, universe, od, n_regioner=10, nperm=100):
     """C5 (added 2026-10-23): enrichment against a custom universe. The query and every track are counted in
     universe regions (300k simulated CREs); the reference is the exact Fisher test on those counts. LOLA takes the
-    universe as userUniverse and regioneR resamples within it; genomeblocks' Atlas.bootstrap (pool = the universe)
+    universe as userUniverse and regioneR resamples within it; genomeblocks' Atlas.enrich (pool = the universe)
     runs in part_cooccupancy_bootstrap."""
     U = universe
     Qu, ref_rank = universe_reference(U, Q, tracks)
@@ -1853,10 +1856,11 @@ def part_graph(rec):
         ids = {line.split("\t")[6] for line in out[typ].splitlines() if line}
         ref[typ] = {int(x[1:]) for x in ids}
         rec.add(part="graph", task=f"loop_overlap_{typ}", engine="bedtools pairtobed (CLI)", n=len(P), seconds=tb, runs=runs, accuracy=1.0, detail="reference", n_out=len(ids))
-        t = timeit(lambda typ=typ: res.__setitem__(typ, P.overlapping(reg, both=(typ == "both"))), repeat=REPEAT, setup=lambda: (P.a._dirty(), P.b._dirty(), reg._dirty()))
+        both = typ == "both"
+        t = timeit(lambda both=both: res.__setitem__(typ, (lambda m: P[m[0] & m[1] if both else m[0] | m[1]])(P.anchors_overlap(reg))), repeat=REPEAT)
         got = {int(x[1:]) for x in res[typ]["name"]} if "name" in res[typ].cols else set()
         acc, d = set_score(ref[typ], got)
-        rec.add(part="graph", task=f"loop_overlap_{typ}", engine="genomeblocks Pairs.overlapping", n=len(P), seconds=t["median"], runs=t["runs"], accuracy=acc, detail=d, n_out=len(got))
+        rec.add(part="graph", task=f"loop_overlap_{typ}", engine="genomeblocks Pairs.anchors_overlap", n=len(P), seconds=t["median"], runs=t["runs"], accuracy=acc, detail=d, n_out=len(got))
     # the contact graph and its algorithms
     A = quiet(lambda: Architecture.make(cre, bedpe, r=2500, verbose=False))()
     edges = str(od / "edges.tsv")
@@ -1871,10 +1875,10 @@ def part_graph(rec):
         s = np.bincount(m[m >= 0] - m[m >= 0].min()) if (m >= 0).any() else np.array([], int)
         return np.sort(s[s >= 2])
     ref_sizes = comp_sizes(comp)
-    rec.add(part="graph", task="components", engine=f"genomeblocks ({gb.backends.resolve('graph', None)})", n=A.n_links, seconds=t["median"], runs=t["runs"], accuracy=1.0, detail=f"reference: {len(ref_sizes):,} components")
+    rec.add(part="graph", task="components", engine="genomeblocks (graph-tool)", n=A.n_links, seconds=t["median"], runs=t["runs"], accuracy=1.0, detail=f"reference: {len(ref_sizes):,} components")
     t = timeit(lambda: res.__setitem__("pr", A.pagerank("one")), repeat=REPEAT)
     ref_pr = np.asarray(res["pr"], float)
-    rec.add(part="graph", task="pagerank", engine=f"genomeblocks ({gb.backends.resolve('graph', None)})", n=A.n_links, seconds=t["median"], runs=t["runs"], accuracy=1.0, detail="reference")
+    rec.add(part="graph", task="pagerank", engine="genomeblocks (graph-tool)", n=A.n_links, seconds=t["median"], runs=t["runs"], accuracy=1.0, detail="reference")
 
     def score(r):
         if r["op"].startswith("loop_overlap"):
@@ -1909,14 +1913,14 @@ def part_expression(rec):
     E = res["E"]
     rec.add(part="expression", task="tx_to_gene", engine="genomeblocks Expression.make + to_genes (length_scaled_tpm)", n=E.shape[0], n_samples=E.n_samples,
             seconds=t["median"], runs=t["runs"], accuracy=1.0, detail="reference (equals R tximport to 1e-9, see the Expression bench)")
-    counts = pd.DataFrame(E.counts, index=G.genes["gene_id"] if "gene_id" in G.genes.cols else G.genes.names, columns=E.sample_names)
+    counts = pd.DataFrame(E.counts, index=G.genes["gene_id"], columns=E.sample_names)
     counts = counts.fillna(0.0)
     cf = str(od / "gene_counts.tsv")
     counts.to_csv(cf, sep="\t")
     t2g = str(od / "tx2gene.tsv")
     tx = G.transcripts
-    gid = G.genes["gene_id"] if "gene_id" in G.genes.cols else G.genes.names
-    pd.DataFrame({"tx": tx["transcript_id"] if "transcript_id" in tx.cols else tx.names, "gene": np.asarray(gid)[tx["gene"]]}).to_csv(t2g, sep="\t", header=False, index=False)
+    gid = G.genes["gene_id"]
+    pd.DataFrame({"tx": tx["transcript_id"], "gene": np.asarray(gid)[tx["gene"]]}).to_csv(t2g, sep="\t", header=False, index=False)
     t = timeit(lambda: res.__setitem__("tmm", E.tmm()), repeat=REPEAT)
     ref_tmm = np.asarray(res["tmm"], float)
     rec.add(part="expression", task="tmm", engine="genomeblocks Expression.tmm", n=E.shape[0], n_samples=E.n_samples, seconds=t["median"], runs=t["runs"],
@@ -1950,7 +1954,7 @@ def part_expression(rec):
     record_worker(rec, "expression", rows, n=E.shape[0], score=score, n_samples=E.n_samples)
     # the confirmed core jobs added 2026-10-23 (landscape/jobs.json): DE test (C7), dispersion estimation (C6),
     # LFC shrinkage (C8), variance-stabilising transform (C9), batch correction (C10), on simulated counts with
-    # a known truth. genomeblocks has none of them (DE is planned for 2.1), so it is not timed here
+    # a known truth. genomeblocks has none of them, so it is not timed here
     for ng, ns in DE_SIZES:
         f = de_dataset(ng, ns)
         dd = od / f"de_{ng}_{ns}"
@@ -2328,12 +2332,12 @@ def part_stability(rec):
     gtf = str(DATA / "genes.gtf")
     G = Genes.make(gtf)
     P = Loci.make(str(DATA / "peaks_A_10000.bed"))
-    lab0 = G.labels(P); _, g0 = G.nearest_tss(P)
+    lab0 = G.labels(P); g0 = G.nearest(P)["distance"].to_numpy()
     perm = rng.permutation(len(P))
     Pp = P.take(perm)
-    lab1 = G.labels(Pp); _, g1 = G.nearest_tss(Pp)
+    lab1 = G.labels(Pp); g1 = G.nearest(Pp)["distance"].to_numpy()
     rec.add(part="stability", theme="annotation", task="labels", engine="genomeblocks", variant="shuffled", stable=bool(np.array_equal(lab1, lab0[perm])))
-    rec.add(part="stability", theme="annotation", task="nearest_tss", engine="genomeblocks", variant="shuffled", stable=bool(np.array_equal(g1, g0[perm])))
+    rec.add(part="stability", theme="annotation", task="nearest_gene", engine="genomeblocks", variant="shuffled", stable=bool(np.array_equal(g1, g0[perm], equal_nan=True)))
     pbed = write_bed(Pp, od / "peaks_shuffled.bed")
     obed = write_bed(P, od / "peaks_base.bed")
     r_base = worker("R", "annotation", od / "r_annot_base", obed, gtf, 1000, env={"GB_REPEAT": "1", "GB_REPEAT_SLOW": "1"})
@@ -2357,14 +2361,19 @@ def part_stability(rec):
     cre = Loci.make(str(DATA / "peaks_A_100000.bed"))
     reg = Loci.make(str(DATA / "peaks_B_100000.bed"))
     P0 = Pairs.make(bedpe)
-    e0 = set(P0.overlapping(reg)["name"]); b0 = set(P0.overlapping(reg, both=True)["name"])
+
+    def overlapping(P, both=False):
+        """Names of the loops with either (or, with ``both``, each) anchor on a region of reg."""
+        m1, m2 = P.anchors_overlap(reg)
+        return set(P["name"][m1 & m2 if both else m1 | m2])
+    e0, b0 = overlapping(P0), overlapping(P0, both=True)
     lines = open(bedpe).read().splitlines()
     rng.shuffle(lines)
     sb = str(od / "loops_shuffled.bedpe")
     open(sb, "w").write("\n".join(lines) + "\n")
     P1 = Pairs.make(sb)
-    rec.add(part="stability", theme="graph", task="loop_overlap_either", engine="genomeblocks", variant="shuffled", stable=bool(set(P1.overlapping(reg)["name"]) == e0))
-    rec.add(part="stability", theme="graph", task="loop_overlap_both", engine="genomeblocks", variant="shuffled", stable=bool(set(P1.overlapping(reg, both=True)["name"]) == b0))
+    rec.add(part="stability", theme="graph", task="loop_overlap_either", engine="genomeblocks", variant="shuffled", stable=bool(overlapping(P1) == e0))
+    rec.add(part="stability", theme="graph", task="loop_overlap_both", engine="genomeblocks", variant="shuffled", stable=bool(overlapping(P1, both=True) == b0))
     A0 = quiet(lambda: Architecture.make(cre, bedpe, r=2500, verbose=False))()
     A1 = quiet(lambda: Architecture.make(cre, sb, r=2500, verbose=False))()
 
@@ -2418,9 +2427,10 @@ def part_stability(rec):
 # ── hic: Hi-C map jobs added 2026-10-23 (theme graph3d) ──────────────────────
 HICBIN = Path(os.environ["GB_LANDSCAPE_HIC"]) / "bin" if os.environ.get("GB_LANDSCAPE_HIC") else None
 HIC_RES = 10_000
+HIC_LENGTH = int(os.environ.get("GB_BENCH_HIC_LENGTH", "40000000"))
 
 
-def hic_sim(n_chrom=2, length=40_000_000, total=15_000_000, seed=41):
+def hic_sim(n_chrom=2, length=HIC_LENGTH, total=15_000_000, seed=41):
     """A 10 kb Hi-C map with a known truth, as a .cool (cis only): P(s) ~ s^-1, TADs of 300 kb - 1.5 Mb (x2.5
     inside), A/B compartments of 1 - 5 Mb (x1.4 same, x0.7 opposite), a loop at the corner of every second TAD of
     at least 200 kb (+8x, Gaussian over ~1 bin), a log-normal bias per bin (2 % of bins empty). Returns the .cool
@@ -2625,7 +2635,7 @@ def part_hic(rec):
                 lambda: hcli([hb("hicPCA"), "-m", hx_bal, "-o", pc, "--whichEigenvectors", "1", "--format", "bedgraph"]), _pca_score, 1)
 
 
-def comp_score(e1, comp, n_per_chrom=4000):
+def comp_score(e1, comp, n_per_chrom=HIC_LENGTH // HIC_RES):
     """Mean over chromosomes of |Pearson| between an eigenvector and the simulated compartment sign (an eigenvector's
     sign is arbitrary per chromosome; only callers given a phasing track align them)."""
     e1 = np.asarray(e1, float)
@@ -2665,9 +2675,10 @@ def part_hic_loops(rec):
     # part_hic (Mustache -p 1, Juicer --threads 1). Juicer reads a .hic built from the same pixels (pre, outside
     # the clock) and normalises with its own SCALE; the ports use the cooler's ICE weights.
     def loops_df(P):
-        return pd.DataFrame({"c": P.a.chroms.astype(str), "s1": P.a.starts, "s2": P.b.starts})
+        A = P.anchors
+        return pd.DataFrame({"c": A.chroms[P.a].astype(str), "s1": A.starts[P.a], "s2": A.starts[P.b]})
     rec_py(rec, "hic_loops", "loop_calling", "genomeblocks mustache() (port of Mustache 1.3.3)", nbins,
-           lambda: gb.mustache(bal, threads=1, verbose=False), lambda m: loop_score(loops_df(m.loops)), rep=1)
+           lambda: gb.mustache(bal, workers=1, verbose=False), lambda m: loop_score(loops_df(m.loops)), rep=1)
     rec_py(rec, "hic_loops", "loop_calling", "genomeblocks hiccups() (port of Juicer HiCCUPS, cooler weights)", nbins,
            lambda: gb.hiccups({HIC_RES: bal}, resolutions=(HIC_RES,), workers=1, verbose=False),
            lambda h: loop_score(loops_df(h.loops)), rep=1)

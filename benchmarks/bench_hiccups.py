@@ -15,6 +15,12 @@
              of the hiccups run), juicer_threads and an optional note. genomeblocks runs on the dumped vectors;
              no path is stored in the results.
 
+genomeblocks reads a normalisation vector from the cooler's bin table: the dumped SCALE vectors are stored in each
+resolution's bin table as the column ``juicer_SCALE`` (replaced when present) and read with
+``balance="juicer_SCALE", divisive=True``. The synthetic .mcool, built by this bench, gets the column in place; a
+real sample's .mcool is never written: it is copied (outside the timing) to a temporary file under the data folder,
+which gets the column, serves the timed and the compared run, and is removed afterwards.
+
 Compared, per resolution and for the merged loops: the pixel sets, every number column (largest relative
 difference), and the files byte for byte (Juicer writes the enriched pixels of a multi-threaded run in thread order:
 their rows are compared as sets). With more than one thread Juicer's own fdr* columns change from run to run:
@@ -27,6 +33,7 @@ import filecmp
 import json
 import os
 import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -117,33 +124,56 @@ def run_juicer(out: Path, hic: Path, sizes: Path, threads: int):
     return jdir, sec
 
 
-def juicer_vectors(mcool, jdir):
-    """Juicer's SCALE vectors over the cooler's bins and its expected per chromosome, per resolution."""
+NORM = "juicer_SCALE"
+
+
+def _vector(p: Path):
+    return np.array([float(x) for x in open(p).read().split()]) if p.exists() else None
+
+
+def store_juicer_norms(mcool, jdir):
+    """Juicer's SCALE vectors over the cooler's bins (NaN where Juicer has none), stored per resolution as the
+    bin-table column NORM."""
     import cooler
-    read = lambda p: np.array([float(x) for x in open(p).read().split()]) if p.exists() else None
-    norms, exps = {}, {}
+    import h5py
     for res in RES:
         clr = cooler.Cooler(f"{mcool}::resolutions/{res}")
-        parts, e = [], {}
+        parts = []
         for c, n in zip(clr.chromnames, np.diff(clr._load_dset("indexes/chrom_offset"))):
-            v = read(Path(jdir) / "vectors" / f"norm.{c}.{res}")
+            v = _vector(Path(jdir) / "vectors" / f"norm.{c}.{res}")
             parts.append(v[:n] if v is not None and len(v) >= n else np.full(n, np.nan))
-            x = read(Path(jdir) / "vectors" / f"expected.{c}.{res}")
+        with h5py.File(str(mcool), "r+") as f:
+            bins = f[f"resolutions/{res}/bins"]
+            if NORM in bins:
+                del bins[NORM]
+            bins.create_dataset(NORM, data=np.concatenate(parts))
+
+
+def juicer_expected(mcool, jdir):
+    """Juicer's expected per chromosome, per resolution."""
+    import cooler
+    exps = {}
+    for res in RES:
+        clr = cooler.Cooler(f"{mcool}::resolutions/{res}")
+        e = {}
+        for c in clr.chromnames:
+            x = _vector(Path(jdir) / "vectors" / f"expected.{c}.{res}")
             if x is not None:
                 e[c] = x
-        norms[res], exps[res] = np.concatenate(parts), e
-    return norms, exps
+        exps[res] = e
+    return exps
 
 
 def time_gb(mcool, kwargs_code: str, threads: int):
-    """Wall time and peak memory of genomeblocks' hiccups in a fresh process (vectors loaded outside the timing)."""
+    """Wall time and peak memory of genomeblocks' hiccups in a fresh process (Juicer's expected loaded outside the
+    timing; a normalisation vector is read from the bin table inside it)."""
     code = f"""
 import json, sys, time
 sys.path.insert(0, {str(Path(__file__).parent)!r})
-from bench_hiccups import juicer_vectors
-from genomeblocks._hiccups import hiccups
+from bench_hiccups import NORM, juicer_expected
+import genomeblocks as gb
 {kwargs_code}
-t = time.perf_counter(); hiccups({str(mcool)!r}, workers={threads}, verbose=False, **kw); s = time.perf_counter() - t
+t = time.perf_counter(); gb.hiccups({str(mcool)!r}, workers={threads}, verbose=False, **kw); s = time.perf_counter() - t
 hwm = next(int(l.split()[1]) for l in open("/proc/self/status") if l.startswith("VmHWM"))
 print(json.dumps({{"seconds": s, "peak_mb": hwm / 1024}}))
 """
@@ -192,14 +222,15 @@ def compare(ref_dir: Path, got_dir: Path) -> dict:
 
 
 def exact_run(mcool, jdir, out: Path):
-    from genomeblocks._hiccups import hiccups
-    norms, exps = juicer_vectors(mcool, jdir)
-    res = hiccups(str(mcool), weights=norms, divisive=True, expected=exps, workers=THREADS, verbose=True)
+    """genomeblocks on Juicer's SCALE vectors (stored by ``store_juicer_norms``) and expected, against Juicer."""
+    import genomeblocks as gb
+    res = gb.hiccups(str(mcool), balance=NORM, divisive=True, expected=juicer_expected(mcool, jdir), workers=THREADS,
+                     verbose=True)
     res.write(str(out))
     return compare(Path(jdir) / "loops", out)
 
 
-KW_JUICER = "norms, exps = juicer_vectors({m!r}, {j!r}); kw = dict(weights=norms, divisive=True, expected=exps)"
+KW_JUICER = "kw = dict(balance=NORM, divisive=True, expected=juicer_expected({m!r}, {j!r}))"
 
 if __name__ == "__main__":
     rec = Recorder("hiccups")
@@ -211,6 +242,7 @@ if __name__ == "__main__":
                 **time_gb(mcool, "kw = {}", THREADS))
         if JT:
             jdir, sec = run_juicer(SYN, SYN / "synth.hic", SYN / "synth.sizes", THREADS)
+            store_juicer_norms(mcool, jdir)
             rec.add(part="synthetic", impl="juicer_tools 2.13.06 hiccups --cpu", threads=THREADS, seconds=sec)
             rec.add(part="synthetic", impl="genomeblocks (Juicer's SCALE + expected)", threads=THREADS,
                     **time_gb(mcool, KW_JUICER.format(m=str(mcool), j=str(jdir)), THREADS))
@@ -221,9 +253,13 @@ if __name__ == "__main__":
     if "real" in parts and REAL:
         import pandas as pd
         for s in pd.read_table(REAL).fillna("").itertuples():
-            t = time_gb(s.mcool, KW_JUICER.format(m=s.mcool, j=s.juicer_dir), THREADS)
             with tempfile.TemporaryDirectory(dir=DATA) as d:
-                agree = exact_run(s.mcool, s.juicer_dir, Path(d))
+                mcool = Path(d) / "sample.mcool"                # the input file stays untouched
+                shutil.copyfile(s.mcool, mcool)
+                store_juicer_norms(mcool, s.juicer_dir)
+                t = time_gb(mcool, KW_JUICER.format(m=str(mcool), j=s.juicer_dir), THREADS)
+                (Path(d) / "gb").mkdir()
+                agree = exact_run(mcool, s.juicer_dir, Path(d) / "gb")
             rec.add(part="real", sample=s.name, threads=THREADS, seconds=t["seconds"], peak_mb=t["peak_mb"],
                     juicer_seconds=float(s.juicer_seconds), juicer_threads=int(s.juicer_threads),
                     note=str(getattr(s, "note", "")), **agree)

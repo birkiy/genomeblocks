@@ -442,8 +442,10 @@ def hichip_avp(n_short=3_000_000, n_bg=1_000_000):
     p2 = p1 + gap
     s1 = np.where(rng.random(n_short) < 0.9, "+", "-")
     s2 = np.where(rng.random(n_short) < 0.9, "-", "+")
-    short = pd.DataFrame({"id": [f"s{k}" for k in range(n_short)], "c1": ch[i], "p1": np.maximum(p1, 1), "s1": s1,
-                          "c2": ch[i], "p2": np.maximum(p2, 2), "s2": s2, "size": gap})
+    size = pd.Series(ch[i]).map(read_chromsizes()).to_numpy()        # ends near a chromosome end stay on it
+    short = pd.DataFrame({"id": [f"s{k}" for k in range(n_short)], "c1": ch[i],
+                          "p1": np.clip(p1, 1, size), "s1": s1, "c2": ch[i],
+                          "p2": np.clip(p2, 2, size), "s2": s2, "size": gap})
     bg = pd.read_csv(DATA / "hic.pairs", sep="\t", comment="#", header=None, nrows=n_bg,
                      names=["id", "c1", "p1", "c2", "p2", "s1", "s2"])
     bg = bg[["id", "c1", "p1", "s1", "c2", "p2", "s2"]].assign(size=300)

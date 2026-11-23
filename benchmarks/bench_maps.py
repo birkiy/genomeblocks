@@ -22,7 +22,9 @@ with feather's rule (see genomeblocks/_maps.py; long ends as 1-bp intervals at t
 run_pipeline.sh's MAPS part (MAPS.py, MAPS_regression_and_peak_caller.r, MAPS_peak_formatting.r; hg38, chr1-22 +
 chrX, binning_range 1 Mb, pospoisson). Writing those files is timed separately ("split"); genomeblocks' time
 includes reading the pairs file. Compared: the tested bin pairs (set, counts, row order), the largest relative
-difference of expected, P and fdr, the calls, and MAPS's sig3Dinteractions.bedpe line by line.
+difference of expected, P and fdr, the calls, and MAPS's sig3Dinteractions.bedpe line by line. genomeblocks reads
+the peaks inside the timed call with ``Loci.make(path, sort=False, on_duplicate="first")``: in file order, as MAPS
+reads them (its peak bins depend on the first peak), each interval once (a repeat adds no peak bin).
 """
 from __future__ import annotations
 
@@ -97,13 +99,14 @@ def time_gb(pairs, peaks, features, repeat=3):
     memory is the process's own VmHWM."""
     code = f"""
 import json, statistics, time
-from genomeblocks._maps import maps
+import genomeblocks as gb
 args = dict(features={features!r}, verbose=False)
+run = lambda: gb.maps({pairs!r}, gb.Loci.make({peaks!r}, sort=False, on_duplicate="first"), **args)
 if {repeat} > 1:
-    maps({pairs!r}, {peaks!r}, **args)
+    run()
 ts = []
 for _ in range({repeat}):
-    t = time.perf_counter(); maps({pairs!r}, {peaks!r}, **args); ts.append(time.perf_counter() - t)
+    t = time.perf_counter(); run(); ts.append(time.perf_counter() - t)
 hwm = next(int(l.split()[1]) for l in open("/proc/self/status") if l.startswith("VmHWM"))
 print(json.dumps({{"seconds": statistics.median(ts), "runs": ts, "peak_mb": hwm / 1024}}))
 """
@@ -167,14 +170,15 @@ def compare(res, ref, name, tmp):
     """Agreement of a gb.maps result with a MAPS output directory."""
     import pandas as pd
     T = res.tested
-    G = pd.DataFrame({"chr": T.a.chroms.astype(str), "bin1_mid": T.a.starts, "bin2_mid": T.b.starts,
+    A = T.anchors
+    G = pd.DataFrame({"chr": A.chroms[T.a].astype(str), "bin1_mid": A.starts[T.a], "bin2_mid": A.starts[T.b],
                       "set": T.cols["set"], "count_gb": T.cols["count"], "expected_gb": T.cols["expected"],
-                      "P_gb": T.cols["P"], "fdr_gb": T.cols["fdr"], "ratio_gb": T.cols["ratio"]})
+                      "P_gb": T.cols["p"], "fdr_gb": T.cols["p_adj"], "ratio_gb": T.cols["ratio"]})
     parts = []
     for f in sorted(glob.glob(f"{ref}/reg_raw.*.{name}.5k.*.MAPS2_pospoisson")):
         d = pd.read_csv(f, sep=" ", float_precision="round_trip",
                         usecols=["bin1_mid", "bin2_mid", "count", "chr", "expected2", "p_val_reg2", "fdr"])
-        d["set"] = re.search(r"\.(and|xor)\.MAPS2", f).group(1).upper()
+        d["set"] = re.findall(r"\.(and|xor)\.MAPS2", f)[0].upper()
         parts.append(d)
     R = pd.concat(parts, ignore_index=True)
     R[["bin1_mid", "bin2_mid"]] = R[["bin1_mid", "bin2_mid"]].astype(np.int64)
@@ -208,7 +212,11 @@ def compare(res, ref, name, tmp):
 
 
 if __name__ == "__main__":
-    from genomeblocks._maps import maps
+    import genomeblocks as gb
+
+    def peaks_loci(path):
+        return gb.Loci.make(str(path), sort=False, on_duplicate="first")
+
     rec = Recorder("maps")
     parts = os.environ.get("GB_BENCH_PARTS", "synthetic,real").split(",")
     if "synthetic" in parts and AVP.exists() and LOOPS.exists():
@@ -228,7 +236,7 @@ if __name__ == "__main__":
         rec.add(part="synthetic", impl="genomeblocks", **time_gb(str(PAIRS), str(PEAKS), feats))
         if MAPS_HOME:
             rec.add(part="synthetic", impl="MAPS", **mp)
-            res = maps(str(PAIRS), str(PEAKS), features=feats, verbose=True)
+            res = gb.maps(str(PAIRS), peaks_loci(PEAKS), features=feats, verbose=True)
             rec.add(part="synthetic", impl="agreement", **compare(res, tmp / "maps", "bench", tmp / "gb"))
         keep.cleanup()
     elif "synthetic" in parts:
@@ -237,7 +245,7 @@ if __name__ == "__main__":
         import pandas as pd
         for s in pd.read_table(REAL).fillna("").itertuples():
             t = time_gb(s.pairs, s.peaks, s.features, repeat=1)
-            res = maps(s.pairs, s.peaks, features=s.features, verbose=True)
+            res = gb.maps(s.pairs, peaks_loci(s.peaks), features=s.features, verbose=True)
             with tempfile.TemporaryDirectory(dir=DATA) as d:
                 agree = compare(res, s.maps_dir, getattr(s, "maps_name", "") or s.name, Path(d))
             rec.add(part="real", sample=s.name, seconds=t["seconds"], peak_mb=t["peak_mb"],

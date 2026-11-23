@@ -12,6 +12,9 @@
              optional note on that run (e.g. its IntType). genomeblocks is timed and compared with that output;
              no path is stored in the results.
 
+genomeblocks reads the peaks with ``Loci.make(path, on_duplicate="first")`` inside the timed call (a peak file
+may repeat an interval, e.g. one row per summit; the peak bins are a set, so the repeats change nothing).
+
 Compared, wherever the FitHiChIP output has them: the tested pairs (set, counts), the largest relative
 difference of P and q, the loop and merged-loop sets, and FitHiChIP's two IGV bedpe files byte for byte.
 FitHiChIP's config: IntType=3 BINSIZE=5000 LowDistThr=5000 UppDistThr=10000000 QVALUE=0.01 BiasType=1
@@ -51,11 +54,12 @@ def time_gb(cool, peaks, sizes, repeat=3):
     code = f"""
 import json, statistics, time
 import genomeblocks as gb
-args = dict(chromsizes={sizes!r}, verbose=False)
-gb.fithichip({cool!r}, {peaks!r}, **args)
+args = dict(chrom_sizes={sizes!r}, verbose=False)
+run = lambda: gb.fithichip({cool!r}, gb.Loci.make({peaks!r}, on_duplicate="first"), **args)
+run()
 ts = []
 for _ in range({repeat}):
-    t = time.perf_counter(); gb.fithichip({cool!r}, {peaks!r}, **args); ts.append(time.perf_counter() - t)
+    t = time.perf_counter(); run(); ts.append(time.perf_counter() - t)
 hwm = next(int(l.split()[1]) for l in open("/proc/self/status") if l.startswith("VmHWM"))
 print(json.dumps({{"seconds": statistics.median(ts), "runs": ts, "peak_mb": hwm / 1024}}))
 """
@@ -88,12 +92,18 @@ def run_fithichip(cool, peaks, sizes, out):
         out / "fithichip" / SUB
 
 
+def ends(P):
+    """Chromosome and the two bin starts of every row of a result table (anchors are held once in v3)."""
+    A = P.anchors
+    return A.chroms[P.a].astype(str), A.starts[P.a], A.starts[P.b]
+
+
 def compare(res, ref, tmp):
     """Agreement of a gb.fithichip result with a FitHiChIP FitHiC_BiasCorr directory."""
     import pandas as pd
     paths = res.write(str(tmp), "gb")
     one = lambda pat: (glob.glob(f"{ref}/{pat}") or [None])[0]
-    key = lambda P: set(zip(P.a.chroms.astype(str).tolist(), P.a.starts.tolist(), P.b.starts.tolist()))
+    key = lambda P: set(zip(*(x.tolist() for x in ends(P))))
     row = {"tested_gb": len(res.tested), "loops_gb": len(res.loops), "merged_gb": len(res.merged)}
     igv, migv = one("*_FitHiC_Q0.01_IGV.bedpe"), one("Merge_Nearby_Interactions/*_MergeNearContacts_IGV.bedpe")
     S = pd.read_table(one("*_FitHiC_Q0.01.bed"), usecols=[0, 1, 4])
@@ -111,9 +121,9 @@ def compare(res, ref, tmp):
     if tested:
         R = pd.read_table(tested, usecols=["chr1", "s1", "s2", "cc", "P-Value_Bias", "Q-Value_Bias"],
                           float_precision="round_trip")
-        G = pd.DataFrame({"chr1": res.tested.a.chroms.astype(str), "s1": res.tested.a.starts,
-                          "s2": res.tested.b.starts, "cc_gb": res.tested.cols["count"], "P_gb": res.tested.cols["P"],
-                          "Q_gb": res.tested.cols["Q"]})
+        c1, s1, s2 = ends(res.tested)
+        G = pd.DataFrame({"chr1": c1, "s1": s1, "s2": s2, "cc_gb": res.tested.cols["count"],
+                          "P_gb": res.tested.cols["p"], "Q_gb": res.tested.cols["p_adj"]})
         m = R.merge(G, on=["chr1", "s1", "s2"], how="inner")
         rel = lambda a, b: float(np.max(np.abs(a - b) / np.maximum(np.abs(a), 1e-300)))
         row.update(tested_ref=len(R), tested_shared=len(m), counts_equal=bool((m.cc == m.cc_gb).all()),
@@ -135,7 +145,8 @@ if __name__ == "__main__":
             print("[skip] FitHiChIP: set FITHICHIP_HOME (and FITHICHIP_EXEC) to compare")
         rec.add(part="synthetic", impl="genomeblocks", **time_gb(str(COOL), str(PEAKS), str(SIZES)))
         if fh:
-            res = gb.fithichip(str(COOL), str(PEAKS), chromsizes=str(SIZES), verbose=True)
+            res = gb.fithichip(str(COOL), gb.Loci.make(str(PEAKS), on_duplicate="first"), chrom_sizes=str(SIZES),
+                               verbose=True)
             rec.add(part="synthetic", impl="FitHiChIP", **fh)
             rec.add(part="synthetic", impl="agreement", **compare(res, ref, Path(keep.name) / "gb"))
             keep.cleanup()
@@ -146,7 +157,7 @@ if __name__ == "__main__":
         for s in pd.read_table(REAL).fillna("").itertuples():
             sizes = None if s.chromsizes == "-" else s.chromsizes
             t = time_gb(s.cool, s.peaks, sizes, repeat=1)
-            res = gb.fithichip(s.cool, s.peaks, chromsizes=sizes, verbose=True)
+            res = gb.fithichip(s.cool, gb.Loci.make(s.peaks, on_duplicate="first"), chrom_sizes=sizes, verbose=True)
             with tempfile.TemporaryDirectory(dir=DATA) as d:
                 agree = compare(res, s.fithichip_dir, Path(d))
             rec.add(part="real", sample=s.name, seconds=t["seconds"], peak_mb=t["peak_mb"],

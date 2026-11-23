@@ -16,14 +16,17 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
 import time
+from pathlib import Path
 
 from common import DATA, Recorder, tool
 
 PY = sys.executable
+ROOT = str(Path(__file__).resolve().parent.parent)          # the genomeblocks checkout
 AVP = str(DATA / "hichip.allValidPairs")
 CS = str(DATA / "hg38.chrom.sizes")
 MACS3 = tool("macs3")
@@ -66,10 +69,11 @@ fr = hichip.fragments(ends, 147, sizes)
 hichip.to_bedgraph(fr, {tmp!r} + "/gb.bdg"); T["coverage (bedGraph)"] = time.perf_counter() - t; t = time.perf_counter()
 hichip.to_bigwig(fr, {tmp!r} + "/gb.bw", sizes); T["bigWig"] = time.perf_counter() - t
 T["total"] = time.perf_counter() - t0
-print(json.dumps({{"steps": T, "mb": PEAK(), "n_ends": len(ends)}}))
+print(json.dumps({{"steps": T, "mb": PEAK(), "n_ends": int(ends["n_reads"].sum()), "n_distinct_ends": len(ends)}}))
 """
+    path = os.pathsep.join(p for p in (ROOT, os.environ.get("PYTHONPATH")) if p)
     r = subprocess.run([PY, "-c", code], capture_output=True, text=True, check=True,
-                       env=dict(os.environ, PYTHONPATH=str(DATA.parent.parent)))
+                       env=dict(os.environ, PYTHONPATH=path))
     return json.loads(r.stdout.strip().splitlines()[-1])
 
 
@@ -113,12 +117,16 @@ if __name__ == "__main__":
         r1 = subprocess.run(["bash", "-c", f"cmp -s {tmp}/sh.bdg {tmp}/gb.bdg && echo same || echo differ"],
                             capture_output=True, text=True).stdout.strip()
         n_bdg = int(subprocess.run(["bash", "-c", f"wc -l < {tmp}/sh.bdg"], capture_output=True, text=True).stdout)
-        t = time.perf_counter()
-        subprocess.run([MACS3, "callpeak", "-t", f"{tmp}/gb_ends.bed", "-f", "BED", "-g", "hs", "-n", "x",
-                        "--outdir", tmp, "--nomodel", "--extsize", "147", "-q", "0.01", "--keep-dup", "all"],
-                       check=True, capture_output=True)
-        macs = time.perf_counter() - t
-        n_peaks = sum(1 for _ in open(f"{tmp}/x_peaks.narrowPeak"))
+        macs, n_peaks = None, None
+        if shutil.which(MACS3):
+            t = time.perf_counter()
+            subprocess.run([MACS3, "callpeak", "-t", f"{tmp}/gb_ends.bed", "-f", "BED", "-g", "hs", "-n", "x",
+                            "--outdir", tmp, "--nomodel", "--extsize", "147", "-q", "0.01", "--keep-dup", "all"],
+                           check=True, capture_output=True)
+            macs = time.perf_counter() - t
+            n_peaks = sum(1 for _ in open(f"{tmp}/x_peaks.narrowPeak"))
+        else:
+            print(f"  MACS3 skipped: {MACS3!r} not found")
         rec.add(part="check", ends=same_ends, bedgraph=r1, bedgraph_records=n_bdg, n_ends=gb["n_ends"],
-                macs3_seconds=macs, macs3_peaks=n_peaks, seconds=macs)
+                n_distinct_ends=gb["n_distinct_ends"], macs3_seconds=macs, macs3_peaks=n_peaks, seconds=macs)
     rec.save()

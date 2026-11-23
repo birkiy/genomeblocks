@@ -18,6 +18,10 @@
 #   GB_BENCH_MUSTACHE_REAL=samples.tsv  (bench_mustache on real samples against existing Mustache runs)
 #   JUICER_TOOLS=juicer_tools_2.13.06.jar [JAVA=java GB_BENCH_THREADS=8]  (bench_hiccups; else gb only)
 #   GB_BENCH_HICCUPS_REAL=samples.tsv  (bench_hiccups on real samples against existing Juicer runs)
+#
+# Not in the default list, run by name with their data:
+#   GB_BENCH_REAL=dir  (intervals, loci_api, atlas_index, architecture_api)
+#   GB_BENCH_GTF=annotation.gtf  (genes_api)   GB_BENCH_BIGWIG=file.bw  (signal_cube, bigwig_handle)
 set -euo pipefail
 cd "$(dirname "$0")"
 PY=${PY:-python}
@@ -25,7 +29,7 @@ PY=${PY:-python}
 [[ -f data/hg38.chrom.sizes ]] || "$PY" make_data.py
 
 BENCHES=("$@")
-[[ ${#BENCHES[@]} -gt 0 ]] || BENCHES=(import backends loci signal atlas motifs pairs genes architecture mcool_split shortrange loops maps mustache hiccups expression)
+[[ ${#BENCHES[@]} -gt 0 ]] || BENCHES=(import loci signal atlas motifs pairs architecture mcool_split shortrange loops maps mustache hiccups expression)
 
 for b in "${BENCHES[@]}"; do
     echo "=== bench_$b ==="
