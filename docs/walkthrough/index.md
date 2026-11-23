@@ -15,7 +15,7 @@ publication-style figure set — built around one biological question.
 
 {: .note }
 > The figures, tables and numbers on these pages come from the notebook run
-> with genomeblocks 2.0 on the real data, and every snippet on these pages runs
+> with genomeblocks 3.0 on the real data, and every snippet on these pages runs
 > on that data. Coordinates are 0-based, half-open throughout.
 
 The runnable notebook lives at
@@ -53,7 +53,7 @@ Each step maps to one page in this section:
 3. **[Genomic annotation]({{ '/walkthrough/annotation/' | relative_url }})** — label each set by gene context
    (promoter / intron / intergenic …) with a `Genes` model.
 4. **[Motif & ChIP-Atlas enrichment]({{ '/walkthrough/enrichment/' | relative_url }})** — what sequence motifs and
-   what published TF datasets are enriched in each set.
+   what published TF datasets (scored with GIGGLE) are enriched in each set.
 5. **[Genome browser]({{ '/walkthrough/browser/' | relative_url }})** — an IGV-like view of all conditions at a
    locus, with replicate averaging and shared y-axes.
 
@@ -77,12 +77,16 @@ Each accession has a **peak** file (`.05.bed`, q < 1e‑5) and a **signal** file
 coverage* you average for heatmaps and browser tracks.
 
 Annotation, motif scanning, and the ChIP-Atlas index also need genome-scale
-references (hg38 FASTA, a GTF, a JASPAR motif database, and the ChIP-Atlas BED
-collection with its metadata table); their paths are set once at the top of
+references that the script does not download: the hg38 FASTA with its `.fai`
+index, a GENCODE GTF, a motif database in JASPAR count format (HOCOMOCO v14
+core here), the hg38 chromosome sizes, and the ChIP-Atlas peak collection (one
+`<SRX>.20.bed.gz` file per hg38 experiment) with its metadata table. The
+notebook expects them under `data/ref/`; their paths are set once at the top of
 the notebook.
 
 {: .note }
-> Every long step in the notebook is wrapped in a small `timer()` context manager
-> and loops use `tqdm`, so you can see where the time goes on real data.
+> Every long step in the notebook is wrapped in a small `timer()` context
+> manager that prints its wall-clock time, so you can see where the time goes on
+> real data.
 
 Start with **[Peaks, set algebra & categories →]({{ '/walkthrough/peaks-and-sets/' | relative_url }})**
