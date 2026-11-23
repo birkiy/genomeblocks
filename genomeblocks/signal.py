@@ -1,23 +1,66 @@
-"""bigWig signal over loci, as a cube of (rows x tracks x bins).
+"""bigWig signal over a Loci, as a cube of (rows x tracks x bins), its numeric
+summaries, TMM scaling and the bigWig writer.
 
-    S = cre.signal(["atac.bw", "h3k27ac.bw"], n_bins=200, flank=3000)
+    S = signal(cre, ["atac.bw", "h3k27ac.bw"], n_bins=200, flank=3000)
+    profiles(cre, S, groups={"up": up})          # the curves plot_profiles draws
+    order_rows(cre, S, groups={"up": up})        # the rows plot_heatmap draws
 
-Row ``i`` of the cube is row ``i`` of the loci (rows on chromosomes a
-bigWig lacks stay 0), so it lines up with every other table built from
-them. Files are read with pybigtools; open pybigtools readers are accepted
-as tracks too.
-
-Convert a cube with :func:`genomeblocks.interop.cube_to_xarray`,
-``cube_to_anndata`` or ``cube_to_pandas``.
+Row ``i`` of the cube is row ``i`` of the Loci (rows on chromosomes a bigWig
+lacks stay 0), so it lines up with every other table built from them. Rows on
+the ``-`` strand are read 5'->3' (bins reversed). Files are read with
+pybigtools; every statistic is base-exact. matplotlib-free: the figures live
+in :mod:`genomeblocks.signal_draw`.
 """
 from __future__ import annotations
 
 import os
 import shutil
 from os import cpu_count
-from typing import List, Optional, Tuple
+from typing import List, Tuple
 
 import numpy as np
+
+_LOCI_HINT = "build one with Loci.make, Loci.from_frame or Loci.from_records"
+_AGGS = ("mean", "min", "max", "sum", "std", "coverage")
+
+
+def _need_loci(x, what: str = "loci"):
+    from .loci import Loci
+    if not isinstance(x, Loci):
+        raise TypeError(f"{what} must be a Loci, not {type(x).__name__}: {_LOCI_HINT}")
+    return x
+
+
+class _Progress:
+    """Progress of a long call: ``True`` a tqdm bar, a callable ``(done, total)``, ``None`` silent."""
+    __slots__ = ("_bar", "_fn", "_done", "_total")
+
+    def __init__(self, progress, total: int):
+        self._bar, self._fn, self._done, self._total = None, None, 0, int(total)
+        if progress is True:
+            from tqdm import tqdm
+            self._bar = tqdm(total=self._total, dynamic_ncols=True)
+        elif callable(progress):
+            self._fn = progress
+        elif progress is not None and progress is not False:
+            raise TypeError(f"progress must be None, True or a callable(done, total), "
+                            f"not {type(progress).__name__}")
+
+    def update(self, k: int) -> None:
+        self._done += int(k)
+        if self._bar is not None:
+            self._bar.update(int(k))
+        elif self._fn is not None:
+            self._fn(self._done, self._total)
+
+    def close(self) -> None:
+        if self._bar is not None:
+            self._bar.close()
+
+
+def _progress(progress, total: int) -> _Progress:
+    """One progress reporter for ``progress=None | True | callable(done, total)``."""
+    return _Progress(progress, total)
 
 
 def _available_ram_bytes() -> int:
@@ -42,52 +85,50 @@ def _even_ranges(total: int, n_chunks: int) -> List[Tuple[int, int]]:
     return ranges
 
 
-def _windows(starts, ends, sizes, n_bins, flank, span):
-    """Per row: (left, right, first bin, number of bins) of the window to read
-    and whether the chromosome is in the file. Windows are not clipped: the
-    bigwig handles bin a window that leaves the chromosome over the full grid
+def _windows(starts, ends, flank, span):
+    """Per row: the window ``[left, right)`` to read. Windows are not clipped:
+    the handle bins a window that leaves the chromosome over the full grid
     (bases outside have no data), so edge bins keep the signal they have."""
     if span:
-        L, R = starts.astype(np.int64), ends.astype(np.int64)
-    else:
-        c = (starts + ends) // 2
-        L, R = c - flank, c + flank
-    pre = np.zeros(len(L), np.int64)
-    core = np.full(len(L), max(1, n_bins), np.int64)
-    ok = (R > L) & (sizes > 0)
-    return L, R, pre, core, ok
+        return starts, ends
+    c = (starts + ends) // 2
+    return c - flank, c + flank
 
 
-def _extract(cube, handles, chroms, starts, ends, t_lo, l_lo, l_hi, n_bins, flank, agg, span):
-    """Fill cube[l_lo:l_hi, t_lo:t_lo + len(handles), :]."""
-    for off, h in enumerate(handles):
-        sizes_d = h.chroms()
-        rows = np.arange(l_lo, l_hi)
-        sizes = np.array([sizes_d.get(c, 0) for c in chroms[l_lo:l_hi]], np.int64)
-        L, R, pre, core, ok = _windows(starts[l_lo:l_hi], ends[l_lo:l_hi], sizes, n_bins, flank, span)
-        t = t_lo + off
-        stats = h.stats_array
-        for r, c, a, b, p, k in zip(rows[ok].tolist(), chroms[l_lo:l_hi][ok].tolist(), L[ok].tolist(),
-                                    R[ok].tolist(), pre[ok].tolist(), core[ok].tolist()):
-            cube[r, t, p:p + k] = stats(c, a, b, n_bins=k, stat=agg, missing=0.0)
+def _extract(cube, h, t, names, codes, left, right, minus, lo, hi, n_bins, agg):
+    """Fill ``cube[lo:hi, t, :]`` from handle ``h``: one base-exact binned read per
+    row whose chromosome the file has; ``-`` strand rows are written reversed."""
+    sizes = h.chroms()
+    has = np.fromiter((n in sizes for n in names), bool, len(names))
+    c, a, b = codes[lo:hi], left[lo:hi], right[lo:hi]
+    ok = np.flatnonzero(has[c] & (b > a))
+    if not len(ok):
+        return
+    fwd, rev = slice(None), slice(None, None, -1)
+    chroms = np.asarray(names, dtype=object)[c[ok]].tolist()
+    order = [rev if m else fwd for m in minus[lo:hi][ok].tolist()]
+    stats = h.stats_array
+    for r, ch, s, e, o in zip((ok + lo).tolist(), chroms, a[ok].tolist(), b[ok].tolist(), order):
+        cube[r, t, o] = stats(ch, s, e, n_bins=n_bins, stat=agg, missing=0.0)
 
 
-def _mp_worker(paths, shm_name, shape, dtype_str, chroms, starts_b, ends_b, t_lo, t_hi, l_lo, l_hi,
-               n_bins, flank, agg, span):
-    """Process-pool worker: attach the shared cube, extract, detach."""
+def _mp_worker(paths, shm_name, shape, dtype_str, names, codes_b, left_b, right_b, minus_b,
+               t_lo, t_hi, lo, hi, n_bins, agg):
+    """Process-pool worker: attach the shared cube, extract tracks [t_lo, t_hi) of rows [lo, hi), detach."""
     from multiprocessing import shared_memory
     from .backends.bigwig import open_bigwig
-    starts = np.frombuffer(starts_b, dtype=np.int64)
-    ends = np.frombuffer(ends_b, dtype=np.int64)
+    codes = np.frombuffer(codes_b, dtype=np.int64)
+    left = np.frombuffer(left_b, dtype=np.int64)
+    right = np.frombuffer(right_b, dtype=np.int64)
+    minus = np.frombuffer(minus_b, dtype=bool)
     shm = shared_memory.SharedMemory(name=shm_name)
     try:
         cube = np.ndarray(shape, dtype=np.dtype(dtype_str), buffer=shm.buf)
-        hs = [open_bigwig(p) for p in paths[t_lo:t_hi]]
-        try:
-            _extract(cube, hs, np.asarray(chroms, dtype=object), starts, ends, t_lo, l_lo, l_hi,
-                     n_bins, flank, agg, span)
-        finally:
-            for h in hs:
+        for t in range(t_lo, t_hi):
+            h = open_bigwig(paths[t])
+            try:
+                _extract(cube, h, t, names, codes, left, right, minus, lo, hi, n_bins, agg)
+            finally:
                 h.close()
     finally:
         shm.close()
@@ -101,28 +142,38 @@ def _tracks(bigwigs) -> list:
     return list(bigwigs)
 
 
-def signal(loci, bigwigs, *, n_bins: int = 200, flank: int = 3_000, agg: str = "mean",
-           dtype=np.float32, progress: bool = True, workers: Optional[int] = 1, span: bool = False,
-           verbose: bool = True) -> np.ndarray:
-    """bigWig signal of every locus: a ``(rows, tracks, bins)`` array.
+def _is_path(t) -> bool:
+    return isinstance(t, (str, os.PathLike))
+
+
+def signal(loci, bigwigs, *, n_bins: int = 200, flank: int = 3_000, agg: str = "mean", dtype=np.float32,
+           progress=None, workers: int | None = 1, span: bool = False, verbose: bool = True) -> np.ndarray:
+    """bigWig signal of every row: a new ``(rows, tracks, bins)`` array.
 
     Args:
-        loci: anything :func:`~genomeblocks.as_loci` takes.
-        bigwigs: one bigWig or several (paths, open pybigtools handles, or a
-            ``{name: path}`` dict — tracks in its order).
-        n_bins: bins per locus.
-        flank: bp each side of the locus centre (ignored with ``span=True``).
-        agg: 'mean' | 'min' | 'max' | 'sum' | 'std' | 'coverage'.
-        span: bin the whole locus instead of centre ± flank.
-        workers: 1 (default) reads sequentially — one native call per region
-            and track; >1 uses that many processes writing into a shared-memory
-            cube (needs paths); ``None`` = half the cores.
+        loci: a ``Loci``.
+        bigwigs: one bigWig or several: paths, open pybigtools readers or
+            ``PyBigToolsHandle`` (left open), or a ``{name: path}`` dict (tracks in its order).
+        n_bins: bins per row (the bin rule of ``PyBigToolsHandle.stats_array``).
+        flank: bp each side of the centre ``(start + end) // 2`` (ignored with ``span=True``).
+        agg: 'mean' | 'min' | 'max' | 'sum' | 'std' | 'coverage', always base-exact.
+        progress: None (silent), True (a tqdm bar) or ``callable(done, total)`` over rows x tracks.
+        workers: 1 (default) reads in this process; >1 that many processes writing into a
+            shared-memory cube (paths only); None half the cores. Capped by the job size and
+            the core count; the result does not depend on it.
+        span: bin the whole ``[start, end)`` instead of centre ± flank.
+
+    Bases outside the chromosome or without data count as 0; rows on a chromosome a bigWig
+    lacks stay 0 (one ``UserWarning`` with the count). ``-`` strand rows are read 5'->3': bin 0
+    is the window's right end.
     """
     from .backends.bigwig import open_bigwig
-    from .interop import as_loci
-    L = as_loci(loci)
+    from .genome import _check_names
+    L = _need_loci(loci)
+    if agg not in _AGGS:
+        raise ValueError(f"agg must be one of {', '.join(_AGGS)}, got {agg!r}")
     tracks = _tracks(bigwigs)
-    n_loci, n_tracks = len(L), len(tracks)
+    n_loci, n_tracks, n_bins = len(L), len(tracks), int(n_bins)
     if n_loci == 0:
         raise ValueError("No loci provided.")
     if n_tracks == 0:
@@ -130,80 +181,181 @@ def signal(loci, bigwigs, *, n_bins: int = 200, flank: int = 3_000, agg: str = "
     need = n_loci * n_tracks * n_bins * np.dtype(dtype).itemsize
     if need > 0.5 * _available_ram_bytes():
         raise MemoryError(f"The signal cube needs ~{need / 1e9:.1f} GB, over half of the available RAM; "
-                          f"extract in chunks of loci (L[a:b].signal(...)).")
-    paths = all(isinstance(t, (str, os.PathLike)) for t in tracks)
+                          f"extract in chunks of rows (signal(L.take(rows), ...)).")
     if workers is None:
         workers = max(1, (cpu_count() or 2) // 2)
-    workers = max(1, min(workers, n_tracks * max(1, (n_loci + 999) // 1000), cpu_count() or 1))
-    if workers > 1 and not paths:
+    if workers > 1 and not all(_is_path(t) for t in tracks):
         raise ValueError("workers > 1 needs bigWig paths (open handles cannot be shared between "
                          "processes); pass the file paths, or workers=1.")
+    workers = max(1, min(workers, n_tracks * max(1, (n_loci + 999) // 1000), cpu_count() or 1))
     if verbose:
         print(f"[INFO] Extracting {n_tracks} bigwigs for {n_loci} loci into {n_bins} bins (span={span}, "
               f"agg='{agg}', workers={workers}).")
-    chroms = L.chroms
-    starts, ends = L.starts, L.ends
+    names = list(L.genome.names)
+    codes = np.asarray(L.codes, np.int64)
+    rows_on = np.bincount(codes, minlength=len(names))
+    on = {names[c]: int(rows_on[c]) for c in np.flatnonzero(rows_on).tolist()}       # name -> rows on it
+    left, right = _windows(np.asarray(L.starts, np.int64), np.asarray(L.ends, np.int64), int(flank), span)
+    minus = np.asarray(L.strands) == 2
     cube = np.zeros((n_loci, n_tracks, n_bins), dtype=dtype)
-    if workers <= 1:
-        hs = [open_bigwig(t) for t in tracks]
+    hs = []
+    try:
+        if workers <= 1:
+            hs.extend(open_bigwig(t) for t in tracks)
+        lacking = []
+        for t, src in enumerate(tracks):
+            h = hs[t] if hs else open_bigwig(src)
+            try:
+                miss = _check_names(list(on), h.chroms())
+            finally:
+                if not hs:
+                    h.close()
+            if miss:
+                n_miss = sum(on[m] for m in miss)
+                lacking.append(f"{n_miss} on track {t} ({', '.join(miss[:3])}{', ...' if len(miss) > 3 else ''})")
+        if lacking:
+            import warnings
+            warnings.warn("rows on chromosomes a bigWig lacks stay 0: " + "; ".join(lacking),
+                          UserWarning, stacklevel=2)
+        bar = _progress(progress, n_loci * n_tracks)
         try:
-            from tqdm import tqdm
-            step = 512
-            bar = tqdm(total=n_loci * n_tracks, dynamic_ncols=True, disable=not progress)
-            for lo in range(0, n_loci, step):
-                hi = min(n_loci, lo + step)
-                _extract(cube, hs, chroms, starts, ends, 0, lo, hi, n_bins, flank, agg, span)
-                bar.update((hi - lo) * n_tracks)
-            bar.close()
+            if workers <= 1:
+                step = 512
+                for lo in range(0, n_loci, step):
+                    hi = min(n_loci, lo + step)
+                    for t, h in enumerate(hs):
+                        _extract(cube, h, t, names, codes, left, right, minus, lo, hi, n_bins, agg)
+                    bar.update((hi - lo) * n_tracks)
+            else:
+                _run_multiprocess(cube, [str(t) for t in tracks], names, codes, left, right, minus,
+                                  n_bins, agg, workers, bar)
         finally:
-            for h in hs:
+            bar.close()
+    finally:
+        for src, h in zip(tracks, hs):
+            if _is_path(src):
                 h.close()
-    else:
-        _run_multiprocess(cube, [str(t) for t in tracks], chroms, starts, ends, n_bins, flank, agg, span,
-                          workers, progress)
     return cube
 
 
-def _run_multiprocess(cube, paths, chroms, starts, ends, n_bins, flank, agg, span,
-                      workers, progress):
+def _run_multiprocess(cube, paths, names, codes, left, right, minus, n_bins, agg, workers, bar):
     from concurrent.futures import ProcessPoolExecutor, as_completed
     from multiprocessing import shared_memory
-    from tqdm import tqdm
-    n_loci, n_tracks = len(chroms), len(paths)
+    n_loci, n_tracks = len(codes), len(paths)
     t_splits = min(workers, n_tracks)
     l_per_t = max(1, workers // t_splits)
     shm = shared_memory.SharedMemory(create=True, size=cube.nbytes)
     try:
         shared = np.ndarray(cube.shape, dtype=cube.dtype, buffer=shm.buf)
         shared[:] = 0
-        sb, eb = starts.tobytes(), ends.tobytes()
-        chrom_list = chroms.tolist()
-        tasks = [(paths, shm.name, cube.shape, cube.dtype.name, chrom_list, sb, eb, t_lo, t_hi, l_lo, l_hi,
-                  n_bins, flank, agg, span)
-                 for t_lo, t_hi in _even_ranges(n_tracks, t_splits)
-                 for l_lo, l_hi in _even_ranges(n_loci, l_per_t)]
-        bar = tqdm(total=len(tasks), dynamic_ncols=True, desc="chunks", disable=not progress)
+        blobs = (codes.tobytes(), np.ascontiguousarray(left, np.int64).tobytes(),
+                 np.ascontiguousarray(right, np.int64).tobytes(), minus.tobytes())
+        chunks = [(t_lo, t_hi, lo, hi) for t_lo, t_hi in _even_ranges(n_tracks, t_splits)
+                  for lo, hi in _even_ranges(n_loci, l_per_t)]
         with ProcessPoolExecutor(max_workers=workers) as ex:
-            for f in as_completed([ex.submit(_mp_worker, *t) for t in tasks]):
+            futs = {ex.submit(_mp_worker, paths, shm.name, cube.shape, cube.dtype.str, names, *blobs,
+                              t_lo, t_hi, lo, hi, n_bins, agg): (t_hi - t_lo) * (hi - lo)
+                    for t_lo, t_hi, lo, hi in chunks}
+            for f in as_completed(futs):
                 f.result()
-                bar.update()
-        bar.close()
+                bar.update(futs[f])
         cube[:] = shared
     finally:
         shm.close()
         shm.unlink()
 
 
-def _tmm_norm_factors(data, trim_lfc=0.3, trim_mag=0.05, index_ref=None):
-    """edgeR TMM factors (rows = features, columns = samples); the shared rule lives in
-    :mod:`genomeblocks._norm`."""
-    from ._norm import tmm_factors
-    return tmm_factors(data, trim_lfc=trim_lfc, trim_mag=trim_mag, ref=index_ref)
+# ── numeric twins of the figures ─────────────────────────────────────────────
 
+def _blocks(loci, S, groups, sets):
+    """Checked ``(S, block names, boolean masks)`` for a cube read over ``loci``."""
+    from .signal_draw import group_mask
+    _need_loci(loci)
+    S = np.asarray(S)
+    if S.ndim != 3 or S.shape[0] != len(loci):
+        raise ValueError(f"S must be (rows, tracks, bins) with {len(loci)} rows, got shape {S.shape}")
+    if groups is None:
+        names = ["all"] if sets is None else list(sets)
+        groups = {"all": np.ones(len(loci), dtype=bool)}
+    else:
+        names = list(groups) if sets is None else list(sets)
+    for name in names:
+        if name not in groups:
+            raise ValueError(f"Group {name!r} not found in groups (have: {', '.join(map(str, groups))})")
+    return S, names, [group_mask(loci, groups[name]) for name in names]
+
+
+def _sample_labels(samples, n: int) -> list:
+    if samples is None:
+        return [f"track_{i}" for i in range(n)]
+    samples = list(samples)
+    if len(samples) != n:
+        raise ValueError(f"samples must have length {n} (one label per track), got {len(samples)}")
+    return samples
+
+
+def _block_means(S, masks) -> Tuple[np.ndarray, np.ndarray]:
+    """``(blocks, tracks, bins)`` mean of each block's rows (NaN for an empty block) and the row counts."""
+    out = np.full((len(masks), S.shape[1], S.shape[2]), np.nan)
+    n = np.zeros(len(masks), np.int64)
+    for j, m in enumerate(masks):
+        n[j] = int(np.count_nonzero(m))
+        if n[j]:
+            out[j] = S[m].mean(axis=0)
+    return out, n
+
+
+def profiles(loci, S: np.ndarray, *, groups: dict | None = None, sets: list[str] | None = None,
+             samples: list[str] | None = None):
+    """Mean profile of every block and track: the curves of ``plot_profiles`` and of the
+    profile row of ``plot_heatmap``.
+
+    Returns a long ``pandas.DataFrame``, one row per (block, track, bin) in ``sets`` order,
+    then track, then bin: ``group``, ``track``, ``bin``, ``mean`` (NaN for an empty block),
+    ``n_rows``.
+    """
+    import pandas as pd
+    S, names, masks = _blocks(loci, S, groups, sets)
+    labels = _sample_labels(samples, S.shape[1])
+    means, n = _block_means(S, masks)
+    nb, nt, k = S.shape[2], S.shape[1], len(names)
+    return pd.DataFrame({
+        "group": np.repeat(np.asarray(names, dtype=object), nt * nb),
+        "track": np.tile(np.repeat(np.asarray(labels, dtype=object), nb), k),
+        "bin": np.tile(np.arange(nb, dtype=np.int64), k * nt),
+        "mean": means.ravel(),
+        "n_rows": np.repeat(n, nt * nb),
+    })
+
+
+def order_rows(loci, S: np.ndarray, *, groups: dict | None = None, sets: list[str] | None = None,
+               sort: str | None = "group") -> dict:
+    """Row numbers of each block, top to bottom as ``plot_heatmap`` draws them.
+
+    ``sort="group"`` (or ``"global"``, the same order): by the row mean over tracks and bins,
+    descending (ties in ``np.argsort`` order, reversed); ``None``: row order.
+    """
+    if sort not in ("group", "global", None):
+        raise ValueError(f"sort must be 'group', 'global' or None, got {sort!r}")
+    S, names, masks = _blocks(loci, S, groups, sets)
+    vals = S.mean(axis=(1, 2)) if sort is not None else None
+    out = {}
+    for name, m in zip(names, masks):
+        rows = np.flatnonzero(m).astype(np.int64)
+        out[name] = rows[np.argsort(vals[rows])[::-1]] if vals is not None else rows
+    return out
+
+
+# ── normalisation ────────────────────────────────────────────────────────────
 
 def tmm(cube: np.ndarray) -> np.ndarray:
-    """TMM-normalise a (regions x tracks x bins) cube: per-track TMM factors and
-    library-size scaling (counts per million), so tracks become comparable."""
+    """TMM-normalise a (rows x tracks x bins) cube: per-track edgeR TMM factors of the row
+    means and library-size scaling (counts per million), so tracks become comparable.
+    Returns a new cube; tracks without signal stay 0 (``UserWarning``)."""
+    from ._norm import tmm_factors
+    cube = np.asarray(cube)
+    if cube.ndim != 3:
+        raise ValueError(f"tmm needs a (rows, tracks, bins) cube, got shape {cube.shape}")
     means = np.nanmean(cube, axis=2)
     lib_size = np.nansum(means, axis=0)
     has = lib_size > 0
@@ -212,9 +364,9 @@ def tmm(cube: np.ndarray) -> np.ndarray:
     if not has.all():
         import warnings
         warnings.warn(f"tmm: track(s) {np.flatnonzero(~has).tolist()} have no signal and are left at 0",
-                      RuntimeWarning, stacklevel=2)
+                      UserWarning, stacklevel=2)
     scale = np.zeros(cube.shape[1])
-    factors = _tmm_norm_factors(means[:, has])
+    factors = tmm_factors(means[:, has], trim_lfc=0.3, trim_mag=0.05)
     scale[has] = 1.0 / (factors * lib_size[has] / 1_000_000)
     return cube * scale[None, :, None]
 
@@ -249,19 +401,18 @@ def write_bigwig(loci, path: str, values, *, chrom_sizes=None) -> str:
     holding its value).
 
     Args:
-        loci: anything :func:`~genomeblocks.as_loci` takes (a ``Loci``, a bedGraph-like frame, a path).
+        loci: a ``Loci``; strand is ignored.
         path: the bigWig to write.
         values: a column name of ``loci`` or an array with one value per row. Rows whose value is NaN
             are left out (no data there).
         chrom_sizes: a dict, a .chrom.sizes path or a ``Genome``; default the sizes ``loci``'s genome
-            carries.
+            carries. Names in another style than the rows' raise ``ValueError``.
 
     Rows are written in chromosome-name, then start order; rows that overlap on a chromosome raise
     ``ValueError`` (a bigWig holds one value per base). Returns ``path``.
     """
-    from .genome import read_sizes
-    from .interop import as_loci
-    L = as_loci(loci)
+    from .genome import _check_names, read_sizes
+    L = _need_loci(loci)
     if isinstance(values, str):
         if values not in L.cols:
             raise KeyError(f"no column {values!r} (have {', '.join(L.cols) or 'none'})")
@@ -276,6 +427,8 @@ def write_bigwig(loci, path: str, values, *, chrom_sizes=None) -> str:
     names = np.asarray(L.genome.names, dtype=object)
     keep = np.isfinite(v)
     codes, s, e, v = L.codes[keep], L.starts[keep], L.ends[keep], v[keep]
+    if len(codes):
+        _check_names(names[np.flatnonzero(np.bincount(codes, minlength=len(names)))].tolist(), sizes)
     rank = np.argsort(np.argsort(names, kind="stable"), kind="stable")    # code -> position in name order
     o = np.lexsort((s, rank[codes]))
     codes, s, e, v = codes[o], s[o], e[o], v[o]
