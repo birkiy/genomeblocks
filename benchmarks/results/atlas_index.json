@@ -1,0 +1,113 @@
+{
+ "bench": "atlas_index",
+ "env": {
+  "cpu": "Intel(R) Xeon(R) Gold 6130 CPU @ 2.10GHz",
+  "cores": 64,
+  "mem_gb": 811.27798784,
+  "python": "3.12.12",
+  "platform": "Linux-5.15.0-113-generic-x86_64-with-glibc2.35",
+  "versions": {
+   "genomeblocks": "2.0.1",
+   "numpy": "2.3.4",
+   "scipy": "1.16.3",
+   "pandas": "2.3.3",
+   "polars": "1.44.2",
+   "pyarrow": "21.0.0",
+   "narwhals": "2.10.2",
+   "pybigtools": "0.3.0",
+   "pyBigWig": "0.3.24",
+   "cgranges": "installed",
+   "ncls": "installed",
+   "pyranges": "0.1.4",
+   "bioframe": "0.8.0",
+   "pybedtools": "0.12.0",
+   "lightmotif": "0.10.0",
+   "Bio": "1.86",
+   "MOODS": "installed",
+   "graph_tool": "2.98 (commit c96a6bf3, )",
+   "igraph": "0.11.9",
+   "networkx": "3.6.1",
+   "bedtools": "v2.31.1"
+  }
+ },
+ "meta": {
+  "note": "7.7M-interval atlas of 500 tracks, 20,000-interval query; chromosome names are the table codes, sizes the largest end on each",
+  "pages": {
+   "build_s": 0.43,
+   "query_s": [
+    0.0264,
+    0.0287
+   ],
+   "pairs": 354000
+  }
+ },
+ "rows": [
+  {
+   "part": "build",
+   "case": "atlas 7.7M",
+   "tracks": 500,
+   "intervals": 7704965,
+   "layers": [
+    6197837,
+    1385849,
+    116384,
+    4759
+   ],
+   "rest": 136,
+   "index_bytes": 92459580,
+   "seconds": 1.2861859612166882,
+   "runs": [
+    1.2698546424508095,
+    1.2947440333664417,
+    1.2769510671496391,
+    1.2861859612166882,
+    1.289291139692068
+   ],
+   "pages_s": 0.43
+  },
+  {
+   "part": "query",
+   "case": "pair counts (layer kernel)",
+   "rows": 20000,
+   "pairs": 354268,
+   "seconds": 0.023375917226076126,
+   "runs": [
+    0.023354846984148026,
+    0.023346729576587677,
+    0.023527804762125015,
+    0.023541908711194992,
+    0.023375917226076126,
+    0.023382335901260376,
+    0.023340288549661636,
+    0.02324611321091652,
+    0.023387014865875244
+   ],
+   "pages_s": [
+    0.0264,
+    0.0287
+   ]
+  },
+  {
+   "part": "query",
+   "case": "Atlas.giggle",
+   "rows": 20000,
+   "pairs": 354268,
+   "seconds": 0.06432881951332092,
+   "runs": [
+    0.06432881951332092,
+    0.06428603455424309,
+    0.07580504566431046,
+    0.0811038427054882,
+    0.06411248445510864,
+    0.06427040323615074,
+    0.06448917835950851,
+    0.06447134539484978,
+    0.06419123709201813
+   ],
+   "pages_s": [
+    0.0264,
+    0.0287
+   ]
+  }
+ ]
+}

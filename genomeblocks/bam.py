@@ -1,4 +1,4 @@
-"""BAM pileup extraction for the region browser.
+"""BAM pileups for the region browser and BAM → bigWig.
 
 Kept matplotlib-free (drawing lives in ``browserview.py``) and ``pysam`` is
 imported lazily so ``import genomeblocks`` stays cheap and pysam remains an
@@ -10,9 +10,13 @@ one C-level pass that returns per-base A/C/G/T depth over the window. Total
 coverage is the column sum; the reference base (from :func:`reference_seq`)
 tells the drawer which allele is the match (gray) and which are mismatches
 (colored), exactly the IGV coverage-track look.
+
+Chromosome names are looked up exactly: a name in another naming style than
+the file's (``chr1`` / ``1``) raises ``ValueError`` naming both styles.
 """
 from __future__ import annotations
-from typing import Optional, Union
+
+import os
 
 import numpy as np
 
@@ -33,43 +37,40 @@ def _pysam():
     return pysam
 
 
-def _open_bam(path: str):
-    return _pysam().AlignmentFile(path, "rb")
+def _is_path(x) -> bool:
+    return isinstance(x, (str, os.PathLike))
 
 
-def _resolve_contig(names, chrom: str) -> str:
-    """Return the contig name present in ``names`` matching ``chrom``.
-
-    Tolerates the common ``chr1`` vs ``1`` mismatch between a BAM/FASTA and the
-    requested region so the viewer doesn't silently render an empty track.
-    """
-    names = set(names)
+def _contig(names, chrom: str, start: int, end: int, what: str) -> str:
+    """``chrom`` when the file (``names``) holds it; ``ValueError`` otherwise, naming both naming
+    styles and ``Loci.rename_chroms`` when ``chrom`` is spelled in another style than the file."""
+    from .genome import _check_names
     if chrom in names:
         return chrom
-    alt = chrom[3:] if chrom.startswith("chr") else "chr" + chrom
-    if alt in names:
-        return alt
-    raise KeyError(f"contig {chrom!r} not found (have e.g. {sorted(names)[:3]}…)")
+    names = list(names)
+    _check_names([chrom], names)
+    raise ValueError(f"{chrom}:{start}-{end}: the {what} has no chromosome {chrom!r} (it has "
+                     f"{', '.join(names[:3])}{', …' if len(names) > 3 else ''})")
 
 
 # ── extraction ───────────────────────────────────────────────────────────────
 
-def pileup_counts(bam: Union[str, "object"], chrom: str, start: int, end: int,
-                  *, min_baseq: int = 15) -> np.ndarray:
+def pileup_counts(bam, chrom: str, start: int, end: int, *, min_baseq: int = 15) -> np.ndarray:
     """Per-base A/C/G/T read depth over ``[start, end)``.
 
     Returns an ``int64`` array of shape ``(4, end - start)`` (rows = A, C, G, T).
     Bases with quality < ``min_baseq`` are skipped, and unmapped / secondary /
     QC-fail / duplicate reads are excluded (``count_coverage``'s ``'all'``
-    read filter) — the same reads IGV drops from its coverage track.
+    read filter) — the same reads IGV drops from its coverage track. Parts of
+    the window off the contig are 0.
 
     ``bam`` may be a path (opened and closed here) or an already-open
-    ``pysam.AlignmentFile``.
+    ``pysam.AlignmentFile`` (left open).
     """
-    opened = isinstance(bam, str)
-    h = _open_bam(bam) if opened else bam
+    opened = _is_path(bam)
+    h = _pysam().AlignmentFile(str(bam), "rb") if opened else bam
     try:
-        contig = _resolve_contig(h.references, chrom)
+        contig = _contig(h.references, chrom, start, end, "BAM")
         span = end - start
         clen = h.get_reference_length(contig)
         lo, hi = max(0, start), min(end, clen)
@@ -89,19 +90,18 @@ def pileup_counts(bam: Union[str, "object"], chrom: str, start: int, end: int,
     return arr
 
 
-def reference_seq(fasta: Union[str, "object"], chrom: str, start: int,
-                  end: int) -> str:
-    """Uppercased reference bases over ``[start, end)``.
+def reference_seq(fasta, chrom: str, start: int, end: int) -> str:
+    """Uppercased reference bases over ``[start, end)``, padded with ``N`` where the window leaves
+    the contig; ``""`` when it lies wholly off it.
 
-    Shorter than ``end - start`` only near a contig edge; the drawer pads with
-    ``N`` in that case. ``fasta`` may be a path, a ``{chrom: str}`` dict or a
-    FASTA source (``backends.fasta.open_fasta``); a source opened here is closed.
+    ``fasta`` may be a path, a ``{chrom: str}`` dict or a FASTA source
+    (``backends.fasta.open_fasta``); a source opened here is closed.
     """
     from .backends.fasta import open_fasta
     src = open_fasta(fasta)
     try:
         sizes = src.sizes()
-        contig = _resolve_contig(sizes, chrom)
+        contig = _contig(sizes, chrom, start, end, "FASTA")
         clen = sizes[contig]
         lo, hi = max(0, start), min(end, clen)
         if hi <= lo:
@@ -114,17 +114,16 @@ def reference_seq(fasta: Union[str, "object"], chrom: str, start: int,
             src.close()
 
 
-def coverage(bam: Union[str, "object"], region, *, min_baseq: int = 15
-             ) -> np.ndarray:
-    """Total per-base coverage over ``region`` (an ``int64`` array).
-
-    ``region`` is anything the browser accepts — a ``Locus``, ``(chrom, start,
-    end)`` tuple, or ``'chr1:1,000-2,000'`` string. Convenience wrapper around
-    :func:`pileup_counts` for scripting outside the browser.
-    """
-    from .locus import parse_region
-    chrom, start, end = parse_region(region)
-    return pileup_counts(bam, chrom, start, end, min_baseq=min_baseq).sum(axis=0)
+def coverage(bam, region, *, min_baseq: int = 15) -> np.ndarray:
+    """Total per-base coverage over ``region`` (an ``int64`` array): the column sum of
+    :func:`pileup_counts`. ``region`` is a region string (``'chr1:1,000-2,000'``, kb / Mb units)
+    or a ``Locus`` (a row ``L[i]`` included)."""
+    from .locus import Locus
+    if not isinstance(region, (str, Locus)):
+        raise TypeError(f"region is a region string ('chr1:1,000-2,000') or a Locus, not "
+                        f"{type(region).__name__}; build Locus(chrom, start, end)")
+    loc = Locus.parse(region)
+    return pileup_counts(bam, loc.chrom, loc.start, loc.end, min_baseq=min_baseq).sum(axis=0)
 
 
 # ── BAM -> bigWig ─────────────────────────────────────────────────────────────
@@ -215,10 +214,9 @@ def _contig_coverage(bam, contig, length, bin_size, exclude, min_mapq, extend):
     return contig, a, z, d, n, nbases, total
 
 
-def bam_to_bigwig(bam: str, path: str, *, bin_size: int = 1, normalize: Optional[str] = None,
-                  extend=None, effective_genome_size: Optional[int] = None, min_mapq: int = 0,
-                  ignore_duplicates: bool = False, exclude: int = EXCLUDE, chroms=None,
-                  workers: Optional[int] = 1) -> str:
+def bam_to_bigwig(bam: str, path: str, *, bin_size: int = 1, normalize: str | None = None, extend=None,
+                  effective_genome_size: int | None = None, min_mapq: int = 0, ignore_duplicates: bool = False,
+                  exclude: int = EXCLUDE, chroms=None, workers: int | None = 1, progress=None) -> str:
     """A coverage bigWig from a BAM, ``deepTools bamCoverage``'s job.
 
     Args:
@@ -240,19 +238,27 @@ def bam_to_bigwig(bam: str, path: str, *, bin_size: int = 1, normalize: Optional
         exclude: SAM flags of the reads to leave out; default unmapped, secondary, failed QC and
             supplementary.
         chroms: the chromosomes to write (default every chromosome of the BAM header).
-        workers: processes, one chromosome at a time each; ``None`` = half the cores.
+        workers: processes, one chromosome at a time each; ``None`` = half the cores. The output does
+            not depend on it.
+        progress: None (silent), True (a tqdm bar) or ``callable(done, total)`` over the chromosomes.
 
     The reads counted are those that pass the filters on the chromosomes written; bases with no read hold
     no data. Returns ``path``.
     """
-    import os
-    from .signal import _write_bigwig
+    import operator
+    from .genome import _check_names
+    from .signal import _progress, _write_bigwig
     if normalize is not None and normalize not in NORMALIZE:
         raise ValueError(f"normalize must be one of {', '.join(map(str, NORMALIZE))}")
     if normalize == "RPGC" and not effective_genome_size:
         raise ValueError('normalize="RPGC" needs effective_genome_size')
-    if extend is not None and extend != "pairs" and int(extend) <= 0:
-        raise ValueError('extend must be None, a positive fragment length or "pairs"')
+    if extend is not None and extend != "pairs":
+        try:
+            ok = not isinstance(extend, bool) and operator.index(extend) > 0
+        except TypeError:
+            ok = False
+        if not ok:
+            raise ValueError(f'extend must be None, a positive fragment length or "pairs", not {extend!r}')
     bin_size = int(bin_size)
     if bin_size < 1:
         raise ValueError("bin_size must be >= 1")
@@ -264,7 +270,7 @@ def bam_to_bigwig(bam: str, path: str, *, bin_size: int = 1, normalize: Optional
         mapped = {s.contig: s.mapped for s in f.get_index_statistics()}
     if chroms is not None:
         want = [chroms] if isinstance(chroms, str) else list(chroms)
-        missing = [c for c in want if c not in sizes]
+        missing = _check_names(want, sizes)
         if missing:
             raise ValueError(f"not in the BAM: {', '.join(missing[:5])}")
     else:
@@ -275,12 +281,25 @@ def bam_to_bigwig(bam: str, path: str, *, bin_size: int = 1, normalize: Optional
     if workers is None:
         workers = max(1, (os.cpu_count() or 2) // 2)
     workers = max(1, min(int(workers), len(args) or 1))
-    if workers == 1:
-        res = [_contig_coverage(*a) for a in args]
-    else:
-        from concurrent.futures import ProcessPoolExecutor
-        with ProcessPoolExecutor(max_workers=workers) as ex:
-            res = list(ex.map(_contig_coverage, *zip(*args)))
+    bar = _progress(progress, len(want))
+    if len(want) > len(todo):                            # chromosomes without a mapped read: nothing to count
+        bar.update(len(want) - len(todo))
+    try:
+        if workers == 1:
+            res = []
+            for a in args:
+                res.append(_contig_coverage(*a))
+                bar.update(1)
+        else:
+            from concurrent.futures import ProcessPoolExecutor, as_completed
+            res = [None] * len(args)
+            with ProcessPoolExecutor(max_workers=workers) as ex:
+                jobs = {ex.submit(_contig_coverage, *a): k for k, a in enumerate(args)}
+                for job in as_completed(jobs):
+                    res[jobs[job]] = job.result()
+                    bar.update(1)
+    finally:
+        bar.close()
     n = sum(r[4] for r in res)
     scale = 1.0
     if normalize in ("CPM", "RPKM", "RPGC") and n == 0:

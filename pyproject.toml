@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "genomeblocks"
-version = "2.0.1"
+version = "3.0.0"
 description = "Fluent building blocks for regulatory genomics, as columnar tables."
 readme = "README.md"
 requires-python = ">=3.10"
@@ -50,31 +50,16 @@ Repository = "https://github.com/birkiy/genomeblocks"
 Issues = "https://github.com/birkiy/genomeblocks/issues"
 
 [project.optional-dependencies]
-motifs = ["MOODS-python"]               # the motif engine (C++; pip compiles it, bioconda has `moods`)
-lightmotif = ["lightmotif"]             # alternative motif engine with prebuilt wheels; same hits as MOODS
-fast = ["polars"]                       # polars table parsing (GTF / GFF3 / BED / pairs); pandas otherwise
-bam = ["pysam"]                         # BAM pileups in the browser, FASTA via pysam
+bam = ["pysam"]                         # BAM pileups (genomeblocks.bam, BAM tracks of the browser)
 viz = ["logomaker"]                     # motif logos (genomeblocks.motifs_draw)
-interop = [                             # every other engine and converter target
-    "polars",
-    "bioframe",
-    "pyranges",
-    "pybedtools",
-    "anndata",
-    "xarray",
-    "biopython",
-    "networkx",
-    "igraph",
-    "MOODS-python",
-    "pyBigWig",
-    "ncls",
-    "pyfaidx",
-    "pyliftover",
+interop = [                             # optional converter targets
+    "anndata",                          # Loci.from_anndata, Expression.from_anndata, cube_to_anndata
+    "xarray",                           # cube_to_xarray
+    "pyliftover",                       # Loci.liftover
 ]
-test = ["pytest", "pysam", "polars", "bioframe", "pyranges", "pybedtools", "anndata", "xarray", "biopython",
-        "networkx", "igraph", "MOODS-python", "pyBigWig", "ncls", "pyfaidx", "duckdb", "seaborn", "plotly",
-        "altair", "logomaker", "lightmotif"]
-all = ["genomeblocks[motifs,fast,bam,viz,interop]"]
+test = ["pytest", "pysam", "logomaker", "anndata", "xarray", "pyliftover", "bioframe", "pyranges", "pybedtools",
+        "duckdb", "seaborn", "plotly", "altair"]
+all = ["genomeblocks[bam,viz,interop]"]
 
 [tool.setuptools.packages.find]
 include = ["genomeblocks*"]

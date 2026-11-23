@@ -10,6 +10,7 @@ from conftest import CHROM_SIZES
 
 def test_bam_pileup_needs_pysam_or_counts(tmp_path):
     pysam = pytest.importorskip("pysam")
+    from genomeblocks import Locus
     from genomeblocks.bam import pileup_counts, reference_seq
     hdr = {"HD": {"VN": "1.0", "SO": "coordinate"}, "SQ": [{"LN": 2000, "SN": "1"}]}       # no 'chr' prefix
     with pysam.AlignmentFile(str(tmp_path / "t.bam"), "wb", header=hdr) as f:
@@ -20,12 +21,18 @@ def test_bam_pileup_needs_pysam_or_counts(tmp_path):
             a.query_qualities = pysam.qualitystring_to_array("I" * 20)
             f.write(a)
     pysam.index(str(tmp_path / "t.bam"))
-    c = pileup_counts(str(tmp_path / "t.bam"), "chr1", 90, 130)       # chr1 -> 1 resolved
+    c = pileup_counts(tmp_path / "t.bam", "1", 90, 130)                 # a path object is a path
     assert c.shape == (4, 40) and c[0].max() == 5 and c[1:].sum() == 0
-    assert coverage(str(tmp_path / "t.bam"), ("chr1", 90, 130)).sum() == 100
+    assert coverage(str(tmp_path / "t.bam"), Locus("1", 90, 130)).sum() == 100
+    with pytest.raises(ValueError, match="rename_chroms"):              # no silent chr1 -> 1
+        pileup_counts(str(tmp_path / "t.bam"), "chr1", 90, 130)
+    with pytest.raises(TypeError):
+        coverage(str(tmp_path / "t.bam"), ("1", 90, 130))
     (tmp_path / "r.fa").write_text(">1\n" + "C" * 2000 + "\n")
     pysam.faidx(str(tmp_path / "r.fa"))
-    assert reference_seq(str(tmp_path / "r.fa"), "chr1", -5, 10) == "N" * 5 + "C" * 10
+    assert reference_seq(str(tmp_path / "r.fa"), "1", -5, 10) == "N" * 5 + "C" * 10
+    with pytest.raises(ValueError, match="rename_chroms"):
+        reference_seq(str(tmp_path / "r.fa"), "chr1", 0, 10)
 
 
 def test_stitch_peaks_from_peak_boundaries():
@@ -34,20 +41,22 @@ def test_stitch_peaks_from_peak_boundaries():
     st = se.stitch_peaks(peaks)
     assert st.to_records() == [("chr1", 1000, 11_000, "."), ("chr1", 40_000, 40_500, "."), ("chr2", 100, 200, ".")]
     assert st.cols["n_peaks"].tolist() == [4, 1, 1]
-    assert se.stitch_peaks(peaks.to_pandas(), stitch=1000).to_records()[0] == ("chr1", 1000, 3000, ".")
+    assert se.stitch_peaks(peaks, stitch=1000).to_records()[0] == ("chr1", 1000, 3000, ".")
     assert len(se.stitch_peaks(Loci())) == 0
+    with pytest.raises(TypeError, match="Loci"):
+        se.stitch_peaks(peaks.to_pandas())
 
 
 def test_call_se(bw_path):
     peaks = Loci.from_records([("chr1", 1000, 1500), ("chr1", 1600, 2000), ("chr1", 2500, 3000),
                                ("chr1", 10_000, 11_000), ("chr1", 15_000, 15_500), ("chr2", 100, 200)])
-    ses, every = se.call_se(peaks.to_pandas(), bw_path, stitch=1000, return_all=True)
+    ses, every = se.call_se(peaks, bw_path, stitch=1000, return_all=True)
     assert list(every.cols) == ["n_peaks", "score", "rank"] and len(every) == 4
     pos = every.cols["score"] > 0
     assert every.cols["rank"][pos].min() == 1 and (every.cols["rank"][~pos] == 0).all()    # zero scores are unranked
     assert every.cols["score"][every.cols["rank"] == 1][0] == every.cols["score"].max()
     assert 0 < len(ses) <= len(every) and ses.is_sorted
-    total = every.signal(bw_path, span=True, n_bins=1, agg="sum", dtype=np.float64, progress=False, verbose=False)[:, 0, 0]
+    total = every.signal(bw_path, span=True, n_bins=1, agg="sum", dtype=np.float64, verbose=False)[:, 0, 0]
     assert np.allclose(every.cols["score"], np.nan_to_num(total))                         # score = summed signal, no width factor
     assert list(peaks.call_se([bw_path], stitch=1000).cols) == ["n_peaks", "score", "rank"]
     cut, order = se.knee([10, 9, 8, 1, 0.5, 0.2, 0])
@@ -64,21 +73,17 @@ def test_call_se_forwards_signal_keywords(bw_path):
     assert se.call_se(peaks, bw_path, stitch=1000, verbose=True).to_records() == plain.to_records()
 
 
-def test_nearest_gene_within_recodes_genomes():
-    regions = Loci.from_records([("chr3", 5, 10), ("chr2", 0, 20)])
-    tss = Loci.from_records([("chr2", 5, 6)])
-    assert se.nearest_gene_within(regions, tss, 100).tolist() == [-1, 0]
-
-
 def test_hichip_short_range_track(tmp_path, sizes_path):
     lines = "".join(f"r{i}\tchr1\t{100 + i * 10}\t+\tchr1\t{600 + i * 10}\t-\t500\n" for i in range(20))
     lines += "r99\tchr1\t100\t+\tchr2\t5000\t-\t0\nr100\tchr1\t100\t+\tchr1\t9000\t-\t8900\n"
     (tmp_path / "t.allValidPairs").write_text(lines)
     ends = hichip.shortrange_ends(str(tmp_path / "t.allValidPairs"), 1000)
-    assert len(ends) == 40 and ends.is_sorted and set(ends.strand) == {"+", "-"}
+    assert ends.cols["n_reads"].sum() == 40 and ends.is_sorted and set(ends.strand) == {"+", "-"}
     want = [("chr1", p - 1, p, s) for i in range(20) for p, s in ((100 + i * 10, "+"), (600 + i * 10, "-"))]
     assert ends.to_records() == sorted(want, key=lambda t: (t[1], t[2]))   # 5' ends, BED start = pos - 1
-    frags = hichip.fragments(ends.to_pandas(), 147, Genome.from_sizes({"chr1": 300}))
+    with pytest.warns(UserWarning, match="without a size"):
+        hichip.fragments(ends, 147, {"chr2": 300})
+    frags = hichip.fragments(ends.take(ends.starts < 300), 147, Genome.from_sizes({"chr1": 300}))
     assert frags.ends.max() == 300 and frags.lengths.max() <= 147
     bw = hichip.to_bigwig(hichip.fragments(ends), str(tmp_path / "cov.bw"), sizes_path)
     from genomeblocks.backends.bigwig import open_bigwig
@@ -90,8 +95,8 @@ def test_hichip_short_range_track(tmp_path, sizes_path):
     assert [r[0] for r in runs] == ["chr1"]
     chrom, a, z, d = runs[0]
     depth = np.zeros(int(frags.ends.max()) + 1, int)
-    for s, e in zip(frags.starts, frags.ends):
-        depth[s:e] += 1
+    for s, e, n in zip(frags.starts, frags.ends, frags.cols["n_reads"]):
+        depth[s:e] += n
     got = np.zeros_like(depth)
     for s, e, v in zip(a, z, d):
         got[s:e] = v
@@ -250,7 +255,7 @@ def test_hichip_coverage_matches_per_base_depth():
     for c, s, e in zip(L.chroms, L.starts, L.ends):
         depth[c][s:e] += 1
     seen = []
-    for c, st, en, d in hichip.coverage(L):
+    for c, st, en, d in hichip.coverage(L, count=None):
         seen.append(c)
         got = np.zeros(10_400, np.int64)
         for s, e, v in zip(st, en, d):

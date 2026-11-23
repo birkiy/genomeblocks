@@ -724,7 +724,9 @@ class Genes(TableMixin):
             warnings.warn(f"{n_rows:,} rows of {what} lie on chromosomes the annotation lacks "
                           f"({', '.join(sorted(lack)[:3])}{', ...' if len(lack) > 3 else ''})",
                           UserWarning, stacklevel=3)
-        return self.spans._check(L)
+        with warnings.catch_warnings():                  # the check above has warned: once per call
+            warnings.simplefilter("ignore", UserWarning)
+            return self.spans._check(L)
 
     # ── subsets ───────────────────────────────────────────────────────────
     def take(self, rows) -> "Genes":

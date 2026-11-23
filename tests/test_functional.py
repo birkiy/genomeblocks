@@ -36,7 +36,7 @@ def test_pipeline(bed_path, gtf_path, bedpe_path, bw_path, bw2_path, fasta_path,
     se_regions = cre.call_se(bw_path, stitch=2000)
     assert "rank" in se_regions.cols
 
-    fig, axes = gb.browser("chr1:0-12 kb", {"ATAC": bw_path, "CRE": cre, "loops": bedpe_path, "genes": genes})
+    fig, axes = gb.browser("chr1:0-12 kb", {"ATAC": bw_path, "CRE": cre, "loops": gb.Pairs.make(bedpe_path), "genes": genes})
     assert "genes" in axes
     gb.igv_html(str(tmp_path / "igv.html"), regions=["chr1:0-12 kb"], loci={"CRE": cre}, genes=genes,
                 signal={"ATAC": bw_path}, architecture=A)
