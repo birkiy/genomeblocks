@@ -200,6 +200,10 @@ def test_sniff_format_header_variants(tmp_path):
     assert f(write(tmp_path / "k/abundance.tsv.gz", KALLISTO))["format"] == "kallisto"
     fc = f(write(tmp_path / "fc.txt", FEATURECOUNTS.split("\n", 1)[1]))          # no '# Program' line
     assert fc["format"] == "featurecounts" and fc["skip"] == 0
+    cut = f(write(tmp_path / "cut.txt", FEATURECOUNTS.split("\n", 1)[0] + "\nGeneid\tA\tB\nG1\t1\t2\nG2\t3\t4\n"))
+    assert cut["format"] == "matrix" and cut["skip"] == 1                         # cut -f1,7- of a featureCounts table
+    t = gx.read_table(tmp_path / "cut.txt")
+    assert t.samples == ["A", "B"] and t.layers["counts"].tolist() == [[1.0, 2.0], [3.0, 4.0]]
     assert f(write(tmp_path / "x.ReadsPerGene.out.tab", STAR_UNSTRANDED))["format"] == "star"
     assert f(write(tmp_path / "h.counts.txt.gz", HTSEQ))["format"] == "htseq"
     assert f(write(tmp_path / "rsem/a.isoforms.results", RSEM_ISOFORMS))["format"] == "rsem"

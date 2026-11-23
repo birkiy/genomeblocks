@@ -302,8 +302,9 @@ def _sniff(src: _Source) -> dict:
         info.update(format="rsem", level="gene")
     elif fields[:5] == _RSEM_TX[:5]:
         info.update(format="rsem", level="transcript")
-    elif (lines and lines[0].startswith("# Program:featureCounts")) or \
-            low[:6] == ["geneid", "chr", "start", "end", "strand", "length"]:
+    elif low[:6] == ["geneid", "chr", "start", "end", "strand", "length"]:
+        # the '# Program:featureCounts' line alone is not enough: a table cut down to the id and the
+        # count columns keeps that line and is a plain matrix
         info.update(format="featurecounts", level=None)
     elif fields[:2] == ["Gene", "Gene name"] and len(fields) >= 4 and \
             any(v in fields[3:] for v, _ in _HPA_VALUES):

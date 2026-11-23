@@ -22,9 +22,17 @@ def _matrix(counts) -> np.ndarray:
     return x
 
 
+def _col_sums(x, nan: bool = False) -> np.ndarray:
+    """Column totals as R's ``colSums`` gives them: accumulated in extended precision where the
+    platform has it, then rounded to double. numpy's double sum can be one unit in the last place
+    off for non-integer counts, which is enough to move tied genes across a TMM trim bound."""
+    total = (np.nansum if nan else np.sum)(x, axis=0, dtype=np.longdouble)
+    return np.asarray(total, dtype=np.float64)
+
+
 def lib_sizes(counts) -> np.ndarray:
     """Column totals, ignoring NaN rows (features that were not quantified)."""
-    return np.nansum(_matrix(counts), axis=0)
+    return _col_sums(_matrix(counts), nan=True)
 
 
 def tmm_factors(counts, *, trim_lfc: float = 0.3, trim_mag: float = 0.05, ref: Optional[int] = None,
@@ -41,7 +49,7 @@ def tmm_factors(counts, *, trim_lfc: float = 0.3, trim_mag: float = 0.05, ref: O
     """
     x = _matrix(counts)
     x = x[~np.isnan(x).any(axis=1)]
-    lib = np.asarray(lib_size, float) if lib_size is not None else x.sum(axis=0)
+    lib = np.asarray(lib_size, float) if lib_size is not None else _col_sums(x)
     m = x.shape[1]
     if m == 0:
         return np.zeros(0)
@@ -113,7 +121,7 @@ def cpm(counts, *, lib_size=None, factors=None, log: bool = False, prior: float 
     ``prior.count``) is added before the log2.
     """
     x = _matrix(counts)
-    lib = np.asarray(lib_size, float) if lib_size is not None else np.nansum(x, axis=0)
+    lib = np.asarray(lib_size, float) if lib_size is not None else _col_sums(x, nan=True)
     if factors is not None:
         lib = lib * np.asarray(factors, float)
     if not log:
@@ -134,7 +142,7 @@ def filter_by_expr(counts, *, group=None, lib_size=None, min_count: float = 10, 
     """
     x = _matrix(counts)
     n = x.shape[1]
-    lib = np.asarray(lib_size, float) if lib_size is not None else np.nansum(x, axis=0)
+    lib = np.asarray(lib_size, float) if lib_size is not None else _col_sums(x, nan=True)
     if group is None:
         min_n = n
     else:
