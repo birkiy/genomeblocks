@@ -2,6 +2,7 @@
 import numpy as np
 import pytest
 
+from genomeblocks import Loci
 from genomeblocks import _maps as M
 from genomeblocks._maps import maps, pospoisson_fit
 
@@ -75,7 +76,7 @@ def test_clusters_are_connected_components_numbered_by_first_row():
         "chrom2": ["chr1"] * n, "start2": b[:, 1] * B, "end2": b[:, 1] * B + B,
         "set": np.array(["AND"] * n, object), "peak1": np.ones(n), "peak2": np.ones(n),
         "count": np.full(n, 20), "dist": b[:, 1] - b[:, 0], "expected": np.ones(n),
-        "ratio": np.full(n, 20.), "P": p, "fdr": p}), genome=g)
+        "ratio": np.full(n, 20.), "p": p, "p_adj": p}), genome=g)
     S = M._label(T, np.arange(n), ["chr1"], B, 15_000)
     # singletons first, then clusters, each in row order
     assert (S.anchors.starts[S.a] // B).tolist() == [800, 100, 500, 103, 106, 502]
@@ -163,7 +164,7 @@ chr2	1525000	1530000	chr2	1735000	1740000	61	1.56050687950954	0.0000000000000000
 def syn(tmp_path_factory):
     d = tmp_path_factory.mktemp("maps")
     pairs, peaks, feats = synthetic(d)
-    r = maps(pairs, peaks, features=feats, chroms=["chr1", "chr2"], verbose=False)
+    r = maps(pairs, Loci.make(str(peaks), sort=False), features=feats, chroms=["chr1", "chr2"], verbose=False)
     return r, d
 
 
@@ -180,7 +181,7 @@ def test_maps_finds_the_planted_loops(syn):
     assert t.cols["set"][xor].tolist() == ["XOR"]
     # every call passes MAPS's cutoffs
     L = r.significant
-    assert (L.cols["count"] >= 12).all() and (L.cols["ratio"] >= 2).all() and (L.cols["fdr"] < 0.01).all()
+    assert (L.cols["count"] >= 12).all() and (L.cols["ratio"] >= 2).all() and (L.cols["p_adj"] < 0.01).all()
 
 
 def test_maps_tests_the_bin_pairs_maps_tests(syn):
@@ -227,13 +228,14 @@ def test_maps_from_a_cooler_with_given_short_counts(syn):
     uri = str(d / "syn.cool")
     cooler.create_cooler(uri, bins, px, ordered=True)
     _, short, _ = M._scan_pairs(str(d / "syn.pairs"), ["chr1", "chr2"], B, 1000, 200, "auto", None, None, 10 ** 6,
-                                want_long=False, verbose=False)
-    c = maps(uri, d / "peaks.bed", features=d / "features.txt", chroms=["chr1", "chr2"], short=short, verbose=False)
-    for k in ("count", "expected", "P", "fdr"):
+                                want_long=False)
+    peaks = Loci.make(str(d / "peaks.bed"), sort=False)
+    c = maps(uri, peaks, features=d / "features.txt", chroms=["chr1", "chr2"], short=short, verbose=False)
+    for k in ("count", "expected", "p", "p_adj"):
         np.testing.assert_array_equal(c.tested.cols[k], r.tested.cols[k])
     assert c.loops.cols["ClusterLabel"].tolist() == r.loops.cols["ClusterLabel"].tolist()
     with pytest.raises(ValueError, match="short"):
-        maps(uri, d / "peaks.bed", features=d / "features.txt", chroms=["chr1", "chr2"], verbose=False)
+        maps(uri, peaks, features=d / "features.txt", chroms=["chr1", "chr2"], verbose=False)
 
 
 def _same_bedpe(got, want):

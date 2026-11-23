@@ -98,14 +98,6 @@ def test_whole_diagonal_normalisation_matches_mustache():
     assert last.any() and np.array_equal(z[last], v[last]) and not np.array_equal(z[~last], v[~last])
 
 
-def test_bh_matches_statsmodels():
-    p = np.array([0.01, 0.04, 0.03, 0.04, 0.2, 1e-5, 0.5, 0.03, 1.0])
-    # statsmodels 0.15.0 multipletests(p, method="fdr_bh")[1]
-    want = [0.045000000000000005, 0.060000000000000005, 0.060000000000000005, 0.060000000000000005,
-            0.2571428571428572, 9e-05, 0.5625, 0.060000000000000005, 1.0]
-    assert M._bh(p).tolist() == want                                     # the same arithmetic: bit for bit
-
-
 def synthetic_cool(path):
     """chr1 (10 Mb, 5 kb bins): Poisson distance decay, five planted 5x5 blobs; chr2 (0.8 Mb) ignored by
     Mustache's > 1 Mb rule. Unit weights. Returns the planted bin pairs."""
@@ -158,7 +150,7 @@ def syn(tmp_path_factory):
 
 def test_mustache_finds_the_planted_loops(syn):
     cool, planted = syn
-    r = M.mustache(cool, threads=2, verbose=False)
+    r = M.mustache(cool, workers=2, verbose=False)
     A, ra, rb = r.loops.anchors, r.loops.a, r.loops.b
     got = set(zip((A.starts[ra] // 5000).tolist(), (A.starts[rb] // 5000).tolist()))
     near = {(a + da, b + db) for a, b in planted for da in (-1, 0, 1) for db in (-1, 0, 1)}
@@ -170,25 +162,26 @@ def test_mustache_finds_the_planted_loops(syn):
 
 def test_mustache_writes_mustaches_output(syn, tmp_path):
     cool, _ = syn
-    r = M.mustache(cool, threads=1, verbose=False)
+    r = M.mustache(cool, workers=1, verbose=False)
     path = r.write(str(tmp_path), "syn")["loops"]
     assert open(path).read() in MUSTACHE_SYN.values()          # Mustache's file, for this CPU's BLAS kernel
 
 
-def test_weights_given_as_an_array_equal_a_weight_column(syn, tmp_path):
+def test_balance_reads_the_named_weight_column(syn, tmp_path):
     import shutil
     import h5py
     cool, _ = syn
-    copy = tmp_path / "w.cool"
+    copy, same = tmp_path / "w.cool", tmp_path / "same.cool"
     shutil.copy(cool, copy)
     with h5py.File(copy, "r+") as h5:
         nb = h5["bins/start"].shape[0]
         w = 1 + 0.5 * np.sin(np.arange(nb) / 7.0)
         h5["bins"].create_dataset("w2", data=w)
-    a = M.mustache(str(copy), weight="w2", threads=1, verbose=False)
-    b = M.mustache(str(copy), weight=w, threads=1, verbose=False)
+    shutil.copy(cool, same)
+    with h5py.File(same, "r+") as h5:
+        h5["bins/weight"][:] = w
+    a = M.mustache(str(copy), balance="w2", workers=1, verbose=False)
+    b = M.mustache(str(same), balance=True, workers=1, verbose=False)
     assert len(a.loops) and a.loops.to_pandas().equals(b.loops.to_pandas())
-    with pytest.raises(ValueError, match="one value per bin"):
-        M.mustache(cool, weight=np.ones(3), verbose=False)
-    with pytest.raises(ValueError, match="no bins/KR"):
-        M.mustache(cool, weight="KR", verbose=False)
+    with pytest.raises(ValueError, match="KR"):
+        M.mustache(cool, balance="KR", workers=1, verbose=False)

@@ -78,11 +78,11 @@ import math
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Dict, Optional, Sequence
+from typing import Dict, Optional, Sequence, Union
 
 import numpy as np
 
-from .bedpe import Pairs, open_cooler
+from .bedpe import Pairs
 from .genome import Genome
 
 MARGIN = 20                 # HiCCUPS.regionMargin
@@ -103,20 +103,21 @@ _HEADER = "#chr1\tx1\tx2\tchr2\ty1\ty2\tname\tscore\tstrand1\tstrand2\tcolor"
 
 @dataclass
 class HiCCUPS:
-    """The result of :func:`hiccups`.
+    """The result of :func:`hiccups`: the loops ``juicer_tools hiccups --cpu`` (Juicer Tools 2.13.06) calls
+    with its default settings, on a cooler instead of a .hic, balanced by default (``balance=True``).
 
-    ``loops`` (Juicer's ``merged_loops.bedpe``), ``pixels[res]``
-    (``postprocessed_pixels_<res>.bedpe``) and ``enriched[res]``
-    (``enriched_pixels_<res>.bedpe``) are :class:`~genomeblocks.Pairs` of bins,
-    in Juicer's row order, with the columns ``count`` (observed raw count),
-    ``expected`` (= ``expectedDonut``), ``peak`` (observed - largest threshold),
-    ``expectedBL`` / ``expectedDonut`` / ``expectedH`` / ``expectedV`` (expected
-    raw counts of the four backgrounds), ``binBL`` ... (lambda chunks),
-    ``fdrBL`` ... (q-values), ``fdr`` (their float32 sum, the quantity tested
-    against 0.02) and ``resolution``; ``pixels`` and ``loops`` add
-    ``numCollapsed``, ``centroid1``, ``centroid2`` and ``radius``.
-    ``thresholds[res]`` is the observed-count threshold per lambda chunk and
-    background (``fdr_thresholds_<res>``); ``timings`` seconds per step."""
+    ``loops`` (Juicer's ``merged_loops.bedpe``), ``pixels[res]`` (``postprocessed_pixels_<res>.bedpe``) and
+    ``enriched[res]`` (``enriched_pixels_<res>.bedpe``) are :class:`~genomeblocks.Pairs` of cis bin pairs
+    ``[start, start + res)`` in Juicer's row order, on a Genome built from the first resolution's matrix;
+    ``anchors`` holds each bin once (a 5-kb and a 10-kb bin at one start are two anchors). Columns:
+    ``count`` (observed raw count), ``expected`` (= ``expectedDonut``), ``peak`` (observed - largest
+    threshold), ``expectedBL`` / ``expectedDonut`` / ``expectedH`` / ``expectedV`` (expected raw counts of
+    the four backgrounds), ``binBL`` ... (lambda chunks), ``fdrBL`` ... (q-values), ``fdr`` (their float32
+    sum, the quantity tested against 0.02) and ``resolution``; ``pixels`` and ``loops`` add ``numCollapsed``,
+    ``centroid1``, ``centroid2`` and ``radius``. ``thresholds[res]`` is the observed-count threshold per
+    lambda chunk and background (``fdr_thresholds_<res>``), ``params[res]`` the settings used, ``timings``
+    seconds per step and resolution. Dicts have one key per resolution, in ``resolutions`` order. Fields are
+    plain attributes: settable, never re-validated."""
     loops: Pairs
     pixels: Dict[int, Pairs]
     enriched: Dict[int, Pairs]
@@ -149,29 +150,31 @@ class HiCCUPS:
         return {k: str(v) for k, v in paths.items()}
 
 
-def hiccups(cool, *, resolutions: Sequence[int] = (5000, 10000, 25000), weights="weight", divisive: bool = False,
-            expected=None, chroms: Optional[Sequence[str]] = None, fdr=0.1, peak_width=None, window=None,
-            cluster_radius=None, thresholds=(0.02, 1.5, 1.75, 2.0), restrict: bool = True, matrix_size: int = 512,
-            workers: int = 1, verbose: bool = True) -> HiCCUPS:
-    """Juicer HiCCUPS loops (``juicer_tools hiccups --cpu``) from a cooler.
+def hiccups(contacts, *, resolutions: Sequence[int] = (5000, 10000, 25000), balance: Union[bool, str] = True,
+            divisive: bool = False, expected=None, chroms: Optional[Sequence[str]] = None, fdr=0.1, peak_width=None,
+            window=None, cluster_radius=None, thresholds=(0.02, 1.5, 1.75, 2.0), restrict: bool = True,
+            matrix_size: int = 512, workers: int = 1, progress=None, verbose: bool = True) -> HiCCUPS:
+    """Juicer HiCCUPS loops (``juicer_tools hiccups --cpu``) from a contact matrix.
 
     Args:
-        cool: an .mcool holding ``resolutions``, or a dict {resolution: cooler URI}. Raw counts
-            (``pixels/count``) are read. Juicer orders rows by its chromosome index, taken here as the
-            cooler's chromosome order (that of the chrom.sizes both were built with).
+        contacts: a :class:`~genomeblocks.Contacts` on (or a path to) an .mcool holding ``resolutions``, read
+            at each one with ``with_resolution``; or a dict {resolution: Contacts or path}. A matrix that is
+            not multi-resolution must have bin size = the resolution. Raw counts (``pixels/count``) are read.
+            Juicer orders rows by its chromosome index, taken here as the matrix's chromosome order (that of
+            the chrom.sizes both were built with).
         resolutions: the resolutions to call; 5, 10 and 25 kb have Juicer's defaults, others need
             ``peak_width``, ``window`` and ``cluster_radius``.
-        weights: the normalisation: a bins column name (default the cooler's ``weight``), an array over the
-            cooler's bins, or a dict {resolution: either}. Cooler-style (balanced = count x w_i x w_j) unless
-            ``divisive``.
-        divisive: the arrays are Juicer normalisation vectors (balanced = count / (v_i v_j)), e.g. from
+        balance: the normalisation vector: ``True`` the bin table's ``weight`` column, a string another
+            bin-table column (e.g. ``"KR"``), ``False`` raw counts. Cooler-style (balanced = count x w_i x w_j)
+            unless ``divisive``.
+        divisive: the column holds Juicer normalisation vectors (balanced = count / (v_i v_j)), e.g. from
             ``juicer_tools dump norm SCALE file.hic <chr> BP <res>``, used as they are. Cooler weights are
             inverted and scaled the way Juicer scales its vectors (same total as the raw matrix).
-        expected: None to compute Juicer's normalised expected from the cooler, or a dict {resolution: {chrom:
+        expected: None to compute Juicer's normalised expected from the matrix, or a dict {resolution: {chrom:
             array}} of per-chromosome expected values by distance in bins (``juicer_tools dump expected``).
         chroms: chromosomes to search (Juicer's ``-c``); default all. The expected uses all chromosomes.
-        fdr, peak_width, window, cluster_radius: Juicer's ``-f``, ``-p``, ``-i``, ``-d``; a scalar, or a dict /
-            sequence per resolution.
+        fdr, peak_width, window, cluster_radius: Juicer's ``-f``, ``-p``, ``-i``, ``-d`` (``peak_width`` and
+            ``window`` in bins, ``cluster_radius`` in bp); a scalar, or a dict / sequence per resolution.
         thresholds: Juicer's ``-t``: the FDR sum, observed / expected for horizontal and vertical, for donut and
             lower left, and for donut or lower left.
         restrict: the CPU path's search restriction (tile pairs at most 8 Mb apart); False searches whole
@@ -179,8 +182,12 @@ def hiccups(cool, *, resolutions: Sequence[int] = (5000, 10000, 25000), weights=
         matrix_size: Juicer's ``-m`` (the tile size, hence the searched pixels when ``restrict``).
         workers: processes for the background sums (tiles in parallel, forked: they share the matrix); the
             result does not depend on it.
+        progress: ``None``, ``True`` (a bar) or ``callable(done, total)``, called after each step of
+            ``timings`` (``5 len(resolutions) + 1`` steps).
     """
     import pandas as pd
+
+    from .loops import _contacts, _Progress
 
     T = {}
     res_list = [int(r) for r in resolutions]
@@ -195,50 +202,62 @@ def hiccups(cool, *, resolutions: Sequence[int] = (5000, 10000, 25000), weights=
                        "fdr": float(_per_res(fdr, res, k, 0.1)), "region_width": matrix_size - 2 * MARGIN,
                        "restrict": bool(restrict)}
     enriched, pixels, thr_tables = {}, {}, {}
-    names = None
-    for res in res_list:
-        P = params[res]
-        t0 = time.perf_counter()
-        clr = _open(cool, res)
-        names = list(clr.chromnames)
-        data = _read_matrix(clr, weights.get(res, "weight") if isinstance(weights, dict) else weights, divisive)
-        T[f"read {res}"] = time.perf_counter() - t0
+    names = sizes = None
+    counts = []
+    with _Progress(progress, 5 * len(res_list) + 1, "hiccups") as step:
+        for res in res_list:
+            P = params[res]
+            t0 = time.perf_counter()
+            C = _contacts(contacts[res] if isinstance(contacts, dict) else contacts, res)
+            if sizes is None:
+                sizes = C.chrom_sizes
+            data = _read_matrix(C, C._column(balance), divisive)
+            names = data["names"]
+            T[f"read {res}"] = time.perf_counter() - t0
+            step()
+
+            t0 = time.perf_counter()
+            exp = _expected_from(expected[res], data) if expected is not None else _juicer_expected(data, res)
+            T[f"expected {res}"] = time.perf_counter() - t0
+            step()
+
+            t0 = time.perf_counter()
+            use = [c for c in (chroms if chroms is not None else names)
+                   if data["v"].get(c) is not None and c in exp and len(data["v"][c]) > 2 * MARGIN]
+            out = _search(data, exp, use, res, P, workers)
+            cand = out["cand"]
+            T[f"backgrounds {res}"] = time.perf_counter() - t0
+            step()
+
+            t0 = time.perf_counter()
+            thr, fdr_log = _fdr_tables(out["hist"].reshape(4, W1, W2), 1.0 / P["fdr"])
+            thr_tables[res] = pd.DataFrame(thr.T, columns=["BL", "Donut", "H", "V"])
+            en = _enriched(data, exp, cand, thr, fdr_log, res, P)
+            T[f"enriched {res}"] = time.perf_counter() - t0
+            step()
+
+            t0 = time.perf_counter()
+            pp = _postprocess(en, data, res, P["cluster_radius"], thresholds)
+            T[f"postprocess {res}"] = time.perf_counter() - t0
+            step()
+            enriched[res], pixels[res] = en, pp
+            counts.append(f"{res} bp {out['pixels']:,} searched ({out['flagged']:,} re-summed in float32), "
+                          f"{len(en['observed']):,} enriched, {len(pp['observed']):,} postprocessed")
+            del data, cand
 
         t0 = time.perf_counter()
-        exp = _expected_from(expected[res], data) if expected is not None else _juicer_expected(data, res)
-        T[f"expected {res}"] = time.perf_counter() - t0
-
-        t0 = time.perf_counter()
-        use = [c for c in (chroms if chroms is not None else names)
-               if data["v"].get(c) is not None and c in exp and len(data["v"][c]) > 2 * MARGIN]
-        out = _search(data, exp, use, res, P, workers)
-        cand, nflag, npix = out["cand"], out["flagged"], out["pixels"]
-        T[f"backgrounds {res}"] = time.perf_counter() - t0
-
-        t0 = time.perf_counter()
-        thr, fdr_log = _fdr_tables(out["hist"].reshape(4, W1, W2), 1.0 / P["fdr"])
-        thr_tables[res] = pd.DataFrame(thr.T, columns=["BL", "Donut", "H", "V"])
-        en = _enriched(data, exp, cand, thr, fdr_log, res, P)
-        T[f"enriched {res}"] = time.perf_counter() - t0
-
-        t0 = time.perf_counter()
-        pp = _postprocess(en, data, res, P["cluster_radius"], thresholds)
-        T[f"postprocess {res}"] = time.perf_counter() - t0
-        enriched[res], pixels[res] = en, pp
-        if verbose:
-            print(f"[hiccups] {res} bp: {npix:,} pixels searched ({nflag:,} re-summed in float32), "
-                  f"{len(en['observed']):,} enriched, {len(pp['observed']):,} postprocessed")
-        del data, cand
-
-    t0 = time.perf_counter()
-    merged = _merge_resolutions(pixels, names)
-    T["merge"] = time.perf_counter() - t0
-    clr = _open(cool, res_list[0])
-    g = Genome.from_sizes(clr.chromsizes)
-    result = HiCCUPS(_as_pairs(merged, names, g), {r: _as_pairs(p, names, g) for r, p in pixels.items()},
-                     {r: _as_pairs(p, names, g) for r, p in enriched.items()}, thr_tables, params, T)
+        merged = _merge_resolutions(pixels, names)
+        T["merge"] = time.perf_counter() - t0
+        step()
+    g = Genome.from_sizes(sizes)
+    order = sorted(set(res_list))
+    result = HiCCUPS(_as_pairs(merged, names, g, order),
+                     {r: _as_pairs(p, names, g, order) for r, p in pixels.items()},
+                     {r: _as_pairs(p, names, g, order) for r, p in enriched.items()},
+                     thr_tables, params, T)
     if verbose:
-        print(f"[hiccups] {len(result.loops):,} merged loops | " + ", ".join(f"{k} {v:.1f}s" for k, v in T.items()))
+        print(f"[hiccups] {'; '.join(counts)}; {len(result.loops):,} merged loops | "
+              + ", ".join(f"{k} {v:.1f}s" for k, v in T.items()))
     return result
 
 
@@ -254,35 +273,17 @@ def _per_res(x, res, k, default):
     return x
 
 
-def _open(cool, res):
-    if isinstance(cool, dict):
-        clr = open_cooler(cool[res], caller="hiccups")
-    else:
-        try:
-            clr = open_cooler(cool, res, caller="hiccups")
-        except ValueError:
-            clr = open_cooler(cool, caller="hiccups")
-    if int(clr.binsize) != res:
-        raise ValueError(f"{cool}: bin size {clr.binsize}, not {res}")
-    return clr
-
-
-def _read_matrix(clr, weights, divisive):
+def _read_matrix(C, col, divisive):
     """Intra-chromosomal pixels per chromosome (local bin ids, raw counts) and Juicer's normalisation vector per
     chromosome (float32 values in float64, NaN where invalid; None when no bin is valid — Juicer has no vector
-    then and skips the chromosome)."""
-    names = list(clr.chromnames)
-    with clr.open("r") as h5:
+    then and skips the chromosome). ``col``: the bin-table column of the vector, ``None`` for raw counts (a
+    vector of ones)."""
+    sizes = C.chrom_sizes
+    names = list(sizes)
+    with C.cooler.open("r") as h5:
         chrom_off = h5["indexes/chrom_offset"][:].astype(np.int64)
         b1_off = h5["indexes/bin1_offset"][:].astype(np.int64)
-        if isinstance(weights, str):
-            if weights not in h5["bins"]:
-                raise ValueError(f"no bins column {weights!r} in the cooler (balance it, or pass weights=)")
-            wall = h5["bins"][weights][:].astype(np.float64)
-        else:
-            wall = np.asarray(weights, np.float64)
-            if len(wall) != chrom_off[-1]:
-                raise ValueError(f"weights: {len(wall)} values for {chrom_off[-1]} bins")
+        wall = np.ones(int(chrom_off[-1])) if col is None else h5["bins"][col][:].astype(np.float64)
         pix, v = {}, {}
         for k, c in enumerate(names):
             lo, hi = chrom_off[k], chrom_off[k + 1]
@@ -307,7 +308,6 @@ def _read_matrix(clr, weights, divisive):
                     vec = vec * math.sqrt(norm_sum / np.sum(two * cnt[ok]))
                 vec = vec.astype(_F32).astype(np.float64)
             v[c] = vec if (np.isfinite(vec) & (vec > 0)).any() else None
-    sizes = {c: int(s) for c, s in zip(names, clr.chromsizes.values)}
     return {"pix": pix, "v": v, "sizes": sizes, "names": names}
 
 
@@ -1142,11 +1142,20 @@ def _hashset(tbl, names):
 
 # ── output ─────────────────────────────────────────────────────────────────
 
-def _as_pairs(tbl, names, g) -> Pairs:
+def _as_pairs(tbl, names, g, order) -> Pairs:
+    """A table of bin pairs as a ``Pairs`` whose anchors are the distinct bins ``(chromosome, start, res)``;
+    ``order``: the resolutions, ascending."""
+    from .loops import _bin_pairs
     codes = np.array([g.code[c] for c in names], np.int32)[tbl["chrom"]] if len(tbl["chrom"]) \
         else np.zeros(0, np.int32)
-    end1 = (codes, tbl["start1"], tbl["start1"] + tbl["res"], None)
-    end2 = (codes, tbl["start2"], tbl["start2"] + tbl["res"], None)
+    res = np.asarray(tbl["res"], np.int64)
+    step, nres = int(np.gcd.reduce(order)), len(order)
+    widths = np.asarray(order, np.int64)
+    ri = np.searchsorted(widths, res)
+
+    def interval(_, k):
+        start = (k // nres) * step
+        return start, start + widths[k % nres]
     e, fdr = tbl["e"], tbl["fdr"]
     cols = {"count": tbl["observed"].astype(np.int64), "expected": e[1], "peak": tbl["peak"],
             "expectedBL": e[0], "expectedDonut": e[1], "expectedH": e[2], "expectedV": e[3],
@@ -1156,7 +1165,9 @@ def _as_pairs(tbl, names, g) -> Pairs:
     for k in ("numCollapsed", "centroid1", "centroid2", "radius"):
         if k in tbl:
             cols[k] = tbl[k]
-    return Pairs._from_ends(g, end1, end2, cols)
+    k1 = np.asarray(tbl["start1"], np.int64) // step * nres + ri
+    k2 = np.asarray(tbl["start2"], np.int64) // step * nres + ri
+    return _bin_pairs(g, codes, k1, codes, k2, interval, cols)
 
 
 def _write_bedpe(P: Pairs, path, keys, color):

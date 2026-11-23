@@ -245,7 +245,7 @@ def planted(tmp_path_factory):
 
 
 def test_hiccups_finds_the_planted_loops(planted, tmp_path):
-    r = H.hiccups(planted, verbose=False)
+    r = H.hiccups(planted, workers=1, verbose=False)
     m = r.loops
     assert set(r.pixels) == {5000, 10000, 25000}
     for a, b in LOOPS:
@@ -267,8 +267,8 @@ def test_hiccups_finds_the_planted_loops(planted, tmp_path):
 
 
 def test_hiccups_restrict_limits_the_search(planted):
-    full = H.hiccups(planted, resolutions=(25000,), restrict=False, verbose=False)
-    cpu = H.hiccups(planted, resolutions=(25000,), verbose=False)
+    full = H.hiccups(planted, resolutions=(25000,), restrict=False, workers=1, verbose=False)
+    cpu = H.hiccups(planted, resolutions=(25000,), workers=1, verbose=False)
     # at 25 kb the CPU path searches only the diagonal tiles (472 bins = 11.8 Mb); the planted loops are closer
     assert len(cpu.enriched[25000]) <= len(full.enriched[25000])
     e = cpu.enriched[25000]
@@ -277,13 +277,13 @@ def test_hiccups_restrict_limits_the_search(planted):
 
 
 def test_hiccups_workers_do_not_change_the_result(planted):
-    one = H.hiccups(planted, resolutions=(10000,), verbose=False)
-    four = H.hiccups(planted, resolutions=(10000,), workers=4, verbose=False)
-    a, b = one.enriched[10000], four.enriched[10000]
+    one = H.hiccups(planted, resolutions=(10000,), workers=1, verbose=False)
+    two = H.hiccups(planted, resolutions=(10000,), workers=2, verbose=False)
+    a, b = one.enriched[10000], two.enriched[10000]
     np.testing.assert_array_equal(a.anchors.starts[a.a], b.anchors.starts[b.a])
     np.testing.assert_array_equal(a.cols["expectedDonut"], b.cols["expectedDonut"])
 
 
 def test_hiccups_rejects_resolutions_without_defaults(planted):
     with pytest.raises(ValueError, match="peak_width"):
-        H.hiccups(planted, resolutions=(5000, 7000))
+        H.hiccups(planted, resolutions=(5000, 7000), workers=1)
