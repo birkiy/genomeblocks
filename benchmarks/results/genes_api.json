@@ -1,0 +1,108 @@
+{
+ "bench": "genes_api",
+ "env": {
+  "cpu": "Intel(R) Xeon(R) Gold 6130 CPU @ 2.10GHz",
+  "cores": 64,
+  "mem_gb": 811.27798784,
+  "python": "3.12.12",
+  "platform": "Linux-5.15.0-113-generic-x86_64-with-glibc2.35",
+  "versions": {
+   "genomeblocks": "3.0.0",
+   "numpy": "2.3.4",
+   "scipy": "1.16.3",
+   "pandas": "2.3.3",
+   "polars": "1.44.2",
+   "pyarrow": "21.0.0",
+   "narwhals": "2.10.2",
+   "pybigtools": "0.3.0",
+   "pyBigWig": "0.3.24",
+   "cgranges": "installed",
+   "ncls": "installed",
+   "pyranges": "0.1.4",
+   "bioframe": "0.8.0",
+   "pybedtools": "0.12.0",
+   "lightmotif": "0.10.0",
+   "Bio": "1.86",
+   "MOODS": "installed",
+   "graph_tool": "2.98 (commit c96a6bf3, )",
+   "igraph": "0.11.9",
+   "networkx": "3.6.1",
+   "bedtools": "v2.31.1"
+  }
+ },
+ "meta": {
+  "annotation": "gencode.v38.basic.annotation.gtf",
+  "peaks": "data/peaks_A_1000000.bed"
+ },
+ "rows": [
+  {
+   "step": "Genes.make",
+   "genes": 60649,
+   "transcripts": 111832,
+   "links": 1580709,
+   "spans": 124175,
+   "tss": 111391,
+   "features": 545541,
+   "seconds": 1.5219613835215569,
+   "runs": [
+    1.6607005707919598,
+    1.4873761720955372,
+    1.5219613835215569
+   ]
+  },
+  {
+   "step": "promoters(1000)",
+   "n": 111391,
+   "seconds": 0.004287511110305786,
+   "runs": [
+    0.004287511110305786,
+    0.004033252596855164,
+    0.00403178483247757,
+    0.004297606647014618,
+    0.004404664039611816
+   ]
+  },
+  {
+   "step": "annot (first build)",
+   "seconds": 0.1575867459177971,
+   "runs": [
+    0.17886682227253914,
+    0.1575867459177971,
+    0.15324809402227402
+   ]
+  },
+  {
+   "step": "labels(peaks, r=1000)",
+   "n": 999990,
+   "seconds": 0.15432680025696754,
+   "runs": [
+    0.15310445055365562,
+    0.15432680025696754,
+    0.1544594205915928
+   ],
+   "rate": 6479691.138123318
+  },
+  {
+   "step": "annotations(peaks, r=1000)",
+   "n": 999990,
+   "seconds": 0.18410183861851692,
+   "runs": [
+    0.18679142743349075,
+    0.18394802138209343,
+    0.18410183861851692
+   ],
+   "rate": 5431721.961626412
+  },
+  {
+   "step": "nearest(peaks)",
+   "n": 999990,
+   "seconds": 0.21346396580338478,
+   "runs": [
+    0.2222074158489704,
+    0.21346396580338478,
+    0.21292518824338913
+   ],
+   "rate": 4684584.567875314
+  }
+ ]
+}
