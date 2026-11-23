@@ -20,6 +20,8 @@ import os
 
 import numpy as np
 
+from ._cores import half_cores
+
 # A/C/G/T in the order ``pysam.count_coverage`` returns them.
 BASES = ("A", "C", "G", "T")
 
@@ -279,7 +281,7 @@ def bam_to_bigwig(bam: str, path: str, *, bin_size: int = 1, normalize: str | No
     flags = int(exclude) | (0x400 if ignore_duplicates else 0)
     args = [(str(bam), c, sizes[c], bin_size, flags, int(min_mapq), extend) for c in todo]
     if workers is None:
-        workers = max(1, (os.cpu_count() or 2) // 2)
+        workers = half_cores()
     workers = max(1, min(int(workers), len(args) or 1))
     bar = _progress(progress, len(want))
     if len(want) > len(todo):                            # chromosomes without a mapped read: nothing to count

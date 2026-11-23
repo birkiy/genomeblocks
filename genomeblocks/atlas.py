@@ -27,6 +27,7 @@ from typing import TYPE_CHECKING, Iterable, List, Optional, Sequence, Union
 
 import numpy as np
 
+from ._cores import half_cores
 from ._intervals import Layers, _rank, _runs_of
 from ._props import freeze
 from ._table import TableMixin
@@ -134,7 +135,7 @@ class Atlas(TableMixin):
         chrom_names = list(sizes)
 
         if workers is None:
-            workers = max(1, (os.cpu_count() or 2) // 2)
+            workers = half_cores()
         index = {c: i for i, c in enumerate(chrom_names)}
         buckets = [[] for _ in chrom_names]              # per chromosome: (track, starts, ends) pieces, int32
         digests = [None] * len(files)                    # per track: its sorted intervals, hashed (dedup)

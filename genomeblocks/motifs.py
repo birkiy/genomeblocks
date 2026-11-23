@@ -13,7 +13,6 @@ in one ``UserWarning``.
 """
 from __future__ import annotations
 
-import os
 import warnings
 from typing import TYPE_CHECKING
 
@@ -22,6 +21,7 @@ import numpy as np
 if TYPE_CHECKING:
     import pandas as pd
 
+from ._cores import half_cores
 from .backends.motifs import Block, Library, load_motifs, write_meme  # noqa: F401  (re-exported)
 
 _ALTERNATIVES = ("two-sided", "greater", "less")
@@ -134,7 +134,7 @@ def _thresholds(lib: Library, threshold, pvalue):
 
 def _workers(workers, n_motifs, n_seqs):
     if workers is None:
-        workers = max(1, (os.cpu_count() or 2) // 2)
+        workers = half_cores()
     if workers > 1 and (n_motifs < 16 or n_seqs < 200):     # process start-up would dominate
         workers = 1
     return workers
@@ -442,7 +442,7 @@ def _pwm_distance_matrix(pwms, *, min_overlap=5, workers=None, progress=None):
     pairs = [(i, j) for i in range(n) for j in range(i + 1, n)]
 
     if workers is None:
-        workers = max(1, (os.cpu_count() or 2) // 2)
+        workers = half_cores()
     if workers > 1 and len(pairs) < 1000:
         workers = 1
 

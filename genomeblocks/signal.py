@@ -15,10 +15,11 @@ from __future__ import annotations
 
 import os
 import shutil
-from os import cpu_count
 from typing import List, Tuple
 
 import numpy as np
+
+from ._cores import cores, half_cores
 
 _LOCI_HINT = "build one with Loci.make, Loci.from_frame or Loci.from_records"
 _AGGS = ("mean", "min", "max", "sum", "std", "coverage")
@@ -184,11 +185,11 @@ def signal(loci, bigwigs, *, n_bins: int = 200, flank: int = 3_000, agg: str = "
         raise MemoryError(f"The signal cube needs ~{need / 1e9:.1f} GB, over half of the available RAM; "
                           f"extract in chunks of rows (signal(L.take(rows), ...)).")
     if workers is None:
-        workers = max(1, (cpu_count() or 2) // 2)
+        workers = half_cores()
     if workers > 1 and not all(_is_path(t) for t in tracks):
         raise ValueError("workers > 1 needs bigWig paths (open handles cannot be shared between "
                          "processes); pass the file paths, or workers=1.")
-    workers = max(1, min(workers, n_tracks * max(1, (n_loci + 999) // 1000), cpu_count() or 1))
+    workers = max(1, min(workers, n_tracks * max(1, (n_loci + 999) // 1000), cores()))
     if verbose:
         print(f"[INFO] Extracting {n_tracks} bigwigs for {n_loci} loci into {n_bins} bins (span={span}, "
               f"agg='{agg}', workers={workers}).")
