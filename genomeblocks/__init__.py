@@ -19,7 +19,7 @@ Names are imported on first use, so ``import genomeblocks`` stays light.
 from importlib import import_module
 from typing import Dict
 
-__version__ = "2.0.1"
+__version__ = "3.0.0"
 
 _EXPORTS: Dict[str, tuple] = {
     # tables

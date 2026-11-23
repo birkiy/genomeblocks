@@ -1,11 +1,9 @@
-# The full development environment: every backend genomeblocks can use,
-# conda-only engines included (graph-tool, cgranges, bedtools), all from
-# conda-forge / bioconda. pip only installs genomeblocks itself (editable):
-# its `interop` / `test` extras would make pip compile MOODS-python, which
-# conda's `moods` already provides (under the name mira-moods).
+# The development environment of genomeblocks 3: every required library, the
+# optional converter targets and what the test suite uses, from conda-forge and
+# bioconda. graph-tool has no pip distribution, so conda is the way to get a
+# complete install; lightmotif is on PyPI only and comes in with pip.
 #
 #   conda env create -f environment.yml && conda activate genomeblocks
-#   pip install lightmotif        # optional: the alternative motif engine (PyPI only)
 name: genomeblocks
 channels:
   - conda-forge
@@ -13,41 +11,34 @@ channels:
 dependencies:
   - python>=3.10
   - pip
-  # core
+  # required
   - numpy
   - pandas>=2
   - pyarrow
   - narwhals
   - scipy
   - matplotlib
-  - cooler
-  - pybigtools
   - tqdm
-  - moods               # the motif engine
-  # engines and converters
   - polars
-  - graph-tool          # graph backend (default when installed; scipy otherwise)
-  - python-igraph
-  - networkx
-  - cgranges            # interval backends
-  - ncls
+  - pybigtools>=0.3.0   # bigWig reading and writing
+  - cooler              # .cool / .mcool matrices
+  - graph-tool          # graph algorithms on an Architecture
+  # optional: BAM pileups, motif logos, converter targets
+  - pysam
+  - logomaker
+  - anndata
+  - xarray
+  - pyliftover
+  # tests: frames of other libraries handed to Loci.from_frame, and the table protocols
+  - pytest
   - bioframe
   - pyranges
   - pybedtools
   - bedtools
-  - pysam               # FASTA / BAM
-  - pyfaidx
-  - pybigwig
-  - biopython
-  - anndata
-  - xarray
-  - pyliftover
-  - logomaker
-  # tests
-  - pytest
   - duckdb
   - seaborn
   - plotly
   - altair
   - pip:
+      - lightmotif>=0.10.1   # motif scanning (PyPI only)
       - -e .

@@ -1,5 +1,6 @@
 {% set name = "genomeblocks" %}
-{% set version = "2.0.1" %}
+{% set version = "3.0.0" %}
+{% set sha256 = "" %}  # filled from the PyPI sdist at release (README, step 2)
 
 package:
   name: {{ name|lower }}
@@ -7,7 +8,7 @@ package:
 
 source:
   url: https://pypi.org/packages/source/{{ name[0] }}/{{ name }}/{{ name }}-{{ version }}.tar.gz
-  sha256: 6ef9a63e43e471be9ccad4b238d3fec1a00b845448926d43dc4ff7d3b6e2a012
+  sha256: {{ sha256 }}
 
 build:
   noarch: python
@@ -31,9 +32,11 @@ requirements:
     - scipy
     - matplotlib-base
     - tqdm
+    - polars
     - cooler
-    - pybigtools >=0.2
-    - moods                 # the motif engine; lightmotif (PyPI only) is an optional alternative
+    - pybigtools >=0.3.0
+    - graph-tool
+    - lightmotif >=0.10.1
 
 test:
   requires:
@@ -46,7 +49,7 @@ test:
     - genomeblocks.architecture
   commands:
     - pip check
-  # run_test.py: a small end-to-end run (tables, intervals, a MOODS motif scan)
+  # run_test.py: a small end-to-end run (tables, intervals, a motif scan, a graph)
 
 about:
   home: https://github.com/birkiy/genomeblocks
@@ -54,11 +57,13 @@ about:
   description: |
     genomeblocks is a Python toolkit for regulatory genomics: interval tables
     (Loci) with set algebra, gene annotation tables (Genes), chromatin
-    contact graphs (Architecture) from HiChIP / Hi-C loops, bigWig signal
-    cubes and heatmaps, motif scanning (MOODS), GIGGLE-style enrichment
-    (Atlas) and genome browsers. Every table converts to and from pandas,
-    polars, Arrow, bioframe, pyranges, pybedtools, AnnData and Biopython,
-    and the heavy work runs through swappable backends.
+    contact graphs (Architecture) from HiChIP / Hi-C loops, loop callers,
+    bigWig signal cubes and heatmaps, motif scanning, GIGGLE-style
+    enrichment (Atlas) and genome browsers. Every table converts to and from
+    pandas, polars and Arrow, and reads the frames of bioframe, pyranges,
+    pybedtools and AnnData. The heavy work runs on one engine per family:
+    numpy interval kernels, pybigtools, lightmotif, polars, cooler and
+    graph-tool.
   license: MIT
   license_family: MIT
   license_file: LICENSE
