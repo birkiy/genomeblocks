@@ -320,5 +320,5 @@ def arch(cre, pairs):
     """An Architecture over `cre` with weights set and normalised."""
     from genomeblocks import Architecture
     A = Architecture.make(cre, pairs, r=100, verbose=False)
-    A.ep["w"][:] = [5.0, 3.0, 2.0, 1.0][:A.n_links]
+    A.ep["w"] = np.array([5.0, 3.0, 2.0, 1.0][:A.n_links])
     return A.normalize(verbose=False)

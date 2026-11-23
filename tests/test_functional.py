@@ -14,11 +14,11 @@ def test_pipeline(bed_path, gtf_path, bedpe_path, bw_path, bw2_path, fasta_path,
     assert "Promoter-TSS" in set(labels["annotation"])
 
     A = (Architecture.make(cre, bedpe_path, r=200, verbose=False))
-    A.ep["w"][:] = np.arange(1, A.n_links + 1, dtype=float)
+    A.ep["w"] = np.arange(1, A.n_links + 1, dtype=float)
     A.normalize(verbose=False).annotate(genes, verbose=False).strength(verbose=False)
-    hubs = A.prime_hubs(verbose=False)
-    assert "prime_genes" in hubs and A.components().max() >= 0
-    assert A.support(genes)["GENE_A"]
+    A.prime_hubs(verbose=False)
+    assert A.vp.primehub.any() and A.components().max() >= 0
+    assert "GENE_A" in set(A.gene_anchors(genes)["gene_name"])
 
     S = cre.signal([bw_path, bw2_path], n_bins=20, flank=500, verbose=False, progress=False)
     assert S.shape == (7, 2, 20) and S.max() > 0
