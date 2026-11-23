@@ -1,0 +1,121 @@
+{
+ "bench": "architecture_api",
+ "env": {
+  "cpu": "Intel(R) Xeon(R) Gold 6130 CPU @ 2.10GHz",
+  "cores": 64,
+  "mem_gb": 811.27798784,
+  "python": "3.12.12",
+  "platform": "Linux-5.15.0-113-generic-x86_64-with-glibc2.35",
+  "versions": {
+   "genomeblocks": "3.0.0",
+   "numpy": "2.3.4",
+   "scipy": "1.16.3",
+   "pandas": "2.3.3",
+   "polars": "1.44.2",
+   "pyarrow": "21.0.0",
+   "narwhals": "2.10.2",
+   "pybigtools": "0.3.0",
+   "pyBigWig": "0.3.24",
+   "cgranges": "installed",
+   "ncls": "installed",
+   "pyranges": "0.1.4",
+   "bioframe": "0.8.0",
+   "pybedtools": "0.12.0",
+   "lightmotif": "0.10.0",
+   "Bio": "1.86",
+   "MOODS": "installed",
+   "graph_tool": "2.98 (commit c96a6bf3, )",
+   "igraph": "0.11.9",
+   "networkx": "3.6.1",
+   "bedtools": "v2.31.1"
+  }
+ },
+ "meta": {
+  "seed": 7
+ },
+ "rows": [
+  {
+   "part": "make",
+   "source": "synthetic",
+   "cres": 999758,
+   "loops": 200000,
+   "edges": 1248073,
+   "anchors": 159298,
+   "seconds": 0.6907136663794518,
+   "runs": [
+    0.6949070431292057,
+    0.6907136663794518,
+    0.6884410493075848
+   ]
+  },
+  {
+   "part": "near",
+   "source": "synthetic",
+   "cres": 999758,
+   "loops": 200000,
+   "edges": 1248073,
+   "mode": "overlap",
+   "queries": 2000,
+   "seconds": 0.07765627279877663,
+   "microseconds_per_query": 38.82813639938831,
+   "runs": [
+    0.08011320233345032,
+    0.07761269435286522,
+    0.07766566425561905,
+    0.07745778560638428,
+    0.07765627279877663
+   ]
+  },
+  {
+   "part": "near",
+   "source": "synthetic",
+   "cres": 999758,
+   "loops": 200000,
+   "edges": 1248073,
+   "mode": "center",
+   "queries": 2000,
+   "seconds": 0.09557097405195236,
+   "microseconds_per_query": 47.78548702597618,
+   "runs": [
+    0.09591799601912498,
+    0.09526534751057625,
+    0.09504200145602226,
+    0.09577265754342079,
+    0.09557097405195236
+   ]
+  },
+  {
+   "part": "links",
+   "source": "synthetic",
+   "cres": 999758,
+   "loops": 200000,
+   "edges": 1248073,
+   "genes": 20000,
+   "rows": 131508,
+   "seconds": 0.11824943870306015,
+   "runs": [
+    0.11824943870306015,
+    0.1184028647840023,
+    0.11820079386234283
+   ]
+  },
+  {
+   "part": "union",
+   "source": "synthetic",
+   "cres": 999758,
+   "loops": 200000,
+   "edges": 1248073,
+   "edges1": 780331,
+   "edges2": 780465,
+   "union": 1248073,
+   "seconds": 0.20302828773856163,
+   "runs": [
+    0.20305052027106285,
+    0.20302828773856163,
+    0.2029561959207058,
+    0.20302581042051315,
+    0.20322034135460854
+   ]
+  }
+ ]
+}
