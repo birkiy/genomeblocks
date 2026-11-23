@@ -665,8 +665,9 @@ class Loci(TableMixin):
         if isinstance(x, (str, Locus)) or (not isinstance(x, (tuple, list)) and isinstance(
                 getattr(x, "chrom", None), str) and hasattr(x, "start") and hasattr(x, "end")):
             return Locus.parse(x)
-        raise TypeError(f"expected a region string ('chr1:1,000-2,000') or a Locus, not "
-                        f"{type(x).__name__}; a table of intervals is a Loci ({_BUILD})")
+        raise TypeError(f"expected a Loci, a region string ('chr1:1,000-2,000') or a Locus, not "
+                        f"{type(x).__name__}: build Locus(chrom, start, end) for one region, or a table "
+                        f"with {_BUILD}")
 
     def _rows_in(self, chrom: str, start: int, end: int, mode: str = "any", fraction=None) -> np.ndarray:
         """Rows overlapping ``[start, end)`` on ``chrom`` under ``mode``, ascending (kept layers)."""
