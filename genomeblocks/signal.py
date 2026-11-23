@@ -354,12 +354,12 @@ def tmm(cube: np.ndarray) -> np.ndarray:
     """TMM-normalise a (rows x tracks x bins) cube: per-track edgeR TMM factors of the row
     means and library-size scaling (counts per million), so tracks become comparable.
     Returns a new cube; tracks without signal stay 0 (``UserWarning``)."""
-    from ._norm import tmm_factors
+    from ._norm import lib_sizes, tmm_factors
     cube = np.asarray(cube)
     if cube.ndim != 3:
         raise ValueError(f"tmm needs a (rows, tracks, bins) cube, got shape {cube.shape}")
     means = np.nanmean(cube, axis=2)
-    lib_size = np.nansum(means, axis=0)
+    lib_size = lib_sizes(means)                          # summed as inside tmm_factors
     has = lib_size > 0
     if not has.any():
         raise ValueError("tmm: every track is empty (no signal in any region)")
