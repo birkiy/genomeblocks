@@ -13,9 +13,11 @@
              mustache_seconds (its wall time) and an optional note. genomeblocks is timed and compared with
              that output; no path is stored in the results.
 
-Compared: the loop sets (chromosome, bin1, bin2), the largest relative FDR difference and the DETECTION_SCALE
-of the shared loops, and Mustache's output file line for line (sorted: Mustache's row order across blocks
-follows its processes). On the synthetic cooler, also the planted loops recovered (within one bin).
+Compared: the loop sets (chromosome, bin1, bin2), the largest relative FDR difference, the FDRs equal to the bit
+(both files parsed with round-trip precision), the Spearman correlation of FDR and the DETECTION_SCALE of the
+shared loops, and Mustache's output file line for line (sorted: Mustache's row order across blocks follows its
+processes). On the synthetic cooler, also the planted loops recovered (within one bin). A real row records the
+genomeblocks version it was measured with.
 """
 from __future__ import annotations
 
@@ -118,17 +120,19 @@ def run_mustache(cool, out: Path):
 def compare(res, ref_tsv, tmp: Path, planted=None):
     """Agreement of a mustache() result with a Mustache output file."""
     import pandas as pd
+    from scipy.stats import spearmanr
     mine = res.write(str(tmp), "gb")["loops"]
     key = ["BIN1_CHR", "BIN1_START", "BIN2_START"]
-    R = pd.read_csv(ref_tsv, sep="\t")
-    G = pd.read_csv(mine, sep="\t")
+    R = pd.read_csv(ref_tsv, sep="\t", float_precision="round_trip")
+    G = pd.read_csv(mine, sep="\t", float_precision="round_trip")
     m = R.merge(G, on=key, how="outer", suffixes=("_ref", "_gb"), indicator=True)
     sh = m[m["_merge"] == "both"]
     rel = ((sh.FDR_gb - sh.FDR_ref).abs() / sh.FDR_ref).max() if len(sh) else 0.0
+    rho = float(spearmanr(sh.FDR_ref, sh.FDR_gb).statistic) if len(sh) > 1 else None
     a = sorted(open(ref_tsv).read().splitlines()[1:])
     b = sorted(open(mine).read().splitlines()[1:])
     row = {"loops_ref": len(R), "loops_gb": len(G), "loops_shared": len(sh),
-           "max_rel_FDR": float(rel), "FDR_identical": int((sh.FDR_gb == sh.FDR_ref).sum()),
+           "max_rel_FDR": float(rel), "FDR_identical": int((sh.FDR_gb == sh.FDR_ref).sum()), "spearman_FDR": rho,
            "scales_equal": bool((sh.DETECTION_SCALE_gb == sh.DETECTION_SCALE_ref).all()),
            "lines_identical": a == b, "lines_differing": len(set(a) ^ set(b))}
     if planted is not None:
@@ -170,6 +174,7 @@ if __name__ == "__main__":
             res = gb.mustache(s.cool, workers=THREADS)
             with tempfile.TemporaryDirectory(dir=DATA) as d:
                 agree = compare(res, s.mustache_tsv, Path(d))
-            rec.add(part="real", sample=s.name, threads=THREADS, seconds=t["seconds"], peak_mb=t["peak_mb"],
-                    mustache_seconds=float(s.mustache_seconds), note=str(getattr(s, "note", "")), **agree)
+            rec.add(part="real", sample=s.name, genomeblocks=gb.__version__, threads=THREADS, seconds=t["seconds"],
+                    peak_mb=t["peak_mb"], mustache_seconds=float(s.mustache_seconds),
+                    note=str(getattr(s, "note", "")), **agree)
     rec.save(mustache="1.3.3 (github.com/ay-lab/mustache df71aa1)", threads=THREADS)

@@ -3,18 +3,18 @@
  "env": {
   "cpu": "Intel(R) Xeon(R) Gold 6130 CPU @ 2.10GHz",
   "cores": 64,
-  "mem_gb": 811.27800832,
+  "mem_gb": 811.278000128,
   "python": "3.12.12",
   "platform": "Linux-5.15.0-113-generic-x86_64-with-glibc2.35",
   "versions": {
-   "genomeblocks": "2.0.1",
+   "genomeblocks": "3.0.0",
    "numpy": "2.3.4",
    "scipy": "1.16.3",
    "pandas": "2.3.3",
    "polars": "1.44.2",
    "pyarrow": "21.0.0",
    "narwhals": "2.10.2",
-   "pybigtools": "0.2.5",
+   "pybigtools": "0.3.0",
    "pyBigWig": "0.3.24",
    "cgranges": "installed",
    "ncls": "installed",
@@ -27,7 +27,7 @@
    "graph_tool": "2.98 (commit c96a6bf3, )",
    "igraph": "0.11.9",
    "networkx": "3.6.1",
-   "bedtools": "v2.31.0"
+   "bedtools": "v2.31.1"
   }
  },
  "meta": {},
@@ -100,9 +100,10 @@
   {
    "part": "real",
    "sample": "CM",
+   "genomeblocks": "3.0.0",
    "threads": 32,
-   "seconds": 180.61963050090708,
-   "peak_mb": 4164.703125,
+   "seconds": 98.69822373986244,
+   "peak_mb": 4155.4453125,
    "juicer_seconds": 2145.814243527,
    "juicer_threads": 32,
    "note": "CM HiChIP H3K27ac, 114M pairs",
@@ -116,6 +117,12 @@
     "fdrH",
     "fdrV"
    ],
+   "merged_loops_spearman": {
+    "fdrBL": 0.9999989100934803,
+    "fdrDonut": 0.9999993137523295,
+    "fdrH": 0.9999998625682505,
+    "fdrV": 0.9999996835334427
+   },
    "merged_loops_identical": false,
    "postprocessed_pixels_5000_juicer": 11811,
    "postprocessed_pixels_5000_gb": 11811,
@@ -127,6 +134,12 @@
     "fdrH",
     "fdrV"
    ],
+   "postprocessed_pixels_5000_spearman": {
+    "fdrBL": 0.999998483486287,
+    "fdrDonut": 0.9999999994610207,
+    "fdrH": 0.999999930058047,
+    "fdrV": 0.9999989439257273
+   },
    "postprocessed_pixels_5000_identical": false,
    "enriched_pixels_5000_juicer": 41893,
    "enriched_pixels_5000_gb": 41893,
@@ -138,6 +151,12 @@
     "fdrH",
     "fdrV"
    ],
+   "enriched_pixels_5000_spearman": {
+    "fdrBL": 0.9999986002679853,
+    "fdrDonut": 0.999999999955931,
+    "fdrH": 0.9999999822475029,
+    "fdrV": 0.999989172649639
+   },
    "enriched_pixels_5000_identical": false,
    "enriched_pixels_5000_identical_as_sets": false,
    "postprocessed_pixels_10000_juicer": 15029,
@@ -150,6 +169,12 @@
     "fdrH",
     "fdrV"
    ],
+   "postprocessed_pixels_10000_spearman": {
+    "fdrBL": 0.9999991168027451,
+    "fdrDonut": 0.9999970351572397,
+    "fdrH": 0.9999993564238107,
+    "fdrV": 0.9999993975747486
+   },
    "postprocessed_pixels_10000_identical": false,
    "enriched_pixels_10000_juicer": 43661,
    "enriched_pixels_10000_gb": 43661,
@@ -161,6 +186,12 @@
     "fdrH",
     "fdrV"
    ],
+   "enriched_pixels_10000_spearman": {
+    "fdrBL": 0.9999990861103056,
+    "fdrDonut": 0.9999964467253021,
+    "fdrH": 0.9999991223843613,
+    "fdrV": 0.999999889105509
+   },
    "enriched_pixels_10000_identical": false,
    "enriched_pixels_10000_identical_as_sets": false,
    "postprocessed_pixels_25000_juicer": 12616,
@@ -173,6 +204,12 @@
     "fdrH",
     "fdrV"
    ],
+   "postprocessed_pixels_25000_spearman": {
+    "fdrBL": 1.0,
+    "fdrDonut": 0.9999999997488661,
+    "fdrH": 0.9999999997489615,
+    "fdrV": 0.9999999999043636
+   },
    "postprocessed_pixels_25000_identical": false,
    "enriched_pixels_25000_juicer": 32789,
    "enriched_pixels_25000_gb": 32789,
@@ -184,6 +221,84 @@
     "fdrH",
     "fdrV"
    ],
+   "enriched_pixels_25000_spearman": {
+    "fdrBL": 1.0,
+    "fdrDonut": 0.9999999998284211,
+    "fdrH": 0.9999999999070663,
+    "fdrV": 0.9999999998600889
+   },
+   "enriched_pixels_25000_identical": false,
+   "enriched_pixels_25000_identical_as_sets": false,
+   "fdr_thresholds_5000_identical": true,
+   "fdr_thresholds_10000_identical": true,
+   "fdr_thresholds_25000_identical": true
+  },
+  {
+   "part": "real",
+   "sample": "CM (Juicer 1 thread)",
+   "genomeblocks": "3.0.0",
+   "threads": 32,
+   "seconds": 99.75504718720913,
+   "peak_mb": 4072.140625,
+   "juicer_seconds": 61339.395522024,
+   "juicer_threads": 1,
+   "note": "CM HiChIP H3K27ac, 114M pairs; Juicer --threads 1",
+   "merged_loops_juicer": 21413,
+   "merged_loops_gb": 21413,
+   "merged_loops_shared": 21413,
+   "merged_loops_max_rel_diff": 0.0,
+   "merged_loops_columns_differing": [],
+   "merged_loops_spearman": {},
+   "merged_loops_identical": true,
+   "postprocessed_pixels_5000_juicer": 11811,
+   "postprocessed_pixels_5000_gb": 11811,
+   "postprocessed_pixels_5000_shared": 11811,
+   "postprocessed_pixels_5000_max_rel_diff": 0.0,
+   "postprocessed_pixels_5000_columns_differing": [],
+   "postprocessed_pixels_5000_spearman": {},
+   "postprocessed_pixels_5000_identical": true,
+   "enriched_pixels_5000_juicer": 41893,
+   "enriched_pixels_5000_gb": 41893,
+   "enriched_pixels_5000_shared": 41893,
+   "enriched_pixels_5000_max_rel_diff": 0.0,
+   "enriched_pixels_5000_columns_differing": [],
+   "enriched_pixels_5000_spearman": {},
+   "enriched_pixels_5000_identical": true,
+   "postprocessed_pixels_10000_juicer": 15029,
+   "postprocessed_pixels_10000_gb": 15029,
+   "postprocessed_pixels_10000_shared": 15029,
+   "postprocessed_pixels_10000_max_rel_diff": 0.0,
+   "postprocessed_pixels_10000_columns_differing": [],
+   "postprocessed_pixels_10000_spearman": {},
+   "postprocessed_pixels_10000_identical": true,
+   "enriched_pixels_10000_juicer": 43661,
+   "enriched_pixels_10000_gb": 43661,
+   "enriched_pixels_10000_shared": 43661,
+   "enriched_pixels_10000_max_rel_diff": 0.0,
+   "enriched_pixels_10000_columns_differing": [],
+   "enriched_pixels_10000_spearman": {},
+   "enriched_pixels_10000_identical": true,
+   "postprocessed_pixels_25000_juicer": 12616,
+   "postprocessed_pixels_25000_gb": 12616,
+   "postprocessed_pixels_25000_shared": 12616,
+   "postprocessed_pixels_25000_max_rel_diff": 0.03333333333333337,
+   "postprocessed_pixels_25000_columns_differing": [
+    "fdrH"
+   ],
+   "postprocessed_pixels_25000_spearman": {
+    "fdrH": 1.0
+   },
+   "postprocessed_pixels_25000_identical": false,
+   "enriched_pixels_25000_juicer": 32789,
+   "enriched_pixels_25000_gb": 32789,
+   "enriched_pixels_25000_shared": 32789,
+   "enriched_pixels_25000_max_rel_diff": 0.03333333333333337,
+   "enriched_pixels_25000_columns_differing": [
+    "fdrH"
+   ],
+   "enriched_pixels_25000_spearman": {
+    "fdrH": 1.0
+   },
    "enriched_pixels_25000_identical": false,
    "enriched_pixels_25000_identical_as_sets": false,
    "fdr_thresholds_5000_identical": true,

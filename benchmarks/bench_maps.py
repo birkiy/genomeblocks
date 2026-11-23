@@ -22,7 +22,8 @@ with feather's rule (see genomeblocks/_maps.py; long ends as 1-bp intervals at t
 run_pipeline.sh's MAPS part (MAPS.py, MAPS_regression_and_peak_caller.r, MAPS_peak_formatting.r; hg38, chr1-22 +
 chrX, binning_range 1 Mb, pospoisson). Writing those files is timed separately ("split"); genomeblocks' time
 includes reading the pairs file. Compared: the tested bin pairs (set, counts, row order), the largest relative
-difference of expected, P and fdr, the calls, and MAPS's sig3Dinteractions.bedpe line by line. genomeblocks reads
+difference of expected, P and fdr, the Spearman correlation of P, the calls, and MAPS's sig3Dinteractions.bedpe
+line by line; a real row records the genomeblocks version it was measured with. genomeblocks reads
 the peaks inside the timed call with ``Loci.make(path, sort=False, on_duplicate="first")``: in file order, as MAPS
 reads them (its peak bins depend on the first peak), each interval once (a repeat adds no peak bin).
 """
@@ -169,6 +170,7 @@ def run_maps(feather_dir, name, peaks, features, out):
 def compare(res, ref, name, tmp):
     """Agreement of a gb.maps result with a MAPS output directory."""
     import pandas as pd
+    from scipy.stats import spearmanr
     T = res.tested
     A = T.anchors
     G = pd.DataFrame({"chr": A.chroms[T.a].astype(str), "bin1_mid": A.starts[T.a], "bin2_mid": A.starts[T.b],
@@ -196,6 +198,7 @@ def compare(res, ref, name, tmp):
                max_rel_expected=rel(m.expected2.to_numpy(), m.expected_gb.to_numpy()),
                max_rel_P=rel(m.p_val_reg2.to_numpy(), m.P_gb.to_numpy()),
                max_rel_fdr=rel(m.fdr.to_numpy(), m.fdr_gb.to_numpy()),
+               spearman_P=float(spearmanr(m.p_val_reg2, m.P_gb, nan_policy="omit").statistic),
                calls_ref=int(cr.sum()), calls_gb=int(cg.sum()), calls_shared=int((cr & cg).sum()))
     mine = res.write(str(tmp), f"{name}.5k")["bedpe"]
     theirs = f"{ref}/{name}.5k.2.sig3Dinteractions.bedpe"
@@ -248,6 +251,7 @@ if __name__ == "__main__":
             res = gb.maps(s.pairs, peaks_loci(s.peaks), features=s.features, verbose=True)
             with tempfile.TemporaryDirectory(dir=DATA) as d:
                 agree = compare(res, s.maps_dir, getattr(s, "maps_name", "") or s.name, Path(d))
-            rec.add(part="real", sample=s.name, seconds=t["seconds"], peak_mb=t["peak_mb"],
-                    maps_seconds=float(s.maps_seconds), note=str(getattr(s, "note", "")), **agree)
+            rec.add(part="real", sample=s.name, genomeblocks=gb.__version__, seconds=t["seconds"],
+                    peak_mb=t["peak_mb"], maps_seconds=float(s.maps_seconds), note=str(getattr(s, "note", "")),
+                    **agree)
     rec.save()

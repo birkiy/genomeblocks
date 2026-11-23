@@ -16,7 +16,9 @@ genomeblocks reads the peaks with ``Loci.make(path, on_duplicate="first")`` insi
 may repeat an interval, e.g. one row per summit; the peak bins are a set, so the repeats change nothing).
 
 Compared, wherever the FitHiChIP output has them: the tested pairs (set, counts), the largest relative
-difference of P and q, the loop and merged-loop sets, and FitHiChIP's two IGV bedpe files byte for byte.
+difference of P and q and the Spearman correlation of P, the loop and merged-loop sets, the loops' P and q
+(largest relative difference, Spearman correlation of q; from FitHiChIP's loop table), and FitHiChIP's two IGV
+bedpe files byte for byte. A real row records the genomeblocks version it was measured with.
 FitHiChIP's config: IntType=3 BINSIZE=5000 LowDistThr=5000 UppDistThr=10000000 QVALUE=0.01 BiasType=1
 UseP2PBackgrnd=0 MergeInt=1 (FitHiChIP's defaults otherwise), the input as nf-core/hic's FITHICHIP_COOL2MATRIX
 writes it (cooler dump, 1-based bin ids).
@@ -101,17 +103,27 @@ def ends(P):
 def compare(res, ref, tmp):
     """Agreement of a gb.fithichip result with a FitHiChIP FitHiC_BiasCorr directory."""
     import pandas as pd
+    from scipy.stats import spearmanr
     paths = res.write(str(tmp), "gb")
     one = lambda pat: (glob.glob(f"{ref}/{pat}") or [None])[0]
     key = lambda P: set(zip(*(x.tolist() for x in ends(P))))
+    rel = lambda a, b: float(np.max(np.abs(a - b) / np.maximum(np.abs(a), 1e-300)))
     row = {"tested_gb": len(res.tested), "loops_gb": len(res.loops), "merged_gb": len(res.merged)}
     igv, migv = one("*_FitHiC_Q0.01_IGV.bedpe"), one("Merge_Nearby_Interactions/*_MergeNearContacts_IGV.bedpe")
-    S = pd.read_table(one("*_FitHiC_Q0.01.bed"), usecols=[0, 1, 4])
-    sr = set(map(tuple, S.to_numpy().tolist()))
+    S = pd.read_table(one("*_FitHiC_Q0.01.bed"), usecols=["chr1", "s1", "s2", "P-Value_Bias", "Q-Value_Bias"],
+                      float_precision="round_trip")
+    sr = set(map(tuple, S[["chr1", "s1", "s2"]].to_numpy().tolist()))
     M = pd.read_table(one("Merge_Nearby_Interactions/*_MergeNearContacts.bed"), usecols=[0, 1, 4])
     mr = set(map(tuple, M.to_numpy().tolist()))
     row.update(loops_ref=len(sr), loops_shared=len(sr & key(res.loops)), merged_ref=len(mr),
                merged_shared=len(mr & key(res.merged)))
+    c1, s1, s2 = ends(res.loops)
+    L = S.merge(pd.DataFrame({"chr1": c1, "s1": s1, "s2": s2, "P_gb": res.loops.cols["p"],
+                              "Q_gb": res.loops.cols["p_adj"]}), on=["chr1", "s1", "s2"], how="inner")
+    if len(L):                                        # the loops' P and q, from FitHiChIP's loop table
+        row.update(loops_max_rel_P=rel(L["P-Value_Bias"].to_numpy(), L.P_gb.to_numpy()),
+                   loops_max_rel_Q=rel(L["Q-Value_Bias"].to_numpy(), L.Q_gb.to_numpy()),
+                   loops_spearman_Q=float(spearmanr(L["Q-Value_Bias"], L.Q_gb).statistic))
     for name, mine, theirs in (("igv", paths["igv"], igv), ("merged_igv", paths["merged_igv"], migv)):
         a, b = open(mine).read().splitlines(), open(theirs).read().splitlines()
         row[f"{name}_identical"] = filecmp.cmp(mine, theirs, shallow=False)
@@ -125,10 +137,10 @@ def compare(res, ref, tmp):
         G = pd.DataFrame({"chr1": c1, "s1": s1, "s2": s2, "cc_gb": res.tested.cols["count"],
                           "P_gb": res.tested.cols["p"], "Q_gb": res.tested.cols["p_adj"]})
         m = R.merge(G, on=["chr1", "s1", "s2"], how="inner")
-        rel = lambda a, b: float(np.max(np.abs(a - b) / np.maximum(np.abs(a), 1e-300)))
         row.update(tested_ref=len(R), tested_shared=len(m), counts_equal=bool((m.cc == m.cc_gb).all()),
                    max_rel_P=rel(m["P-Value_Bias"].to_numpy(), m.P_gb.to_numpy()),
-                   max_rel_Q=rel(m["Q-Value_Bias"].to_numpy(), m.Q_gb.to_numpy()))
+                   max_rel_Q=rel(m["Q-Value_Bias"].to_numpy(), m.Q_gb.to_numpy()),
+                   spearman_P=float(spearmanr(m["P-Value_Bias"], m.P_gb).statistic))
     return row
 
 
@@ -160,6 +172,7 @@ if __name__ == "__main__":
             res = gb.fithichip(s.cool, gb.Loci.make(s.peaks, on_duplicate="first"), chrom_sizes=sizes, verbose=True)
             with tempfile.TemporaryDirectory(dir=DATA) as d:
                 agree = compare(res, s.fithichip_dir, Path(d))
-            rec.add(part="real", sample=s.name, seconds=t["seconds"], peak_mb=t["peak_mb"],
-                    fithichip_seconds=float(s.fithichip_seconds), note=str(getattr(s, "note", "")), **agree)
+            rec.add(part="real", sample=s.name, genomeblocks=gb.__version__, seconds=t["seconds"],
+                    peak_mb=t["peak_mb"], fithichip_seconds=float(s.fithichip_seconds),
+                    note=str(getattr(s, "note", "")), **agree)
     rec.save()

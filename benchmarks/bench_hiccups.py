@@ -22,7 +22,8 @@ real sample's .mcool is never written: it is copied (outside the timing) to a te
 which gets the column, serves the timed and the compared run, and is removed afterwards.
 
 Compared, per resolution and for the merged loops: the pixel sets, every number column (largest relative
-difference), and the files byte for byte (Juicer writes the enriched pixels of a multi-threaded run in thread order:
+difference; Spearman correlation of each column that differs), and the files byte for byte (Juicer writes the
+enriched pixels of a multi-threaded run in thread order:
 their rows are compared as sets). With more than one thread Juicer's own fdr* columns change from run to run:
 GPUOutputContainer.updateHistograms is synchronized on a per-tile object, so threads lose histogram counts
 (the thresholds survive, the q-values move by up to a few %); ``*_columns_differing`` lists what differs.
@@ -189,6 +190,7 @@ def _rows(path):
 
 def compare(ref_dir: Path, got_dir: Path) -> dict:
     """Agreement of genomeblocks' files with Juicer's output directory."""
+    from scipy.stats import spearmanr
     row = {}
     names = ["merged_loops.bedpe"] + [f"{k}_{r}.bedpe" for r in RES for k in ("postprocessed_pixels",
                                                                             "enriched_pixels")]
@@ -209,6 +211,8 @@ def compare(ref_dir: Path, got_dir: Path) -> dict:
             # which value columns differ at all: a multi-threaded Juicer run differs from itself in the fdr*
             # columns only (its (chunk, observed) histograms are updated without a lock, so counts get lost)
             row[f"{key}_columns_differing"] = [c for c, dc in zip(cols, (d > 0).any(axis=0)) if dc]
+            row[f"{key}_spearman"] = {c: float(spearmanr(x[:, k], y[:, k]).statistic)
+                                      for k, (c, dc) in enumerate(zip(cols, (d > 0).any(axis=0))) if dc}
         row[f"{key}_identical"] = filecmp.cmp(ref, got, shallow=False)
         if not row[f"{key}_identical"] and name.startswith("enriched"):
             ra = sorted(open(ref).read().splitlines()[2:])
@@ -252,6 +256,8 @@ if __name__ == "__main__":
             print("[skip] Juicer: set JUICER_TOOLS=juicer_tools_2.13.06.jar (and JAVA) to compare")
     if "real" in parts and REAL:
         import pandas as pd
+
+        import genomeblocks as gb
         for s in pd.read_table(REAL).fillna("").itertuples():
             with tempfile.TemporaryDirectory(dir=DATA) as d:
                 mcool = Path(d) / "sample.mcool"                # the input file stays untouched
@@ -260,7 +266,7 @@ if __name__ == "__main__":
                 t = time_gb(mcool, KW_JUICER.format(m=str(mcool), j=s.juicer_dir), THREADS)
                 (Path(d) / "gb").mkdir()
                 agree = exact_run(mcool, s.juicer_dir, Path(d) / "gb")
-            rec.add(part="real", sample=s.name, threads=THREADS, seconds=t["seconds"], peak_mb=t["peak_mb"],
-                    juicer_seconds=float(s.juicer_seconds), juicer_threads=int(s.juicer_threads),
-                    note=str(getattr(s, "note", "")), **agree)
+            rec.add(part="real", sample=s.name, genomeblocks=gb.__version__, threads=THREADS,
+                    seconds=t["seconds"], peak_mb=t["peak_mb"], juicer_seconds=float(s.juicer_seconds),
+                    juicer_threads=int(s.juicer_threads), note=str(getattr(s, "note", "")), **agree)
     rec.save()
