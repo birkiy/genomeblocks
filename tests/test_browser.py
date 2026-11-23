@@ -102,7 +102,7 @@ def _unpack(p):
 
 def test_view_payload_and_html(tmp_path, genes, cre, arch, bw_path):
     v = (View(arch, genes=genes, samples=["S1"]).signal("ATAC", {"S1": bw_path})
-         .intervals("peaks", {"S1": cre.to_pandas()}).cres().loops().genes())
+         .intervals("peaks", {"S1": cre}).cres().loops().genes())
     v.region("GENE_B", gene="GENE_B").region("split", "chr1:0-5 kb chr2:1-6 kb").mark("m", "chr1", 1000)
     D, parts = v._payload()
     assert np.cumsum(_unpack(D["genes"]["start"])).tolist() == [1000, 10_000, 20_000]     # 0-based gene starts
@@ -113,6 +113,6 @@ def test_view_payload_and_html(tmp_path, genes, cre, arch, bw_path):
     sizes = v.save(str(tmp_path / "v.html"))
     assert sizes["total"] > 1000 and (tmp_path / "v.html").read_text().startswith("<!doctype html>")
     assert "<iframe" in v._repr_html_()
-    assert len(View(cre=cre.to_pandas()).to_html()[0]) > 1000
+    assert len(View(cre=cre).to_html()[0]) > 1000
     with pytest.raises(ValueError, match="Architecture or cre"):
         View()
