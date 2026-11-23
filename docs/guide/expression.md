@@ -9,10 +9,10 @@ nav_order: 3.5
 {: .no_toc }
 
 RNA-seq quantifications as one features × samples table whose rows *are* the
-rows of your `Genes` tables — read from salmon, kallisto, RSEM, featureCounts,
-STAR, HTSeq, nf-core matrices or any frame, summarised from transcripts to genes
-exactly as tximport does, normalised as edgeR and DESeq2 do, and joined back to
-CREs by row number.
+records of your `Genes` tables — read from salmon, kallisto, RSEM,
+featureCounts, STAR, HTSeq, nf-core matrices, Human Protein Atlas tables or any
+frame, summarised from transcripts to genes as tximport does, normalised as
+edgeR and DESeq2 do, and joined back to CREs by row number.
 {: .fs-5 .fw-300 }
 
 ## Table of contents
@@ -26,26 +26,27 @@ CREs by row number.
 ## What it is
 {: .sec-navy }
 
-An `Expression` holds one or more **layers** — float64 arrays of shape
-`(features, samples)` — plus a sample table. Built with `genes=`, its rows are
-exactly the rows of `genes.genes` (or `genes.transcripts`), so `E.counts[i]`
-is gene row `i`, a mask over genes selects the same rows in `genes.get_tss()`,
-and nothing is ever merged on an id again.
+An `Expression` holds one or more **layers** — read-only float64 arrays of
+shape `(features, samples)` — plus a sample table. Built with `genes=`, its
+rows are exactly the records of `genes.genes` (or `genes.transcripts`), so
+`E.counts[i]` is gene record `i`, a mask over genes selects the same records
+in the annotation, and nothing is ever merged on an id again.
 
 | Attribute | What it holds |
 |---|---|
 | `E.counts`, `E.tpm`, `E.length`, `E.layers[name]` | `(n, m)` arrays: `counts` always; `tpm` and `length` (effective length per feature per sample) when the quantifier gives them |
 | `E.samples` | a pandas DataFrame indexed by sample name, in column order — your metadata lives here |
-| `E.rows`, `E.table`, `E.level` | the `Genes` or `Loci` the rows line up with, its row table, and `'gene'` / `'transcript'` / `'loci'` |
-| `E.ids`, `E.names` | the table's ids (`gene_id`, `transcript_id` or uid) and gene names, one per row |
+| `E.rows`, `E.table`, `E.level` | the `Genes` or `Loci` the rows line up with, its row table (`genes.genes`, `genes.transcripts` or the `Loci`), and `'gene'` / `'transcript'` / `'loci'` |
+| `E.ids`, `E.names` | the table's ids (`gene_id`, `transcript_id`, or the Loci name or uid) and gene names, one per row |
 | `E.missing`, `E.unmatched` | rows the input did not quantify (NaN in every layer); input ids that matched no row (dropped, counted) |
 
 ```python
+import numpy as np
 import genomeblocks as gb
 
-genes = gb.Genes.make("gencode.v44.annotation.gtf")
-E = gb.Expression.make([f"salmon/{s}/quant.sf" for s in ("WT_1", "WT_2", "WT_3", "KO_1", "KO_2", "KO_3")],
-                       genes=genes, samples="samples.tsv")
+genes = gb.Genes.make("genes.gtf")
+files = [f"salmon/{s}/quant.sf" for s in ("WT_1", "WT_2", "WT_3", "KO_1", "KO_2", "KO_3")]
+E = gb.Expression.make(files, genes=genes, samples="samples.tsv")
 # -> [INFO] Expression: 5 transcripts × 6 samples from 6 salmon files; layers counts, tpm, length
 # -> [INFO] Aligned to genes.transcripts by transcript_id, pipe header cut + version stripped: 4/5 input ids matched (1 dropped); 0 of 4 rows not quantified
 # -> [INFO] Summarised 4 transcripts to 3 genes (length_scaled_tpm)
@@ -83,10 +84,9 @@ but not in the GTF.
 A gene the input never mentions (see the gene-name CSV below) is NaN in every
 layer and `True` in `E.missing`; library sizes and normalisation skip it.
 
-{: .note }
-> Differential expression — `E.de(...)` and the `de` backend family (DESeq2,
-> edgeR, limma) — is the next release. This one reads, aligns, summarises and
-> normalises.
+**Layers are read-only.** Writing into a layer raises numpy's `ValueError`.
+To keep a derived matrix, store it as a new layer: `E.layers["log_cpm"] =
+E.log_cpm()` keeps a read-only copy, and your array stays writable.
 
 ---
 
@@ -96,13 +96,12 @@ layer and `True` in `E.missing`; library sizes and normalisation skip it.
 ```python
 E = gb.Expression.make(source, *, genes=None, loci=None, level=None, how="length_scaled_tpm",
                        samples=None, key="auto", sample_names=None, strand="auto", strict=False,
-                       verbose=True, backend=None)
+                       verbose=True)
 ```
 
 `source` is a glob or list of per-sample files, a `{sample: path}` dict, or
-one or more multi-sample matrices. The format is sniffed from the header
-line; the `tables` backend (polars, else pandas) parses, with identical
-numbers either way.
+one or more multi-sample matrices. Every file is read with polars, and the
+format is sniffed from its first lines.
 
 | Format | File | Layers | Notes |
 |---|---|---|---|
@@ -111,9 +110,12 @@ numbers either way.
 | RSEM | `*.isoforms.results`, `*.genes.results` | counts, tpm, length | level from the header |
 | featureCounts | one file, all samples | counts, length | BAM paths become sample names (`bam/WT_1.sorted.bam` → `WT_1`); the `Chr/Start/End` columns are ignored |
 | STAR | `*ReadsPerGene.out.tab` | counts | `strand="auto"` picks the stranded column with far more reads and says so; `"none"`, `"forward"`, `"reverse"` to choose |
-| HTSeq-count | two columns | counts | the `__no_feature …` rows are dropped and reported |
+| HTSeq-count | two columns | counts | the `__no_feature …` rows are dropped |
 | nf-core/rnaseq | `salmon.merged.gene_counts.tsv`, `…gene_tpm.tsv`, `…transcript_counts.tsv` | from the file name | pass several files of one run together to fill several layers |
-| any matrix | TSV / CSV / parquet: an id column, then numeric sample columns | counts (or from the name) | a `gene_name` / `symbol` column is kept as the names, other text columns are dropped and reported |
+| Human Protein Atlas | long table: `Gene`, `Gene name`, a sample column (`Tissue`, `Cell line`, ...), `nTPM` or `nCPM` | ntpm (or ncpm) | pivoted to genes × samples |
+| any matrix | tab-, comma- or whitespace-separated text, or parquet: an id column, then numeric sample columns | counts (or from the file name) | a `gene_name` / `symbol` column is kept as the names; other text columns are dropped with a warning |
+
+Text files may be gzipped, and any of these may come alone in a `.zip`.
 
 ```python
 F = gb.Expression.make("counts.featureCounts.txt", genes=genes)
@@ -122,9 +124,8 @@ F = gb.Expression.make("counts.featureCounts.txt", genes=genes)
 F.sample_names, F.length[:, 0]
 # -> (['WT_1', 'WT_2', 'WT_3', 'KO_1', 'KO_2', 'KO_3'], array([1800.,  800., 9800.]))
 
-gb.Expression.make("star/*.ReadsPerGene.out.tab", genes=genes)
-# -> [INFO] Expression: 3 features × 6 samples from 6 star files; layers counts
-# -> [INFO]   STAR strand=auto: reverse-stranded counts (column 4; the other strand has far fewer reads) — 6 files
+S = gb.Expression.make("star/*.ReadsPerGene.out.tab", genes=genes)
+# -> [INFO] Expression: 3 features × 6 samples from 6 star files; layers counts; STAR strand=auto: reverse-stranded counts (column 4; the other strand has far fewer reads) — 6 files
 # -> [INFO] Aligned to genes.genes by gene_id: 3/3 input ids matched; 0 of 3 rows not quantified
 
 N = gb.Expression.make(["nfcore/salmon.merged.gene_counts.tsv", "nfcore/salmon.merged.gene_tpm.tsv"], genes=genes)
@@ -132,15 +133,15 @@ N = gb.Expression.make(["nfcore/salmon.merged.gene_counts.tsv", "nfcore/salmon.m
 # -> [INFO] Aligned to genes.genes by gene_id: 3/3 input ids matched; 0 of 3 rows not quantified
 ```
 
-A TPM-only matrix (nf-core's `gene_tpm.tsv` alone, a GTEx table) is a valid
-table whose default layer is `tpm`; `E.counts` on it raises and says what
-needs counts.
+A TPM-only matrix (nf-core's `gene_tpm.tsv` alone, a GTEx or Human Protein
+Atlas table) is a valid table whose default layer is its one layer; `E.counts`
+on it raises `AttributeError`, and so does every method that needs counts.
 
 **Samples.** A glob sorts alphabetically, so KO samples come before WT ones;
 a list keeps its order and a dict names the samples. `sample_names=` renames
-them after the fact. `samples=` is a DataFrame or a TSV / CSV whose first
-column is the sample name; it is joined to the table's samples (a missing one
-raises) and lives in `E.samples`, where you can add columns at any time.
+them. `samples=` is a DataFrame or a TSV / CSV whose first column is the
+sample name; it is joined to the table's samples (a missing one raises) and
+lives in `E.samples`, where you can add columns at any time.
 
 ```python
 gb.Expression.make("salmon/*/quant.sf", verbose=False).sample_names
@@ -186,17 +187,15 @@ P.counts, P.unmatched
 
 `Expression.from_anndata(adata, *, layer=None, genes=None, ...)` reads an
 AnnData of samples (obs) × features (var): `X` (or `layer`) becomes `counts`,
-the other layers come along, `obs` becomes `samples`. `to_anndata()` is the
-exact inverse (it remembers which layer `X` was).
+the other layers come along, `obs` becomes `samples`. To hand a table to a
+library that works on AnnData, build one from the arrays:
 
 ```python
-a = E.to_anndata()
-a
-# -> AnnData object with n_obs × n_vars = 6 × 3
-#        obs: 'condition', 'batch'
-#        var: 'gene_name', 'missing'
-#        uns: 'genomeblocks'
-#        layers: 'tpm', 'length'
+import anndata as ad
+a = ad.AnnData(E.counts.T, obs=E.samples, var=E.to_pandas().set_index("gene_id")[["gene_name"]],
+               layers={"tpm": E.tpm.T, "length": E.length.T})
+a.shape
+# -> (6, 3)
 gb.Expression.from_anndata(a, genes=genes, verbose=False)
 # -> Expression(3 genes × 6 samples, layers=[counts, tpm, length], aligned to genes.genes)
 ```
@@ -216,8 +215,8 @@ file that mixes versioned and pipe-headed ids still lands on one rule:
 | Rule | Matches |
 |---|---|
 | `gene_id` / `transcript_id` | exactly as written |
-| pipe header cut | `ENST…\|ENSG…\|…\|TP53-201\|TP53\|…` (a salmon index built without `--gencode`) cut at the first `\|` |
-| version stripped | `ENSG00000141510.17` ↔ `ENSG00000141510`, on both sides; GENCODE's `_PAR_Y` genes stay apart |
+| pipe header cut | `ENST…|ENSG…|…|TP53-201|TP53|…` (a salmon index built without `--gencode`) cut at the first `|` |
+| version stripped | `ENSG00000141510.17` ↔ `ENSG00000141510`, on both sides; GENCODE's `_PAR_Y` genes stay apart from their X copies |
 | `gene_name` | a symbol-keyed table (gene level only; a duplicated symbol takes its first gene row) |
 
 `key=` forces one (`"gene_id"`, `"transcript_id"`, `"gene_name"`); the rule
@@ -227,7 +226,6 @@ land on one gene are summed. `strict=True` turns unmatched ids into an error.
 ```python
 B = gb.Expression.make("by_name.csv", genes=genes)         # symbol,biotype,WT_1,...; GENE_C absent
 # -> [INFO] Expression: 2 features × 6 samples from matrix (by_name.csv); layers counts
-# -> [INFO]   ignored non-numeric column(s) ['biotype']
 # -> [INFO] Aligned to genes.genes by gene_name: 2/2 input ids matched; 1 of 3 rows not quantified
 B.missing, B.lib_size
 # -> (array([False, False,  True]), array([450., 440., 480., 300., 310., 435.]))
@@ -250,7 +248,8 @@ U.align(genes=genes)
 **Any `Loci` as the rows.** `loci=` aligns to a CRE table instead — a
 featureCounts run over an SAF of peaks gives a count matrix on the CRE rows,
 matched by the `name` column, the uid or a `chrom:start-end` region in any
-spelling (`key="name"` / `"uid"` / `"region"`):
+spelling (`key="name"` / `"uid"` / `"region"`). `loci=` takes a `Loci`; read
+a file with `Loci.make` first.
 
 ```python
 import pandas as pd
@@ -272,7 +271,7 @@ Pk.counts[:3], Pk.table is cre
 {: .sec-navy }
 
 A transcript-level table aligned to a `Genes` summarises over
-`transcripts['gene']` in a few `np.add.at` calls, and reproduces
+`transcripts.gene` in a few `np.add.at` calls, and reproduces
 `tximport::summarizeToGene` to floating-point precision (the test suite pins
 the numbers against tximport, and the [Benchmarks]({{ '/benchmarks/' | relative_url }})
 page measures it at GENCODE scale):
@@ -287,7 +286,9 @@ Gene TPM is the sum of transcript TPM in every mode. The gene length is the
 TPM-weighted mean of its transcripts' effective lengths; where a gene has no
 abundance in a sample it takes the geometric mean of its lengths in the other
 samples, and where it has none anywhere the plain mean of its transcripts'
-lengths — tximport's `replaceMissingLength`.
+lengths — tximport's `replaceMissingLength`. A gene with no quantified
+transcript is NaN, and the rescaling ignores it, so it leaves every other
+count as it is.
 
 ```python
 T = gb.Expression.make(files, genes=genes, level="transcript", verbose=False)
@@ -343,7 +344,7 @@ E.lib_size
 E.tmm().round(3), E.size_factors().round(3)
 # -> (array([0.711, 0.697, 0.703, 2.025, 2.025, 0.701]), array([0.709, 0.775, 0.803, 1.347, 1.392, 1.209]))
 E.log_cpm(norm="tmm").round(2)
-# -> array([[18.91, 19.1 , 19.02, 18.91, 18.91, 19.75],
+# -> array([[18.91, 19.1 , 19.01, 18.91, 18.91, 19.75],
 #           [19.8 , 19.73, 19.76, 12.21, 12.21, 19.05],
 #           [12.21, 12.21, 12.21, 12.21, 12.21, 12.21]])
 E.filter_by_expr("condition"), E.filter_by_expr()
@@ -359,7 +360,11 @@ lengths.)
 ## Looking things up and subsetting
 {: .sec-navy }
 
-A gene name, a gene id or a uid is a key; a layer name picks the values.
+A gene name, a gene id or a uid is a key; a layer name picks the values. On a
+table aligned to the genes of a `Genes`, keys resolve as `genes[key]` does:
+an exact `gene_id` first, then the gene name ignoring case and the gene id
+ignoring case and version. A key that names two or more genes raises
+`KeyError` listing them, so a duplicated symbol never picks one silently.
 
 ```python
 E["GENE_A"]                            # a Series over the samples, from the default layer
@@ -371,6 +376,8 @@ E["GENE_A"]                            # a Series over the samples, from the def
 #    KO_2    310.000000
 #    KO_3    269.139551
 #    Name: GENE_A, dtype: float64
+E["gene_a"].equals(E["G1.3"])          # case and version are ignored
+# -> True
 E[["GENE_A", "G2"]].round(2)           # a frame, features × samples
 # -> sample    WT_1    WT_2    WT_3   KO_1   KO_2    KO_3
 #    GENE_A  157.87  172.52  178.76  300.0  310.0  269.14
@@ -392,8 +399,9 @@ E.lookup(["GENE_B", "GENE_A"], E.tpm.mean(axis=1))
 
 **Subsets.** `E[:, mask]`, `E[:, names]` and `take_samples` keep the row
 alignment; `E[mask]`, `E[rows]` and `take` drop it, because the result no
-longer lines up with the whole gene table (ids and names stay). Masks over
-genes are meant for the TSS table and for results, not for `E`.
+longer lines up with the whole record table (ids and names stay). To keep a
+gene subset aligned, subset the annotation too and align to it:
+`E.align(genes=genes.take(rows))`.
 
 ```python
 K = E[:, E.samples.condition == "KO"]
@@ -410,20 +418,32 @@ S, S.rows, S.ids
 {: .sec-navy }
 
 This is what the alignment buys: every per-gene vector is already in
-`genes.genes` order, so it drops onto the TSS table as a column, a mask over
-genes selects promoters, and set algebra does the rest.
+`genes.genes` order, so a mask over genes selects their promoter windows, and
+set algebra does the rest. A gene's promoter is row `genes.genes.tss[g]` of
+`genes.promoters(r)`.
 
 ```python
-tss = genes.get_tss()
-tss["tpm"] = E.tpm.mean(axis=1)        # one value per gene row — no join
+tpm = E.tpm.mean(axis=1)               # one value per gene record — no join
+on = tpm > 1e5
+prom_on = genes.promoters(1000).take(np.unique(genes.genes.tss[on]))
+(cre & prom_on).to_records()           # CREs at promoters of expressed genes
+# -> [('chr1', 900, 1100, '+'), ('chr1', 1900, 2100, '-'), ('chr1', 9950, 10050, '.'), ('chr1', 10900, 11100, '-')]
+```
+
+Several genes can share a start, so putting a per-gene value on the start
+table needs a reduction; here the highest value per start:
+
+```python
+best = np.full(len(genes.tss), np.nan)
+np.fmax.at(best, genes.genes.tss, tpm)
+starts = np.unique(genes.genes.tss)
+tss = genes.tss.take(starts)
+tss["tpm"] = best[starts]
 tss.to_pandas()
-# ->   chrom  start    end strand gene_name gene_id  gene            tpm
-#    0  chr1   1000   1001      +    GENE_A      G1     0  411571.043145
-#    1  chr1  10999  11000      -    GENE_B      G2     1  510642.732256
-#    2  chr2  20000  20001      +    GENE_C      G3     2       0.000000
-on = E.tpm.mean(axis=1) > 1e5
-(cre & tss[on].slop(1000)).to_records()               # CREs at promoters of expressed genes
-# -> [('chr1', 900, 1100, '.'), ('chr1', 1900, 2100, '.'), ('chr1', 9950, 10050, '.'), ('chr1', 10900, 11100, '.')]
+# ->   chrom  start    end strand            tpm
+#    0  chr1   1000   1001      +  411571.043145
+#    1  chr1  10999  11000      -  510642.732256
+#    2  chr2  20000  20001      +       0.000000
 ```
 
 After `A.annotate(genes)` every vertex of an
@@ -431,14 +451,14 @@ After `A.annotate(genes)` every vertex of an
 name in `A.vp.gene`; `lookup` turns that into a vertex column:
 
 ```python
-A = (gb.Architecture.make(cre, "loops.bedpe", r=100).add_mcool("hic.mcool", resolution=5000)
-       .normalize().annotate(genes))
+A = gb.Architecture.make(cre, gb.Pairs.make("loops.bedpe"), r=100, verbose=False).annotate(genes, verbose=False)
 A.vp.gene
 # -> array(['GENE_A', 'GENE_A', 'GENE_A', 'GENE_B', 'GENE_B', 'GENE_A', ''], dtype=object)
-A.vp["tpm"] = E.lookup(A.vp.gene, E.tpm.mean(axis=1))
+A.vp["tpm"] = E.lookup(A.vp.gene, tpm)
 A.vp["tpm"]
-# -> array([411571.04314533, 411571.04314533, 411571.04314533, 510642.7322565 , 510642.7322565 , 411571.04314533, nan])
-genes.rows(["GENE_A", "nope"], missing=-1)             # new: unknown names as -1 instead of KeyError
+# -> array([411571.04314533, 411571.04314533, 411571.04314533, 510642.7322565 ,
+#           510642.7322565 , 411571.04314533,             nan])
+genes.rows(["GENE_A", "nope"], missing=-1)             # unknown names as -1 instead of KeyError
 # -> array([ 0, -1])
 ```
 
@@ -473,7 +493,12 @@ pl.DataFrame(E).shape, E.to_polars("length").shape
 # -> ((3, 8), (3, 8))
 E.describe().loc[["aligned to", "id rule", "counts from"], "value"].tolist()
 # -> ['genes.genes', 'transcript_id, pipe header cut + version stripped', 'length_scaled_tpm']
+E.describe(min_value=200).loc["rows >= 200 per sample min / median / max", "value"]
+# -> '1 / 1 / 1'
 ```
+
+`describe(min_value=)` adds the number of rows at or above `min_value` per
+sample, as min / median / max over the samples.
 
 `save(dir)` writes a directory of parquet files; `load(dir, genes=…)` reads
 it back and re-aligns by id, `load(dir)` leaves it unaligned.
@@ -494,7 +519,7 @@ gb.Expression.load("expr"), gb.Expression.load("expr", genes=genes)
 {: .sec-navy }
 
 - [Expression API]({{ '/api/expression/' | relative_url }}) — every method and argument.
-- [Genes]({{ '/guide/genes/' | relative_url }}) — the tables the rows line up with; `get_tss`, `annotations`, `select_isoforms`.
+- [Genes]({{ '/guide/genes/' | relative_url }}) — the tables the rows line up with; `promoters`, `annotations`, `select_isoforms`.
 - [Architecture]({{ '/guide/architecture/' | relative_url }}) — `annotate` and `vp` columns.
 - [Benchmarks]({{ '/benchmarks/' | relative_url }}) — reading, summarising and normalising against tximport, edgeR and DESeq2.
-- [Interoperability]({{ '/interoperability/' | relative_url }}) — frames, AnnData and the protocols.
+- [Interoperability]({{ '/interoperability/' | relative_url }}) — frames and the protocols.

@@ -1,74 +1,143 @@
-<svg class="gbd" viewBox="0 0 880 232" role="img" aria-label="Pairs.make is the one BEDPE parser: it reads the file through the tables backend into two row-aligned Loci, anchor a and anchor b, plus name / score columns; Architecture.make, the browser and Pairs.overlapping all consume that table." xmlns="http://www.w3.org/2000/svg">
-<rect class="bx dark" x="20" y="30" width="214" height="172" rx="8"></rect>
+<svg class="gbd" viewBox="0 0 940 284" role="img" aria-label="Pairs.make reads a BEDPE with polars, keeps each distinct anchor interval once in P.anchors (a Loci) and stores, per loop, the rows of its two anchors in P.a and P.b, with name and score in P.cols; Architecture.make, the browser and Pairs.overlaps take that table." xmlns="http://www.w3.org/2000/svg">
+<rect class="bx dark" x="20" y="30" width="262" height="224" rx="8"></rect>
 <text class="cap" x="34" y="50">LOOPS.BEDPE</text>
-<text class="m w" x="34" y="74">chr8 127.73M  chr8 127.80M  l1 5</text>
-<text class="m w" x="34" y="94">chr8 127.73M  chr8 128.21M  l2 3</text>
-<text class="m w" x="34" y="114">chr8 127.74M  chr2 41.05M   l3 1</text>
-<text class="m w" x="34" y="134">…</text>
-<text class="s w2" x="34" y="166">any frame with these columns:</text>
-<text class="s w2" x="34" y="182">Pairs.from_frame · as_pairs</text>
-<polyline class="ln" points="236,116 288,116"/>
-<polygon class="hd" points="292.0,116.0 285.8,119.3 285.8,112.7"/>
-<text class="ms" x="264" y="104" text-anchor="middle">Pairs.make</text>
-<text class="ms" x="264" y="132" text-anchor="middle">tables backend</text>
-<rect class="bx purple" x="294" y="30" width="346" height="172" rx="8"></rect>
-<text class="t" x="310" y="52">Pairs</text>
-<text class="s" x="354" y="52">two Loci aligned by row + columns</text>
-<text class="tm" x="310" y="66">P.a</text>
-<text class="s" x="336" y="66">Loci</text>
-<text class="s" x="310" y="82">codes</text>
-<text class="s" x="356" y="82">starts</text>
-<text class="s" x="410" y="82">ends</text>
-<text class="s" x="464" y="82">±</text>
-<text class="tm" x="494" y="66">P.b</text>
-<text class="s" x="520" y="66">Loci</text>
-<text class="s" x="494" y="82">codes</text>
-<text class="s" x="540" y="82">starts</text>
-<text class="s" x="594" y="82">ends</text>
-<text class="s" x="648" y="82">±</text>
-<rect class="chip white" x="304" y="91" width="326" height="18" rx="3"></rect>
-<text class="ms" x="310" y="104">0</text>
-<text class="ms" x="356" y="104">127,73…</text>
-<text class="ms" x="410" y="104">127,73…</text>
-<text class="ms" x="464" y="104">+</text>
-<text class="ms" x="494" y="104">0</text>
-<text class="ms" x="540" y="104">127,80…</text>
-<text class="ms" x="594" y="104">127,80…</text>
-<text class="ms" x="648" y="104">−</text>
-<rect class="chip white" x="304" y="111" width="326" height="18" rx="3"></rect>
-<text class="ms" x="310" y="124">0</text>
-<text class="ms" x="356" y="124">127,73…</text>
-<text class="ms" x="410" y="124">127,73…</text>
-<text class="ms" x="464" y="124">+</text>
-<text class="ms" x="494" y="124">0</text>
-<text class="ms" x="540" y="124">128,21…</text>
-<text class="ms" x="594" y="124">128,21…</text>
-<text class="ms" x="648" y="124">+</text>
-<rect class="bx hl" x="304" y="131" width="326" height="18" rx="3"></rect>
-<text class="ms" x="310" y="144">0</text>
-<text class="ms" x="356" y="144">127,74…</text>
-<text class="ms" x="410" y="144">127,74…</text>
-<text class="ms" x="464" y="144">−</text>
-<text class="ms" x="494" y="144">1</text>
-<text class="ms" x="540" y="144">41,05…</text>
-<text class="ms" x="594" y="144">41,05…</text>
-<text class="ms" x="648" y="144">+</text>
-<text class="m" x="310" y="164">P.cols: name · score · …</text>
-<text class="s" x="310" y="184">is_cis = a.codes == b.codes · distance = |mid2 − mid1|, ∞ across chromosomes</text>
-<rect class="bx" x="690" y="22" width="170" height="50" rx="8"></rect>
-<text class="tm" x="775" y="44" text-anchor="middle">Architecture.make</text>
-<text class="s" x="775" y="60" text-anchor="middle">anchors (mid ± r) → overlap_pairs → edges</text>
-<polyline class="ln" points="642,116 666,116 666,47 684,47"/>
-<polygon class="hd" points="688.0,47.0 681.8,50.3 681.8,43.7"/>
-<rect class="bx" x="690" y="84" width="170" height="50" rx="8"></rect>
-<text class="tm" x="775" y="106" text-anchor="middle">browser · View · igv_html</text>
-<text class="s" x="775" y="122" text-anchor="middle">arcs between anchor midpoints</text>
-<polyline class="ln" points="642,116 666,116 666,109 684,109"/>
-<polygon class="hd" points="688.0,109.0 681.8,112.3 681.8,105.7"/>
-<rect class="bx" x="690" y="146" width="170" height="50" rx="8"></rect>
-<text class="tm" x="775" y="168" text-anchor="middle">Pairs.overlapping(loci)</text>
-<text class="s" x="775" y="184" text-anchor="middle">pairtobed: an anchor touches the set</text>
-<polyline class="ln" points="642,116 666,116 666,171 684,171"/>
-<polygon class="hd" points="688.0,171.0 681.8,174.3 681.8,167.7"/>
-<text class="s" x="690" y="212">every consumer calls as_pairs()</text>
+<text class="ms w" x="34" y="80">chr1</text>
+<text class="ms w" x="94" y="80" text-anchor="end">900</text>
+<text class="ms w" x="128" y="80" text-anchor="end">1100</text>
+<text class="ms w" x="140" y="80">chr1</text>
+<text class="ms w" x="202" y="80" text-anchor="end">4900</text>
+<text class="ms w" x="240" y="80" text-anchor="end">5100</text>
+<text class="ms w" x="258" y="80" text-anchor="middle">l1</text>
+<text class="ms w" x="34" y="104">chr1</text>
+<text class="ms w" x="94" y="104" text-anchor="end">1900</text>
+<text class="ms w" x="128" y="104" text-anchor="end">2100</text>
+<text class="ms w" x="140" y="104">chr1</text>
+<text class="ms w" x="202" y="104" text-anchor="end">10900</text>
+<text class="ms w" x="240" y="104" text-anchor="end">11100</text>
+<text class="ms w" x="258" y="104" text-anchor="middle">l2</text>
+<text class="ms w" x="34" y="128">chr1</text>
+<text class="ms w" x="94" y="128" text-anchor="end">900</text>
+<text class="ms w" x="128" y="128" text-anchor="end">1100</text>
+<text class="ms w" x="140" y="128">chr2</text>
+<text class="ms w" x="202" y="128" text-anchor="end">500</text>
+<text class="ms w" x="240" y="128" text-anchor="end">600</text>
+<text class="ms w" x="258" y="128" text-anchor="middle">l3</text>
+<text class="ms w" x="34" y="152">chr2</text>
+<text class="ms w" x="94" y="152" text-anchor="end">500</text>
+<text class="ms w" x="128" y="152" text-anchor="end">600</text>
+<text class="ms w" x="140" y="152">chr2</text>
+<text class="ms w" x="202" y="152" text-anchor="end">5000</text>
+<text class="ms w" x="240" y="152" text-anchor="end">5100</text>
+<text class="ms w" x="258" y="152" text-anchor="middle">l4</text>
+<text class="s w2" x="34" y="186">+ score · strand1 · strand2 · col11 …</text>
+<text class="s w2" x="34" y="218">a frame: Pairs.from_frame</text>
+<text class="s w2" x="34" y="234">Parquet: Pairs.load</text>
+<polyline class="ln" points="284,140 332,140"/>
+<polygon class="hd" points="336.0,140.0 329.8,143.3 329.8,136.7"/>
+<text class="ms" x="310" y="128" text-anchor="middle">make</text>
+<text class="ms" x="310" y="158" text-anchor="middle">polars</text>
+<rect class="bx purple" x="338" y="30" width="404" height="224" rx="8"></rect>
+<text class="t" x="352" y="52">Pairs</text>
+<text class="s" x="398" y="52">each anchor once, each loop by row</text>
+<text class="tm" x="352" y="76">P.anchors</text>
+<text class="s" x="430" y="76">a Loci</text>
+<text class="s" x="352" y="90">row</text>
+<text class="s" x="384" y="90">chrom</text>
+<text class="s" x="462" y="90" text-anchor="end">start</text>
+<text class="s" x="508" y="90" text-anchor="end">end</text>
+<text class="s" x="526" y="90" text-anchor="middle">±</text>
+<rect class="chip white" x="346" y="97" width="192" height="15" rx="3"></rect>
+<text class="ms" x="352" y="109">0</text>
+<text class="m" x="384" y="109">chr1</text>
+<text class="m" x="462" y="109" text-anchor="end">900</text>
+<text class="m" x="508" y="109" text-anchor="end">1100</text>
+<text class="m" x="526" y="109" text-anchor="middle">+</text>
+<rect class="chip white" x="346" y="115" width="192" height="15" rx="3"></rect>
+<text class="ms" x="352" y="127">1</text>
+<text class="m" x="384" y="127">chr1</text>
+<text class="m" x="462" y="127" text-anchor="end">900</text>
+<text class="m" x="508" y="127" text-anchor="end">1100</text>
+<text class="m" x="526" y="127" text-anchor="middle">−</text>
+<rect class="chip white" x="346" y="133" width="192" height="15" rx="3"></rect>
+<text class="ms" x="352" y="145">2</text>
+<text class="m" x="384" y="145">chr1</text>
+<text class="m" x="462" y="145" text-anchor="end">1900</text>
+<text class="m" x="508" y="145" text-anchor="end">2100</text>
+<text class="m" x="526" y="145" text-anchor="middle">+</text>
+<rect class="chip white" x="346" y="151" width="192" height="15" rx="3"></rect>
+<text class="ms" x="352" y="163">3</text>
+<text class="m" x="384" y="163">chr1</text>
+<text class="m" x="462" y="163" text-anchor="end">4900</text>
+<text class="m" x="508" y="163" text-anchor="end">5100</text>
+<text class="m" x="526" y="163" text-anchor="middle">−</text>
+<rect class="chip white" x="346" y="169" width="192" height="15" rx="3"></rect>
+<text class="ms" x="352" y="181">4</text>
+<text class="m" x="384" y="181">chr1</text>
+<text class="m" x="462" y="181" text-anchor="end">10900</text>
+<text class="m" x="508" y="181" text-anchor="end">11100</text>
+<text class="m" x="526" y="181" text-anchor="middle">+</text>
+<rect class="bx hl" x="346" y="187" width="192" height="15" rx="3"></rect>
+<text class="ms" x="352" y="199">5</text>
+<text class="m" x="384" y="199">chr2</text>
+<text class="m" x="462" y="199" text-anchor="end">500</text>
+<text class="m" x="508" y="199" text-anchor="end">600</text>
+<text class="m" x="526" y="199" text-anchor="middle">+</text>
+<rect class="chip white" x="346" y="205" width="192" height="15" rx="3"></rect>
+<text class="ms" x="352" y="217">6</text>
+<text class="m" x="384" y="217">chr2</text>
+<text class="m" x="462" y="217" text-anchor="end">5000</text>
+<text class="m" x="508" y="217" text-anchor="end">5100</text>
+<text class="m" x="526" y="217" text-anchor="middle">+</text>
+<text class="tm" x="566" y="76">loops</text>
+<text class="ms" x="692" y="76" text-anchor="middle">P.cols</text>
+<text class="s" x="566" y="90">i</text>
+<text class="s" x="606" y="90" text-anchor="middle">P.a</text>
+<text class="s" x="640" y="90" text-anchor="middle">P.b</text>
+<text class="s" x="674" y="90" text-anchor="middle">name</text>
+<text class="s" x="712" y="90" text-anchor="middle">score</text>
+<rect class="chip white" x="560" y="97" width="172" height="15" rx="3"></rect>
+<text class="ms" x="566" y="109">0</text>
+<text class="m" x="606" y="109" text-anchor="middle">0</text>
+<text class="m" x="640" y="109" text-anchor="middle">3</text>
+<text class="m" x="674" y="109" text-anchor="middle">l1</text>
+<text class="m" x="712" y="109" text-anchor="middle">5</text>
+<rect class="chip white" x="560" y="115" width="172" height="15" rx="3"></rect>
+<text class="ms" x="566" y="127">1</text>
+<text class="m" x="606" y="127" text-anchor="middle">2</text>
+<text class="m" x="640" y="127" text-anchor="middle">4</text>
+<text class="m" x="674" y="127" text-anchor="middle">l2</text>
+<text class="m" x="712" y="127" text-anchor="middle">3</text>
+<rect class="chip white" x="560" y="133" width="172" height="15" rx="3"></rect>
+<text class="ms" x="566" y="145">2</text>
+<text class="m" x="606" y="145" text-anchor="middle">1</text>
+<rect class="bx hl" x="630" y="134" width="20" height="13" rx="3"></rect>
+<text class="m" x="640" y="145" text-anchor="middle">5</text>
+<text class="m" x="674" y="145" text-anchor="middle">l3</text>
+<text class="m" x="712" y="145" text-anchor="middle">1</text>
+<rect class="chip white" x="560" y="151" width="172" height="15" rx="3"></rect>
+<text class="ms" x="566" y="163">3</text>
+<rect class="bx hl" x="596" y="152" width="20" height="13" rx="3"></rect>
+<text class="m" x="606" y="163" text-anchor="middle">5</text>
+<text class="m" x="640" y="163" text-anchor="middle">6</text>
+<text class="m" x="674" y="163" text-anchor="middle">l4</text>
+<text class="m" x="712" y="163" text-anchor="middle">2</text>
+<text class="s" x="560" y="190">anchor row 5 ends l3 and</text>
+<text class="s" x="560" y="204">starts l4: one interval,</text>
+<text class="s" x="560" y="218">two read-only pointers</text>
+<text class="s" x="352" y="240">is_cis, distance: once per anchor, indexed by P.a / P.b</text>
+<rect class="bx" x="762" y="30" width="170" height="54" rx="8"></rect>
+<text class="tm" x="847" y="54" text-anchor="middle">Architecture.make</text>
+<text class="s" x="847" y="70" text-anchor="middle">CREs per anchor window</text>
+<polyline class="ln" points="744,140 752,140 752,57 756,57"/>
+<polygon class="hd" points="760.0,57.0 753.8,60.3 753.8,53.7"/>
+<rect class="bx" x="762" y="115" width="170" height="54" rx="8"></rect>
+<text class="tm" x="847" y="139" text-anchor="middle">browser(…)</text>
+<text class="s" x="847" y="155" text-anchor="middle">arcs from mids1 to mids2</text>
+<polyline class="ln" points="744,140 752,140 752,142 756,142"/>
+<polygon class="hd" points="760.0,142.0 753.8,145.3 753.8,138.7"/>
+<rect class="bx" x="762" y="200" width="170" height="54" rx="8"></rect>
+<text class="tm" x="847" y="224" text-anchor="middle">P.overlaps(region)</text>
+<text class="s" x="847" y="240" text-anchor="middle">loops touching the region</text>
+<polyline class="ln" points="744,140 752,140 752,227 756,227"/>
+<polygon class="hd" points="760.0,227.0 753.8,230.3 753.8,223.7"/>
 </svg>

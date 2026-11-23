@@ -1,64 +1,70 @@
-<svg class="gbd" viewBox="0 0 880 262" role="img" aria-label="Two tables read separately carry their own Genome and codes; when they meet, Loci._check maps the right-hand names onto the left-hand codes, appends unseen names to the left Genome, and re-codes the right-hand codes column, so the engine compares integers on one Genome." xmlns="http://www.w3.org/2000/svg">
-<rect class="bx green" x="20" y="20" width="236" height="150" rx="8"></rect>
+<svg class="gbd" viewBox="0 0 940 306" role="img" aria-label="Two tables read separately carry their own Genome and codes; when they meet, Loci._check first runs the naming check, then maps the right-hand names onto the left-hand codes, appends unseen names to the left Genome, and builds a re-coded twin of the right-hand table that shares its coordinates, so the kernels compare integers on one Genome." xmlns="http://www.w3.org/2000/svg">
+<rect class="bx green" x="20" y="20" width="230" height="196" rx="8"></rect>
 <text class="tm" x="36" y="44">a</text>
 <text class="s" x="56" y="44">Loci · its own Genome</text>
-<rect class="chip white" x="36" y="56" width="204" height="22" rx="11"></rect>
-<text class="ms" x="138" y="71" text-anchor="middle">Genome a:  chr2 → 0 · chr1 → 1</text>
-<text class="s" x="36" y="100">code</text>
-<text class="s" x="90" y="100">start</text>
-<text class="s" x="150" y="100">end</text>
-<text class="m" x="36" y="120">0</text>
-<text class="m" x="90" y="120">10</text>
-<text class="m" x="150" y="120">20</text>
-<text class="m" x="36" y="140">1</text>
-<text class="m" x="90" y="140">5</text>
-<text class="m" x="150" y="140">9</text>
-<text class="ms" x="200" y="120">chr2</text>
-<text class="ms" x="200" y="140">chr1</text>
-<rect class="bx" x="624" y="20" width="236" height="150" rx="8"></rect>
-<text class="tm" x="640" y="44">b</text>
-<text class="s" x="660" y="44">Loci · another Genome</text>
-<rect class="chip white" x="640" y="56" width="204" height="22" rx="11"></rect>
-<text class="ms" x="742" y="71" text-anchor="middle">Genome b:  chr1 → 0 · chrX → 1</text>
-<text class="s" x="640" y="100">code</text>
-<text class="s" x="694" y="100">start</text>
-<text class="s" x="754" y="100">end</text>
-<text class="m" x="640" y="120">0</text>
-<text class="m" x="694" y="120">1</text>
-<text class="m" x="754" y="120">6</text>
-<text class="m" x="640" y="140">1</text>
-<text class="m" x="694" y="140">1</text>
-<text class="m" x="754" y="140">6</text>
-<text class="ms" x="804" y="120">chr1</text>
-<text class="ms" x="804" y="140">chrX</text>
-<rect class="bx navy" x="296" y="20" width="288" height="150" rx="8"></rect>
-<text class="tm" x="312" y="44">a &amp; b  →  a._check(b)</text>
-<text class="m" x="312" y="66">lut[c] = a.genome._add(b.genome.names[c])</text>
-<rect class="chip white" x="312" y="78" width="256" height="22" rx="11"></rect>
-<text class="ms" x="440" y="93" text-anchor="middle">chr1 → 1   (already in a)</text>
-<rect class="chip white" x="312" y="104" width="256" height="22" rx="11"></rect>
-<text class="ms" x="440" y="119" text-anchor="middle">chrX → 2   (appended to Genome a)</text>
-<text class="m" x="312" y="146">b.codes [0, 1]  →  lut[b.codes] = [1, 2]</text>
-<text class="s" x="312" y="162">starts, ends, strands, cols: untouched</text>
-<polyline class="ln navy" points="622,95 592,95"/>
-<polygon class="hd navy" points="588.0,95.0 594.2,91.7 594.2,98.3"/>
-<text class="lbl" x="605" y="84" text-anchor="middle">names</text>
-<polyline class="ln navy" points="294,60 262,60"/>
-<polygon class="hd navy" points="258.0,60.0 264.2,56.7 264.2,63.3"/>
-<text class="lbl" x="276" y="50" text-anchor="middle">codes</text>
-<rect class="bx green" x="20" y="190" width="236" height="50" rx="8"></rect>
-<text class="s" x="36" y="210">Genome a, after</text>
-<text class="m" x="36" y="228">chr2 → 0 · chr1 → 1 · chrX → 2</text>
-<polyline class="ln green" points="60,172 60,184"/>
-<polygon class="hd green" points="60.0,188.0 56.7,181.8 63.3,181.8"/>
-<rect class="bx green" x="296" y="190" width="288" height="50" rx="8"></rect>
-<text class="s" x="312" y="210">b′ = b on a&#x27;s Genome, same rows</text>
-<text class="m" x="312" y="228">codes [1, 2] · starts [1, 1] · ends [6, 6]</text>
-<polyline class="ln navy" points="440,172 440,184"/>
-<polygon class="hd navy" points="440.0,188.0 436.7,181.8 443.3,181.8"/>
-<rect class="bx" x="624" y="190" width="236" height="50" rx="8"></rect>
-<text class="s" x="640" y="210">overlap_pairs(a, b′) on integer codes</text>
-<text class="m" x="640" y="228">a &amp; b → a[[1]]: chr1 [5, 9) meets [1, 6)</text>
-<polyline class="ln green" points="586,215 618,215"/>
-<polygon class="hd green" points="622.0,215.0 615.8,218.3 615.8,211.7"/>
+<rect class="chip white" x="36" y="56" width="198" height="22" rx="11"></rect>
+<text class="ms" x="135" y="71" text-anchor="middle">chr2 → 0 · chr1 → 1</text>
+<text class="s" x="36" y="104">code</text>
+<text class="s" x="90" y="104">start</text>
+<text class="s" x="146" y="104">end</text>
+<text class="m" x="36" y="124">0</text>
+<text class="m" x="90" y="124">10</text>
+<text class="m" x="146" y="124">20</text>
+<text class="ms" x="194" y="124">chr2</text>
+<text class="m" x="36" y="144">1</text>
+<text class="m" x="90" y="144">5</text>
+<text class="m" x="146" y="144">9</text>
+<text class="ms" x="194" y="144">chr1</text>
+<rect class="bx" x="690" y="20" width="230" height="196" rx="8"></rect>
+<text class="tm" x="706" y="44">b</text>
+<text class="s" x="726" y="44">Loci · another Genome</text>
+<rect class="chip white" x="706" y="56" width="198" height="22" rx="11"></rect>
+<text class="ms" x="805" y="71" text-anchor="middle">chr1 → 0 · chrX → 1</text>
+<text class="s" x="706" y="104">code</text>
+<text class="s" x="760" y="104">start</text>
+<text class="s" x="816" y="104">end</text>
+<text class="m" x="706" y="124">0</text>
+<text class="m" x="760" y="124">1</text>
+<text class="m" x="816" y="124">6</text>
+<text class="ms" x="864" y="124">chr1</text>
+<text class="m" x="706" y="144">1</text>
+<text class="m" x="760" y="144">1</text>
+<text class="m" x="816" y="144">6</text>
+<text class="ms" x="864" y="144">chrX</text>
+<rect class="bx navy" x="290" y="20" width="360" height="196" rx="8"></rect>
+<text class="tm" x="306" y="44">a &amp; b  →  a._check(b)</text>
+<text class="t" x="306" y="68">1</text>
+<text class="s" x="322" y="68">naming check: both sides in one style (chr…)</text>
+<text class="ms" x="322" y="84">1 vs chr1 would raise ValueError → rename_chroms</text>
+<text class="t" x="306" y="110">2</text>
+<text class="m" x="322" y="110">lut[c] = a.genome._add(b.genome.names[c])</text>
+<rect class="chip white" x="322" y="120" width="150" height="22" rx="11"></rect>
+<text class="ms" x="397" y="135" text-anchor="middle">chr1 → 1  (in a)</text>
+<rect class="chip white" x="480" y="120" width="154" height="22" rx="11"></rect>
+<text class="ms" x="557" y="135" text-anchor="middle">chrX → 2  (appended)</text>
+<text class="t" x="306" y="168">3</text>
+<text class="m" x="322" y="168">b′.codes = lut[b.codes] = [1, 2]</text>
+<text class="s" x="322" y="186">starts, ends, strands, cols: b&#x27;s own arrays, shared</text>
+<text class="s" x="322" y="202">b′ is kept on b for the next call between a and b</text>
+<polyline class="ln navy" points="688,110 656,110"/>
+<polygon class="hd navy" points="652.0,110.0 658.2,106.7 658.2,113.3"/>
+<text class="lbl" x="670" y="101" text-anchor="middle">names</text>
+<polyline class="ln navy" points="288,131 256,131"/>
+<polygon class="hd navy" points="252.0,131.0 258.2,127.7 258.2,134.3"/>
+<text class="lbl" x="270" y="122" text-anchor="middle">adds</text>
+<rect class="bx green" x="20" y="236" width="230" height="54" rx="8"></rect>
+<text class="s" x="36" y="256">Genome a, after</text>
+<text class="m" x="36" y="276">chr2 → 0 · chr1 → 1 · chrX → 2</text>
+<polyline class="ln green" points="60,218 60,230"/>
+<polygon class="hd green" points="60.0,234.0 56.7,227.8 63.3,227.8"/>
+<rect class="bx green" x="290" y="236" width="360" height="54" rx="8"></rect>
+<text class="s" x="306" y="256">b′ = b on a&#x27;s Genome, same rows; b itself unchanged</text>
+<text class="m" x="306" y="276">codes [1, 2] · starts [1, 1] · ends [6, 6]</text>
+<polyline class="ln navy" points="470,218 470,230"/>
+<polygon class="hd navy" points="470.0,234.0 466.7,227.8 473.3,227.8"/>
+<rect class="bx" x="690" y="236" width="230" height="54" rx="8"></rect>
+<text class="s" x="706" y="256">the kernels compare a and b′</text>
+<text class="m" x="706" y="276">a &amp; b → a&#x27;s row 1</text>
+<polyline class="ln green" points="652,263 684,263"/>
+<polygon class="hd green" points="688.0,263.0 681.8,266.3 681.8,259.7"/>
 </svg>

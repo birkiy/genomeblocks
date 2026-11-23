@@ -1,0 +1,72 @@
+<svg class="gbd" viewBox="0 0 960 384" role="img" aria-label="For every track, giggle fills GIGGLE&#x27;s 2 × 2 table from the overlapping (query interval, track interval) pairs, the query&#x27;s and the track&#x27;s interval counts and the genome size; the Fisher test, GIGGLE&#x27;s odds ratio with its 95% interval and the score follow, one row per track sorted by giggle_score. With ref= a reference set replaces the genome in the second row." xmlns="http://www.w3.org/2000/svg">
+<rect class="chip white" x="96" y="18" width="388" height="24" rx="12"></rect>
+<text class="m" x="290" y="34" text-anchor="middle">n_overlaps: overlapping (query, track) interval pairs</text>
+<text class="s" x="290" y="58" text-anchor="middle">read from the layer runs, bincount by track id</text>
+<polyline class="ln navy" points="156,44 156,66 156,98"/>
+<polygon class="hd navy" points="156.0,102.0 152.7,95.8 159.3,95.8"/>
+<text class="s" x="194" y="94" text-anchor="middle">with track t</text>
+<text class="s" x="390" y="94" text-anchor="middle">without</text>
+<text class="s" x="86" y="128" text-anchor="end">query</text>
+<text class="s" x="86" y="184" text-anchor="end">genome</text>
+<rect class="bx hl" x="96" y="104" width="192" height="52" rx="6"></rect>
+<text class="m" x="106" y="126">n11 = n_overlaps</text>
+<text class="s" x="106" y="144">overlapping pairs</text>
+<rect class="bx" x="292" y="104" width="192" height="52" rx="6"></rect>
+<text class="m" x="302" y="126">n12 = n_query − n11</text>
+<text class="s" x="302" y="144">the rest of the query</text>
+<rect class="bx" x="96" y="160" width="192" height="52" rx="6"></rect>
+<text class="m" x="106" y="182">n21 = n_track − n11</text>
+<text class="s" x="106" y="200">the rest of the track</text>
+<rect class="bx" x="292" y="160" width="192" height="52" rx="6"></rect>
+<text class="m" x="302" y="182">n22 = N − n11 − n12 − n21</text>
+<text class="s" x="302" y="200">the rest of the genome</text>
+<text class="ms" x="20" y="234">N = genome_size / (mean_track_len + mean query length)</text>
+<text class="s" x="20" y="250">N is at least n11 + n12 + n21 · every cell clipped at 0 · all tracks at once</text>
+<rect class="bx page" x="20" y="272" width="470" height="94" rx="8"></rect>
+<text class="cap" x="36" y="292">ref= · A REFERENCE SET REPLACES THE GENOME ROW</text>
+<text class="m" x="36" y="314">n21 = (ref interval, track interval) pairs</text>
+<text class="m" x="36" y="332">n22 = n_ref − n21</text>
+<text class="s" x="36" y="354">adds the columns n_ref and n_ref_overlaps (n21)</text>
+<polyline class="ln navy" points="490,128 510,128 510,38 522,38"/>
+<polygon class="hd navy" points="526.0,38.0 519.8,41.3 519.8,34.7"/>
+<rect class="bx navy" x="530" y="18" width="410" height="40" rx="8"></rect>
+<text class="m" x="735" y="36" text-anchor="middle">stats.fisher(n11, n12, n21, n22, alternative=)</text>
+<text class="s" x="735" y="51" text-anchor="middle">hypergeometric tails, also in log space</text>
+<rect class="chip navy" x="530" y="72" width="112" height="22" rx="11"></rect>
+<text class="m" x="586" y="87" text-anchor="middle">p</text>
+<text class="s" x="650" y="87">two-sided (default), greater or less</text>
+<rect class="chip navy" x="530" y="100" width="112" height="22" rx="11"></rect>
+<text class="m" x="586" y="115" text-anchor="middle">odds_ratio</text>
+<text class="ms" x="650" y="115">((n11+1)/max(1,n12)) / ((n21+1)/(n22+1))</text>
+<rect class="chip navy" x="530" y="128" width="112" height="22" rx="11"></rect>
+<text class="m" x="586" y="143" text-anchor="middle">odds_ratio_low</text>
+<text class="s" x="650" y="143">and odds_ratio_high: its 95% interval</text>
+<rect class="chip navy" x="530" y="156" width="112" height="22" rx="11"></rect>
+<text class="m" x="586" y="171" text-anchor="middle">giggle_score</text>
+<text class="s" x="650" y="171">log2(odds_ratio) · (−log10 p): the sort key</text>
+<text class="cap" x="530" y="210">ONE ROW PER TRACK, SORTED BY giggle_score</text>
+<text class="ms" x="530" y="232">name</text>
+<text class="ms" x="586" y="232">n_overlaps</text>
+<text class="ms" x="676" y="232">odds_ratio</text>
+<text class="ms" x="766" y="232">p</text>
+<text class="ms" x="830" y="232">giggle_score</text>
+<rect class="bx hl" x="524" y="242" width="416" height="22" rx="4"></rect>
+<text class="m" x="530" y="257">t2</text>
+<text class="m" x="586" y="257">3</text>
+<text class="m" x="676" y="257">13.6</text>
+<text class="m" x="766" y="257">0.0136</text>
+<text class="m" x="830" y="257">7.02</text>
+<rect class="bx" x="524" y="268" width="416" height="22" rx="4"></rect>
+<text class="m" x="530" y="283">t1</text>
+<text class="m" x="586" y="283">2</text>
+<text class="m" x="676" y="283">6.70</text>
+<text class="m" x="766" y="283">0.117</text>
+<text class="m" x="830" y="283">2.56</text>
+<rect class="bx" x="524" y="294" width="416" height="22" rx="4"></rect>
+<text class="m" x="530" y="309">t0</text>
+<text class="m" x="586" y="309">0</text>
+<text class="m" x="676" y="309">1.16</text>
+<text class="m" x="766" y="309">1.000</text>
+<text class="m" x="830" y="309">0.00</text>
+<text class="s" x="530" y="340">then the metadata columns, when attached</text>
+</svg>

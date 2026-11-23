@@ -1,78 +1,64 @@
-<svg class="gbd" viewBox="0 0 880 372" role="img" aria-label="A single-window lookup on the numpy point index: rows are sorted by start with a running maximum of their ends; lo is the first row whose running max passes the query start, hi the first start at or past the query end, and only rows lo:hi are tested. Other interval backends answer the same window with their own index and are normalised to the same rows." xmlns="http://www.w3.org/2000/svg">
-<rect class="bx hl" x="426.6" y="18" width="54.6" height="112" rx="4"></rect>
-<text class="t" x="453.9" y="34" text-anchor="middle">query</text>
-<text class="ms" x="453.9" y="48" text-anchor="middle">[qs, qe)</text>
-<rect class="iv fl" x="91.2" y="60" width="70.2" height="12" rx="2"><title>[40, 130)</title></rect>
-<rect class="iv fl" x="130.2" y="104" width="226.2" height="12" rx="2"><title>[90, 380)</title></rect>
-<rect class="iv fl" x="177" y="60" width="46.8" height="12" rx="2"><title>[150, 210)</title></rect>
-<rect class="iv fl" x="239.4" y="60" width="54.6" height="12" rx="2"><title>[230, 300)</title></rect>
-<rect class="iv fl" x="294" y="82" width="93.6" height="12" rx="2"><title>[300, 420)</title></rect>
-<rect class="iv fl" x="340.8" y="60" width="85.8" height="12" rx="2"><title>[360, 470)</title></rect>
-<rect class="iv fg" x="395.4" y="82" width="70.2" height="12" rx="2"><title>[430, 520)</title></rect>
-<rect class="iv fm" x="403.2" y="104" width="15.6" height="12" rx="2"><title>[440, 460)</title></rect>
-<rect class="iv fg" x="450" y="60" width="46.8" height="12" rx="2"><title>[500, 560)</title></rect>
-<rect class="iv fl" x="520.2" y="82" width="78" height="12" rx="2"><title>[590, 690)</title></rect>
-<rect class="iv fl" x="567" y="60" width="85.8" height="12" rx="2"><title>[650, 760)</title></rect>
-<rect class="iv fl" x="621.6" y="82" width="62.4" height="12" rx="2"><title>[720, 800)</title></rect>
-<rect class="iv fl" x="699.6" y="60" width="62.4" height="12" rx="2"><title>[820, 900)</title></rect>
-<rect class="iv fg" x="536" y="25" width="18" height="10" rx="2"></rect>
-<text class="s" x="560" y="34">overlaps the query</text>
-<rect class="iv fm" x="666" y="25" width="18" height="10" rx="2"></rect>
-<text class="s" x="690" y="34">tested, no overlap</text>
-<rect class="iv fl" x="794" y="25" width="18" height="10" rx="2"></rect>
-<text class="s" x="818" y="34">skipped</text>
-<polyline class="ln faint" points="60,158 840,158"/>
-<text class="s" x="60" y="148">rows sorted by start</text>
-<circle class="dot muted" cx="91.2" cy="158" r="4.5"/>
-<circle class="dot muted" cx="130.2" cy="158" r="4.5"/>
-<circle class="dot muted" cx="177" cy="158" r="4.5"/>
-<circle class="dot muted" cx="239.4" cy="158" r="4.5"/>
-<circle class="dot muted" cx="294" cy="158" r="4.5"/>
-<circle class="dot muted" cx="340.8" cy="158" r="4.5"/>
-<circle class="dot navy" cx="395.4" cy="158" r="4.5"/>
-<circle class="dot navy" cx="403.2" cy="158" r="4.5"/>
-<circle class="dot navy" cx="450" cy="158" r="4.5"/>
-<circle class="dot muted" cx="520.2" cy="158" r="4.5"/>
-<circle class="dot muted" cx="567" cy="158" r="4.5"/>
-<circle class="dot muted" cx="621.6" cy="158" r="4.5"/>
-<circle class="dot muted" cx="699.6" cy="158" r="4.5"/>
-<polyline class="ln faint" points="60,206 840,206"/>
-<text class="s" x="60" y="196">running max of the ends, in that order</text>
-<circle class="dot muted" cx="91.2" cy="206" r="4.5"/>
-<circle class="dot muted" cx="130.2" cy="206" r="4.5"/>
-<circle class="dot muted" cx="177" cy="206" r="4.5"/>
-<circle class="dot muted" cx="239.4" cy="206" r="4.5"/>
-<circle class="dot muted" cx="294" cy="206" r="4.5"/>
-<circle class="dot muted" cx="340.8" cy="206" r="4.5"/>
-<circle class="dot navy" cx="395.4" cy="206" r="4.5"/>
-<text class="ms" x="395.4" y="224" text-anchor="middle">run_max = 520 &gt; qs</text>
-<circle class="dot muted" cx="403.2" cy="206" r="4.5"/>
-<circle class="dot muted" cx="450" cy="206" r="4.5"/>
-<circle class="dot muted" cx="520.2" cy="206" r="4.5"/>
-<circle class="dot muted" cx="567" cy="206" r="4.5"/>
-<circle class="dot muted" cx="621.6" cy="206" r="4.5"/>
-<circle class="dot muted" cx="699.6" cy="206" r="4.5"/>
-<polyline class="ln navy" points="395.4,196 395.4,172"/>
-<polygon class="hd navy" points="395.4,168.0 398.7,174.2 392.1,174.2"/>
-<text class="m" x="387.4" y="186" text-anchor="end">lo = searchsorted(run_max, qs, &#x27;right&#x27;)</text>
-<polyline class="ln navy" points="481.2,198 481.2,172"/>
-<polygon class="hd navy" points="481.2,168.0 484.5,174.2 477.9,174.2"/>
-<text class="m" x="489.2" y="194">hi = searchsorted(starts, qe, &#x27;left&#x27;)</text>
-<polyline class="ln navy" points="395.4,234 395.4,242 520.2,242 520.2,234"/>
-<text class="lbl" x="457.8" y="258" text-anchor="middle">rows lo:hi are tested: keep end &gt; qs, return their row numbers, sorted</text>
-<text class="cap" x="20" y="290">SAME WINDOW, OTHER ENGINES</text>
-<rect class="bx green" x="20" y="300" width="212" height="44" rx="8"></rect>
-<text class="tm" x="126" y="319" text-anchor="middle">genomeblocks</text>
-<text class="s" x="126" y="335" text-anchor="middle">PointIndex, numpy (default)</text>
-<rect class="bx" x="246" y="300" width="212" height="44" rx="8"></rect>
-<text class="tm" x="352" y="319" text-anchor="middle">cgranges · ncls</text>
-<text class="s" x="352" y="335" text-anchor="middle">one tree per Loci, cached on it</text>
-<rect class="bx" x="472" y="300" width="212" height="44" rx="8"></rect>
-<text class="tm" x="578" y="319" text-anchor="middle">bioframe · pyranges · bedtools</text>
-<text class="s" x="578" y="335" text-anchor="middle">overlap_pairs of a 1-row Loci</text>
-<polyline class="ln" points="700,322 726,322"/>
-<polygon class="hd" points="730.0,322.0 723.8,325.3 723.8,318.7"/>
-<rect class="bx green" x="732" y="300" width="128" height="44" rx="8"></rect>
-<text class="t" x="796" y="319" text-anchor="middle">same rows</text>
-<text class="s" x="796" y="335" text-anchor="middle">half-open · sorted</text>
+<svg class="gbd" viewBox="0 0 940 284" role="img" aria-label="What a Loci keeps for lookups: its start order, its starts and ends on the genome axis, whether it is nested, and its layers. Inside a layer starts and ends both ascend, so the rows overlapping one region [s, e) are one run of each layer, found by two bisects, and the lookup stops at the first layer with no hit." xmlns="http://www.w3.org/2000/svg">
+<text class="cap" x="104" y="28" text-anchor="end">KEPT</text>
+<text class="s" x="104" y="42" text-anchor="end">on first use</text>
+<rect class="chip white" x="116" y="12" width="100" height="24" rx="12"></rect>
+<text class="m" x="166" y="28" text-anchor="middle">start order</text>
+<rect class="chip white" x="226" y="12" width="150" height="24" rx="12"></rect>
+<text class="m" x="301" y="28" text-anchor="middle">axis starts · ends</text>
+<rect class="chip white" x="386" y="12" width="110" height="24" rx="12"></rect>
+<text class="m" x="441" y="28" text-anchor="middle">nested = True</text>
+<rect class="chip green" x="506" y="12" width="70" height="24" rx="12"></rect>
+<text class="m" x="541" y="28" text-anchor="middle">layers</text>
+<text class="s" x="590" y="28">read-only coordinates: none of it goes stale</text>
+<rect class="bx hl" x="355.8" y="58" width="29.4" height="164" rx="3"></rect>
+<text class="ms" x="370.5" y="52" text-anchor="middle">[s, e)</text>
+<text class="cap" x="678" y="66">RUN OF EACH LAYER</text>
+<text class="ms" x="678" y="80">[#(ends ≤ s), #(starts &lt; e))</text>
+<text class="cap" x="104" y="110" text-anchor="end">LAYER 0</text>
+<text class="s" x="104" y="124" text-anchor="end">outermost rows</text>
+<polyline class="ln faint" points="150,106 640,106"/>
+<rect class="iv fnl" x="169.6" y="100" width="122.5" height="12" rx="2"><title>row 0  [40, 290)</title></rect>
+<text class="ms" x="171.6" y="95">0</text>
+<rect class="iv fg" x="297" y="100" width="107.8" height="12" rx="2"><title>row 3  [300, 520)</title></rect>
+<text class="ms" x="299" y="95">3</text>
+<rect class="iv fnl" x="424.4" y="100" width="58.8" height="12" rx="2"><title>row 7  [560, 680)</title></rect>
+<text class="ms" x="426.4" y="95">7</text>
+<rect class="iv fnl" x="488.1" y="100" width="122.5" height="12" rx="2"><title>row 9  [690, 940)</title></rect>
+<text class="ms" x="490.1" y="95">9</text>
+<text class="m" x="678" y="110">[1, 2)  →  row 3</text>
+<polyline class="ln faint" points="664,116 664,142"/>
+<polygon class="hd faint" points="664.0,146.0 660.7,139.8 667.3,139.8"/>
+<text class="cap" x="104" y="160" text-anchor="end">LAYER 1</text>
+<text class="s" x="104" y="174" text-anchor="end">inside layer 0</text>
+<polyline class="ln faint" points="150,156 640,156"/>
+<rect class="iv fnl" x="189.2" y="150" width="58.8" height="12" rx="2"><title>row 1  [80, 200)</title></rect>
+<text class="ms" x="191.2" y="145">1</text>
+<rect class="iv fnl" x="316.6" y="150" width="39.2" height="12" rx="2"><title>row 4  [340, 420)</title></rect>
+<text class="ms" x="318.6" y="145">4</text>
+<rect class="iv fg" x="365.6" y="150" width="29.4" height="12" rx="2"><title>row 6  [440, 500)</title></rect>
+<text class="ms" x="367.6" y="145">6</text>
+<rect class="iv fnl" x="444" y="150" width="29.4" height="12" rx="2"><title>row 8  [600, 660)</title></rect>
+<text class="ms" x="446" y="145">8</text>
+<rect class="iv fnl" x="502.8" y="150" width="39.2" height="12" rx="2"><title>row 10  [720, 800)</title></rect>
+<text class="ms" x="504.8" y="145">10</text>
+<text class="m" x="678" y="160">[2, 3)  →  row 6</text>
+<polyline class="ln faint" points="664,166 664,192"/>
+<polygon class="hd faint" points="664.0,196.0 660.7,189.8 667.3,189.8"/>
+<text class="cap" x="104" y="210" text-anchor="end">LAYER 2</text>
+<text class="s" x="104" y="224" text-anchor="end">inside layer 1</text>
+<polyline class="ln faint" points="150,206 640,206"/>
+<rect class="iv fnl" x="199" y="200" width="29.4" height="12" rx="2"><title>row 2  [100, 160)</title></rect>
+<text class="ms" x="201" y="195">2</text>
+<rect class="iv fnl" x="326.4" y="200" width="19.6" height="12" rx="2"><title>row 5  [360, 400)</title></rect>
+<text class="ms" x="328.4" y="195">5</text>
+<rect class="iv fnl" x="512.6" y="200" width="14.7" height="12" rx="2"><title>row 11  [740, 770)</title></rect>
+<text class="ms" x="514.6" y="195">11</text>
+<text class="m" x="678" y="210">[2, 2)  empty  →  stop</text>
+<text class="ms" x="352.8" y="178" text-anchor="end">ends at s: not in the run</text>
+<text class="s" x="150" y="250"><tspan class="m">L.overlap_rows(region)  →  array([3, 6])</tspan>  ·  the rows of the runs, ascending</text>
+<rect class="iv fg" x="678" y="241" width="18" height="10" rx="2"></rect>
+<text class="s" x="702" y="250">in a run</text>
+<rect class="iv fnl" x="766" y="241" width="18" height="10" rx="2"></rect>
+<text class="s" x="790" y="250">outside</text>
+<text class="s" x="150" y="272">a table that is not nested has one layer · rows nested deeper than 4 layers go to a remainder block, scanned with a filter</text>
 </svg>

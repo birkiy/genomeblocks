@@ -9,106 +9,110 @@ nav_order: 8
 {: .no_toc }
 
 `browser(region, tracks)` draws an IGV-like figure of one region with
-matplotlib: one axis per track, all sharing the same x range. Each track is
-read through the same boundary and backends as the rest of the package, and
-only the data inside the region is read.
+matplotlib: one axis per track, all sharing the same x range. It is two
+steps. `browser_data` reads the region from each track into one table of
+numbers, and `browser` draws exactly those tables. Only the data inside the
+region is read.
 {: .fs-5 .fw-300 }
 
 <figure class="gb-fig"><div class="gb-fig-body">
 {% include diagrams/browser-tracks.svg %}
 </div><figcaption>
-<strong>The track decides the drawer.</strong> <code>tracks</code> is an ordered <code>{name: source}</code> dictionary. Each source's type is detected from its Python type or file extension, and the matching drawer fills that track's axis. Intervals go through <code>as_loci</code>, loops through <code>as_pairs</code>, bigWigs through the bigwig backend as binned summaries of the region, and BAMs as a per-base pileup of the window.
+<strong>The track decides the drawer.</strong> <code>tracks</code> is an ordered <code>{name: source}</code> dictionary. Each source's kind follows from its type (<code>Loci</code>, <code>Pairs</code>, <code>Genes</code>, a pybigtools handle) or, for a path, from its extension (<code>.bw</code>, <code>.bigwig</code>, <code>.bam</code>), and the matching drawer fills that track's axis. With <code>reference=</code> a sequence panel follows the tracks, and the ruler comes last; any other source raises <code>TypeError</code>.
 </figcaption></figure>
 
-| Source | Detected as | Drawn as |
-|---|---|---|
-| `.bw` / `.bigwig` path, an open pyBigWig / pybigtools handle | `bw` | area of binned means: one `stats_array` call on the region |
-| a list of bigWigs | `bw` | one track: bin means averaged across the replicates |
-| `.bam` | `bam` | per-base coverage; bases that differ from `reference` are coloured (needs pysam) |
-| `Pairs`, `.bedpe` | `bedpe` | half-sine arcs between anchor midpoints, width by `score` |
-| `Genes` | `genes` | stacked gene models from the three tables; CDS taller than exons |
-| anything else: `Loci`, a frame, `.bed` / `.narrowPeak`, a list of regions, a region string | `bed` | rectangles of the rows `overlap_rows(region)` returns |
+| Source | Read by | Table (`browser_data`) | Drawn as |
+|---|---|---|---|
+| `.bw` / `.bigwig` path, `PyBigToolsHandle`, pybigtools reader | `open_bigwig`, then one `stats_array(chrom, start, end, n_bins=bw_n_bins, stat="mean")` per file | `start`, `end`, `value` per bin | a filled step |
+| a list of bigWigs | the same, per file | the bin means averaged over the files | one filled step |
+| `.bam` path | `bam.pileup_counts` (pysam `count_coverage`), the reference from `open_fasta` | `pos`, `A`, `C`, `G`, `T`, `depth`, `ref`, `mismatch` per base | grey depth, coloured mismatch bars |
+| `Loci` | `overlap_rows(region)` | `row`, `start`, `end`, clipped to the region | one `PatchCollection` of rectangles |
+| `Pairs` | the cis loops on the region's chromosome whose arc is in view | `pair`, `mid_a`, `mid_b`, `score` | one `LineCollection` of half circles |
+| `Genes` | `overlap_rows` on `G.spans`, then the transcripts and features by row pointer | `gene`, `transcript`, `lane`, `part`, `start`, `end` | body lines, exon and CDS rectangles, labels |
+
+Any other source raises `TypeError` before a file is opened. There is no
+conversion inside the browser: a BED path or a frame becomes a `Loci`
+through `Loci.make` or `Loci.from_frame` first, so the table that is drawn
+is the table the caller holds.
 
 ```python
 import genomeblocks as gb
-from genomeblocks.browserview import _detect_track_type
+from genomeblocks.browserview import browser_data
 
 cre, genes, pairs = gb.Loci.make("peaks.bed"), gb.Genes.make("genes.gtf"), gb.Pairs.make("loops.bedpe")
-[_detect_track_type(t) for t in (genes, pairs, "signal.bw", ["signal.bw", "signal2.bw"], cre, cre.to_pandas(), "chr1:1-2")]
-# -> ['genes', 'bedpe', 'bw', 'bw', 'bed', 'bed', 'bed']
-
-fig, axes = gb.browser("chr1:0-12 kb", {
-    "ATAC": "signal.bw",
-    "ATAC x2": ["signal.bw", "signal2.bw"],
-    "CRE": cre,
-    "frame": cre.to_pandas(),
-    "loops": pairs,
-    "genes": genes,
-    "regions": ["chr1:500-700", "chr1:3000-3500"],
-}, bw_share=[["ATAC", "ATAC x2"]])
+tracks = {"ATAC": "signal.bw", "ATAC x2": ["signal.bw", "signal2.bw"], "CRE": cre, "loops": pairs, "genes": genes}
+d = browser_data("chr1:0-12 kb", tracks)
+{k: len(f) for k, f in d.items()}
+# -> {'ATAC': 1000, 'ATAC x2': 1000, 'CRE': 5, 'loops': 2, 'genes': 12}
+fig, axes = gb.browser("chr1:0-12 kb", tracks, bw_share=[["ATAC", "ATAC x2"]])
 list(axes)
-# -> ['ATAC', 'ATAC x2', 'CRE', 'frame', 'loops', 'genes', 'regions', '_axis']
+# -> ['ATAC', 'ATAC x2', 'CRE', 'loops', 'genes', '_axis']
 axes["ATAC"].get_ylim() == axes["ATAC x2"].get_ylim()
 # -> True
 ```
 
-- **How each drawer reads.** Intervals: `as_loci(track)` once, then
-  `overlap_rows(chrom, start, end)` through the cached lookup index, and one
-  `PatchCollection` of the clipped rows, no Python loop per rectangle.
-  bigWigs: `open_bigwig(track, backend=)` and one `stats_array(chrom, start,
-  end, n_bins=bw_n_bins, stat="mean")` per file; the three bigwig engines
-  bin alike, so `backend="python"` draws the same track. Loops: `as_pairs`,
-  the cis pairs on the shown chromosome whose arc crosses the view, drawn as
-  one `LineCollection`. Genes: the gene rows from `genes.genes.overlap_rows`,
-  their transcripts by `transcripts['gene']`, their exons and CDS by
-  `features['transcript']`, stacked greedily into rows;
-  `genes_max_transcripts=1` keeps the canonical (else longest) isoform.
-  BAM: `bam.pileup_counts` (pysam) gives a `4 × n` base-count array, the
-  reference bases come from the FASTA, and mismatching reads above
-  `bam_allele_freq` are stacked in IGV's nucleotide colours.
-- **Layout.** Track heights come from per-type defaults (loops and genes are
-  taller), and `track_heights=` overrides them. A coordinate ruler sits at
-  the bottom (`axes['_axis']`), with a reference-sequence strip above it
-  when `reference` is given (`axes['_sequence']`: letters up to 200 bp, a
-  colour strip up to 5 kb).
-- **Scales.** bigWig and BAM tracks can share a y-limit (`bw_share`,
-  `bam_share`: groups of track names that take the group's region maximum)
-  or take fixed values (`bw_ymax`, `bam_ymax`, scalar or per track), so
-  samples are comparable at a glance.
-- **Regions** are anything `parse_region` reads: `"chr8:127.7-128.1 Mb"`,
-  `"chr1:1,000-2,000"`, `(chrom, start, end)` or a `Locus`.
-- **Output.** Every element is a vector patch or line, nothing is rasterised,
-  so the SVG export stays clean for figures.
+- **How each table is read.** bigWigs: one base-exact `stats_array` call per
+  file. Bin `b` of the region covers `[start + floor(n·b/n_bins), start +
+  floor(n·(b+1)/n_bins))`, and each bin is the mean over its bases that
+  have data; a bin without data is 0. Intervals: `overlap_rows(region)`
+  reads the table's kept interval layers, with no Python loop per row.
+  Loops: the centres of the two anchors of each cis loop on the region's
+  chromosome, kept when the arc reaches into the view. Genes: the gene rows
+  whose body (`G.spans`) overlaps the region; their transcripts by
+  `G.transcripts.gene`; exons and CDS through `G.links` into `G.features`;
+  transcripts packed greedily into lanes. `genes_max_transcripts=1` keeps
+  the canonical (else longest) transcript. BAM: a `4 × n` base-count array
+  from pysam over the window, and the reference bases from the FASTA (`N`
+  past the end of the record); a position is a mismatch when its
+  non-reference fraction reaches `bam_allele_freq`.
+- **Naming check.** The region's chromosome is checked against each file's
+  chromosome list (bigWig header, BAM header, FASTA index) and against the
+  `Genome` of a `Pairs`. Another naming style (`1` against `chr1`) raises
+  `ValueError` naming `Loci.rename_chroms`; a file that lacks the
+  chromosome gives one `UserWarning` and an empty track.
+- **Layout.** Panel heights come from per-kind defaults (loops and genes are
+  taller), and `track_heights=` overrides them. The reference-sequence panel
+  (`axes['_sequence']`: letters up to 200 bp, a colour strip up to 5 kb) and
+  the ruler (`axes['_axis']`) come last. `ax=` takes axes made by the
+  caller, one per panel, so a browser panel can sit in a larger figure.
+- **Scales.** bigWig and BAM tracks can share a y maximum (`bw_share`,
+  `bam_share`: groups of labels that take `1.05 ×` the group's largest
+  value) or take fixed values (`bw_ymax`, `bam_ymax`, one number or one per
+  label), so samples are comparable at a glance.
+- **Regions** are a region string (`"chr8:127.7-128.1 Mb"`,
+  `"chr1:1,000-2,000"`) or a `Locus`, parsed by `Locus.parse`.
+- **Output.** Every element is a vector patch or line and nothing is
+  rasterised, so the SVG export stays clean for figures.
 
 ```python
-fig, axes = gb.browser(("chr1", 0, 12_000), {"genes": genes, "ATAC": "signal.bw"},
-                       genes_max_transcripts=1, bw_ymax=5, colors={"ATAC": "#aa3377"}, backend="python")
+fig, axes = gb.browser("chr1:0-12 kb", {"genes": genes, "ATAC": "signal.bw"},
+                       genes_max_transcripts=1, bw_ymax=5, colors={"ATAC": "#aa3377"})
 tuple(map(float, axes["ATAC"].get_ylim()))
 # -> (0.0, 5.0)
-with gb.use_backend(bigwig="pybigwig"):
-    fig, axes = gb.browser("chr1:0.5-1.5 kb", {"ATAC": "signal.bw"})
 axes["_axis"].get_xlabel()
-# -> 'chr1:500-1,500'
+# -> 'chr1:0-12,000'
 fig, axes = gb.browser("chr1:950-1150", {"reads": "reads.bam", "CRE": cre}, reference="genome.fa")
 list(axes)
 # -> ['reads', 'CRE', '_sequence', '_axis']
 ```
 
 {: .note }
-`gb.View` (one-file interactive view) and `gb.igv_html` (an igv.js page)
-share the same inputs: `Loci` or anything `as_loci` takes, `Pairs` /
-BEDPE, `Genes` (drawn from `to_bed12` / `representative`, 0-based) and
-bigWigs through the bigwig backend. They write their data into a single HTML
-file and need no server.
+`gb.View` (a one-file interactive view) and `gb.igv_html` (an igv.js page)
+take the same objects: `Loci`, `Pairs` or an `Architecture`, `Genes` (drawn
+from `to_bed12` / `representative`, 0-based) and bigWigs read through
+`PyBigToolsHandle`. They write their data into a single HTML file and need
+no server.
 
 ## Costs
 
-- **Per interval track:** one lookup into the cached point index and one
-  patch collection.
-- **Per bigWig:** one backend call returning `bw_n_bins` means (1,000 by
-  default); the file is opened and closed per draw, so a long session can
-  pass open handles instead.
-- **Per BAM:** one pysam pileup over the window; this is the only drawer that
-  reads per base, which is why it needs a region of browser size.
-- **Genes:** one `overlap_rows` on the genes table and two `isin` selections
-  on the linked tables.
+- **Per interval track:** one lookup into the table's interval layers and
+  one patch collection.
+- **Per bigWig:** one `stats_array` call returning `bw_n_bins` means (1,000
+  by default). When `bw_n_bins` divides the region length, pybigtools bins
+  natively in one call; otherwise the bins are reduced from per-base values.
+  A path is opened and closed per draw, so a long session can pass open
+  handles instead.
+- **Per BAM:** one pysam pileup over the window. This is the only drawer
+  that reads per base, which is why it needs a region of browser size.
+- **Genes:** one `overlap_rows` on the gene bodies and array indexing on the
+  linked record tables.

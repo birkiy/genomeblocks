@@ -1,166 +1,207 @@
-<svg class="gbd" viewBox="0 0 880 330" role="img" aria-label="Every table describing the CREs is aligned by row, and the Architecture&#x27;s edges store row numbers, so joins are array indexing." xmlns="http://www.w3.org/2000/svg">
+<svg class="gbd" viewBox="0 0 900 432" role="img" aria-label="Every table describing the CREs is aligned by row, and the Architecture&#x27;s edges store row numbers, so joins are array indexing; a Genes is three record tables that point by row into three interval tables." xmlns="http://www.w3.org/2000/svg">
 <text class="cap" x="20" y="24">ARCHITECTURE EDGES</text>
 <text class="s" x="28" y="48">src</text>
-<text class="s" x="64" y="48">tgt</text>
-<text class="s" x="100" y="48">w</text>
-<text class="s" x="136" y="48">n</text>
-<rect class="bx" x="20" y="62" width="160" height="22" rx="3"></rect>
-<text class="m" x="28" y="77">0</text>
-<text class="m" x="64" y="77">1</text>
-<text class="m" x="100" y="77">12</text>
-<text class="m" x="136" y="77">1.4</text>
-<rect class="bx hl" x="20" y="88" width="160" height="22" rx="3"></rect>
-<text class="m" x="28" y="103">0</text>
-<text class="m" x="64" y="103">4</text>
-<text class="m" x="100" y="103">9</text>
-<text class="m" x="136" y="103">2.2</text>
-<rect class="bx" x="20" y="114" width="160" height="22" rx="3"></rect>
-<text class="m" x="28" y="129">3</text>
-<text class="m" x="64" y="129">4</text>
-<text class="m" x="100" y="129">30</text>
-<text class="m" x="136" y="129">1.1</text>
-<rect class="bx" x="20" y="140" width="160" height="22" rx="3"></rect>
-<text class="m" x="28" y="155">1</text>
-<text class="m" x="64" y="155">5</text>
-<text class="m" x="100" y="155">7</text>
-<text class="m" x="136" y="155">0.8</text>
-<text class="s" x="20" y="180">src and tgt are row numbers:</text>
-<text class="s" x="20" y="194">no uid → vertex lookup</text>
+<text class="s" x="62" y="48">tgt</text>
+<text class="s" x="96" y="48">w</text>
+<text class="s" x="126" y="48">d</text>
+<rect class="bx" x="20" y="62" width="160" height="20" rx="3"></rect>
+<text class="m" x="28" y="76">0</text>
+<text class="m" x="62" y="76">2</text>
+<text class="m" x="96" y="76">5</text>
+<text class="m" x="126" y="76">4,000</text>
+<rect class="bx hl" x="20" y="86" width="160" height="20" rx="3"></rect>
+<text class="m" x="28" y="100">1</text>
+<text class="m" x="62" y="100">4</text>
+<text class="m" x="96" y="100">3</text>
+<text class="m" x="126" y="100">9,000</text>
+<rect class="bx" x="20" y="110" width="160" height="20" rx="3"></rect>
+<text class="m" x="28" y="124">5</text>
+<text class="m" x="62" y="124">6</text>
+<text class="m" x="96" y="124">4</text>
+<text class="m" x="126" y="124">4,500</text>
+<rect class="bx" x="20" y="134" width="160" height="20" rx="3"></rect>
+<text class="m" x="28" y="148">0</text>
+<text class="m" x="62" y="148">5</text>
+<text class="m" x="96" y="148">2</text>
+<text class="m" x="126" y="148">inf</text>
+<text class="s" x="20" y="172">src and tgt are row numbers:</text>
+<text class="s" x="20" y="186">no uid → vertex lookup</text>
 <text class="cap" x="262" y="24">LOCI (CREs)</text>
 <text class="s" x="268" y="48">row</text>
-<text class="s" x="304" y="48">code</text>
-<text class="s" x="350" y="48">start</text>
-<text class="s" x="414" y="48">end</text>
-<text class="s" x="476" y="48">±</text>
-<rect class="bx hl" x="262" y="62" width="228" height="22" rx="3"></rect>
-<text class="ms" x="268" y="77">0</text>
-<text class="m" x="304" y="77">0</text>
-<text class="m" x="350" y="77">9,800</text>
-<text class="m" x="414" y="77">10,100</text>
-<text class="m" x="476" y="77">.</text>
-<rect class="bx" x="262" y="88" width="228" height="22" rx="3"></rect>
-<text class="ms" x="268" y="103">1</text>
-<text class="m" x="304" y="103">0</text>
-<text class="m" x="350" y="103">15,200</text>
-<text class="m" x="414" y="103">15,640</text>
-<text class="m" x="476" y="103">+</text>
-<rect class="bx" x="262" y="114" width="228" height="22" rx="3"></rect>
-<text class="ms" x="268" y="129">2</text>
-<text class="m" x="304" y="129">0</text>
-<text class="m" x="350" y="129">88,050</text>
-<text class="m" x="414" y="129">88,700</text>
-<text class="m" x="476" y="129">.</text>
-<rect class="bx" x="262" y="140" width="228" height="22" rx="3"></rect>
-<text class="ms" x="268" y="155">3</text>
-<text class="m" x="304" y="155">1</text>
-<text class="m" x="350" y="155">3,100</text>
-<text class="m" x="414" y="155">3,350</text>
-<text class="m" x="476" y="155">.</text>
-<rect class="bx hl" x="262" y="166" width="228" height="22" rx="3"></rect>
-<text class="ms" x="268" y="181">4</text>
-<text class="m" x="304" y="181">1</text>
-<text class="m" x="350" y="181">8,800</text>
-<text class="m" x="414" y="181">9,420</text>
-<text class="m" x="476" y="181">−</text>
-<rect class="bx" x="262" y="192" width="228" height="22" rx="3"></rect>
-<text class="ms" x="268" y="207">5</text>
-<text class="m" x="304" y="207">2</text>
-<text class="m" x="350" y="207">1,010</text>
-<text class="m" x="414" y="207">1,400</text>
-<text class="m" x="476" y="207">.</text>
-<polyline class="ln faint" points="496,64 502,64 502,134 496,134"/>
-<text class="ms" x="508" y="103">chr1</text>
-<polyline class="ln faint" points="496,142 502,142 502,186 496,186"/>
-<text class="ms" x="508" y="168">chr2</text>
-<polyline class="ln faint" points="496,194 502,194 502,212 496,212"/>
-<text class="ms" x="508" y="207">chrX</text>
-<path class="ln navy" d="M182,99 C222,99 222,73 256,73"/>
-<polygon class="hd navy" points="260.0,73.0 254.7,75.8 254.7,70.2"/>
-<path class="ln navy" d="M182,99 C222,99 222,177 256,177"/>
-<polygon class="hd navy" points="260.0,177.0 254.7,179.8 254.7,174.2"/>
-<text class="cap" x="570" y="24">SAME ROWS: ANNOTATIONS · SIGNAL</text>
-<text class="s" x="574" y="48">label</text>
-<text class="s" x="652" y="48">gene</text>
-<text class="s" x="704" y="48">strength</text>
-<rect class="bx hl" x="570" y="62" width="188" height="22" rx="3"></rect>
-<text class="m" x="574" y="77">Promoter</text>
-<text class="m" x="652" y="77">MYC</text>
-<text class="m" x="714" y="77">3.1</text>
-<rect class="iv fl" x="766" y="65" width="8" height="16" rx="1"></rect>
-<rect class="iv fl" x="776" y="65" width="8" height="16" rx="1"></rect>
-<rect class="iv fl" x="786" y="65" width="8" height="16" rx="1"></rect>
-<rect class="iv fn" x="796" y="65" width="8" height="16" rx="1"></rect>
-<rect class="iv fn" x="806" y="65" width="8" height="16" rx="1"></rect>
-<rect class="iv fl" x="816" y="65" width="8" height="16" rx="1"></rect>
-<rect class="iv fl" x="826" y="65" width="8" height="16" rx="1"></rect>
-<rect class="bx" x="570" y="88" width="188" height="22" rx="3"></rect>
-<text class="m" x="574" y="103">Intronic</text>
-<text class="m" x="652" y="103">MYC</text>
-<text class="m" x="714" y="103">0.8</text>
-<rect class="iv fl" x="766" y="91" width="8" height="16" rx="1"></rect>
-<rect class="iv fl" x="776" y="91" width="8" height="16" rx="1"></rect>
-<rect class="iv fl" x="786" y="91" width="8" height="16" rx="1"></rect>
-<rect class="iv fl" x="796" y="91" width="8" height="16" rx="1"></rect>
-<rect class="iv fl" x="806" y="91" width="8" height="16" rx="1"></rect>
-<rect class="iv fl" x="816" y="91" width="8" height="16" rx="1"></rect>
-<rect class="iv fl" x="826" y="91" width="8" height="16" rx="1"></rect>
-<rect class="bx" x="570" y="114" width="188" height="22" rx="3"></rect>
-<text class="m" x="574" y="129">Intergenic</text>
-<text class="m" x="652" y="129">—</text>
-<text class="m" x="714" y="129">0</text>
-<rect class="iv fl" x="766" y="117" width="8" height="16" rx="1"></rect>
-<rect class="iv fl" x="776" y="117" width="8" height="16" rx="1"></rect>
-<rect class="iv fl" x="786" y="117" width="8" height="16" rx="1"></rect>
-<rect class="iv fl" x="796" y="117" width="8" height="16" rx="1"></rect>
-<rect class="iv fl" x="806" y="117" width="8" height="16" rx="1"></rect>
-<rect class="iv fl" x="816" y="117" width="8" height="16" rx="1"></rect>
-<rect class="iv fl" x="826" y="117" width="8" height="16" rx="1"></rect>
-<rect class="bx" x="570" y="140" width="188" height="22" rx="3"></rect>
-<text class="m" x="574" y="155">Promoter</text>
-<text class="m" x="652" y="155">SOX2</text>
-<text class="m" x="714" y="155">5.2</text>
-<rect class="iv fl" x="766" y="143" width="8" height="16" rx="1"></rect>
-<rect class="iv fl" x="776" y="143" width="8" height="16" rx="1"></rect>
-<rect class="iv fl" x="786" y="143" width="8" height="16" rx="1"></rect>
-<rect class="iv fn" x="796" y="143" width="8" height="16" rx="1"></rect>
-<rect class="iv fn" x="806" y="143" width="8" height="16" rx="1"></rect>
-<rect class="iv fl" x="816" y="143" width="8" height="16" rx="1"></rect>
-<rect class="iv fl" x="826" y="143" width="8" height="16" rx="1"></rect>
-<rect class="bx hl" x="570" y="166" width="188" height="22" rx="3"></rect>
-<text class="m" x="574" y="181">Exonic</text>
-<text class="m" x="652" y="181">SOX2</text>
-<text class="m" x="714" y="181">1.4</text>
-<rect class="iv fl" x="766" y="169" width="8" height="16" rx="1"></rect>
-<rect class="iv fl" x="776" y="169" width="8" height="16" rx="1"></rect>
-<rect class="iv fl" x="786" y="169" width="8" height="16" rx="1"></rect>
-<rect class="iv fl" x="796" y="169" width="8" height="16" rx="1"></rect>
-<rect class="iv fl" x="806" y="169" width="8" height="16" rx="1"></rect>
-<rect class="iv fl" x="816" y="169" width="8" height="16" rx="1"></rect>
-<rect class="iv fl" x="826" y="169" width="8" height="16" rx="1"></rect>
-<rect class="bx" x="570" y="192" width="188" height="22" rx="3"></rect>
-<text class="m" x="574" y="207">Intronic</text>
-<text class="m" x="652" y="207">—</text>
-<text class="m" x="714" y="207">0.2</text>
-<rect class="iv fl" x="766" y="195" width="8" height="16" rx="1"></rect>
-<rect class="iv fl" x="776" y="195" width="8" height="16" rx="1"></rect>
-<rect class="iv fl" x="786" y="195" width="8" height="16" rx="1"></rect>
-<rect class="iv fl" x="796" y="195" width="8" height="16" rx="1"></rect>
-<rect class="iv fl" x="806" y="195" width="8" height="16" rx="1"></rect>
-<rect class="iv fl" x="816" y="195" width="8" height="16" rx="1"></rect>
-<rect class="iv fl" x="826" y="195" width="8" height="16" rx="1"></rect>
-<text class="ms" x="800" y="48" text-anchor="middle">cube[i]</text>
-<text class="cap" x="20" y="240">GENES · THREE TABLES LINKED BY ROW NUMBER</text>
-<rect class="bx navy" x="20" y="252" width="250" height="50" rx="8"></rect>
-<text class="tm" x="145" y="274" text-anchor="middle">genes</text>
-<text class="s" x="145" y="290" text-anchor="middle">gene_id · gene_name</text>
-<rect class="bx navy" x="310" y="252" width="250" height="50" rx="8"></rect>
-<text class="tm" x="435" y="274" text-anchor="middle">transcripts</text>
-<text class="s" x="435" y="290" text-anchor="middle">transcript_id · gene → g</text>
-<polyline class="ln navy" points="308,277 276,277"/>
-<polygon class="hd navy" points="272.0,277.0 278.2,273.7 278.2,280.3"/>
-<rect class="bx navy" x="600" y="252" width="250" height="50" rx="8"></rect>
-<text class="tm" x="725" y="274" text-anchor="middle">features</text>
-<text class="s" x="725" y="290" text-anchor="middle">kind · transcript → t</text>
-<polyline class="ln navy" points="598,277 566,277"/>
-<polygon class="hd navy" points="562.0,277.0 568.2,273.7 568.2,280.3"/>
+<text class="s" x="302" y="48">code</text>
+<text class="s" x="344" y="48">start</text>
+<text class="s" x="406" y="48">end</text>
+<text class="s" x="470" y="48">±</text>
+<rect class="bx" x="262" y="62" width="222" height="20" rx="3"></rect>
+<text class="ms" x="268" y="76">0</text>
+<text class="m" x="302" y="76">0</text>
+<text class="m" x="344" y="76">900</text>
+<text class="m" x="406" y="76">1,100</text>
+<text class="m" x="470" y="76">+</text>
+<rect class="bx hl" x="262" y="86" width="222" height="20" rx="3"></rect>
+<text class="ms" x="268" y="100">1</text>
+<text class="m" x="302" y="100">0</text>
+<text class="m" x="344" y="100">1,900</text>
+<text class="m" x="406" y="100">2,100</text>
+<text class="m" x="470" y="100">−</text>
+<rect class="bx" x="262" y="110" width="222" height="20" rx="3"></rect>
+<text class="ms" x="268" y="124">2</text>
+<text class="m" x="302" y="124">0</text>
+<text class="m" x="344" y="124">4,900</text>
+<text class="m" x="406" y="124">5,100</text>
+<text class="m" x="470" y="124">+</text>
+<rect class="bx" x="262" y="134" width="222" height="20" rx="3"></rect>
+<text class="ms" x="268" y="148">3</text>
+<text class="m" x="302" y="148">0</text>
+<text class="m" x="344" y="148">9,950</text>
+<text class="m" x="406" y="148">10,050</text>
+<text class="m" x="470" y="148">.</text>
+<rect class="bx hl" x="262" y="158" width="222" height="20" rx="3"></rect>
+<text class="ms" x="268" y="172">4</text>
+<text class="m" x="302" y="172">0</text>
+<text class="m" x="344" y="172">10,900</text>
+<text class="m" x="406" y="172">11,100</text>
+<text class="m" x="470" y="172">−</text>
+<rect class="bx" x="262" y="182" width="222" height="20" rx="3"></rect>
+<text class="ms" x="268" y="196">5</text>
+<text class="m" x="302" y="196">1</text>
+<text class="m" x="344" y="196">500</text>
+<text class="m" x="406" y="196">600</text>
+<text class="m" x="470" y="196">+</text>
+<rect class="bx" x="262" y="206" width="222" height="20" rx="3"></rect>
+<text class="ms" x="268" y="220">6</text>
+<text class="m" x="302" y="220">1</text>
+<text class="m" x="344" y="220">5,000</text>
+<text class="m" x="406" y="220">5,100</text>
+<text class="m" x="470" y="220">+</text>
+<polyline class="ln faint" points="490,64 496,64 496,176 490,176"/>
+<text class="ms" x="502" y="124">chr1</text>
+<polyline class="ln faint" points="490,184 496,184 496,224 490,224"/>
+<text class="ms" x="502" y="208">chr2</text>
+<path class="ln navy" d="M182,96 C222,96 222,96 256,96"/>
+<polygon class="hd navy" points="260.0,96.0 254.7,98.8 254.7,93.2"/>
+<path class="ln navy" d="M182,96 C222,96 222,168 256,168"/>
+<polygon class="hd navy" points="260.0,168.0 254.7,170.8 254.7,165.2"/>
+<text class="cap" x="566" y="24">SAME ROWS: VERTEX COLUMNS · SIGNAL</text>
+<text class="s" x="570" y="48">annot</text>
+<text class="s" x="666" y="48">gene</text>
+<text class="s" x="720" y="48">strength</text>
+<rect class="bx" x="566" y="62" width="206" height="20" rx="3"></rect>
+<text class="m" x="570" y="76">Promoter-TSS</text>
+<text class="m" x="666" y="76">GENE_A</text>
+<text class="m" x="738" y="76">7</text>
+<rect class="iv fl" x="780" y="65" width="8" height="14" rx="1"></rect>
+<rect class="iv fl" x="790" y="65" width="8" height="14" rx="1"></rect>
+<rect class="iv fn" x="800" y="65" width="8" height="14" rx="1"></rect>
+<rect class="iv fn" x="810" y="65" width="8" height="14" rx="1"></rect>
+<rect class="iv fn" x="820" y="65" width="8" height="14" rx="1"></rect>
+<rect class="iv fl" x="830" y="65" width="8" height="14" rx="1"></rect>
+<rect class="iv fl" x="840" y="65" width="8" height="14" rx="1"></rect>
+<rect class="bx hl" x="566" y="86" width="206" height="20" rx="3"></rect>
+<text class="m" x="570" y="100">Promoter-TSS</text>
+<text class="m" x="666" y="100">GENE_A</text>
+<text class="m" x="738" y="100">3</text>
+<rect class="iv fl" x="780" y="89" width="8" height="14" rx="1"></rect>
+<rect class="iv fl" x="790" y="89" width="8" height="14" rx="1"></rect>
+<rect class="iv fn" x="800" y="89" width="8" height="14" rx="1"></rect>
+<rect class="iv fn" x="810" y="89" width="8" height="14" rx="1"></rect>
+<rect class="iv fn" x="820" y="89" width="8" height="14" rx="1"></rect>
+<rect class="iv fl" x="830" y="89" width="8" height="14" rx="1"></rect>
+<rect class="iv fl" x="840" y="89" width="8" height="14" rx="1"></rect>
+<rect class="bx" x="566" y="110" width="206" height="20" rx="3"></rect>
+<text class="m" x="570" y="124">3UTR</text>
+<text class="m" x="666" y="124">GENE_A</text>
+<text class="m" x="738" y="124">5</text>
+<rect class="iv fl" x="780" y="113" width="8" height="14" rx="1"></rect>
+<rect class="iv fl" x="790" y="113" width="8" height="14" rx="1"></rect>
+<rect class="iv fn" x="800" y="113" width="8" height="14" rx="1"></rect>
+<rect class="iv fn" x="810" y="113" width="8" height="14" rx="1"></rect>
+<rect class="iv fn" x="820" y="113" width="8" height="14" rx="1"></rect>
+<rect class="iv fl" x="830" y="113" width="8" height="14" rx="1"></rect>
+<rect class="iv fl" x="840" y="113" width="8" height="14" rx="1"></rect>
+<rect class="bx" x="566" y="134" width="206" height="20" rx="3"></rect>
+<text class="m" x="570" y="148">Promoter-TSS</text>
+<text class="m" x="666" y="148">GENE_B</text>
+<text class="m" x="738" y="148">0</text>
+<rect class="iv fl" x="780" y="137" width="8" height="14" rx="1"></rect>
+<rect class="iv fl" x="790" y="137" width="8" height="14" rx="1"></rect>
+<rect class="iv fn" x="800" y="137" width="8" height="14" rx="1"></rect>
+<rect class="iv fn" x="810" y="137" width="8" height="14" rx="1"></rect>
+<rect class="iv fn" x="820" y="137" width="8" height="14" rx="1"></rect>
+<rect class="iv fl" x="830" y="137" width="8" height="14" rx="1"></rect>
+<rect class="iv fl" x="840" y="137" width="8" height="14" rx="1"></rect>
+<rect class="bx hl" x="566" y="158" width="206" height="20" rx="3"></rect>
+<text class="m" x="570" y="172">Promoter-TSS</text>
+<text class="m" x="666" y="172">GENE_B</text>
+<text class="m" x="738" y="172">3</text>
+<rect class="iv fl" x="780" y="161" width="8" height="14" rx="1"></rect>
+<rect class="iv fl" x="790" y="161" width="8" height="14" rx="1"></rect>
+<rect class="iv fn" x="800" y="161" width="8" height="14" rx="1"></rect>
+<rect class="iv fn" x="810" y="161" width="8" height="14" rx="1"></rect>
+<rect class="iv fn" x="820" y="161" width="8" height="14" rx="1"></rect>
+<rect class="iv fl" x="830" y="161" width="8" height="14" rx="1"></rect>
+<rect class="iv fl" x="840" y="161" width="8" height="14" rx="1"></rect>
+<rect class="bx" x="566" y="182" width="206" height="20" rx="3"></rect>
+<text class="m" x="570" y="196">Intergenic</text>
+<text class="m" x="666" y="196">GENE_A</text>
+<text class="m" x="738" y="196">6</text>
+<rect class="iv fl" x="780" y="185" width="8" height="14" rx="1"></rect>
+<rect class="iv fl" x="790" y="185" width="8" height="14" rx="1"></rect>
+<rect class="iv fl" x="800" y="185" width="8" height="14" rx="1"></rect>
+<rect class="iv fl" x="810" y="185" width="8" height="14" rx="1"></rect>
+<rect class="iv fl" x="820" y="185" width="8" height="14" rx="1"></rect>
+<rect class="iv fl" x="830" y="185" width="8" height="14" rx="1"></rect>
+<rect class="iv fl" x="840" y="185" width="8" height="14" rx="1"></rect>
+<rect class="bx" x="566" y="206" width="206" height="20" rx="3"></rect>
+<text class="m" x="570" y="220">Intergenic</text>
+<text class="m" x="666" y="220">—</text>
+<text class="m" x="738" y="220">4</text>
+<rect class="iv fl" x="780" y="209" width="8" height="14" rx="1"></rect>
+<rect class="iv fl" x="790" y="209" width="8" height="14" rx="1"></rect>
+<rect class="iv fl" x="800" y="209" width="8" height="14" rx="1"></rect>
+<rect class="iv fl" x="810" y="209" width="8" height="14" rx="1"></rect>
+<rect class="iv fl" x="820" y="209" width="8" height="14" rx="1"></rect>
+<rect class="iv fl" x="830" y="209" width="8" height="14" rx="1"></rect>
+<rect class="iv fl" x="840" y="209" width="8" height="14" rx="1"></rect>
+<text class="ms" x="814" y="48" text-anchor="middle">cube[i]</text>
+<text class="cap" x="20" y="268">GENES · RECORD TABLES POINT BY ROW INTO INTERVAL TABLES</text>
+<rect class="bx navy" x="20" y="280" width="240" height="44" rx="8"></rect>
+<text class="tm" x="140" y="299" text-anchor="middle">genes</text>
+<text class="s" x="140" y="315" text-anchor="middle">gene_id · gene_name · span · tss</text>
+<rect class="bx navy" x="320" y="280" width="270" height="44" rx="8"></rect>
+<text class="tm" x="455" y="299" text-anchor="middle">transcripts</text>
+<text class="s" x="455" y="315" text-anchor="middle">transcript_id · gene · span · tss</text>
+<rect class="bx navy" x="670" y="280" width="210" height="44" rx="8"></rect>
+<text class="tm" x="775" y="299" text-anchor="middle">links</text>
+<text class="s" x="775" y="315" text-anchor="middle">transcript · feature · kind</text>
+<rect class="bx green" x="20" y="380" width="240" height="44" rx="8"></rect>
+<text class="tm" x="140" y="399" text-anchor="middle">spans</text>
+<text class="s" x="140" y="415" text-anchor="middle">Loci: gene and transcript bodies</text>
+<rect class="bx green" x="320" y="380" width="270" height="44" rx="8"></rect>
+<text class="tm" x="455" y="399" text-anchor="middle">tss</text>
+<text class="s" x="455" y="415" text-anchor="middle">Loci: 1-bp starts</text>
+<rect class="bx green" x="670" y="380" width="210" height="44" rx="8"></rect>
+<text class="tm" x="775" y="399" text-anchor="middle">features</text>
+<text class="s" x="775" y="415" text-anchor="middle">Loci: exons, CDS, UTRs</text>
+<polyline class="ln navy" points="318,302 266,302"/>
+<polygon class="hd navy" points="262.0,302.0 268.2,298.7 268.2,305.3"/>
+<text class="lbl" x="290" y="294" text-anchor="middle">gene</text>
+<polyline class="ln navy" points="668,302 596,302"/>
+<polygon class="hd navy" points="592.0,302.0 598.2,298.7 598.2,305.3"/>
+<text class="lbl" x="630" y="294" text-anchor="middle">transcript</text>
+<polyline class="ln navy" points="70,326 70,374"/>
+<polygon class="hd navy" points="70.0,378.0 66.7,371.8 73.3,371.8"/>
+<text class="lbl" x="76" y="356">span</text>
+<polyline class="ln navy" points="220,326 396.157,376.89"/>
+<polygon class="hd navy" points="400.0,378.0 393.2,379.4 395.0,373.1"/>
+<text class="lbl" x="408" y="372">tss</text>
+<polyline class="ln navy" points="370,326 203.825,376.83"/>
+<polygon class="hd navy" points="200.0,378.0 204.9,373.0 206.9,379.3"/>
+<text class="lbl" x="192" y="372" text-anchor="end">span</text>
+<polyline class="ln navy" points="540,326 540,374"/>
+<polygon class="hd navy" points="540.0,378.0 536.7,371.8 543.3,371.8"/>
+<text class="lbl" x="546" y="356">tss</text>
+<polyline class="ln navy" points="775,326 775,374"/>
+<polygon class="hd navy" points="775.0,378.0 771.7,371.8 778.3,371.8"/>
+<text class="lbl" x="781" y="356">feature</text>
 </svg>

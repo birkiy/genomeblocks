@@ -1,48 +1,120 @@
-<svg class="gbd" viewBox="0 0 880 308" role="img" aria-label="nearest_tss measures to the promoter window TSS ± promoter_r, not to the TSS base: anything inside the window is 0 bp from that gene, a row outside is the gap to the window&#x27;s edge, and a chromosome without a gene gives (&#x27;&#x27;, −1)." xmlns="http://www.w3.org/2000/svg">
-<text class="ms" x="40" y="30">chr1</text>
-<text class="ms" x="760" y="30">chr5</text>
-<polyline class="ln faint" points="40,86 670,86"/>
-<polyline class="ln faint" points="720,86 860,86"/>
-<rect class="iv fnl" x="250" y="79" width="560" height="14" rx="2"></rect>
-<polygon class="hd navy" points="664.0,86.0 656.1,90.2 656.1,81.8"/>
-<text class="s" x="270" y="62">GENE_A  [5000, 9000) &#x27;+&#x27; · TSS = [5000, 5001)</text>
-<rect class="bx hl" x="110" y="70" width="280.14" height="32" rx="4"></rect>
-<rect class="iv fh" x="248" y="76" width="5" height="20" rx="1"></rect>
-<text class="ms" x="242" y="116" text-anchor="end">TSS</text>
-<polyline class="ln navy" points="110,124 110,130 390.14,130 390.14,124"/>
-<text class="ms" x="260.07" y="146">window = TSS ± promoter_r (1000) = [4000, 6001)</text>
-<text class="cap" x="40" y="192">CRE ROWS</text>
-<polyline class="ln faint" points="40,214 670,214"/>
-<polyline class="ln faint" points="720,214 860,214"/>
-<rect class="iv fg" x="278" y="207" width="14" height="14" rx="2"></rect>
-<text class="ms" x="278" y="236">cre[0]  [5200, 5300)</text>
-<rect class="iv fg" x="530.14" y="207" width="14" height="14" rx="2"></rect>
-<text class="ms" x="530.14" y="236">cre[1]  [7001, 7101)</text>
-<rect class="iv fg" x="760" y="207" width="54" height="14" rx="2"></rect>
-<text class="ms" x="760" y="236">cre[2]  [100, 200)</text>
-<polyline class="ln green" points="285,206 285,108"/>
-<polygon class="hd green" points="285.0,104.0 288.3,110.2 281.7,110.2"/>
-<text class="lbl" x="279" y="180" text-anchor="end">inside the window → 0</text>
-<polyline class="ln navy" points="394.14,194 526.14,194"/>
-<polygon class="hd navy" points="530.1,194.0 524.0,197.3 524.0,190.7"/>
-<polygon class="hd navy" points="390.1,194.0 396.3,190.7 396.3,197.3"/>
-<text class="ms" x="460.14" y="187" text-anchor="middle">1000 to the window edge, not 2000 to the TSS</text>
-<polyline class="ln faint dash" points="390.14,104 390.14,194"/>
-<polyline class="ln faint dash" points="250.07,106 250.07,170 526.14,170"/>
-<polygon class="hd faint" points="530.1,170.0 524.0,173.3 524.0,166.7"/>
-<text class="ms" x="394.14" y="166">2000 from the TSS base: not what is measured</text>
-<text class="s" x="40" y="270">names</text>
-<text class="s" x="40" y="294">dist</text>
-<rect class="bx hl" x="246" y="254" width="78" height="22" rx="4"></rect>
-<text class="m" x="285" y="270" text-anchor="middle">&#x27;GENE_A&#x27;</text>
-<rect class="bx hl" x="260" y="278" width="50" height="22" rx="4"></rect>
-<text class="m" x="285" y="294" text-anchor="middle">0</text>
-<rect class="bx hl" x="498.14" y="254" width="78" height="22" rx="4"></rect>
-<text class="m" x="537.14" y="270" text-anchor="middle">&#x27;GENE_A&#x27;</text>
-<rect class="bx hl" x="512.14" y="278" width="50" height="22" rx="4"></rect>
-<text class="m" x="537.14" y="294" text-anchor="middle">1000</text>
-<rect class="bx" x="748" y="254" width="78" height="22" rx="4"></rect>
-<text class="m" x="787" y="270" text-anchor="middle">&#x27;&#x27;</text>
-<rect class="bx" x="762" y="278" width="50" height="22" rx="4"></rect>
-<text class="m" x="787" y="294" text-anchor="middle">−1</text>
+<svg class="gbd" viewBox="0 0 940 318" role="img" aria-label="Genes.nearest(cre) finds, for each row, the nearest gene start and gives the gap to it signed by the gene&#x27;s strand: 0 when the start lies inside the row, negative upstream, positive downstream; max_distance=1000 turns the farther rows into (-1, None, NaN)." xmlns="http://www.w3.org/2000/svg">
+<text class="cap" x="56" y="56" text-anchor="end">CHR1</text>
+<text class="s" x="56" y="70" text-anchor="end">genes</text>
+<polyline class="ln faint" points="70,52 570,52"/>
+<rect class="iv fnl" x="113.478" y="46" width="173.913" height="12" rx="2"></rect>
+<polygon class="hd navy" points="289.4,52.0 282.3,55.8 282.3,48.2"/>
+<rect class="iv fh" x="109.478" y="42" width="8" height="20" rx="1"></rect>
+<text class="s" x="121.478" y="38">GENE_A &#x27;+&#x27; · start 1000</text>
+<polyline class="ln faint" points="70,52 570,52"/>
+<rect class="iv fnl" x="504.783" y="46" width="43.4783" height="12" rx="2"></rect>
+<polygon class="hd navy" points="502.8,52.0 509.8,48.2 509.8,55.8"/>
+<rect class="iv fh" x="544.217" y="42" width="8" height="20" rx="1"></rect>
+<text class="s" x="540.217" y="38" text-anchor="end">GENE_B &#x27;−&#x27; · start 10999</text>
+<text class="cap" x="56" y="108" text-anchor="end">CRE</text>
+<text class="s" x="56" y="122" text-anchor="end">rows 0–4</text>
+<polyline class="ln faint" points="70,104 570,104"/>
+<rect class="iv fg" x="109.13" y="98" width="8.69565" height="12" rx="2"></rect>
+<text class="ms" x="113.478" y="93" text-anchor="middle">0</text>
+<rect class="iv fg" x="152.609" y="98" width="8.69565" height="12" rx="2"></rect>
+<text class="ms" x="156.957" y="93" text-anchor="middle">1</text>
+<rect class="iv fgl" x="283.043" y="98" width="8.69565" height="12" rx="2"></rect>
+<text class="ms" x="287.391" y="93" text-anchor="middle">2</text>
+<rect class="iv fg" x="502.609" y="98" width="4.34783" height="12" rx="2"></rect>
+<text class="ms" x="504.783" y="93" text-anchor="middle">3</text>
+<rect class="iv fg" x="543.913" y="98" width="8.69565" height="12" rx="2"></rect>
+<text class="ms" x="548.261" y="93" text-anchor="middle">4</text>
+<polyline class="ln faint dash" points="113.478,62 113.478,168"/>
+<polyline class="ln faint dash" points="548.217,62 548.217,168"/>
+<polyline class="ln navy" points="117.522,128 148.609,128"/>
+<polygon class="hd navy" points="152.6,128.0 146.4,131.3 146.4,124.7"/>
+<polygon class="hd navy" points="113.5,128.0 119.7,124.7 119.7,131.3"/>
+<text class="ms" x="133.065" y="121" text-anchor="middle">+899</text>
+<polyline class="ln navy" points="117.522,152 279.043,152"/>
+<polygon class="hd navy" points="283.0,152.0 276.9,155.3 276.9,148.7"/>
+<polygon class="hd navy" points="113.5,152.0 119.7,148.7 119.7,155.3"/>
+<text class="ms" x="198.283" y="145" text-anchor="middle">+3899</text>
+<polyline class="ln navy" points="510.957,128 544.217,128"/>
+<polygon class="hd navy" points="548.2,128.0 542.0,131.3 542.0,124.7"/>
+<polygon class="hd navy" points="507.0,128.0 513.1,124.7 513.1,131.3"/>
+<text class="ms" x="527.587" y="121" text-anchor="middle">+949</text>
+<text class="s" x="113.522" y="172">above a &#x27;+&#x27; start = downstream, positive</text>
+<text class="s" x="548.217" y="148" text-anchor="end">below a &#x27;−&#x27; start = downstream, positive</text>
+<text class="cap" x="56" y="210" text-anchor="end">CHR2</text>
+<text class="s" x="56" y="224" text-anchor="end">genes</text>
+<polyline class="ln faint" points="70,206 570,206"/>
+<rect class="iv fnl" x="546.19" y="200" width="23.8095" height="12" rx="2"></rect>
+<polygon class="hd navy" points="572.0,206.0 564.9,209.8 564.9,202.2"/>
+<rect class="iv fh" x="542.19" y="196" width="8" height="20" rx="1"></rect>
+<text class="s" x="554.19" y="192"></text>
+<text class="s" x="538.19" y="192" text-anchor="end">GENE_C &#x27;+&#x27; · start 20000</text>
+<text class="cap" x="56" y="252" text-anchor="end">CRE</text>
+<text class="s" x="56" y="266" text-anchor="end">rows 5–6</text>
+<polyline class="ln faint" points="70,248 570,248"/>
+<rect class="iv fgl" x="81.9048" y="242" width="2.38095" height="12" rx="2"></rect>
+<text class="ms" x="83.0952" y="237" text-anchor="middle">5</text>
+<rect class="iv fgl" x="189.048" y="242" width="2.38095" height="12" rx="2"></rect>
+<text class="ms" x="190.238" y="237" text-anchor="middle">6</text>
+<polyline class="ln faint dash" points="546.19,216 546.19,296"/>
+<polyline class="ln navy" points="88.2857,272 542.19,272"/>
+<polygon class="hd navy" points="546.2,272.0 540.0,275.3 540.0,268.7"/>
+<polygon class="hd navy" points="84.3,272.0 90.5,268.7 90.5,275.3"/>
+<text class="ms" x="315.238" y="265" text-anchor="middle">−19400   upstream: negative</text>
+<polyline class="ln navy" points="195.429,292 542.19,292"/>
+<polygon class="hd navy" points="546.2,292.0 540.0,295.3 540.0,288.7"/>
+<polygon class="hd navy" points="191.4,292.0 197.6,288.7 197.6,295.3"/>
+<text class="ms" x="368.81" y="285" text-anchor="middle">−14900</text>
+<text class="m" x="620" y="28">genes.nearest(cre)</text>
+<text class="m" x="800" y="28">max_distance=1000</text>
+<text class="s" x="620" y="50">row</text>
+<text class="s" x="654" y="50">gene_name</text>
+<text class="s" x="732" y="50">distance</text>
+<text class="s" x="800" y="50">gene</text>
+<text class="s" x="840" y="50">distance</text>
+<rect class="bx hl" x="792" y="58" width="120" height="20" rx="4"></rect>
+<text class="ms" x="620" y="72">0</text>
+<text class="m" x="654" y="72">GENE_A</text>
+<text class="m" x="784" y="72" text-anchor="end">0.0</text>
+<text class="m" x="800" y="72">0</text>
+<text class="m" x="904" y="72" text-anchor="end">0.0</text>
+<rect class="bx hl" x="792" y="80" width="120" height="20" rx="4"></rect>
+<text class="ms" x="620" y="94">1</text>
+<text class="m" x="654" y="94">GENE_A</text>
+<text class="m" x="784" y="94" text-anchor="end">899.0</text>
+<text class="m" x="800" y="94">0</text>
+<text class="m" x="904" y="94" text-anchor="end">899.0</text>
+<rect class="bx" x="792" y="102" width="120" height="20" rx="4"></rect>
+<text class="ms" x="620" y="116">2</text>
+<text class="m" x="654" y="116">GENE_A</text>
+<text class="m" x="784" y="116" text-anchor="end">3899.0</text>
+<text class="m ink-muted" x="800" y="116">−1</text>
+<text class="m ink-muted" x="904" y="116" text-anchor="end">NaN</text>
+<rect class="bx hl" x="792" y="124" width="120" height="20" rx="4"></rect>
+<text class="ms" x="620" y="138">3</text>
+<text class="m" x="654" y="138">GENE_B</text>
+<text class="m" x="784" y="138" text-anchor="end">949.0</text>
+<text class="m" x="800" y="138">1</text>
+<text class="m" x="904" y="138" text-anchor="end">949.0</text>
+<rect class="bx hl" x="792" y="146" width="120" height="20" rx="4"></rect>
+<text class="ms" x="620" y="160">4</text>
+<text class="m" x="654" y="160">GENE_B</text>
+<text class="m" x="784" y="160" text-anchor="end">0.0</text>
+<text class="m" x="800" y="160">1</text>
+<text class="m" x="904" y="160" text-anchor="end">0.0</text>
+<rect class="bx" x="792" y="168" width="120" height="20" rx="4"></rect>
+<text class="ms" x="620" y="182">5</text>
+<text class="m" x="654" y="182">GENE_C</text>
+<text class="m" x="784" y="182" text-anchor="end">−19400.0</text>
+<text class="m ink-muted" x="800" y="182">−1</text>
+<text class="m ink-muted" x="904" y="182" text-anchor="end">NaN</text>
+<rect class="bx" x="792" y="190" width="120" height="20" rx="4"></rect>
+<text class="ms" x="620" y="204">6</text>
+<text class="m" x="654" y="204">GENE_C</text>
+<text class="m" x="784" y="204" text-anchor="end">−14900.0</text>
+<text class="m ink-muted" x="800" y="204">−1</text>
+<text class="m ink-muted" x="904" y="204" text-anchor="end">NaN</text>
+<text class="s" x="620" y="252">distance: to the gene start, signed by</text>
+<text class="s" x="620" y="266">the gene&#x27;s strand · 0 when the start</text>
+<text class="s" x="620" y="280">lies inside the row · light rows are</text>
+<text class="s" x="620" y="294">farther than max_distance</text>
 </svg>

@@ -17,73 +17,62 @@ nav_order: 2
 
 ## Requirements
 
-- **Python** ≥ 3.10
-- Everything else is declared in `pyproject.toml` and installed by pip.
+`genomeblocks` needs Python 3.10 or newer. Each family of operations runs on one library, and every one of them is a requirement:
 
-`pip install genomeblocks` brings the **default backend of every family except motif scanning** — the motif engines are compiled, so they are extras (below) — and everything else works after a plain pip install:
-
-| Family | Default engine | Pulled in by pip |
+| Family | Library | Requirement |
 |---|---|---|
-| intervals (overlap, nearest, merge) | genomeblocks' numpy kernel | — (built in) |
-| bigWig reading | [pybigtools](https://github.com/jackh726/bigtools) | `pybigtools` |
-| motif scanning | [MOODS](https://github.com/jhkorhonen/MOODS), else [lightmotif](https://github.com/althonos/lightmotif) | — (an extra: `genomeblocks[motifs]` or `genomeblocks[lightmotif]`; conda: `moods`) |
-| FASTA | genomeblocks' indexed (`.fai`) reader | — (built in) |
-| text tables (BED, GTF, pairs) | pandas (polars when installed) | `pandas`, `pyarrow` |
-| graph algorithms | scipy (graph-tool when installed) | `scipy` |
-| Hi-C `.cool` / `.mcool` | [cooler](https://github.com/open2c/cooler) | `cooler` |
-| the boundary and the protocols | [narwhals](https://github.com/narwhals-dev/narwhals), [pyarrow](https://arrow.apache.org/) | `narwhals`, `pyarrow` |
+| intervals: overlap, nearest, merge, lookups | genomeblocks' numpy kernels | built in |
+| bigWig reading and writing | [pybigtools](https://github.com/jackh726/bigtools) | `pybigtools>=0.3.0` |
+| motif scanning | [lightmotif](https://github.com/althonos/lightmotif) | `lightmotif>=0.10.1` |
+| FASTA | genomeblocks' indexed (`.fai`) and in-memory readers | built in |
+| text files: BED, BEDPE, GTF / GFF3, pairs, quantification tables | [polars](https://pola.rs/) | `polars` |
+| graph algorithms on an `Architecture` | [graph-tool](https://graph-tool.skewed.de/) | from conda-forge (no pip distribution) |
+| `.cool` / `.mcool` contact matrices | [cooler](https://github.com/open2c/cooler) | `cooler` |
+| frames and the table protocols | pandas, [pyarrow](https://arrow.apache.org/), [narwhals](https://github.com/narwhals-dev/narwhals) | `pandas>=2.0`, `pyarrow`, `narwhals>=1.0` |
+| arrays, statistics, figures, progress bars | numpy, scipy, matplotlib, tqdm | `numpy`, `scipy`, `matplotlib`, `tqdm` |
 
-TMM normalisation (`gb.tmm`) is vendored — the edgeR algorithm ships inside `genomeblocks.signal`. Heavy modules are imported lazily, so `import genomeblocks` itself takes a few milliseconds. See the [Credits page]({{ '/credits/' | relative_url }}) for the citation of every upstream tool.
+The version floors carry upstream fixes: pybigtools 0.3.0 has the `fillna` interface and native binned sums, and lightmotif 0.10.1 fixes three scanner panics on ordinary input. Heavy modules are imported when they are first used, so `import genomeblocks` stays light. See the [Credits page]({{ '/credits/' | relative_url }}) for the citation of every library.
 
 ---
 
-## pip
+## A complete install: conda for graph-tool, pip for the rest
+
+graph-tool is a compiled C++ library with no pip distribution; it comes from conda-forge (Linux and macOS, no Windows build). lightmotif is on PyPI only. A complete install is therefore a conda environment that holds graph-tool, with pip on top:
+
+```bash
+conda create -n genomeblocks -c conda-forge python=3.12 graph-tool    # or mamba / micromamba
+conda activate genomeblocks
+pip install genomeblocks
+```
+
+pip installs every other requirement, lightmotif included.
+
+## pip alone
 
 ```bash
 pip install genomeblocks
 ```
 
-That is the default install: everything but a motif engine. Optional extras add the motif engines, other backends and converter targets:
+This installs every requirement except graph-tool. Everything works except the graph methods of `Architecture` (`graph`, `components`, `pagerank`, and the `"spring"` layout of `draw` / `draw_tables`), which import graph-tool and raise `ImportError` without it. `conda install -c conda-forge graph-tool` adds it to an environment that conda manages.
+
+## Extras
 
 | Extra | Adds | Use it for |
 |---|---|---|
-| `motifs` | `MOODS-python` | a motif engine, [MOODS](https://github.com/jhkorhonen/MOODS) (C++, compiled at install); the default when lightmotif is not installed |
-| `lightmotif` | `lightmotif` | the alternative motif engine (prebuilt wheels, no compiler); same hits; used automatically only when MOODS is absent |
-| `fast` | `polars` | faster GTF / GFF3 / BED / pairs parsing (same columns as pandas) |
-| `bam` | `pysam` | BAM pileups in `browser` / `gb.coverage`, FASTA through pysam |
+| `bam` | `pysam` | the `genomeblocks.bam` module (`coverage`, `pileup_counts`, `reference_seq`, `bam_to_bigwig`) and BAM tracks in `gb.browser` |
 | `viz` | `logomaker` | motif logos (`genomeblocks.motifs_draw`) |
-| `interop` | `polars`, `bioframe`, `pyranges`, `pybedtools`, `anndata`, `xarray`, `biopython`, `networkx`, `igraph`, `MOODS-python`, `pyBigWig`, `ncls`, `pyfaidx`, `pyliftover` | every other backend and every `from_*` / `to_*` target |
-| `all` | `motifs` + `fast` + `bam` + `viz` + `interop` | everything that pip can install |
-| `test` | the above plus `lightmotif`, `pytest`, `duckdb`, `seaborn`, `plotly`, `altair` | running the test suite |
+| `interop` | `anndata`, `xarray`, `pyliftover` | `Loci.from_anndata`, `Expression.from_anndata`, `interop.cube_to_anndata`; `interop.cube_to_xarray`; `Loci.liftover` |
+| `all` | `bam` + `viz` + `interop` | every optional feature |
+| `test` | `pytest`, the libraries above, and `bioframe`, `pyranges`, `pybedtools`, `duckdb`, `seaborn`, `plotly`, `altair` | running the test suite |
 
 ```bash
-pip install "genomeblocks[motifs]"     # + MOODS, the motif engine (compiled at install)
-pip install "genomeblocks[lightmotif]" # or lightmotif (prebuilt wheels); same hits
-pip install "genomeblocks[all]"        # every pip-installable backend
-pip install "genomeblocks[fast,bam]"   # pick the ones you need
+pip install "genomeblocks[all]"
+pip install "genomeblocks[bam,viz]"     # pick the ones you need
 ```
 
-{: .note }
-> Apart from `motifs` / `lightmotif`, extras only add *choices*: the default engine of every other family is already there, and results are identical across engines (the test suite checks it), so install an extra for speed on your data or to hand results to a library you already use. The motif functions are the one exception — without an engine they raise `ImportError` naming both extras (see below).
+## From a clone: the development environment
 
-{: .warning }
-> MOODS-python compiles with `-march=native`, so build an environment that has it on the machine that runs it: a virtualenv copied from another computer, or a wheel cached from another CPU, can stop with an illegal-instruction error. lightmotif's wheels are portable.
-
----
-
-## conda: the three conda-only engines
-
-Three engines cannot come from PyPI. They are optional backends; `genomeblocks` never needs them:
-
-| Engine | Family | Install | What it adds |
-|---|---|---|---|
-| [graph-tool](https://graph-tool.skewed.de/) | graph | `conda install -c conda-forge graph-tool` | the default graph engine when installed (scipy otherwise; identical components, centralities within tolerance); `A.to_graph_tool()` |
-| [cgranges](https://github.com/lh3/cgranges) | intervals | `conda install -c bioconda cgranges` (or `pip install git+https://github.com/lh3/cgranges`) | a C interval index; `L.to_cgranges()` |
-| [bedtools](https://bedtools.readthedocs.io/) | intervals | `conda install -c bioconda bedtools` + `pip install pybedtools` | the `bedtools` backend (the binary must be on `PATH`); `L.to_bedtool()` |
-
-The conda package of `genomeblocks` (Bioconda) depends on `moods`, so a conda install has the motif engine from the start; `conda install -c bioconda moods` adds it to a pip environment too.
-
-The repository ships an `environment.yml` with every backend, including these three:
+The repository's `environment.yml` builds the whole environment in one step: the requirements and the optional libraries from conda-forge and bioconda, then lightmotif and an editable install of the checkout through pip.
 
 ```bash
 git clone https://github.com/birkiy/genomeblocks.git
@@ -92,42 +81,18 @@ conda env create -f environment.yml      # or: mamba env create -f environment.y
 conda activate genomeblocks
 ```
 
-{: .tip }
-> `Architecture` works on a plain pip install. Graph algorithms run on scipy when graph-tool is absent, and `gb.backends()` tells you which engine is in use.
+## Bioconda
+
+A Bioconda recipe is ready in `conda-recipe/`, but it cannot be merged yet. Bioconda builds only from conda channels, and lightmotif, the motif engine, has no conda package on conda-forge or Bioconda. Until it has one, install with conda and pip as above.
 
 ---
 
 ## Verifying the install
 
-`gb.backends()` is the one check. It returns a DataFrame with every family and backend, whether it is installed, which one is the automatic default here, which one a call would use right now, and the install command for the missing ones:
-
 ```python
 import genomeblocks as gb
 gb.__version__
-# -> '2.0.1'
-
-gb.backends()                    # here: a pip install with the interop extra, no conda-only engines
-#        family       backend  installed  default  in use   install
-# 0   intervals  genomeblocks       True     True    True
-# 1   intervals      cgranges      False    False   False   conda install -c bioconda cgranges  (or pip install git+https://github.com/lh3/cgranges)
-# 2   intervals          ncls       True    False   False
-# 3   intervals      bioframe       True    False   False
-# 4   intervals      pyranges       True    False   False
-# 5   intervals      bedtools      False    False   False   pip install pybedtools; conda install -c bioconda bedtools  (the bedtools binary must be on PATH)
-# 6      bigwig    pybigtools       True     True    True
-# ...
-# 19      graph    graph-tool      False    False   False   conda install -c conda-forge graph-tool
-# 20      graph         scipy       True     True    True
-# 21      graph        igraph       True    False   False
-# 22      graph      networkx       True    False   False
-
-gb.backends.families()
-# -> {'intervals': ['genomeblocks', 'cgranges', 'ncls', 'bioframe', 'pyranges', 'bedtools'],
-#     'bigwig': ['pybigtools', 'pybigwig', 'python'],
-#     'motifs': ['moods', 'lightmotif', 'biopython'],
-#     'fasta': ['genomeblocks', 'pysam', 'pyfaidx', 'memory', 'biopython'],
-#     'tables': ['polars', 'pandas'],
-#     'graph': ['graph-tool', 'scipy', 'igraph', 'networkx']}
+# -> '3.0.0'
 ```
 
 A no-data smoke test:
@@ -144,51 +109,32 @@ print(loci.merge().to_pandas())
 # 0  chr1    100  700      .
 ```
 
-The public surface is the set of names on the package:
+The engines import, at the required versions:
 
 ```python
-import genomeblocks as gb
+import graph_tool, lightmotif, pybigtools, polars, cooler
+from importlib.metadata import version
+{m: version(m) for m in ("pybigtools", "lightmotif", "polars", "cooler")}
+# -> {'pybigtools': '0.3.0', 'lightmotif': '0.10.1', 'polars': '1.44.2', 'cooler': '0.10.4'}   on the machine these docs were checked on
+```
+
+The public surface is the set of names on the package. The modules (`genomeblocks.signal`, `genomeblocks.motifs`, `genomeblocks.stats`, `genomeblocks.bam`, …) are imported by name:
+
+```python
 gb.__all__
-# -> ['Architecture', 'Atlas', 'Genes', 'Genome', 'Loci', 'Locus', 'Pairs', 'View',
-#     'as_loci', 'backends', 'browser', 'compare_heatmap', 'coverage', 'igv_html',
-#     'load_motifs', 'plot_motif_heatmap', 'read_fasta', 'tmm', 'use_backend']
+# -> ['Architecture', 'Atlas', 'Contacts', 'Expression', 'Genes', 'Genome', 'Loci', 'Locus', 'Pairs', 'View',
+#     'browser', 'fithichip', 'hiccups', 'igv_html', 'load_motifs', 'maps', 'mustache', 'read_fasta']
 ```
-
----
-
-## When a backend is missing
-
-Asking for an engine that is not installed is an error that names the fix — never a silent switch to another engine:
-
-```python
-loci.overlap_any(loci, backend="cgranges")
-# ImportError: the 'cgranges' intervals backend is not installed:
-#   conda install -c bioconda cgranges  (or pip install git+https://github.com/lh3/cgranges)
-
-with gb.use_backend(graph="graph-tool"):     # checked on entry, before any work
-    ...
-# ImportError: the 'graph-tool' graph backend is not installed: conda install -c conda-forge graph-tool
-
-loci.merge(backend="nope")
-# ValueError: unknown intervals backend 'nope'; choose from: genomeblocks, cgranges, ncls, bioframe, pyranges, bedtools
-
-from genomeblocks import motifs as gm        # a bare pip install: no motif engine
-gm.scan_motifs_matrix(loci, "genome.fa", "motifs.jaspar")
-# ImportError: no motifs backend is installed: conda install -c bioconda moods  (or pip install 'genomeblocks[motifs]', which compiles MOODS-python) or pip install 'genomeblocks[lightmotif]'  (prebuilt wheels)
-```
-
-{: .warning }
-> `pybedtools` writes temporary files. Point `TMPDIR` (or `pybedtools.set_tempdir()`) at a project directory before using the `bedtools` backend on large sets.
 
 ---
 
 ## Running the tests
 
-The suite is synthetic (no genome, bigWig or ChIP-Atlas download) and runs every installed backend of every family against the default:
+The suite is synthetic: it writes tiny BED, GTF, bigWig, FASTA, motif and cooler files and needs no download. It needs graph-tool, so run it in the conda environment of `environment.yml`:
 
 ```bash
-pip install -e ".[test]"
+conda env create -f environment.yml && conda activate genomeblocks
 pytest
 ```
 
-Backends that are not installed are skipped, so the suite passes on a plain pip install as well as on the full `environment.yml`.
+See `tests/README.md` for what each test file covers.

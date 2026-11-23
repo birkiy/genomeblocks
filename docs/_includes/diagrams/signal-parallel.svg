@@ -1,78 +1,81 @@
-<svg class="gbd" viewBox="0 0 880 262" role="img" aria-label="With workers &gt; 1 the cube lives in shared memory; the work is split into (track range × locus range) slabs, and each worker process opens its own bigWig handles and fills one slab in place, so nothing is copied back through pipes." xmlns="http://www.w3.org/2000/svg">
-<rect class="bx page" x="20" y="10" width="330" height="242" rx="8"></rect>
+<svg class="gbd" viewBox="0 0 920 336" role="img" aria-label="With workers &gt; 1 the cube lives in shared memory; the work is split into (track range × row range) slabs, and each worker process opens its bigWig files by path and fills its slab in place, so nothing is copied back through pipes." xmlns="http://www.w3.org/2000/svg">
+<rect class="bx page" x="20" y="10" width="370" height="250" rx="8"></rect>
 <text class="t" x="36" y="32">main process</text>
 <text class="s" x="36" y="48">SharedMemory cube · copied out once, then unlinked</text>
-<rect class="bx" x="36" y="62" width="298" height="38" rx="4"></rect>
-<text class="m" x="52" y="79">tracks 0–3</text>
-<text class="ms" x="52" y="93">loci 0–999</text>
-<rect class="iv fl" x="160" y="71" width="13" height="20" rx="2"></rect>
-<rect class="iv fl" x="176" y="71" width="13" height="20" rx="2"></rect>
-<rect class="iv fl" x="192" y="71" width="13" height="20" rx="2"></rect>
-<rect class="iv fl" x="208" y="71" width="13" height="20" rx="2"></rect>
-<rect class="iv fl" x="224" y="71" width="13" height="20" rx="2"></rect>
-<rect class="iv fl" x="240" y="71" width="13" height="20" rx="2"></rect>
-<rect class="iv fl" x="256" y="71" width="13" height="20" rx="2"></rect>
-<rect class="iv fl" x="272" y="71" width="13" height="20" rx="2"></rect>
-<rect class="iv fl" x="288" y="71" width="13" height="20" rx="2"></rect>
-<rect class="iv fl" x="304" y="71" width="13" height="20" rx="2"></rect>
-<rect class="bx" x="470" y="62" width="390" height="38" rx="8"></rect>
-<text class="t" x="486" y="79">worker 1</text>
-<text class="s" x="486" y="93">own handles for bigWigs 0–3 · loci 0–999</text>
-<polyline class="ln faint" points="468,81 342,81"/>
-<polygon class="hd faint" points="338.0,81.0 344.2,77.7 344.2,84.3"/>
-<rect class="bx green" x="36" y="108" width="298" height="38" rx="4"></rect>
-<text class="m" x="52" y="125">tracks 0–3</text>
-<text class="ms" x="52" y="139">loci 1000–1999</text>
-<rect class="iv fg" x="160" y="117" width="13" height="20" rx="2"></rect>
-<rect class="iv fg" x="176" y="117" width="13" height="20" rx="2"></rect>
-<rect class="iv fg" x="192" y="117" width="13" height="20" rx="2"></rect>
-<rect class="iv fg" x="208" y="117" width="13" height="20" rx="2"></rect>
-<rect class="iv fg" x="224" y="117" width="13" height="20" rx="2"></rect>
-<rect class="iv fg" x="240" y="117" width="13" height="20" rx="2"></rect>
-<rect class="iv fg" x="256" y="117" width="13" height="20" rx="2"></rect>
-<rect class="iv fg" x="272" y="117" width="13" height="20" rx="2"></rect>
-<rect class="iv fg" x="288" y="117" width="13" height="20" rx="2"></rect>
-<rect class="iv fg" x="304" y="117" width="13" height="20" rx="2"></rect>
-<rect class="bx green" x="470" y="108" width="390" height="38" rx="8"></rect>
-<text class="t" x="486" y="125">worker 2</text>
-<text class="s" x="486" y="139">own handles for bigWigs 0–3 · loci 1000–1999</text>
-<polyline class="ln green" points="468,127 342,127"/>
-<polygon class="hd green" points="338.0,127.0 344.2,123.7 344.2,130.3"/>
-<rect class="bx" x="36" y="154" width="298" height="38" rx="4"></rect>
-<text class="m" x="52" y="171">tracks 4–7</text>
-<text class="ms" x="52" y="185">loci 0–999</text>
-<rect class="iv fl" x="160" y="163" width="13" height="20" rx="2"></rect>
-<rect class="iv fl" x="176" y="163" width="13" height="20" rx="2"></rect>
-<rect class="iv fl" x="192" y="163" width="13" height="20" rx="2"></rect>
-<rect class="iv fl" x="208" y="163" width="13" height="20" rx="2"></rect>
-<rect class="iv fl" x="224" y="163" width="13" height="20" rx="2"></rect>
-<rect class="iv fl" x="240" y="163" width="13" height="20" rx="2"></rect>
-<rect class="iv fl" x="256" y="163" width="13" height="20" rx="2"></rect>
-<rect class="iv fl" x="272" y="163" width="13" height="20" rx="2"></rect>
-<rect class="iv fl" x="288" y="163" width="13" height="20" rx="2"></rect>
-<rect class="iv fl" x="304" y="163" width="13" height="20" rx="2"></rect>
-<rect class="bx" x="470" y="154" width="390" height="38" rx="8"></rect>
-<text class="t" x="486" y="171">worker 3</text>
-<text class="s" x="486" y="185">own handles for bigWigs 4–7 · loci 0–999</text>
-<polyline class="ln faint" points="468,173 342,173"/>
-<polygon class="hd faint" points="338.0,173.0 344.2,169.7 344.2,176.3"/>
-<rect class="bx" x="36" y="200" width="298" height="38" rx="4"></rect>
-<text class="m" x="52" y="217">tracks 4–7</text>
-<text class="ms" x="52" y="231">loci 1000–1999</text>
-<rect class="iv fl" x="160" y="209" width="13" height="20" rx="2"></rect>
-<rect class="iv fl" x="176" y="209" width="13" height="20" rx="2"></rect>
-<rect class="iv fl" x="192" y="209" width="13" height="20" rx="2"></rect>
-<rect class="iv fl" x="208" y="209" width="13" height="20" rx="2"></rect>
-<rect class="iv fl" x="224" y="209" width="13" height="20" rx="2"></rect>
-<rect class="iv fl" x="240" y="209" width="13" height="20" rx="2"></rect>
-<rect class="iv fl" x="256" y="209" width="13" height="20" rx="2"></rect>
-<rect class="iv fl" x="272" y="209" width="13" height="20" rx="2"></rect>
-<rect class="iv fl" x="288" y="209" width="13" height="20" rx="2"></rect>
-<rect class="iv fl" x="304" y="209" width="13" height="20" rx="2"></rect>
-<rect class="bx" x="470" y="200" width="390" height="38" rx="8"></rect>
-<text class="t" x="486" y="217">worker 4</text>
-<text class="s" x="486" y="231">own handles for bigWigs 4–7 · loci 1000–1999</text>
-<polyline class="ln faint" points="468,219 342,219"/>
-<polygon class="hd faint" points="338.0,219.0 344.2,215.7 344.2,222.3"/>
-<text class="lbl" x="403" y="54" text-anchor="middle">writes its slab in place</text>
+<rect class="bx" x="36" y="66" width="338" height="38" rx="4"></rect>
+<text class="m" x="52" y="83">track 0</text>
+<text class="ms" x="52" y="97">rows [0, n/2)</text>
+<rect class="iv fl" x="190" y="75" width="13" height="20" rx="2"></rect>
+<rect class="iv fl" x="206" y="75" width="13" height="20" rx="2"></rect>
+<rect class="iv fl" x="222" y="75" width="13" height="20" rx="2"></rect>
+<rect class="iv fl" x="238" y="75" width="13" height="20" rx="2"></rect>
+<rect class="iv fl" x="254" y="75" width="13" height="20" rx="2"></rect>
+<rect class="iv fl" x="270" y="75" width="13" height="20" rx="2"></rect>
+<rect class="iv fl" x="286" y="75" width="13" height="20" rx="2"></rect>
+<rect class="iv fl" x="302" y="75" width="13" height="20" rx="2"></rect>
+<rect class="iv fl" x="318" y="75" width="13" height="20" rx="2"></rect>
+<rect class="iv fl" x="334" y="75" width="13" height="20" rx="2"></rect>
+<rect class="bx" x="560" y="66" width="340" height="38" rx="8"></rect>
+<text class="t" x="576" y="83">worker 1</text>
+<text class="s" x="576" y="97">opens track 0 by its path · fills rows [0, n/2)</text>
+<polyline class="ln faint" points="558,85 382,85"/>
+<polygon class="hd faint" points="378.0,85.0 384.2,81.7 384.2,88.3"/>
+<rect class="bx green" x="36" y="112" width="338" height="38" rx="4"></rect>
+<text class="m" x="52" y="129">track 0</text>
+<text class="ms" x="52" y="143">rows [n/2, n)</text>
+<rect class="iv fg" x="190" y="121" width="13" height="20" rx="2"></rect>
+<rect class="iv fg" x="206" y="121" width="13" height="20" rx="2"></rect>
+<rect class="iv fg" x="222" y="121" width="13" height="20" rx="2"></rect>
+<rect class="iv fg" x="238" y="121" width="13" height="20" rx="2"></rect>
+<rect class="iv fg" x="254" y="121" width="13" height="20" rx="2"></rect>
+<rect class="iv fg" x="270" y="121" width="13" height="20" rx="2"></rect>
+<rect class="iv fg" x="286" y="121" width="13" height="20" rx="2"></rect>
+<rect class="iv fg" x="302" y="121" width="13" height="20" rx="2"></rect>
+<rect class="iv fg" x="318" y="121" width="13" height="20" rx="2"></rect>
+<rect class="iv fg" x="334" y="121" width="13" height="20" rx="2"></rect>
+<rect class="bx green" x="560" y="112" width="340" height="38" rx="8"></rect>
+<text class="t" x="576" y="129">worker 2</text>
+<text class="s" x="576" y="143">opens track 0 by its path · fills rows [n/2, n)</text>
+<polyline class="ln green" points="558,131 382,131"/>
+<polygon class="hd green" points="378.0,131.0 384.2,127.7 384.2,134.3"/>
+<rect class="bx" x="36" y="158" width="338" height="38" rx="4"></rect>
+<text class="m" x="52" y="175">track 1</text>
+<text class="ms" x="52" y="189">rows [0, n/2)</text>
+<rect class="iv fl" x="190" y="167" width="13" height="20" rx="2"></rect>
+<rect class="iv fl" x="206" y="167" width="13" height="20" rx="2"></rect>
+<rect class="iv fl" x="222" y="167" width="13" height="20" rx="2"></rect>
+<rect class="iv fl" x="238" y="167" width="13" height="20" rx="2"></rect>
+<rect class="iv fl" x="254" y="167" width="13" height="20" rx="2"></rect>
+<rect class="iv fl" x="270" y="167" width="13" height="20" rx="2"></rect>
+<rect class="iv fl" x="286" y="167" width="13" height="20" rx="2"></rect>
+<rect class="iv fl" x="302" y="167" width="13" height="20" rx="2"></rect>
+<rect class="iv fl" x="318" y="167" width="13" height="20" rx="2"></rect>
+<rect class="iv fl" x="334" y="167" width="13" height="20" rx="2"></rect>
+<rect class="bx" x="560" y="158" width="340" height="38" rx="8"></rect>
+<text class="t" x="576" y="175">worker 3</text>
+<text class="s" x="576" y="189">opens track 1 by its path · fills rows [0, n/2)</text>
+<polyline class="ln faint" points="558,177 382,177"/>
+<polygon class="hd faint" points="378.0,177.0 384.2,173.7 384.2,180.3"/>
+<rect class="bx" x="36" y="204" width="338" height="38" rx="4"></rect>
+<text class="m" x="52" y="221">track 1</text>
+<text class="ms" x="52" y="235">rows [n/2, n)</text>
+<rect class="iv fl" x="190" y="213" width="13" height="20" rx="2"></rect>
+<rect class="iv fl" x="206" y="213" width="13" height="20" rx="2"></rect>
+<rect class="iv fl" x="222" y="213" width="13" height="20" rx="2"></rect>
+<rect class="iv fl" x="238" y="213" width="13" height="20" rx="2"></rect>
+<rect class="iv fl" x="254" y="213" width="13" height="20" rx="2"></rect>
+<rect class="iv fl" x="270" y="213" width="13" height="20" rx="2"></rect>
+<rect class="iv fl" x="286" y="213" width="13" height="20" rx="2"></rect>
+<rect class="iv fl" x="302" y="213" width="13" height="20" rx="2"></rect>
+<rect class="iv fl" x="318" y="213" width="13" height="20" rx="2"></rect>
+<rect class="iv fl" x="334" y="213" width="13" height="20" rx="2"></rect>
+<rect class="bx" x="560" y="204" width="340" height="38" rx="8"></rect>
+<text class="t" x="576" y="221">worker 4</text>
+<text class="s" x="576" y="235">opens track 1 by its path · fills rows [n/2, n)</text>
+<polyline class="ln faint" points="558,223 382,223"/>
+<polygon class="hd faint" points="378.0,223.0 384.2,219.7 384.2,226.3"/>
+<text class="lbl" x="472" y="58" text-anchor="middle">writes its slab in place</text>
+<text class="s" x="20" y="284">track ranges: min(workers, n_tracks) · row ranges per track range: workers // track ranges</text>
+<text class="s" x="20" y="302">workers is capped at min(workers, n_tracks · ⌈n_loci / 1000⌉, CPUs this process may use); None asks for half of them</text>
+<text class="s" x="20" y="320">paths only: an open handle with workers &gt; 1 raises · the cube equals the one of workers=1</text>
 </svg>

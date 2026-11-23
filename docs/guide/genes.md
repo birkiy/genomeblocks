@@ -8,10 +8,10 @@ nav_order: 3
 # Genes
 {: .no_toc }
 
-Gene annotations as three linked tables — genes, transcripts, features — parsed
-from GTF / GFF3 or UCSC genePred, in the same 0-based coordinates as every
-other table, plus the toolkit for tying CREs to genes: region classes, nearest
-TSS, and isoform selection from your own ATAC data.
+Gene annotations parsed from GTF / GFF3 or UCSC genePred, in the same 0-based
+coordinates as every other table, with the tools that tie CREs to genes:
+promoter windows, promoter signal, region classes, the nearest gene, and
+isoform selection from your own ATAC data.
 {: .fs-5 .fw-300 }
 
 ## Table of contents
@@ -25,79 +25,107 @@ TSS, and isoform selection from your own ATAC data.
 ## What it is
 {: .sec-navy }
 
-A `Genes` object holds three [`Loci`]({{ '/guide/loci/' | relative_url }})
-tables on one `Genome`. The links between them are row numbers:
+A `Genes` object holds three record tables and three interval tables on one
+`Genome`. The record tables say what the annotation contains; the interval
+tables hold each interval once; records point to intervals, and to each other,
+by row number.
 
-| Table | One row per | Columns | Link |
+| Table | Kind | One row per | Points to |
 |---|---|---|---|
-| `genes.genes` | gene | `gene_id`, `gene_name`, `gene_type` (+ `canonical` after isoform selection) | |
-| `genes.transcripts` | transcript | `transcript_id`, `gene` | `gene` = row in `genes.genes` |
-| `genes.features` | exon / CDS / UTR | `kind` (0 exon, 1 CDS, 2 5'UTR, 3 3'UTR), `transcript`, `exon_number` | `transcript` = row in `genes.transcripts` |
+| `genes.genes` | records (`Props`) | gene: `gene_id`, `gene_name`, `gene_type`, `strand` | `span` → `spans`, `tss` → `tss` |
+| `genes.transcripts` | records (`Props`) | transcript: `transcript_id` | `gene` → `genes`, `span` → `spans`, `tss` → `tss` |
+| `genes.links` | records (`Props`) | exon / CDS / UTR of one transcript: `kind`, `exon_number` | `transcript` → `transcripts`, `feature` → `features` |
+| `genes.spans` | intervals (`Loci`) | distinct gene or transcript body | |
+| `genes.tss` | intervals (`Loci`) | distinct 1-bp start | |
+| `genes.features` | intervals (`Loci`) | distinct exon / CDS / UTR interval | |
 
 <figure class="gb-fig"><div class="gb-fig-body">
 {% include diagrams/genes-model.svg %}
 </div><figcaption>
-<strong>Three Loci linked by row number.</strong> <code>genes.transcripts['gene'][k]</code> is the row of transcript <em>k</em>'s gene in <code>genes.genes</code>; <code>genes.features['transcript'][j]</code> the row of feature <em>j</em>'s transcript. The GTF's 1-based start loses one on the way in, so <code>genes.genes</code>, <code>get_tss()</code> and <code>annot[...]</code> compare directly with your peaks, with no off-by-one to remember.
+<strong>Records point to intervals by row number.</strong> <code>genes.transcripts.gene[k]</code> is the row of transcript <em>k</em>'s gene, <code>genes.genes.span[g]</code> the row of gene <em>g</em>'s body in <code>genes.spans</code>, and <code>genes.links.feature[j]</code> the row of link <em>j</em>'s interval in <code>genes.features</code>. GENE_A and T1 have the same body and point to the same <code>spans</code> row; an exon of T1 and a CDS piece with the same bases point to the same <code>features</code> row. The GTF's 1-based starts lose one on the way in, so every interval table compares directly with your peaks.
 </figcaption></figure>
 
+A `Props` is a dict of numpy columns with attribute access:
+`genes.genes.gene_name` is `genes.genes["gene_name"]`. The columns are
+read-only arrays. Isoforms that share an exon point to the same `features`
+row, and a gene whose body equals one of its transcripts' bodies points to the
+same `spans` row, so no interval is stored twice and every interval table
+answers uid lookups exactly.
+
+The examples on this page use a small GTF, `genes.gtf`, with three genes:
+`GENE_A` (chr1:1000-5000, `+`, isoforms `T1` with three exons and `T1b` with
+one), `GENE_B` (chr1:10000-11000, `-`) and `GENE_C` (chr2:20000-30000, `+`).
+The peaks are a seven-row BED6 file, `peaks.bed`, and the signal a bigWig with
+values on chr1 only, `signal.bw`.
+
 ```python
+import numpy as np
 import genomeblocks as gb
 
-genes = gb.Genes.make("gencode.v44.annotation.gtf")
+genes = gb.Genes.make("genes.gtf")
 genes
 # -> Genes(3 genes, 4 transcripts, 7 exons)
 genes.counts()
 # -> {'genes': 3, 'transcripts': 4, 'exons': 7, 'CDS': 4, 'UTR': 2}
-genes.transcripts.cols
-# -> {'transcript_id': array(['T1', 'T1b', 'T2', 'T3'], dtype=object), 'gene': array([0, 0, 1, 2], dtype=int32)}
+genes.transcripts.transcript_id, genes.transcripts.gene
+# -> (array(['T1', 'T1b', 'T2', 'T3'], dtype=object), array([0, 0, 1, 2]))
+genes.spans.to_records()            # three gene bodies (equal to T1, T2, T3) and T1b's body
+# -> [('chr1', 1000, 5000, '+'), ('chr1', 10000, 11000, '-'), ('chr2', 20000, 30000, '+'), ('chr1', 2000, 5000, '+')]
 ```
 
 **Coordinates.** Every table is 0-based, half-open. A GTF / GFF3 record
 `start end` (1-based, closed) is stored as `[start - 1, end)`; UCSC genePred
-tables are already 0-based and are stored as they are. So gene bodies, exons
-and promoters compare directly with peaks, with no off-by-one.
+tables are already 0-based and are stored as they are. Gene bodies, exons and
+promoters therefore compare directly with peaks.
 
-**The TSS rule.** A gene's TSS is the 1-bp interval `[t, t + 1)` on its strand,
-with `t = start` on `+` (and unstranded) and `t = end - 1` on `-`:
+**The TSS rule.** A start is the 1-bp interval `[t, t + 1)` on the record's
+strand, with `t = start` on `+` (and unstranded) and `t = end - 1` on `-`. A
+gene's TSS is the start of the gene record as the file states it:
+`genes.tss[genes.genes.tss[g]]`.
 
 ```python
 genes["GENE_A"].tss                 # GTF: chr1 1001-5000 (+)  ->  [1000, 5000)
 # -> Locus(chrom='chr1', start=1000, end=1001, strand='+')
 genes["GENE_B"].tss                 # GTF: chr1 10001-11000 (-) -> [10000, 11000)
 # -> Locus(chrom='chr1', start=10999, end=11000, strand='-')
+genes.tss[genes.genes.tss[1]]
+# -> Locus[1](chr1:10999-11000(-))
 ```
 
 <figure class="gb-fig"><div class="gb-fig-body">
 {% include diagrams/genes-tss-rule.svg %}
 </div><figcaption>
-<strong>The TSS is the 1-bp interval <code>[t, t+1)</code>, with <code>t = start</code> on '+' and <code>t = end − 1</code> on '−'.</strong> A GTF row <code>1001 5000 +</code> is stored as <code>[1000, 5000)</code> — the 1-based start loses one, the end stays — and its TSS is <code>[1000, 1001)</code> at the left edge. A '−' gene <code>10001 11000</code> is stored as <code>[10000, 11000)</code> and its TSS is <code>[10999, 11000)</code>, the last base, at the right edge. The promoter window <code>TSS ± promoter_r</code> (<code>genes.annot['prom']</code>) is <code>get_tss().slop(promoter_r)</code> around that base. The 1-bp boxes are drawn wider than scale.
+<strong>The TSS is the 1-bp interval <code>[t, t+1)</code>, with <code>t = start</code> on '+' and <code>t = end − 1</code> on '−'.</strong> A GTF row <code>1001 5000 +</code> is stored as <code>[1000, 5000)</code>: the 1-based start loses one, the end stays. Its TSS is <code>[1000, 1001)</code> at the left edge. A '−' gene <code>10001 11000</code> is stored as <code>[10000, 11000)</code> and its TSS is <code>[10999, 11000)</code>, the last base, at the right edge. No promoter window is stored: <code>genes.promoters(r)</code> builds <code>[t − r, t + r + 1)</code> around that base on each call, <code>[0, 2001)</code> and <code>[9999, 12000)</code> for <code>r = 1000</code>, clipped at 0 and at a chromosome size the <code>Genome</code> holds. The 1-bp boxes are drawn wider than scale.
 </figcaption></figure>
 
-As a table, the object is its genes table: `len`, `shape`, `columns`,
-`head()`, `tail()`, `describe()`, iteration, and the Arrow / dataframe
-protocols all read `genes.genes`. `head()` / `tail()` return pandas frames;
-`to_pandas('transcripts')` and friends give the other tables.
+As a table, the object is its genes frame, `to_pandas("genes")`: `len`,
+`shape`, `columns`, `head()`, `tail()` and the Arrow / dataframe protocols
+read it. That frame starts with the body coordinates, then `tss_start` and the
+record columns. `describe()` counts records and distinct intervals.
+Iterating the object yields one `GeneView` per gene (below).
 
 ```python
 genes.shape, genes.columns
-# -> ((3, 7), ['chrom', 'start', 'end', 'strand', 'gene_id', 'gene_name', 'gene_type'])
-genes.head()
-# ->   chrom  start    end strand gene_id gene_name       gene_type
-# -> 0  chr1   1000   5000      +      G1    GENE_A  protein_coding
-# -> 1  chr1  10000  11000      -      G2    GENE_B          lncRNA
-# -> 2  chr2  20000  30000      +      G3    GENE_C  protein_coding
+# -> ((3, 10), ['chrom', 'start', 'end', 'strand', 'tss_start', 'gene_id', 'gene_name', 'gene_type', 'span', 'tss'])
+genes.head()[["chrom", "start", "end", "strand", "tss_start", "gene_id", "gene_name", "gene_type"]]
+# ->   chrom  start    end strand  tss_start gene_id gene_name       gene_type
+#    0  chr1   1000   5000      +       1000      G1    GENE_A  protein_coding
+#    1  chr1  10000  11000      -      10999      G2    GENE_B          lncRNA
+#    2  chr2  20000  30000      +      20000      G3    GENE_C  protein_coding
 genes.describe()
 # ->                                  value
-# -> genes                                3
-# -> transcripts                          4
-# -> exons                                7
-# -> CDS                                  4
-# -> UTR                                  2
-# -> chromosomes                          2
-# -> gene types                           2
-# -> canonical isoforms        not selected
-# -> promoter_r                        1000
-# -> coordinates         0-based, half-open
+#    genes                                3
+#    transcripts                          4
+#    exons                                7
+#    CDS                                  4
+#    UTR                                  2
+#    spans                                4
+#    tss                                  4
+#    features                            12
+#    chromosomes                          2
+#    gene types                           2
+#    canonical isoforms        not selected
+#    coordinates         0-based, half-open
 ```
 
 ---
@@ -106,29 +134,28 @@ genes.describe()
 {: .sec-navy }
 
 ```python
-genes = gb.Genes.make("gencode.v44.annotation.gtf", promoter_r=1000)
+genes = gb.Genes.make("genes.gtf")
 ```
 
 | arg | default | meaning |
 |---|---|---|
-| `promoter_r` | 1000 | half-width of the promoter window (TSS ± `promoter_r`) used by `annot`, `labels`, `nearest_tss`, and the default `r` of `select_isoforms` |
 | `gene_name_key`, `gene_type_key` | `'gene_name'`, `'gene_type'` | the attributes that hold the symbol and the biotype in a GTF (Ensembl GTFs use `gene_biotype`) |
 | `chr_map` | `None` | rename chromosomes while parsing: `{'1': 'chr1', 'MT': 'chrM'}` |
 | `genome` | `None` | a `Genome` to share with other tables |
-| `cre`, `bw`, `r`, `kw` | `None` | run `select_isoforms` right after parsing (below) |
-| `backend` | `None` | the table parser: `'polars'` (default when installed) or `'pandas'`; both give identical tables |
+| `cre`, `bw`, `r`, `kw` | `None`, `None`, `1000`, `None` | run `select_isoforms` right after parsing ([below](#picking-the-isoform-your-cells-use-select_isoforms)) |
 
-The format is decided by extension (`.gtf`, `.gff`, `.gff3`, `.gz` of each)
-or, failing that, by sniffing the attribute column. Feature rows of type
-`gene`, `transcript` / `mRNA` (any non-feature child of a gene in GFF3), `exon`,
-`CDS`, `five_prime_UTR`, `three_prime_UTR` and the generic `UTR` are read;
-a generic `UTR` is classed 5' or 3' from its position relative to the
-transcript's first CDS base. Other feature types (`start_codon`,
-`Selenocysteine`, ...) are ignored. Duplicate `gene_id`s keep their first
-record. Transcripts whose gene has no `gene` record get a gene made from them.
+The file is read with polars. The format is decided by the extension
+(`.gtf`, `.gff`, `.gff3`, each also `.gz`) or, failing that, by the attribute
+column of the first record. Records of type `gene` and `transcript` build the
+gene and transcript records; `exon`, `CDS`, `five_prime_UTR`,
+`three_prime_UTR` and the generic `UTR` become links. A generic `UTR` is
+classed 5′ or 3′ from its position relative to the transcript's CDS. Other
+feature types (`start_codon`, `Selenocysteine`, ...) are ignored. A repeated
+`gene_id` keeps its first record. A transcript whose gene has no `gene`
+record gets a gene record made from it. A repeated interval is never an
+error: the records simply point to the same row.
 
-The spellings of the three sources all parse without options except
-`chr_map`:
+The three common sources parse without options except `chr_map`:
 
 | Source | File | Gene id / symbol / type | Links |
 |---|---|---|---|
@@ -141,23 +168,15 @@ The spellings of the three sources all parse without options except
 ```python
 ens = gb.Genes.make("Homo_sapiens.GRCh38.110.gtf", chr_map={"1": "chr1", "2": "chr2"},
                     gene_type_key="gene_biotype")
-ens.genes.to_pandas()
-# ->   chrom  start    end strand gene_id gene_name       gene_type
-# -> 0  chr1   1000   5000      +      G1    GENE_A  protein_coding
-# -> 1  chr1  10000  11000      -      G2    GENE_B          lncRNA
-# -> 2  chr2  20000  30000      +      G3    GENE_C  protein_coding
-
 refseq = gb.Genes.make("GCF_000001405.40_GRCh38.p14_genomic.gff", chr_map={"NC_000001.11": "chr1"})
-refseq.to_pandas("transcripts")
-# ->   chrom  start   end strand transcript_id  gene      gene_id gene_name
-# -> 0  chr1   1000  5000      +   NM_000001.1     0  gene-GENE_A    GENE_A
 ```
 
 {: .warning }
-> Peaks and bigWigs you compare with the annotation must use the **same
-> chromosome names** as the parsed tables — that is, the names after
-> `chr_map`. An Ensembl annotation read without `chr_map` has chromosomes
-> `1`, `2`, ...; a `chr1` peak set then overlaps nothing.
+> Peaks and bigWigs you compare with the annotation are checked against its
+> chromosome names (the names after `chr_map`). A naming-style mismatch, such
+> as `chr1` peaks against an Ensembl annotation read without `chr_map`, raises
+> a `ValueError` that names both styles and `Loci.rename_chroms`. Rows on
+> chromosomes the annotation lacks give a `UserWarning` with their count.
 
 ---
 
@@ -170,32 +189,35 @@ with the exon starts and ends as comma lists. The layout is found from the
 position of the strand column, with or without the leading `bin` column.
 
 ```python
-ref = gb.Genes.make_ucsc("ncbiRefSeq.txt", promoter_r=1000)
+open("refFlat.txt", "w").write(
+    "GENE_A\tNM_1\tchr1\t+\t1000\t5000\t1100\t4300\t3\t1000,2000,4000,\t1200,2500,5000,\n"
+    "GENE_B\tNR_2\tchr1\t-\t10000\t11000\t11000\t11000\t2\t10000,10600,\t10400,11000,\n")
+ref = gb.Genes.make_ucsc("refFlat.txt")
 ref
 # -> Genes(2 genes, 2 transcripts, 5 exons)
-ref.to_pandas("transcripts")
-# ->   chrom  start    end strand transcript_id  gene gene_id gene_name
-# -> 0  chr1   1000   5000      +          NM_1     0  GENE_A    GENE_A
-# -> 1  chr1  10000  11000      -          NM_2     1  GENE_B    GENE_B
+ref.to_pandas("transcripts")[["chrom", "start", "end", "strand", "transcript_id", "gene_id", "gene_name"]]
+# ->   chrom  start    end strand transcript_id gene_id gene_name
+#    0  chr1   1000   5000      +          NM_1  GENE_A    GENE_A
+#    1  chr1  10000  11000      -          NR_2  GENE_B    GENE_B
 ```
 
-- Genes are built from the transcripts: one gene per symbol (`name2` in
-  refGene / ncbiRefSeq / genePredExt, `geneName` in refFlat; knownGene and
-  plain genePred have no symbol, so the transcript name is used), spanning
-  the union of its transcripts, keyed by the symbol. `gene_type` is empty: the
-  tables carry none.
-- CDS and UTR features are cut from the exons using `cdsStart` / `cdsEnd`
-  (a non-coding transcript has `cdsStart == cdsEnd` and gets exons only).
-  `exon_number` counts from the 5' end, so it runs backwards on `-`.
+- Genes are built from the transcripts: one gene per symbol and chromosome
+  (`name2` in refGene / ncbiRefSeq / genePredExt, `geneName` in refFlat;
+  knownGene and plain genePred have no symbol, so the transcript name is
+  used), spanning its transcripts, keyed by the symbol. `gene_type` is empty:
+  the tables carry none.
+- CDS and UTR links are cut from the exons with `cdsStart` / `cdsEnd`; a
+  non-coding transcript (`cdsStart == cdsEnd`) gets exons only. `exon_number`
+  counts from the 5′ end, so it runs backwards on `-`.
 - Copies of a symbol on another chromosome (alt haplotypes such as
   `chr6_GL000251v2_alt`) are **skipped**; `keep_alt_contigs=True` keeps them
-  as separate genes keyed `SYMBOL__chrom`.
+  as separate genes whose `gene_id` and `gene_name` are `SYMBOL__chrom`.
 - A transcript id repeated within one gene (MHC paralogs) gets a `__2`,
-  `__3` suffix — nothing is dropped silently.
+  `__3` suffix, so nothing is dropped silently.
+- Only lines that start with `#` are skipped.
 - `chr_map`, `genome`, `cre` / `bw` / `r` / `kw` work as in `make`.
 
-A GTF handed to `make_ucsc` (or a genePred to `make`) raises an error that
-names the right constructor.
+A GTF handed to `make_ucsc` raises a `ValueError` that names `Genes.make`.
 
 ---
 
@@ -204,21 +226,24 @@ names the right constructor.
 
 A GTF-like frame — one row per gene / transcript / exon / CDS / UTR record —
 from `pyranges.read_gtf`, gtfparse, a polars frame or a DataFrame you parsed
-yourself. Columns are found by name: `Chromosome` / `seqname` / `chrom`,
-`Feature` / `feature`, `Start`, `End`, `Strand`, `gene_id`, `transcript_id`,
-`gene_name`, `gene_type` / `gene_biotype`, `exon_number`. `gene_id` and
-`transcript_id` are required (they link the records).
+yourself. Columns are found by name, ignoring case: the chromosome
+(`Chromosome`, `seqname`, `chrom`, ...), the feature type (`Feature`, `type`),
+`Start`, `End`, `Strand`, `gene_id`, `transcript_id`, `gene_name`,
+`gene_type` / `gene_biotype` and `exon_number`. `gene_id` and `transcript_id`
+are required: they link the records. The tables are built with the same rules
+as `make`.
 
 ```python
 import pyranges as pr
-gr = pr.read_gtf("gencode.v44.annotation.gtf")
-gb.Genes.from_frame(gr).genes.equals(genes.genes)
-# -> True
+gr = pr.read_gtf("genes.gtf")
+fg = gb.Genes.from_frame(gr)
+fg.genes.gene_id, fg.spans.to_records() == genes.spans.to_records()
+# -> (array(['G1', 'G2', 'G3'], dtype=object), True)
 ```
 
 `one_based` says whether starts are GTF-style. By default a PyRanges object
-(or a frame with a capitalised `Start`) is taken as 0-based and anything else
-as 1-based; pass `one_based=True` / `False` to be explicit.
+(or a frame with a column named exactly `Start`) is taken as 0-based and
+anything else as 1-based; pass `one_based=True` / `False` to be explicit.
 
 ---
 
@@ -226,8 +251,8 @@ as 1-based; pass `one_based=True` / `False` to be explicit.
 {: .sec-navy }
 
 `genes[key]` with a gene name, a gene id or a row number returns a `GeneView`:
-a `Locus` reading the genes table, with the gene's attributes and its
-transcripts and exons one attribute away.
+a `Locus` whose coordinates are the gene body, with the gene's attributes,
+TSS, transcripts and exons one attribute away.
 
 ```python
 g = genes["GENE_A"]                 # or genes["G1"], genes[0]
@@ -237,273 +262,376 @@ g.row, g.gene_id, g.gene_type, g.uid, g.length
 # -> (0, 'G1', 'protein_coding', 'chr1:1000-5000(+)', 4000)
 g.tss
 # -> Locus(chrom='chr1', start=1000, end=1001, strand='+')
-g.transcripts                       # a Loci: the rows of genes.transcripts for this gene
-# -> Loci(n=2, chroms=1, cols=[transcript_id, gene])
-g.transcripts["transcript_id"]
+g.transcripts                       # transcript rows of this gene
+# -> array([0, 1])
+genes.transcripts.transcript_id[g.transcripts]
 # -> array(['T1', 'T1b'], dtype=object)
-g.exons.to_records()                # every exon of every isoform
+g.exons.to_records()                # every distinct exon of its isoforms
 # -> [('chr1', 1000, 1200, '+'), ('chr1', 2000, 2500, '+'), ('chr1', 4000, 5000, '+'), ('chr1', 2000, 5000, '+')]
-g.canonical                         # the transcript_id chosen by select_isoforms, else None
-# -> None
+g.canonical is None                 # the transcript_id chosen by select_isoforms, else None
+# -> True
 ```
+
+A name lookup forgives case and version suffixes. A key that equals a
+`gene_id` gives that gene. Otherwise the key matches a `gene_name` ignoring
+case, or a `gene_id` ignoring case and a version suffix (`ENSG00000141510.17`
+and `ensg00000141510` find the same gene; GENCODE's `_PAR_Y` genes stay
+apart from their X copies). A key that matches two or more genes raises
+`KeyError` listing them, so a duplicated symbol never resolves silently to one
+of its genes; use the `gene_id` then. A key that matches nothing raises
+`KeyError` with up to three close matches.
 
 ```python
+genes["gene_b"], genes["G2.7"]
+# -> (Gene(GENE_B, chr1:10,000-11,000(-), lncRNA), Gene(GENE_B, chr1:10,000-11,000(-), lncRNA))
 "GENE_C" in genes, "nope" in genes
 # -> (True, False)
-genes.rows(["GENE_A", "G2"])        # gene rows for names / ids (KeyError on an unknown one)
+genes.rows(["GENE_A", "G2"])        # gene rows for names / ids, in key order
 # -> array([0, 1])
-genes.find("gene_")                 # substring match on the name, case-insensitive
-# -> [Gene(GENE_A, chr1:1,000-5,000(+), protein_coding), Gene(GENE_B, chr1:10,000-11,000(-), lncRNA), Gene(GENE_C, chr2:20,000-30,000(+), protein_coding)]
+genes.rows(["GENE_A", "nope"], missing=-1)
+# -> array([ 0, -1])
+genes["GENE"]
+# -> KeyError: "no gene named 'GENE' (gene_name or gene_id); close matches: GENE_C, GENE_B, GENE_A"
 [x.gene_name for x in genes]
 # -> ['GENE_A', 'GENE_B', 'GENE_C']
+genes.find("gene_")                 # substring match on the name, case-insensitive
+# -> [Gene(GENE_A, chr1:1,000-5,000(+), protein_coding), Gene(GENE_B, chr1:10,000-11,000(-), lncRNA), Gene(GENE_C, chr2:20,000-30,000(+), protein_coding)]
 ```
 
-For whole-table work use the tables directly: `genes.genes["gene_type"]` is a
-numpy array, `genes.genes[mask]` a `Loci`, and
-`genes.transcripts["gene"]` tells you which gene row each transcript belongs
-to.
+For whole-table work use the record tables: `genes.genes.gene_type` is a
+numpy array, and `genes.transcripts.gene` tells you which gene row each
+transcript belongs to.
 
 ---
 
-## TSS
+## Choosing genes: `take` and `overlaps`
 {: .sec-navy }
 
-`get_tss()` returns the 1-bp TSS of every gene as a `Loci` on the gene's
-strand, with `gene_name`, `gene_id` and `gene` (the gene row) columns. A
-`gene_type` (or a list of them) filters:
+`take(rows)` builds a new `Genes` of the chosen genes (rows, or a boolean mask
+over the genes) with their transcripts and links and only the intervals they
+use. It covers every gene filter. `overlaps(region)` keeps the genes whose
+body overlaps a region string, a `Locus` or a `Loci`.
 
 ```python
-tss = genes.get_tss()
-tss.to_records()
-# -> [('chr1', 1000, 1001, '+'), ('chr1', 10999, 11000, '-'), ('chr2', 20000, 20001, '+')]
-genes.get_tss("protein_coding").to_records()
-# -> [('chr1', 1000, 1001, '+'), ('chr2', 20000, 20001, '+')]
-promoters = tss.slop(1000)          # TSS ± 1 kb windows, same rows as tss
+pc = genes.take(genes.genes.gene_type == "protein_coding")
+pc, pc.genes.gene_name
+# -> (Genes(2 genes, 3 transcripts, 5 exons), array(['GENE_A', 'GENE_C'], dtype=object))
+genes.take(genes.rows(["GENE_C", "GENE_A"])).genes.gene_name
+# -> array(['GENE_C', 'GENE_A'], dtype=object)
+genes.overlaps("chr1:4,500-10,500").genes.gene_name
+# -> array(['GENE_A', 'GENE_B'], dtype=object)
 ```
 
-Because the TSS table has one row per gene in gene order, `tss.slop(r)` is the
-promoter table, and its `gene` column maps any result back to `genes.genes`.
+A per-gene array of `genes` lines up with the result as `values[rows]` or
+`values[mask]`.
+
+---
+
+## TSS and promoters
+{: .sec-navy }
+
+The starts are a `Loci` already: `genes.tss` holds every distinct start of a
+gene record or a transcript, and the index columns say whose start each row
+is. `promoters(r)` returns the window `[t - r, t + r + 1)` around every `tss`
+row, in the same row order; the window is given per call and nothing is
+stored.
+
+```python
+genes.tss.to_records()
+# -> [('chr1', 1000, 1001, '+'), ('chr1', 10999, 11000, '-'), ('chr2', 20000, 20001, '+'), ('chr1', 2000, 2001, '+')]
+gene_starts = genes.tss.take(np.unique(genes.genes.tss))      # the gene starts only
+gene_starts.to_records()
+# -> [('chr1', 1000, 1001, '+'), ('chr1', 10999, 11000, '-'), ('chr2', 20000, 20001, '+')]
+coding = genes.genes.tss[genes.genes.gene_type == "protein_coding"]
+genes.tss.take(np.unique(coding)).to_records()
+# -> [('chr1', 1000, 1001, '+'), ('chr2', 20000, 20001, '+')]
+P = genes.promoters(1000)
+P.take(np.unique(genes.genes.tss)).to_records()
+# -> [('chr1', 0, 2001, '+'), ('chr1', 9999, 12000, '-'), ('chr2', 19000, 21001, '+')]
+```
+
+To go from a per-window value to a per-gene value, index with the pointer
+column: `values[genes.genes.tss]` gives one value per gene from one value per
+`tss` row (or per `promoters(r)` row). Going the other way needs care,
+because several genes can share a start.
+
+```python
+n_peaks = P.count_overlaps(gb.Loci.make("peaks.bed"))    # one count per tss row
+n_peaks[genes.genes.tss]                                 # one count per gene
+# -> array([2, 2, 0])
+```
+
+### Signal at promoters: `promoter_signal`
+
+`promoter_signal(bigwigs, r=1000, agg="mean", pick="max")` reads one start
+window per gene and track. With `pick="max"` it takes, per track, the gene's
+transcript whose window has the highest value; with `pick="gene"` the gene's
+own start. It returns two arrays of shape `(genes, tracks)`: the values, and
+the transcript row each value came from (`-1` for the gene record's own
+start). Each distinct start is read once.
+
+```python
+values, transcript = genes.promoter_signal("signal.bw", r=200)
+# -> UserWarning: rows on chromosomes a bigWig lacks stay 0: 1 on track 0 (chr2)
+values.round(3), transcript
+# -> (array([[6.182],
+#           [4.184],
+#           [0.   ]]), array([[0],
+#           [2],
+#           [3]]))
+```
+
+The bigWig has no data on chr2, so `GENE_C` reads 0, and the call warns that
+one window lies on a chromosome the bigWig lacks. `agg` is taken over the
+bases of the window that have data, so a `mean` is not diluted by gaps in the
+track.
 
 ---
 
 ## Annotating loci
 {: .sec-navy }
 
-### The annotation windows
+### The annotation sets
 
 `genes.annot` is a dict of `Loci` built on first use and cached: the raw
 material of the region classes. They are ordinary tables you can intersect
-with, use as promoter sources for an
-[Architecture]({{ '/guide/architecture/' | relative_url }}), or pass to
-`Pairs.overlapping`.
+with.
 
 | Key | Content |
 |---|---|
-| `annot['body']` | the genes table itself |
-| `annot['prom']` | TSS ± `promoter_r`, merged |
+| `annot['body']` | the distinct gene bodies |
 | `annot['exon']` | all exons of all isoforms, merged |
-| `annot['utr5']`, `annot['utr3']` | all 5' / 3' UTRs, merged |
+| `annot['utr5']`, `annot['utr3']` | all 5′ / 3′ UTRs, merged |
+
+The promoter windows are not in `annot`: they depend on `r`, so they come from
+`promoters(r)` on each call.
 
 ```python
-genes.annot["prom"].to_records()
-# -> [('chr1', 0, 2001, '+'), ('chr1', 9999, 12000, '-'), ('chr2', 19000, 21001, '+')]
-enhancers = gb.Loci.make("peaks.bed") - genes.annot["prom"]
+genes.annot["exon"].to_records()
+# -> [('chr1', 1000, 1200, '+'), ('chr1', 2000, 5000, '+'), ('chr1', 10000, 10400, '-'), ('chr1', 10600, 11000, '-'), ('chr2', 20000, 30000, '+')]
+cre = gb.Loci.make("peaks.bed")
+prom = genes.promoters(1000).take(np.unique(genes.genes.tss))
+cre.subtract(prom).to_records()                     # the parts of the peaks away from gene starts
+# -> [('chr1', 2001, 2100, '-'), ('chr1', 4900, 5100, '+'), ('chr1', 9950, 9999, '.'), ('chr2', 500, 600, '+'), ('chr2', 5000, 5100, '+')]
 ```
 
 ### Region class per locus: `labels` / `annotations`
 
 ```python
-cre = gb.Loci.make("peaks.bed")
 genes.annotations(cre)
 # ->                    uid    annotation
-# -> 0     chr1:900-1100(+)  Promoter-TSS
-# -> 1    chr1:1900-2100(-)  Promoter-TSS
-# -> 2    chr1:4900-5100(+)          3UTR
-# -> 3   chr1:9950-10050(.)  Promoter-TSS
-# -> 4  chr1:10900-11100(-)  Promoter-TSS
-# -> 5      chr2:500-600(+)    Intergenic
-# -> 6    chr2:5000-5100(+)    Intergenic
+#    0     chr1:900-1100(+)  Promoter-TSS
+#    1    chr1:1900-2100(-)  Promoter-TSS
+#    2    chr1:4900-5100(+)          3UTR
+#    3   chr1:9950-10050(.)  Promoter-TSS
+#    4  chr1:10900-11100(-)  Promoter-TSS
+#    5      chr2:500-600(+)    Intergenic
+#    6    chr2:5000-5100(+)    Intergenic
 ```
 
-`annotations(L)` returns a DataFrame (`uid`, `annotation`); `labels(L)` the
-same thing as an int8 code per row, indexing `genomeblocks.genes.LABELS`
-(`Intergenic`, `Intronic`, `Exonic`, `3UTR`, `5UTR`, `Promoter-TSS`), which is
-what you want to store as a column. The highest-priority class a row overlaps
-wins: **Promoter-TSS > 5UTR > 3UTR > Exonic > Intronic > Intergenic**. A row
-inside a gene body that touches no exon is Intronic.
+`annotations(L, r=1000)` returns a DataFrame (`uid`, `annotation`);
+`labels(L, r=1000)` the same thing as an int8 code per row, indexing
+`genomeblocks.genes.LABELS` (`Intergenic`, `Intronic`, `Exonic`, `3UTR`,
+`5UTR`, `Promoter-TSS`), which is what you store as a column. The
+highest-priority class a row overlaps wins: **Promoter-TSS > 5UTR > 3UTR >
+Exonic > Intronic > Intergenic**. A row inside a gene body that touches no exon
+is Intronic. `L` must be a `Loci`; a frame or a path raises `TypeError`
+naming `Loci.make` / `Loci.from_frame`.
 
 <figure class="gb-fig"><div class="gb-fig-body">
 {% include diagrams/genes-annot.svg %}
 </div><figcaption>
-<strong>The first set a CRE touches names it.</strong> <code>labels()</code> tests each row against <code>annot['prom']</code>, then the 5′ UTRs, 3′ UTRs, exons and gene bodies; the first hit wins, so a CRE on a promoter is <em>Promoter-TSS</em> even when it also lies in an exon, and one inside a body that touches no exon is <em>Intronic</em>. <code>promoter_r</code> sets the width of the first set and so moves the first boundary.
+<strong>The first set a CRE touches names it.</strong> <code>labels()</code> tests each row against the promoter windows of the gene starts (rows of <code>promoters(r)</code>, built on each call), then the cached sets <code>genes.annot['utr5']</code>, <code>['utr3']</code>, <code>['exon']</code> and <code>['body']</code>; the first hit wins, so a CRE on a promoter is <em>Promoter-TSS</em> even when it also lies in an exon, and one inside a body that touches no exon is <em>Intronic</em>. <code>r</code> sets the width of the first set and so moves the first boundary.
 </figcaption></figure>
 
 ```python
 from genomeblocks.genes import LABELS
-cre["annot"] = LABELS[genes.labels(cre)]
-narrow = gb.Genes.make("gencode.v44.annotation.gtf", promoter_r=100)
-LABELS[narrow.labels(cre)]
-# -> array(['Promoter-TSS', 'Exonic', '3UTR', 'Exonic', 'Promoter-TSS', 'Intergenic', 'Intergenic'], dtype=object)
+LABELS[genes.labels(cre)]
+# -> array(['Promoter-TSS', 'Promoter-TSS', '3UTR', 'Promoter-TSS',
+#           'Promoter-TSS', 'Intergenic', 'Intergenic'], dtype=object)
+LABELS[genes.labels(cre, r=100)]
+# -> array(['Promoter-TSS', 'Exonic', '3UTR', 'Exonic', 'Promoter-TSS',
+#           'Intergenic', 'Intergenic'], dtype=object)
 ```
 
-`promoter_r` is the one knob: with ±1 kb promoters two of the rows above are
-promoter; with ±100 bp they fall into exons.
+`r` is the one knob: with ±1 kb promoters four of the rows are promoter; with
+±100 bp two of them fall into exons.
 
-### Nearest gene: `nearest_tss` / `nearest_genes`
+### Nearest gene: `nearest`
 
-Both look for the nearest **promoter window** (TSS ± `promoter_r`), so a row
-anywhere inside a promoter is 0 bp from that gene; otherwise the distance is
-the gap in bases to the window's edge (a row 1 kb past the window is 1000, not
-2000).
+`nearest(L, max_distance=None)` gives, for every row of `L` in order, the gene
+whose start is nearest: its row, its name, and the signed distance from the
+row to the start. The distance is 0 when the start lies inside the row or
+touches it, otherwise the number of bases between them. It is negative when
+the row lies upstream of the gene (below a `+` gene's start, above a `-`
+gene's) and positive downstream. A row with no gene start on its chromosome,
+or none within `max_distance`, gets `(-1, None, NaN)`.
 
 ```python
-names, dist = genes.nearest_tss(cre)        # two arrays aligned to the rows of cre
-names, dist
-# -> (array(['GENE_A', 'GENE_A', 'GENE_A', 'GENE_B', 'GENE_B', 'GENE_C', 'GENE_C'], dtype=object), array([    0,     0,  2899,     0,     0, 18400, 13900]))
-genes.nearest_genes(cre)                    # a DataFrame; rows with no gene on their chromosome are left out
-# ->                    uid gene_name  distance
-# -> 0     chr1:900-1100(+)    GENE_A         0
-# -> 1    chr1:1900-2100(-)    GENE_A         0
-# -> 2    chr1:4900-5100(+)    GENE_A      2899
-# -> 3   chr1:9950-10050(.)    GENE_B         0
-# -> 4  chr1:10900-11100(-)    GENE_B         0
-# -> 5      chr2:500-600(+)    GENE_C     18400
-# -> 6    chr2:5000-5100(+)    GENE_C     13900
+genes.nearest(cre)
+# ->    gene gene_name  distance
+#    0     0    GENE_A       0.0
+#    1     0    GENE_A     899.0
+#    2     0    GENE_A    3899.0
+#    3     1    GENE_B     949.0
+#    4     1    GENE_B       0.0
+#    5     2    GENE_C  -19400.0
+#    6     2    GENE_C  -14900.0
+genes.nearest(cre, max_distance=1000)
+# ->    gene gene_name  distance
+#    0     0    GENE_A       0.0
+#    1     0    GENE_A     899.0
+#    2    -1      None       NaN
+#    3     1    GENE_B     949.0
+#    4     1    GENE_B       0.0
+#    5    -1      None       NaN
+#    6    -1      None       NaN
 ```
-
-A row on a chromosome with no gene gets `('', -1)` from `nearest_tss`. Ties
-between two equally near windows go to the one with the lower start.
 
 <figure class="gb-fig"><div class="gb-fig-body">
 {% include diagrams/genes-nearest-tss.svg %}
 </div><figcaption>
-<strong><code>nearest_tss</code> measures to the promoter window, not to the TSS base.</strong> GENE_A's window is <code>TSS ± promoter_r = [4000, 6001)</code>. <code>cre[0]</code> lies inside it: <code>('GENE_A', 0)</code>. <code>cre[1] = [7001, 7101)</code> starts 1000 bases past the window's edge at 6001, so its distance is 1000 — not the 2000 to the TSS base. <code>cre[2]</code> is on a chromosome with no gene: <code>('', −1)</code>. Both arrays line up with the rows of the query.
+<strong><code>nearest</code> measures to the gene start and signs the gap by the gene's strand.</strong> The seven peaks above against the three gene starts. GENE_A's start lies inside row 0 and GENE_B's inside row 4: distance 0. Rows 1 and 2 lie above GENE_A's '+' start, downstream, so 899 and 3899 are positive; row 3 lies below GENE_B's '−' start, which is downstream on '−', so 949 is positive. Rows 5 and 6 lie below GENE_C's '+' start, upstream: −19400 and −14900. With <code>max_distance=1000</code> the rows farther than 1000 bp (2, 5 and 6) get <code>(-1, None, NaN)</code>.
 </figcaption></figure>
 
-Every annotation call accepts anything `as_loci` takes (a frame, a path, a
-list of regions) and takes `backend=` to pick the interval engine; the labels
-are identical on every engine, and `nearest_*` on the engines that implement
-nearest (`genomeblocks`, `bioframe`, `pyranges`, `bedtools`).
+The starts searched are the gene starts (`genes.genes.tss`); after
+`select_isoforms` they are the chosen transcripts' starts. Among genes that
+share the nearest start, the lowest gene row is reported. A row that fits
+none can be dropped with `.query("gene >= 0")`.
 
 {: .note }
-> `annotations()` and `nearest_tss()` are exactly what
-> [`Architecture.annotate`]({{ '/guide/architecture/' | relative_url }}) writes
-> into its `vp.annot` and `vp.gene` vertex columns.
+> [`Architecture.annotate`]({{ '/guide/architecture/' | relative_url }})
+> writes `labels()` into `vp.annot` and the gene `nearest()` finds for each
+> promoter CRE into `vp.gene`.
 
 ---
 
 ## Picking the isoform your cells use: `select_isoforms`
 {: .sec-navy }
 
-A gene in a GTF spans the **union** of its isoforms, so `gene.start`,
-`gene.end` and the TSS follow the longest *annotated* transcript. For a gene
-with a long, rarely used isoform that TSS can sit tens of kilobases from the
-promoter that is open in your cell type — which skews promoter labels,
-nearest-gene calls and the browser view.
+A gene record in a GTF spans the **union** of its isoforms, so it starts at
+the most upstream *annotated* isoform. For a gene with a long, rarely used
+isoform that start can sit tens of kilobases from the promoter that is open in
+your cell type, which skews promoter labels, nearest-gene calls and the
+browser view.
 
-`select_isoforms` keeps the isoforms whose TSS window (TSS ± `r`) overlaps a
+`select_isoforms` keeps the isoforms whose start window (TSS ± `r`) overlaps a
 peak in `cre` and, with `bw`, carries signal; it then points each gene at one
-of them.
+of them. It returns a new `Genes` and leaves the one you called it on as it
+was.
 
 <figure class="gb-fig"><div class="gb-fig-body">
 {% include diagrams/genes-isoforms.svg %}
 </div><figcaption>
-<strong>Your open chromatin picks the TSS.</strong> Each isoform's TSS ± <code>r</code> is tested against the peaks (and, with <code>bw</code>, must carry signal above <code>min_signal</code> and <code>min_frac</code> of the gene's best); the longest supported isoform becomes <code>canonical</code> (<code>rank="signal"</code> takes the strongest instead) and, with <code>collapse=True</code>, the gene's body and TSS move onto it. Unsupported isoforms stay in <code>transcripts</code>; a gene with none keeps its longest.
+<strong>Your open chromatin picks the TSS.</strong> Each isoform's TSS ± <code>r</code> is tested against the peaks (and, with <code>bw</code>, must carry signal above <code>min_signal</code> and <code>min_frac</code> of the gene's best); the longest supported isoform becomes <code>canonical</code> (<code>rank="signal"</code> takes the strongest instead). The gene's TSS points to it, and with <code>collapse=True</code> its body too. Unsupported isoforms stay in <code>transcripts</code>; a gene with none keeps its longest.
 </figcaption></figure>
 
 ```python
-peaks = gb.as_loci([("chr1", 1900, 2100)])          # open over T1b's TSS, not T1's
-genes = gb.Genes.make("gencode.v44.annotation.gtf").select_isoforms(peaks, r=200)
+peaks = gb.Loci.from_records([("chr1", 1900, 2100)])     # open over T1b's start, not T1's
+selected = genes.select_isoforms(peaks, r=200)
 # -> [INFO] Isoform support: 1/3 genes with an open TSS (1/4 isoforms), 2 fell back to the longest isoform.
-genes["GENE_A"], genes["GENE_A"].canonical, genes["GENE_A"].tss
+selected["GENE_A"], selected["GENE_A"].canonical, selected["GENE_A"].tss
 # -> (Gene(GENE_A, chr1:2,000-5,000(+), protein_coding), 'T1b', Locus(chrom='chr1', start=2000, end=2001, strand='+'))
-genes.to_pandas("genes")
-# ->   chrom  start    end strand gene_id gene_name       gene_type canonical
-# -> 0  chr1   2000   5000      +      G1    GENE_A  protein_coding       T1b
-# -> 1  chr1  10000  11000      -      G2    GENE_B          lncRNA        T2
-# -> 2  chr2  20000  30000      +      G3    GENE_C  protein_coding        T3
+genes["GENE_A"].tss                                      # the source is unchanged
+# -> Locus(chrom='chr1', start=1000, end=1001, strand='+')
+selected.to_pandas("genes")[["gene_name", "start", "end", "tss_start", "canonical"]]
+# ->   gene_name  start    end  tss_start canonical
+#    0    GENE_A   2000   5000       2000       T1b
+#    1    GENE_B  10000  11000      10999        T2
+#    2    GENE_C  20000  30000      20000        T3
 ```
 
 | arg | default | meaning |
 |---|---|---|
-| `cre` | `None` | peaks: anything `as_loci` takes; a list of several sets is merged |
-| `bw` | `None` | a bigWig path or open handle, a list of them, or a `{name: path}` dict; a TSS keeps its **highest** score across them |
-| `r` | `promoter_r` | TSS half-window |
+| `cre` | `None` | peaks: a `Loci`, or a list of `Loci` (merged) |
+| `bw` | `None` | a bigWig path or open pybigtools handle, a list of them, or a `{name: path}` dict; a start keeps its **highest** score across them |
+| `r` | `1000` | half-window of the start windows |
 | `agg` | `'max'` | the bigWig statistic over the window |
-| `min_signal` | 0.0 | a supported TSS must score above this |
-| `min_frac` | 0.5 | ... and at least this fraction of its gene's best TSS score |
+| `min_signal` | 0.0 | a supported start must score above this |
+| `min_frac` | 0.5 | ... and at least this fraction of its gene's best start score |
 | `rank` | `'longest'` | the winner among supported isoforms: the longest, or `'signal'` for the strongest (the other breaks ties, then the transcript id) |
-| `collapse` | `True` | move the gene body (and so its TSS) onto the winner |
-| `verbose` | `True` | the `[INFO]` line; a `[WARN]` when nothing at all is supported |
+| `collapse` | `True` | also point the gene body at the winner |
+| `verbose` | `True` | the `[INFO]` line |
+| `progress`, `workers` | `None`, `1` | progress report and processes for the bigWig reads |
 
 Either evidence argument works alone: peaks gate first, then the signal cut.
-It runs in place and returns the same object, so it chains, and the
-constructors run it for you:
+The readers run it for you when given `cre` or `bw`:
 
 ```python
-genes = gb.Genes.make("gencode.v44.annotation.gtf", cre="atac.narrowPeak", bw="atac.bw", r=200)
+atac = gb.Loci.make("peaks.bed")
+genes_atac = gb.Genes.make("genes.gtf", cre=atac, bw="signal.bw", r=200)
 # -> [INFO] Isoform support: 2/3 genes with an open TSS (3/4 isoforms), 1 fell back to the longest isoform.
+genes_atac.genes.canonical
+# -> array([0, 2, 3])
 ```
 
-What it writes:
+What the result holds:
 
-- `genes.transcripts['tss_support']` — bool per isoform; `['tss_score']` — the
-  window score (NaN when no bigWig was given or the isoform was not a candidate).
-- `genes.genes['canonical']` — the chosen transcript **row** per gene (`-1`
-  for none); `genes['TP53'].canonical` gives its id.
-- With `collapse=True`, the gene's `start` / `end` move to the winner, so
-  `annot`, `get_tss()`, `labels()` and `nearest_tss()` all follow the
-  supported isoform. `annot['exon' / 'utr5' / 'utr3']` still pool every isoform.
-- **Nothing is dropped.** Every isoform stays in `transcripts`; genes with no
-  supported isoform fall back to all of theirs, so every gene keeps a canonical
-  transcript.
+- `transcripts.tss_support` — bool per isoform; `transcripts.tss_score` — the
+  window score (NaN when no bigWig was given or the isoform was not a
+  candidate).
+- `genes.canonical` — the chosen transcript **row** per gene (`-1` for a gene
+  without transcripts); `selected["TP53"].canonical` gives its id.
+- `genes.tss` points to the winner's start, so `labels()`, `nearest()`,
+  `GeneView.tss` and the promoter windows of the genes follow the supported
+  isoform. With `collapse=True`, `genes.span` points to the winner's body too,
+  and so do `annot['body']` and `overlaps`. `annot['exon' / 'utr5' / 'utr3']`
+  still pool every isoform.
+- **Nothing is dropped and nothing is rewritten.** Every isoform stays in
+  `transcripts`, and the gene record's own body and start stay rows of
+  `spans` and `tss`. Genes with no supported isoform fall back to all of
+  theirs, so every gene with a transcript gets a canonical one.
+
+When no isoform of any gene is supported, `select_isoforms` gives a
+`UserWarning` and every gene keeps its top isoform by `rank`.
 
 `representative()` returns one transcript row per gene — the canonical one
-when selected, else the longest — and is what `to_bed12` and the browser draw:
+when selected, else the longest, `-1` for a gene without transcripts — and is
+what `to_bed12` and the browser draw:
 
 ```python
-genes.representative(), genes.representative(canonical=False)
-# -> (array([0, 2, 3]), array([0, 2, 3]))
+genes.representative(), selected.representative(), selected.representative(canonical=False)
+# -> (array([0, 2, 3]), array([1, 2, 3]), array([0, 2, 3]))
 ```
-
-(Here the ATAC peak sits over `T1`'s TSS, so `GENE_A`'s canonical isoform is
-`T1` — row 0 — which is also its longest; in the `select_isoforms(peaks, r=200)`
-example above it was `T1b`, row 1.)
 
 ---
 
 ## Export
 {: .sec-navy }
 
-`to_pandas(table)`, `to_polars(table)` and `to_arrow(table)` give one table
-with its links spelled out: `'genes'` (+ `canonical` id when selected),
-`'transcripts'` (+ `gene_id`, `gene_name`), `'features'` (+ `feature` name,
-`transcript_id`, `gene_id`).
+`to_pandas(table)`, `to_polars(table)` and `to_arrow(table)` give one record
+table, `'genes'`, `'transcripts'` or `'links'`, with the coordinates of the
+interval each record points to joined in, and the links spelled out:
+transcripts gain `gene_id` / `gene_name`, links gain the `kind` name,
+`transcript_id` and `gene_id`. The interval tables convert as any `Loci`
+(`genes.features.to_pandas()`).
 
 ```python
-genes.to_pandas("features").head(4)
-# ->   chrom  start   end strand  kind  transcript  exon_number feature transcript_id gene_id
-# -> 0  chr1   1000  1200      +     0           0            1    exon            T1      G1
-# -> 1  chr1   2000  2500      +     0           0            2    exon            T1      G1
-# -> 2  chr1   4000  5000      +     0           0            3    exon            T1      G1
-# -> 3  chr1   1100  1200      +     1           0            1     CDS            T1      G1
+genes.to_pandas("links").head(4)[["chrom", "start", "end", "kind", "exon_number", "transcript_id", "gene_id"]]
+# ->   chrom  start   end  kind  exon_number transcript_id gene_id
+#    0  chr1   1000  1200  exon            1            T1      G1
+#    1  chr1   2000  2500  exon            2            T1      G1
+#    2  chr1   4000  5000  exon            3            T1      G1
+#    3  chr1   1100  1200   CDS            1            T1      G1
 ```
 
-The genes table also flows through the protocols: `pl.DataFrame(genes)`,
+The genes frame also flows through the protocols: `pl.DataFrame(genes)`,
 `duckdb.sql("select * from genes")`.
 
 ```python
-genes.to_gtf("out.gtf")              # 1-based GTF: genes, then transcripts, then features
-print(genes.to_bed12().splitlines()[0])    # one BED12 line per gene: its representative isoform, exons as blocks, CDS as thick
+genes.to_gtf("out.gtf")              # 1-based GTF: genes, then transcripts, then links
+print(genes.to_bed12().splitlines()[0])    # one BED12 line per gene: its representative isoform
 # -> chr1	1000	5000	GENE_A	0	+	1100	4300	0	3	200,500,1000	0,1000,3000
-genes.save("genes_v44")              # a directory: genes / transcripts / features .parquet + meta.json
-gb.Genes.load("genes_v44")
-# -> Genes(3 genes, 4 transcripts, 7 exons)
+selected.save("genes_dir")           # six parquet files + meta.json
+gb.Genes.load("genes_dir").genes.canonical
+# -> array([1, 2, 3])
 ```
 
 `to_bed12(path=None, canonical=True)` writes to `path` when given, else
-returns the text; `canonical=False` always draws the longest isoform. Saved
-tables load onto any `Genome` (`load(path, genome=g)`) with `promoter_r` and
+returns the text; `canonical=False` always draws the longest isoform.
+`to_gtf` writes each shared interval once per record that points to it, so
+the file reads back with `make` to the same tables. Saved tables load onto any
+`Genome` (`load(path, genome=g)`) with the columns of `select_isoforms` and
 the source filename restored.
 
 ---
@@ -516,11 +644,12 @@ import genomeblocks as gb
 from genomeblocks.genes import LABELS
 
 cre   = gb.Loci.make("atac.narrowPeak")
-genes = gb.Genes.make("gencode.v44.annotation.gtf", promoter_r=1000,
-                      cre=cre, bw="atac.bw")           # isoforms with an open TSS
+genes = gb.Genes.make("gencode.v44.annotation.gtf", cre=cre, bw="atac.bw")   # isoforms with an open TSS
 
-cre["annot"] = LABELS[genes.labels(cre)]
-cre["gene"], cre["distance"] = genes.nearest_tss(cre)
+near = genes.nearest(cre)
+cre["annot"] = LABELS[genes.labels(cre, r=1000)]
+cre["gene"] = near["gene_name"].fillna("").to_numpy(object)
+cre["distance"] = near["distance"].to_numpy()
 
 cre.to_pandas(uid=True).to_csv("cre_annotated.csv", index=False)
 cre.save("cre_annotated.parquet")                     # columns included
@@ -535,7 +664,7 @@ a motif matrix by region class or by gene.
 {: .sec-navy }
 
 - [Genes API]({{ '/api/genes/' | relative_url }}) — every method and argument.
-- [Design: Genes]({{ '/design/genes/' | relative_url }}) — the three-table model and the parsers.
+- [Design: Genes]({{ '/design/genes/' | relative_url }}) — the six-table model and the parsers.
 - [Loci]({{ '/guide/loci/' | relative_url }}) — the tables underneath.
 - [Architecture]({{ '/guide/architecture/' | relative_url }}) — `annotate` and hub genes.
 - [Browser]({{ '/guide/browser/' | relative_url }}) — drawing genes and transcripts.

@@ -1,144 +1,160 @@
-<svg class="gbd" viewBox="0 0 880 336" role="img" aria-label="browser() gives every track its own axis on a shared x range and picks the drawer from the track&#x27;s type: intervals through as_loci, loops through as_pairs, bigWigs as binned summaries of the region only, through the bigwig backend." xmlns="http://www.w3.org/2000/svg">
-<text class="t" x="20" y="40">ruler</text>
-<text class="s" x="632" y="40">region → chrom, start, end</text>
-<polyline class="ln" points="150,44 600,44"/>
-<polyline class="ln" points="150,38 150,44"/>
-<text class="ms" x="150" y="34">127.70 Mb</text>
-<polyline class="ln" points="240,38 240,44"/>
-<text class="ms" x="240" y="34" text-anchor="middle">127.73 Mb</text>
-<polyline class="ln" points="330,38 330,44"/>
-<text class="ms" x="330" y="34" text-anchor="middle">127.76 Mb</text>
-<polyline class="ln" points="420,38 420,44"/>
-<text class="ms" x="420" y="34" text-anchor="middle">127.79 Mb</text>
-<polyline class="ln" points="510,38 510,44"/>
-<text class="ms" x="510" y="34" text-anchor="middle">127.82 Mb</text>
-<polyline class="ln" points="600,38 600,44"/>
-<text class="ms" x="600" y="34" text-anchor="end">127.85 Mb</text>
-<text class="t" x="20" y="84">ATAC</text>
-<text class="ms" x="20" y="99">.bw</text>
-<text class="s" x="632" y="84">binned means, one native call</text>
-<path class="iv fg" d="M150.0,96.0 L157.5,96.0 L165.0,96.0 L172.5,96.0 L180.0,96.0 L187.5,96.0 L195.0,96.0 L202.5,96.0 L210.0,96.0 L217.5,96.0 L225.0,96.0 L232.5,96.0 L240.0,96.0 L247.5,96.0 L255.0,96.0 L262.5,95.9 L270.0,95.6 L277.5,95.0 L285.0,93.7 L292.5,91.4 L300.0,87.9 L307.5,83.5 L315.0,78.9 L322.5,75.3 L330.0,74.0 L337.5,75.3 L345.0,78.9 L352.5,83.5 L360.0,87.9 L367.5,91.4 L375.0,93.7 L382.5,95.0 L390.0,95.6 L397.5,95.9 L405.0,96.0 L412.5,96.0 L420.0,96.0 L427.5,96.0 L435.0,96.0 L442.5,96.0 L450.0,96.0 L457.5,96.0 L465.0,95.8 L472.5,95.4 L480.0,94.3 L487.5,92.3 L495.0,89.6 L502.5,87.1 L510.0,86.0 L517.5,87.1 L525.0,89.6 L532.5,92.3 L540.0,94.3 L547.5,95.4 L555.0,95.8 L562.5,96.0 L570.0,96.0 L577.5,96.0 L585.0,96.0 L592.5,96.0 L600.0,96.0 L600,100 L150,100 Z"/>
-<text class="t" x="20" y="128">H3K27ac ×2</text>
-<text class="ms" x="20" y="143">[.bw, .bw]</text>
-<text class="s" x="632" y="128">replicates averaged per bin</text>
-<path class="iv fn" d="M150.0,140.0 L157.5,140.0 L165.0,140.0 L172.5,140.0 L180.0,140.0 L187.5,140.0 L195.0,140.0 L202.5,140.0 L210.0,140.0 L217.5,140.0 L225.0,140.0 L232.5,140.0 L240.0,140.0 L247.5,140.0 L255.0,140.0 L262.5,140.0 L270.0,140.0 L277.5,140.0 L285.0,140.0 L292.5,140.0 L300.0,140.0 L307.5,140.0 L315.0,140.0 L322.5,140.0 L330.0,140.0 L337.5,140.0 L345.0,140.0 L352.5,139.9 L360.0,139.6 L367.5,139.0 L375.0,137.7 L382.5,135.4 L390.0,131.9 L397.5,127.5 L405.0,122.9 L412.5,119.3 L420.0,118.0 L427.5,119.3 L435.0,122.9 L442.5,127.5 L450.0,131.9 L457.5,135.3 L465.0,137.5 L472.5,138.3 L480.0,137.9 L487.5,136.2 L495.0,133.5 L502.5,131.0 L510.0,130.0 L517.5,131.1 L525.0,133.6 L532.5,136.3 L540.0,138.3 L547.5,139.4 L555.0,139.8 L562.5,140.0 L570.0,140.0 L577.5,140.0 L585.0,140.0 L592.5,140.0 L600.0,140.0 L600,144 L150,144 Z"/>
-<text class="t" x="20" y="172">reads</text>
-<text class="ms" x="20" y="187">.bam</text>
-<text class="s" x="632" y="172">per-base pileup, mismatches coloured</text>
-<rect class="iv fm" x="150" y="182" width="4.4" height="6.00005" rx="0"></rect>
-<rect class="iv fm" x="155" y="182" width="4.4" height="6.00008" rx="0"></rect>
-<rect class="iv fm" x="160" y="182" width="4.4" height="6.00013" rx="0"></rect>
-<rect class="iv fm" x="165" y="182" width="4.4" height="6.0002" rx="0"></rect>
-<rect class="iv fm" x="170" y="182" width="4.4" height="6.00033" rx="0"></rect>
-<rect class="iv fm" x="175" y="181.999" width="4.4" height="6.00052" rx="0"></rect>
-<rect class="iv fm" x="180" y="181.999" width="4.4" height="6.00082" rx="0"></rect>
-<rect class="iv fm" x="185" y="181.999" width="4.4" height="6.00128" rx="0"></rect>
-<rect class="iv fm" x="190" y="181.998" width="4.4" height="6.00197" rx="0"></rect>
-<rect class="iv fm" x="195" y="181.997" width="4.4" height="6.00302" rx="0"></rect>
-<rect class="iv fm" x="200" y="181.995" width="4.4" height="6.00456" rx="0"></rect>
-<rect class="iv fm" x="205" y="181.993" width="4.4" height="6.00682" rx="0"></rect>
-<rect class="iv fm" x="210" y="181.99" width="4.4" height="6.0101" rx="0"></rect>
-<rect class="iv fm" x="215" y="181.985" width="4.4" height="6.01482" rx="0"></rect>
-<rect class="iv fm" x="220" y="181.978" width="4.4" height="6.0215" rx="0"></rect>
-<rect class="iv fm" x="225" y="181.969" width="4.4" height="6.03089" rx="0"></rect>
-<rect class="iv fm" x="230" y="181.956" width="4.4" height="6.04392" rx="0"></rect>
-<rect class="iv fm" x="235" y="181.938" width="4.4" height="6.06182" rx="0"></rect>
-<rect class="iv fm" x="240" y="181.914" width="4.4" height="6.08613" rx="0"></rect>
-<rect class="iv fm" x="245" y="181.881" width="4.4" height="6.11878" rx="0"></rect>
-<rect class="iv fm" x="250" y="181.838" width="4.4" height="6.16215" rx="0"></rect>
-<rect class="iv fm" x="255" y="181.781" width="4.4" height="6.2191" rx="0"></rect>
-<rect class="iv fm" x="260" y="181.707" width="4.4" height="6.29305" rx="0"></rect>
-<rect class="iv fm" x="265" y="181.612" width="4.4" height="6.38798" rx="0"></rect>
-<rect class="iv fm" x="270" y="181.492" width="4.4" height="6.50845" rx="0"></rect>
-<rect class="iv fm" x="275" y="181.34" width="4.4" height="6.65956" rx="0"></rect>
-<rect class="iv fm" x="280" y="181.153" width="4.4" height="6.84689" rx="0"></rect>
-<rect class="iv fm" x="285" y="180.924" width="4.4" height="7.07639" rx="0"></rect>
-<rect class="iv fm" x="290" y="180.646" width="4.4" height="7.35419" rx="0"></rect>
-<rect class="iv fm" x="295" y="180.314" width="4.4" height="7.68639" rx="0"></rect>
-<rect class="iv fm" x="300" y="179.921" width="4.4" height="8.07876" rx="0"></rect>
-<rect class="iv fm" x="305" y="179.464" width="4.4" height="8.53642" rx="0"></rect>
-<rect class="iv fm" x="310" y="178.937" width="4.4" height="9.06341" rx="0"></rect>
-<rect class="iv fm" x="315" y="178.338" width="4.4" height="9.66233" rx="0"></rect>
-<rect class="iv fm" x="320" y="177.666" width="4.4" height="10.3339" rx="0"></rect>
-<rect class="iv fm" x="325" y="176.923" width="4.4" height="11.0765" rx="0"></rect>
-<rect class="iv fm" x="330" y="176.114" width="4.4" height="11.8861" rx="0"></rect>
-<rect class="iv fm" x="335" y="175.245" width="4.4" height="12.7554" rx="0"></rect>
-<rect class="iv fm" x="340" y="174.326" width="4.4" height="13.6744" rx="0"></rect>
-<rect class="iv fm" x="345" y="173.37" width="4.4" height="14.63" rx="0"></rect>
-<rect class="iv fm" x="350" y="172.394" width="4.4" height="15.606" rx="0"></rect>
-<rect class="iv fm" x="355" y="171.416" width="4.4" height="16.5838" rx="0"></rect>
-<rect class="iv fm" x="360" y="170.457" width="4.4" height="17.5428" rx="0"></rect>
-<rect class="iv fm" x="365" y="169.539" width="4.4" height="18.4608" rx="0"></rect>
-<rect class="iv fw" x="370" y="168.685" width="4.4" height="19.3153" rx="0"></rect>
-<rect class="iv fm" x="375" y="167.916" width="4.4" height="20.084" rx="0"></rect>
-<rect class="iv fm" x="380" y="167.254" width="4.4" height="20.7458" rx="0"></rect>
-<rect class="iv fm" x="385" y="166.718" width="4.4" height="21.2819" rx="0"></rect>
-<rect class="iv fm" x="390" y="166.323" width="4.4" height="21.6768" rx="0"></rect>
-<rect class="iv fm" x="395" y="166.081" width="4.4" height="21.9186" rx="0"></rect>
-<rect class="iv fm" x="400" y="166" width="4.4" height="22" rx="0"></rect>
-<rect class="iv fm" x="405" y="166.081" width="4.4" height="21.9186" rx="0"></rect>
-<rect class="iv fm" x="410" y="166.323" width="4.4" height="21.6768" rx="0"></rect>
-<rect class="iv fm" x="415" y="166.718" width="4.4" height="21.2819" rx="0"></rect>
-<rect class="iv fm" x="420" y="167.254" width="4.4" height="20.7458" rx="0"></rect>
-<rect class="iv fm" x="425" y="167.916" width="4.4" height="20.084" rx="0"></rect>
-<rect class="iv fm" x="430" y="168.685" width="4.4" height="19.3153" rx="0"></rect>
-<rect class="iv fm" x="435" y="169.539" width="4.4" height="18.4608" rx="0"></rect>
-<rect class="iv fm" x="440" y="170.457" width="4.4" height="17.5428" rx="0"></rect>
-<rect class="iv fm" x="445" y="171.416" width="4.4" height="16.5838" rx="0"></rect>
-<rect class="iv fm" x="450" y="172.394" width="4.4" height="15.606" rx="0"></rect>
-<rect class="iv fw" x="455" y="173.37" width="4.4" height="14.63" rx="0"></rect>
-<rect class="iv fm" x="460" y="174.326" width="4.4" height="13.6744" rx="0"></rect>
-<rect class="iv fm" x="465" y="175.245" width="4.4" height="12.7554" rx="0"></rect>
-<rect class="iv fm" x="470" y="176.114" width="4.4" height="11.8861" rx="0"></rect>
-<rect class="iv fm" x="475" y="176.923" width="4.4" height="11.0765" rx="0"></rect>
-<rect class="iv fm" x="480" y="177.666" width="4.4" height="10.3339" rx="0"></rect>
-<rect class="iv fm" x="485" y="178.338" width="4.4" height="9.66233" rx="0"></rect>
-<rect class="iv fm" x="490" y="178.937" width="4.4" height="9.06341" rx="0"></rect>
-<rect class="iv fm" x="495" y="179.464" width="4.4" height="8.53642" rx="0"></rect>
-<rect class="iv fm" x="500" y="179.921" width="4.4" height="8.07876" rx="0"></rect>
-<rect class="iv fm" x="505" y="180.314" width="4.4" height="7.68639" rx="0"></rect>
-<rect class="iv fm" x="510" y="180.646" width="4.4" height="7.35419" rx="0"></rect>
-<rect class="iv fm" x="515" y="180.924" width="4.4" height="7.07639" rx="0"></rect>
-<rect class="iv fm" x="520" y="181.153" width="4.4" height="6.84689" rx="0"></rect>
-<rect class="iv fm" x="525" y="181.34" width="4.4" height="6.65956" rx="0"></rect>
-<rect class="iv fm" x="530" y="181.492" width="4.4" height="6.50845" rx="0"></rect>
-<rect class="iv fm" x="535" y="181.612" width="4.4" height="6.38798" rx="0"></rect>
-<rect class="iv fm" x="540" y="181.707" width="4.4" height="6.29305" rx="0"></rect>
-<rect class="iv fm" x="545" y="181.781" width="4.4" height="6.2191" rx="0"></rect>
-<rect class="iv fm" x="550" y="181.838" width="4.4" height="6.16215" rx="0"></rect>
-<rect class="iv fm" x="555" y="181.881" width="4.4" height="6.11878" rx="0"></rect>
-<rect class="iv fm" x="560" y="181.914" width="4.4" height="6.08613" rx="0"></rect>
-<rect class="iv fm" x="565" y="181.938" width="4.4" height="6.06182" rx="0"></rect>
-<rect class="iv fm" x="570" y="181.956" width="4.4" height="6.04392" rx="0"></rect>
-<rect class="iv fm" x="575" y="181.969" width="4.4" height="6.03089" rx="0"></rect>
-<rect class="iv fm" x="580" y="181.978" width="4.4" height="6.0215" rx="0"></rect>
-<rect class="iv fm" x="585" y="181.985" width="4.4" height="6.01482" rx="0"></rect>
-<rect class="iv fm" x="590" y="181.99" width="4.4" height="6.0101" rx="0"></rect>
-<rect class="iv fm" x="595" y="181.993" width="4.4" height="6.00682" rx="0"></rect>
-<text class="t" x="20" y="216">peaks</text>
-<text class="ms" x="20" y="231">Loci · frame · .bed</text>
-<text class="s" x="632" y="216">rectangles, via as_loci</text>
-<rect class="iv fg" x="210" y="214" width="50" height="12" rx="2"></rect>
-<rect class="iv fg" x="330" y="214" width="30" height="12" rx="2"></rect>
-<rect class="iv fg" x="410" y="214" width="70" height="12" rx="2"></rect>
-<rect class="iv fg" x="570" y="214" width="20" height="12" rx="2"></rect>
-<text class="t" x="20" y="260">loops</text>
-<text class="ms" x="20" y="275">Pairs · .bedpe</text>
-<text class="s" x="632" y="260">half-sine arcs between anchors</text>
-<path class="ln purple" d="M235,276 Q337.5,231.1 440,276"/>
-<path class="ln purple" d="M345,276 Q462.5,225.7 580,276"/>
-<path class="ln purple" d="M450,276 Q470.0,260.8 490,276"/>
-<text class="t" x="20" y="304">genes</text>
-<text class="ms" x="20" y="319">Genes</text>
-<text class="s" x="632" y="304">stacked models from the 3 tables</text>
-<polyline class="ln navy thin" points="190,302 480,302"/>
-<rect class="iv fn" x="190" y="299" width="20" height="6" rx="1"></rect>
-<rect class="iv fn" x="210" y="296" width="20" height="12" rx="1"></rect>
-<rect class="iv fn" x="300" y="296" width="25" height="12" rx="1"></rect>
-<rect class="iv fn" x="450" y="299" width="30" height="6" rx="1"></rect>
-<polyline class="ln navy thin" points="350,318 570,318"/>
-<rect class="iv fn" x="350" y="312" width="30" height="12" rx="1"></rect>
-<rect class="iv fn" x="530" y="312" width="40" height="12" rx="1"></rect>
-<polyline class="ln faint" points="150,20 150,328"/>
-<polyline class="ln faint" points="600,20 600,328"/>
+<svg class="gbd" viewBox="0 0 960 392" role="img" aria-label="browser() gives every track its own axis on one shared x range and picks the drawer from the track object: bigWig paths or handles as base-exact bin means, a list of them averaged per bin, a BAM path as per-base depth, a Loci as rectangles, a Pairs as half-circle arcs, a Genes as stacked models; the sequence panel and the ruler come last." xmlns="http://www.w3.org/2000/svg">
+<text class="t" x="20" y="30">ATAC</text>
+<text class="ms" x="20" y="45">path · handle</text>
+<text class="s" x="656" y="30">mean of each bin, base-exact,</text>
+<text class="s" x="656" y="44">drawn as a filled step</text>
+<path class="iv fg" d="M170,48 L170.0,46.0 L180.0,46.0 L180.0,46.0 L190.0,46.0 L190.0,46.0 L200.0,46.0 L200.0,46.0 L210.0,46.0 L210.0,46.0 L220.0,46.0 L220.0,46.0 L230.0,46.0 L230.0,46.0 L240.0,46.0 L240.0,46.0 L250.0,46.0 L250.0,46.0 L260.0,46.0 L260.0,46.0 L270.0,46.0 L270.0,46.0 L280.0,46.0 L280.0,45.9 L290.0,45.9 L290.0,45.7 L300.0,45.7 L300.0,44.9 L310.0,44.9 L310.0,42.5 L320.0,42.5 L320.0,37.4 L330.0,37.4 L330.0,29.8 L340.0,29.8 L340.0,22.6 L350.0,22.6 L350.0,20.0 L360.0,20.0 L360.0,23.8 L370.0,23.8 L370.0,31.4 L380.0,31.4 L380.0,38.6 L390.0,38.6 L390.0,43.1 L400.0,43.1 L400.0,45.1 L410.0,45.1 L410.0,45.8 L420.0,45.8 L420.0,46.0 L430.0,46.0 L430.0,46.0 L440.0,46.0 L440.0,46.0 L450.0,46.0 L450.0,46.0 L460.0,46.0 L460.0,46.0 L470.0,46.0 L470.0,46.0 L480.0,46.0 L480.0,46.0 L490.0,46.0 L490.0,46.0 L500.0,46.0 L500.0,45.9 L510.0,45.9 L510.0,45.4 L520.0,45.4 L520.0,43.2 L530.0,43.2 L530.0,38.3 L540.0,38.3 L540.0,34.2 L550.0,34.2 L550.0,36.0 L560.0,36.0 L560.0,41.3 L570.0,41.3 L570.0,44.8 L580.0,44.8 L580.0,45.8 L590.0,45.8 L590.0,46.0 L600.0,46.0 L600.0,46.0 L610.0,46.0 L610.0,46.0 L620.0,46.0 L620.0,46.0 L630.0,46.0 L630,48 Z"/>
+<text class="t" x="20" y="72">H3K27ac ×2</text>
+<text class="ms" x="20" y="87">[path, path]</text>
+<text class="s" x="656" y="72">a list is one track: the bin</text>
+<text class="s" x="656" y="86">means averaged over the files</text>
+<path class="iv fn" d="M170,90 L170.0,88.0 L180.0,88.0 L180.0,88.0 L190.0,88.0 L190.0,88.0 L200.0,88.0 L200.0,88.0 L210.0,88.0 L210.0,88.0 L220.0,88.0 L220.0,88.0 L230.0,88.0 L230.0,88.0 L240.0,88.0 L240.0,88.0 L250.0,88.0 L250.0,88.0 L260.0,88.0 L260.0,88.0 L270.0,88.0 L270.0,88.0 L280.0,88.0 L280.0,88.0 L290.0,88.0 L290.0,88.0 L300.0,88.0 L300.0,88.0 L310.0,88.0 L310.0,88.0 L320.0,88.0 L320.0,88.0 L330.0,88.0 L330.0,88.0 L340.0,88.0 L340.0,88.0 L350.0,88.0 L350.0,88.0 L360.0,88.0 L360.0,88.0 L370.0,88.0 L370.0,87.8 L380.0,87.8 L380.0,87.3 L390.0,87.3 L390.0,86.0 L400.0,86.0 L400.0,83.3 L410.0,83.3 L410.0,78.5 L420.0,78.5 L420.0,72.3 L430.0,72.3 L430.0,66.6 L440.0,66.6 L440.0,64.0 L450.0,64.0 L450.0,65.8 L460.0,65.8 L460.0,71.1 L470.0,71.1 L470.0,77.3 L480.0,77.3 L480.0,82.5 L490.0,82.5 L490.0,85.6 L500.0,85.6 L500.0,87.1 L510.0,87.1 L510.0,87.1 L520.0,87.1 L520.0,84.7 L530.0,84.7 L530.0,79.0 L540.0,79.0 L540.0,74.2 L550.0,74.2 L550.0,76.3 L560.0,76.3 L560.0,82.5 L570.0,82.5 L570.0,86.6 L580.0,86.6 L580.0,87.8 L590.0,87.8 L590.0,88.0 L600.0,88.0 L600.0,88.0 L610.0,88.0 L610.0,88.0 L620.0,88.0 L620.0,88.0 L630.0,88.0 L630,90 Z"/>
+<text class="t" x="20" y="114">reads</text>
+<text class="ms" x="20" y="129">.bam path</text>
+<text class="s" x="656" y="114">per-base depth in grey; mismatching</text>
+<text class="s" x="656" y="128">bases coloured (needs reference=)</text>
+<rect class="iv fm" x="170" y="127" width="4.2" height="5.00015" rx="0"></rect>
+<rect class="iv fm" x="175" y="127" width="4.2" height="5.00023" rx="0"></rect>
+<rect class="iv fm" x="180" y="127" width="4.2" height="5.00037" rx="0"></rect>
+<rect class="iv fm" x="185" y="126.999" width="4.2" height="5.00058" rx="0"></rect>
+<rect class="iv fm" x="190" y="126.999" width="4.2" height="5.00089" rx="0"></rect>
+<rect class="iv fm" x="195" y="126.999" width="4.2" height="5.00136" rx="0"></rect>
+<rect class="iv fm" x="200" y="126.998" width="4.2" height="5.00206" rx="0"></rect>
+<rect class="iv fm" x="205" y="126.997" width="4.2" height="5.0031" rx="0"></rect>
+<rect class="iv fm" x="210" y="126.995" width="4.2" height="5.00461" rx="0"></rect>
+<rect class="iv fm" x="215" y="126.993" width="4.2" height="5.0068" rx="0"></rect>
+<rect class="iv fm" x="220" y="126.99" width="4.2" height="5.00994" rx="0"></rect>
+<rect class="iv fm" x="225" y="126.986" width="4.2" height="5.01439" rx="0"></rect>
+<rect class="iv fm" x="230" y="126.979" width="4.2" height="5.02064" rx="0"></rect>
+<rect class="iv fm" x="235" y="126.971" width="4.2" height="5.02934" rx="0"></rect>
+<rect class="iv fm" x="240" y="126.959" width="4.2" height="5.04132" rx="0"></rect>
+<rect class="iv fm" x="245" y="126.942" width="4.2" height="5.05765" rx="0"></rect>
+<rect class="iv fm" x="250" y="126.92" width="4.2" height="5.07971" rx="0"></rect>
+<rect class="iv fm" x="255" y="126.891" width="4.2" height="5.1092" rx="0"></rect>
+<rect class="iv fm" x="260" y="126.852" width="4.2" height="5.14822" rx="0"></rect>
+<rect class="iv fm" x="265" y="126.801" width="4.2" height="5.19934" rx="0"></rect>
+<rect class="iv fm" x="270" y="126.734" width="4.2" height="5.26562" rx="0"></rect>
+<rect class="iv fm" x="275" y="126.649" width="4.2" height="5.35069" rx="0"></rect>
+<rect class="iv fm" x="280" y="126.541" width="4.2" height="5.45874" rx="0"></rect>
+<rect class="iv fm" x="285" y="126.405" width="4.2" height="5.59458" rx="0"></rect>
+<rect class="iv fm" x="290" y="126.236" width="4.2" height="5.76357" rx="0"></rect>
+<rect class="iv fm" x="295" y="126.028" width="4.2" height="5.97157" rx="0"></rect>
+<rect class="iv fm" x="300" y="125.775" width="4.2" height="6.22487" rx="0"></rect>
+<rect class="iv fm" x="305" y="125.47" width="4.2" height="6.53003" rx="0"></rect>
+<rect class="iv fm" x="310" y="125.106" width="4.2" height="6.89365" rx="0"></rect>
+<rect class="iv fm" x="315" y="124.678" width="4.2" height="7.32215" rx="0"></rect>
+<rect class="iv fm" x="320" y="124.179" width="4.2" height="7.82146" rx="0"></rect>
+<rect class="iv fm" x="325" y="123.603" width="4.2" height="8.39662" rx="0"></rect>
+<rect class="iv fm" x="330" y="122.949" width="4.2" height="9.05147" rx="0"></rect>
+<rect class="iv fm" x="335" y="122.212" width="4.2" height="9.78817" rx="0"></rect>
+<rect class="iv fm" x="340" y="121.393" width="4.2" height="10.6068" rx="0"></rect>
+<rect class="iv fm" x="345" y="120.495" width="4.2" height="11.5051" rx="0"></rect>
+<rect class="iv fm" x="350" y="119.522" width="4.2" height="12.478" rx="0"></rect>
+<rect class="iv fm" x="355" y="118.483" width="4.2" height="13.5174" rx="0"></rect>
+<rect class="iv fm" x="360" y="117.388" width="4.2" height="14.6122" rx="0"></rect>
+<rect class="iv fm" x="365" y="116.252" width="4.2" height="15.748" rx="0"></rect>
+<rect class="iv fm" x="370" y="115.092" width="4.2" height="16.9076" rx="0"></rect>
+<rect class="iv fm" x="375" y="113.929" width="4.2" height="18.0711" rx="0"></rect>
+<rect class="iv fm" x="380" y="112.784" width="4.2" height="19.2164" rx="0"></rect>
+<rect class="iv fm" x="385" y="111.68" width="4.2" height="20.32" rx="0"></rect>
+<rect class="iv fm" x="390" y="110.642" width="4.2" height="21.3577" rx="0"></rect>
+<rect class="iv fw" x="390" y="110.642" width="4.2" height="9.61095" rx="0"></rect>
+<rect class="iv fm" x="395" y="109.695" width="4.2" height="22.3051" rx="0"></rect>
+<rect class="iv fm" x="400" y="108.861" width="4.2" height="23.1392" rx="0"></rect>
+<rect class="iv fm" x="405" y="108.161" width="4.2" height="23.8388" rx="0"></rect>
+<rect class="iv fm" x="410" y="107.614" width="4.2" height="24.3857" rx="0"></rect>
+<rect class="iv fm" x="415" y="107.235" width="4.2" height="24.7651" rx="0"></rect>
+<rect class="iv fm" x="420" y="107.033" width="4.2" height="24.9668" rx="0"></rect>
+<rect class="iv fm" x="425" y="107.015" width="4.2" height="24.9852" rx="0"></rect>
+<rect class="iv fm" x="430" y="107.18" width="4.2" height="24.8199" rx="0"></rect>
+<rect class="iv fm" x="435" y="107.525" width="4.2" height="24.4753" rx="0"></rect>
+<rect class="iv fm" x="440" y="108.039" width="4.2" height="23.9609" rx="0"></rect>
+<rect class="iv fm" x="445" y="108.709" width="4.2" height="23.2905" rx="0"></rect>
+<rect class="iv fm" x="450" y="109.518" width="4.2" height="22.4817" rx="0"></rect>
+<rect class="iv fm" x="455" y="110.445" width="4.2" height="21.5551" rx="0"></rect>
+<rect class="iv fm" x="460" y="111.466" width="4.2" height="20.5336" rx="0"></rect>
+<rect class="iv fm" x="465" y="112.559" width="4.2" height="19.4412" rx="0"></rect>
+<rect class="iv fm" x="470" y="113.698" width="4.2" height="18.3023" rx="0"></rect>
+<rect class="iv fm" x="475" y="114.859" width="4.2" height="17.1406" rx="0"></rect>
+<rect class="iv fw" x="475" y="114.859" width="4.2" height="7.71329" rx="0"></rect>
+<rect class="iv fm" x="480" y="116.021" width="4.2" height="15.9786" rx="0"></rect>
+<rect class="iv fm" x="485" y="117.163" width="4.2" height="14.8366" rx="0"></rect>
+<rect class="iv fm" x="490" y="118.268" width="4.2" height="13.7324" rx="0"></rect>
+<rect class="iv fm" x="495" y="119.319" width="4.2" height="12.6809" rx="0"></rect>
+<rect class="iv fm" x="500" y="120.306" width="4.2" height="11.694" rx="0"></rect>
+<rect class="iv fm" x="505" y="121.22" width="4.2" height="10.7802" rx="0"></rect>
+<rect class="iv fm" x="510" y="122.055" width="4.2" height="9.94538" rx="0"></rect>
+<rect class="iv fm" x="515" y="122.808" width="4.2" height="9.19223" rx="0"></rect>
+<rect class="iv fm" x="520" y="123.479" width="4.2" height="8.52112" rx="0"></rect>
+<rect class="iv fm" x="525" y="124.07" width="4.2" height="7.93028" rx="0"></rect>
+<rect class="iv fm" x="530" y="124.584" width="4.2" height="7.41617" rx="0"></rect>
+<rect class="iv fm" x="535" y="125.026" width="4.2" height="6.97396" rx="0"></rect>
+<rect class="iv fm" x="540" y="125.402" width="4.2" height="6.59787" rx="0"></rect>
+<rect class="iv fm" x="545" y="125.718" width="4.2" height="6.28154" rx="0"></rect>
+<rect class="iv fm" x="550" y="125.982" width="4.2" height="6.0184" rx="0"></rect>
+<rect class="iv fm" x="555" y="126.198" width="4.2" height="5.80185" rx="0"></rect>
+<rect class="iv fm" x="560" y="126.374" width="4.2" height="5.62555" rx="0"></rect>
+<rect class="iv fm" x="565" y="126.516" width="4.2" height="5.48353" rx="0"></rect>
+<rect class="iv fm" x="570" y="126.63" width="4.2" height="5.37031" rx="0"></rect>
+<rect class="iv fm" x="575" y="126.719" width="4.2" height="5.281" rx="0"></rect>
+<rect class="iv fm" x="580" y="126.789" width="4.2" height="5.21127" rx="0"></rect>
+<rect class="iv fm" x="585" y="126.843" width="4.2" height="5.15739" rx="0"></rect>
+<rect class="iv fm" x="590" y="126.884" width="4.2" height="5.11617" rx="0"></rect>
+<rect class="iv fm" x="595" y="126.915" width="4.2" height="5.08496" rx="0"></rect>
+<rect class="iv fm" x="600" y="126.938" width="4.2" height="5.06156" rx="0"></rect>
+<rect class="iv fm" x="605" y="126.956" width="4.2" height="5.0442" rx="0"></rect>
+<rect class="iv fm" x="610" y="126.969" width="4.2" height="5.03144" rx="0"></rect>
+<rect class="iv fm" x="615" y="126.978" width="4.2" height="5.02216" rx="0"></rect>
+<rect class="iv fm" x="620" y="126.985" width="4.2" height="5.01547" rx="0"></rect>
+<rect class="iv fm" x="625" y="126.989" width="4.2" height="5.01071" rx="0"></rect>
+<text class="t" x="20" y="156">CREs</text>
+<text class="ms" x="20" y="171">Loci</text>
+<text class="s" x="656" y="156">one rectangle per row,</text>
+<text class="s" x="656" y="170">clipped to the region</text>
+<rect class="iv fg" x="230" y="156" width="50" height="12" rx="2"></rect>
+<rect class="iv fg" x="350" y="156" width="30" height="12" rx="2"></rect>
+<rect class="iv fg" x="430" y="156" width="70" height="12" rx="2"></rect>
+<rect class="iv fg" x="590" y="156" width="20" height="12" rx="2"></rect>
+<text class="t" x="20" y="198">loops</text>
+<text class="ms" x="20" y="213">Pairs</text>
+<text class="s" x="656" y="198">half circles between anchor centres,</text>
+<text class="s" x="656" y="212">height capped, width from score</text>
+<polyline class="ln purple" points="255,216 255.316,214.934 256.262,213.875 257.832,212.829 260.017,211.803 262.802,210.802 266.172,209.834 270.104,208.904 274.576,208.017 279.558,207.179 285.022,206.396 290.932,205.672 297.252,205.012 303.944,204.42 310.966,203.899 318.275,203.452 325.826,203.083 333.572,202.793 341.465,202.585 349.458,202.46 357.5,202.418 365.542,202.46 373.535,202.585 381.428,202.793 389.174,203.083 396.725,203.452 404.034,203.899 411.056,204.42 417.748,205.012 424.068,205.672 429.978,206.396 435.442,207.179 440.424,208.017 444.896,208.904 448.828,209.834 452.198,210.802 454.983,211.803 457.168,212.829 458.738,213.875 459.684,214.934 460,216"/>
+<polyline class="ln purple thick" points="365,216 365.362,214.778 366.447,213.564 368.247,212.365 370.751,211.189 373.944,210.042 377.807,208.932 382.315,207.865 387.441,206.849 393.152,205.889 399.415,204.991 406.19,204.161 413.435,203.404 421.106,202.725 429.156,202.128 437.535,201.616 446.191,201.193 455.07,200.861 464.119,200.622 473.281,200.479 482.5,200.431 491.719,200.479 500.881,200.622 509.93,200.861 518.809,201.193 527.465,201.616 535.844,202.128 543.894,202.725 551.565,203.404 558.81,204.161 565.585,204.991 571.848,205.889 577.559,206.849 582.685,207.865 587.193,208.932 591.056,210.042 594.249,211.189 596.753,212.365 598.553,213.564 599.638,214.778 600,216"/>
+<polyline class="ln purple thin" points="470,216 470.062,215.792 470.246,215.585 470.553,215.381 470.979,215.181 471.522,214.986 472.18,214.797 472.947,214.615 473.82,214.442 474.792,214.279 475.858,214.126 477.011,213.985 478.244,213.856 479.55,213.74 480.92,213.639 482.346,213.552 483.82,213.48 485.331,213.423 486.871,213.383 488.431,213.358 490,213.35 491.569,213.358 493.129,213.383 494.669,213.423 496.18,213.48 497.654,213.552 499.08,213.639 500.45,213.74 501.756,213.856 502.989,213.985 504.142,214.126 505.208,214.279 506.18,214.442 507.053,214.615 507.82,214.797 508.478,214.986 509.021,215.181 509.447,215.381 509.754,215.585 509.938,215.792 510,216"/>
+<polyline class="ln purple" points="170.385,185.524 192.301,185.524 214.634,185.524 237.247,185.524 260,185.524 282.753,185.524 305.366,185.524 327.699,185.524 349.615,185.524 370.978,185.524 391.657,185.524 411.525,185.524 430.458,185.524 448.34,186.78 465.061,188.828 480.518,191.044 494.615,193.413 507.266,195.922 518.392,198.555 527.925,201.295 535.806,204.126 541.987,207.03 546.43,209.989 549.106,212.985 550,216"/>
+<text class="t" x="20" y="240">genes</text>
+<text class="ms" x="20" y="255">Genes</text>
+<text class="s" x="656" y="240">lanes of gene models: body line,</text>
+<text class="s" x="656" y="254">exon boxes, taller CDS boxes</text>
+<polyline class="ln navy thin" points="210,237 500,237"/>
+<rect class="iv fn" x="210" y="234" width="20" height="6" rx="1"></rect>
+<rect class="iv fn" x="230" y="231" width="20" height="12" rx="1"></rect>
+<rect class="iv fn" x="320" y="231" width="25" height="12" rx="1"></rect>
+<rect class="iv fn" x="470" y="234" width="30" height="6" rx="1"></rect>
+<polyline class="ln navy thin" points="370,253 590,253"/>
+<rect class="iv fn" x="370" y="247" width="30" height="12" rx="1"></rect>
+<rect class="iv fn" x="550" y="247" width="40" height="12" rx="1"></rect>
+<text class="t" x="20" y="282">sequence</text>
+<text class="ms" x="20" y="297">reference=</text>
+<text class="s" x="656" y="282">letters up to 200 bp, a colour</text>
+<text class="s" x="656" y="296">strip up to 5 kb, blank beyond</text>
+<rect class="bx ghost" x="174" y="278" width="452" height="22" rx="4"></rect>
+<text class="s" x="400" y="293" text-anchor="middle">blank: this region is 12 kb</text>
+<text class="t" x="20" y="324">ruler</text>
+<text class="ms" x="20" y="339">&#x27;_axis&#x27;, last</text>
+<text class="s" x="656" y="324">chr1:0-12 kb: the one x range</text>
+<text class="s" x="656" y="338">every panel shares</text>
+<polyline class="ln" points="170,322 630,322"/>
+<polyline class="ln" points="170,322 170,328"/>
+<text class="ms" x="170" y="340">0.00 kb</text>
+<polyline class="ln" points="323.333,322 323.333,328"/>
+<text class="ms" x="323.333" y="340" text-anchor="middle">4.00 kb</text>
+<polyline class="ln" points="476.667,322 476.667,328"/>
+<text class="ms" x="476.667" y="340" text-anchor="middle">8.00 kb</text>
+<polyline class="ln" points="630,322 630,328"/>
+<text class="ms" x="630" y="340" text-anchor="end">12.00 kb</text>
+<polyline class="ln faint" points="170,12 170,322"/>
+<polyline class="ln faint" points="630,12 630,322"/>
+<text class="s" x="20" y="382">Anything else raises TypeError: a BED path goes through Loci.make, a frame through Loci.from_frame, a .bedpe through Pairs.make.</text>
 </svg>

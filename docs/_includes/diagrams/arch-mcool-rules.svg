@@ -1,83 +1,52 @@
-<svg class="gbd" viewBox="0 0 880 330" role="img" aria-label="Seven ways to give a pixel&#x27;s count to the edges in it, scored on contact conservation, dilution by CREs without a peak, self-contact pixels, and the super-hubs three T-cell states lose between their own and a union graph." xmlns="http://www.w3.org/2000/svg">
-<text class="cap" x="20" y="30">RULE</text>
-<text class="cap" x="270" y="24" text-anchor="middle">CONSERVES</text>
-<text class="cap" x="270" y="38" text-anchor="middle">CONTACT</text>
-<text class="cap" x="360" y="24" text-anchor="middle">NO DILUTION</text>
-<text class="cap" x="360" y="38" text-anchor="middle">BY CLOSED CRES</text>
-<text class="cap" x="450" y="24" text-anchor="middle">NO SELF-</text>
-<text class="cap" x="450" y="38" text-anchor="middle">CONTACT</text>
-<text class="cap" x="550" y="24" text-anchor="middle">HUBS LOST</text>
-<text class="cap" x="550" y="38" text-anchor="middle">N / TH17 / TREG</text>
-<text class="cap" x="620" y="30">TRADE-OFF</text>
-<text class="t" x="20" y="70">equal split</text>
-<text class="ms" x="20" y="84">diagonal=True (2.0.1)</text>
-<rect class="chip green" x="244" y="61" width="52" height="20" rx="10"></rect>
-<text class="s" x="270" y="75" text-anchor="middle">yes</text>
-<rect class="bx warn" x="334" y="61" width="52" height="20" rx="10"></rect>
-<text class="s" x="360" y="75" text-anchor="middle">no</text>
-<rect class="bx warn" x="424" y="61" width="52" height="20" rx="10"></rect>
-<text class="s" x="450" y="75" text-anchor="middle">no</text>
-<text class="m" x="550" y="75" text-anchor="middle">76 / 43 / 171</text>
-<text class="s" x="620" y="75">closed CREs in a bin take equal shares</text>
-<text class="t" x="20" y="108">no split</text>
-<text class="ms" x="20" y="122">full count per edge</text>
-<rect class="bx warn" x="244" y="99" width="52" height="20" rx="10"></rect>
-<text class="s" x="270" y="113" text-anchor="middle">no</text>
-<rect class="chip green" x="334" y="99" width="52" height="20" rx="10"></rect>
-<text class="s" x="360" y="113" text-anchor="middle">yes</text>
-<rect class="bx warn" x="424" y="99" width="52" height="20" rx="10"></rect>
-<text class="s" x="450" y="113" text-anchor="middle">no</text>
-<text class="m" x="550" y="113" text-anchor="middle">0 / 3 / 2</text>
-<text class="s" x="620" y="113">+19–27% contact; partner CREs inflate</text>
-<text class="t" x="20" y="146">each pixel once per CRE</text>
-<text class="ms" x="20" y="160">a node rule</text>
-<rect class="bx warn" x="244" y="137" width="52" height="20" rx="10"></rect>
-<text class="s" x="270" y="151" text-anchor="middle">no</text>
-<rect class="chip green" x="334" y="137" width="52" height="20" rx="10"></rect>
-<text class="s" x="360" y="151" text-anchor="middle">yes</text>
-<rect class="bx warn" x="424" y="137" width="52" height="20" rx="10"></rect>
-<text class="s" x="450" y="151" text-anchor="middle">no</text>
-<text class="m" x="550" y="151" text-anchor="middle">68 / 51 / 0</text>
-<text class="s" x="620" y="151">+9–13%; one bin&#x27;s CREs counted twice</text>
-<text class="t" x="20" y="184">centre binning</text>
-<text class="ms" x="20" y="198">bin of the CRE centre</text>
-<rect class="chip green" x="244" y="175" width="52" height="20" rx="10"></rect>
-<text class="s" x="270" y="189" text-anchor="middle">yes</text>
-<rect class="bx warn" x="334" y="175" width="52" height="20" rx="10"></rect>
-<text class="s" x="360" y="189" text-anchor="middle">no</text>
-<rect class="bx warn" x="424" y="175" width="52" height="20" rx="10"></rect>
-<text class="s" x="450" y="189" text-anchor="middle">no</text>
-<text class="m" x="550" y="189" text-anchor="middle">30 / 31 / 49</text>
-<text class="s" x="620" y="189">more edges on their loop pixel; dilutes</text>
-<text class="t" x="20" y="222">ATAC-weighted</text>
-<text class="ms" x="20" y="236">weights=accessibility</text>
-<rect class="chip green" x="244" y="213" width="52" height="20" rx="10"></rect>
-<text class="s" x="270" y="227" text-anchor="middle">yes</text>
-<rect class="chip" x="334" y="213" width="52" height="20" rx="10"></rect>
-<text class="s" x="360" y="227" text-anchor="middle">partly</text>
-<rect class="bx warn" x="424" y="213" width="52" height="20" rx="10"></rect>
-<text class="s" x="450" y="227" text-anchor="middle">no</text>
-<text class="m" x="550" y="227" text-anchor="middle">31 / 25 / 18</text>
-<text class="s" x="620" y="227">closed CREs keep a residual share</text>
-<text class="t" x="20" y="260">peak mask</text>
-<text class="ms" x="20" y="274">weights=mask, diagonal=True</text>
-<rect class="chip green" x="244" y="251" width="52" height="20" rx="10"></rect>
-<text class="s" x="270" y="265" text-anchor="middle">yes</text>
-<rect class="chip green" x="334" y="251" width="52" height="20" rx="10"></rect>
-<text class="s" x="360" y="265" text-anchor="middle">yes</text>
-<rect class="bx warn" x="424" y="251" width="52" height="20" rx="10"></rect>
-<text class="s" x="450" y="265" text-anchor="middle">no</text>
-<text class="m" x="550" y="265" text-anchor="middle">35 / 0 / 121</text>
-<text class="s" x="620" y="265">self-contacts still lift the knee</text>
-<rect class="bx hl" x="12" y="282" width="856" height="36" rx="6"></rect>
-<text class="t" x="20" y="298">peak mask, no diagonal</text>
-<text class="ms" x="20" y="312">weights=mask (default diag.)</text>
-<rect class="chip green" x="244" y="289" width="52" height="20" rx="10"></rect>
-<text class="s" x="270" y="303" text-anchor="middle">yes</text>
-<rect class="chip green" x="334" y="289" width="52" height="20" rx="10"></rect>
-<text class="s" x="360" y="303" text-anchor="middle">yes</text>
-<rect class="chip green" x="424" y="289" width="52" height="20" rx="10"></rect>
-<text class="s" x="450" y="303" text-anchor="middle">yes</text>
-<text class="m" x="550" y="303" text-anchor="middle">8 / 0 / 7</text>
-<text class="s" x="620" y="303">every graph&#x27;s hubs move 14–29%</text>
+<svg class="gbd" viewBox="0 0 940 330" role="img" aria-label="Seven ways to give a pixel&#x27;s count to the edges in it, measured on the T-cell graphs with start binning (except the centre-binning row): super-hubs lost between each state&#x27;s own graph and the union graph, contact conserved, and how far the own graphs move from the reference." xmlns="http://www.w3.org/2000/svg">
+<text class="cap" x="20" y="31">RULE</text>
+<text class="cap" x="470" y="24" text-anchor="middle">SUPER-HUBS LOST</text>
+<text class="cap" x="470" y="38" text-anchor="middle">N / TH17 / TREG</text>
+<text class="cap" x="590" y="24" text-anchor="middle">CONTACT</text>
+<text class="cap" x="590" y="38" text-anchor="middle">CONSERVED</text>
+<text class="cap" x="670" y="24">OWN GRAPHS VS</text>
+<text class="cap" x="670" y="38">THE REFERENCE</text>
+<rect class="chip white" x="12" y="54" width="916" height="28" rx="6"></rect>
+<text class="t" x="24" y="72">equal split, self-contact read (reference)</text>
+<text class="m" x="470" y="72" text-anchor="middle">76 / 43 / 171</text>
+<rect class="chip green" x="564" y="59" width="52" height="18" rx="9"></rect>
+<text class="s" x="590" y="72" text-anchor="middle">yes</text>
+<text class="s" x="670" y="72">same</text>
+<rect class="chip" x="12" y="88" width="916" height="28" rx="6"></rect>
+<text class="t" x="24" y="106">no split</text>
+<text class="m" x="470" y="106" text-anchor="middle">0 / 3 / 2</text>
+<rect class="bx warn" x="556" y="93" width="68" height="18" rx="9"></rect>
+<text class="s" x="590" y="106" text-anchor="middle">+19–27%</text>
+<text class="s" x="670" y="106">24–32% of super-hubs move</text>
+<rect class="chip" x="12" y="122" width="916" height="28" rx="6"></rect>
+<text class="t" x="24" y="140">each pixel once per CRE</text>
+<text class="m" x="470" y="140" text-anchor="middle">68 / 51 / 0</text>
+<rect class="bx warn" x="556" y="127" width="68" height="18" rx="9"></rect>
+<text class="s" x="590" y="140" text-anchor="middle">+9–13%</text>
+<text class="s" x="670" y="140">15–37% move</text>
+<rect class="chip" x="12" y="156" width="916" height="28" rx="6"></rect>
+<text class="t" x="24" y="174">centre binning</text>
+<text class="m" x="470" y="174" text-anchor="middle">30 / 31 / 49</text>
+<rect class="chip green" x="564" y="161" width="52" height="18" rx="9"></rect>
+<text class="s" x="590" y="174" text-anchor="middle">yes</text>
+<text class="s" x="670" y="174">21–26% move</text>
+<rect class="chip" x="12" y="190" width="916" height="28" rx="6"></rect>
+<text class="t" x="24" y="208">ATAC-weighted shares, self-contact read</text>
+<text class="m" x="470" y="208" text-anchor="middle">31 / 25 / 18</text>
+<rect class="chip green" x="564" y="195" width="52" height="18" rx="9"></rect>
+<text class="s" x="590" y="208" text-anchor="middle">yes</text>
+<text class="s" x="670" y="208">5–17% move</text>
+<rect class="chip" x="12" y="224" width="916" height="28" rx="6"></rect>
+<text class="t" x="24" y="242">peak mask, self-contact read</text>
+<text class="m" x="470" y="242" text-anchor="middle">35 / 0 / 121</text>
+<rect class="chip green" x="564" y="229" width="52" height="18" rx="9"></rect>
+<text class="s" x="590" y="242" text-anchor="middle">yes</text>
+<text class="s" x="670" y="242">same</text>
+<rect class="bx hl" x="12" y="258" width="916" height="28" rx="6"></rect>
+<text class="t" x="24" y="276">peak mask, no self-contact</text>
+<text class="tm" x="470" y="276" text-anchor="middle">8 / 0 / 7</text>
+<rect class="chip green" x="564" y="263" width="52" height="18" rx="9"></rect>
+<text class="s" x="590" y="276" text-anchor="middle">yes</text>
+<text class="s" x="670" y="276">14–29% move</text>
+<text class="s" x="20" y="308">Each CRE is binned by its start, except in the centre-binning row; add_mcool bins by centre, and the table has not been re-run with centre binning.</text>
 </svg>

@@ -9,9 +9,10 @@ nav_order: 1
 {: .no_toc }
 
 `Loci` is a table of intervals: four numpy columns plus any extra columns, all
-aligned by row. `Locus` is what one row looks like. Everything else in the
-package is built on these two, and every whole-set operation on a `Loci` runs
-through the `intervals` backend.
+aligned by row, on one shared `Genome`. It holds each interval once, and every
+array it holds is read-only. `Locus` is what one row looks like. Everything
+else in the package is built on these two, and every whole-set operation on a
+`Loci` runs on the genomeblocks numpy kernels.
 {: .fs-5 .fw-300 }
 
 1. TOC
@@ -26,9 +27,10 @@ through the `intervals` backend.
 | `starts` | `int64` | 0-based start (BED convention) |
 | `ends` | `int64` | end, exclusive |
 | `strands` | `int8` | `0` = `.`, `1` = `+`, `2` = `-` |
-| `cols` | `dict[str, ndarray]` | any other column (`name`, `score`, `gene_name`, ...), one value per row |
+| `cols` | `Props` of arrays | any other column (`name`, `score`, `gene_name`, ...), one value per row |
 
 ```python
+import numpy as np
 import genomeblocks as gb
 
 L = gb.Loci.make("peaks.bed", keep=True)
@@ -52,36 +54,86 @@ intervals is array indexing; there is no dictionary in between.
 <figure class="gb-fig"><div class="gb-fig-body">
 {% include diagrams/columnar-rows.svg %}
 </div><figcaption>
-<strong>Row <em>i</em> everywhere.</strong> Row <em>i</em> of the CREs is row <em>i</em> of every label, signal and graph column, and an Architecture's edge table stores row numbers, not uids. Genes are three tables linked the same way: transcripts point to their gene's row, features to their transcript's row.
+<strong>Row <em>i</em> everywhere.</strong> Row <em>i</em> of the CREs is row <em>i</em> of every label, signal and graph column, and an Architecture's edge table stores row numbers, not uids: the highlighted edge <code>(1, 4)</code> joins CRE rows 1 and 4. A <code>Genes</code> is linked the same way: its record tables <code>genes</code>, <code>transcripts</code> and <code>links</code> point by row into the interval tables <code>spans</code>, <code>tss</code> and <code>features</code>.
 </figcaption></figure>
 
-**Chromosomes are codes.** Each table owns a `Genome`, a `names ↔ codes`
-dictionary (plus sizes when known). Codes are append-only, so a code never
-changes once given, and sorting uses a separate natural order (chr1, chr2, ...,
-chr10, ..., chrX) that does not depend on the order names were seen in. There
-is no session-wide genome: two tables read separately have two `Genome`s, and
-an operation between them re-codes the second onto the first through a small
-lookup table (`Loci._check`, O(n)). Passing one `genome=` to several
-constructors skips even that.
+**Chromosomes are codes.** Each table holds a `Genome`, a `names ↔ codes`
+map (plus sizes when known). Codes are append-only, so a code never changes
+once given, and sorting uses a separate natural order (chr1, chr2, ...,
+chr10, ..., chrX) that does not depend on the order names were seen in.
+Tables derived from one another hold the same `Genome` object. There is no
+session-wide genome: two tables read separately have two `Genome`s (see
+[One Genome, re-coded on contact](#one-genome-re-coded-on-contact)).
+
+## One interval, one row
+{: .sec-green }
+
+A `Loci` holds each interval `(chrom, start, end, strand)` once. A uid
+(`chrom:start-end(strand)`) therefore names exactly one row, and `L[uid]`,
+`L.row(uid)`, `uid in L` and the `uid → row` map `L.uids` are exact on every
+table. Where several records share an interval (isoforms share exons, genes
+share a start, loops share an anchor), the interval is stored once and the
+records point to it by row number: a `Genes` holds its records in tables of
+row pointers into `Loci` of distinct intervals, and a `Pairs` holds its
+anchors once with two row columns `a` and `b`. Work is done once per distinct
+interval, and a per-record value is an index away (`values[P.a]`).
+
+The rule is enforced in three places:
+
+- **Constructors and readers** check it with one `np.lexsort` over
+  `(codes, starts, ends, strands)`: O(n log n), and O(n) on input already in
+  genome order, never over uid strings. A repeated interval raises
+  `ValueError` naming the number of repeated rows, the first one and the fix,
+  `on_duplicate="first"`, which keeps the first row of each interval.
+- **Subsets and set operations** are distinct by construction: slices, masks,
+  `head`, `tail`, `overlaps`, `difference`, `sort`, `copy`, `|` (a set union
+  by uid), `^`, `merge` and `complement`.
+- **Row-wise transforms** that can map two rows onto one interval (`slop`,
+  `resize`, `subtract`, `liftover`) raise `ValueError` naming the rows, the
+  interval and the fix (`merge()` first), and `take` with a repeated row
+  raises. To repeat values, index the arrays, not the table.
 
 ```python
-a = gb.Loci.make("peaks.bed")
-b = gb.as_loci("chr2:400-700")
-a.genome.names, b.genome.names
-# -> (['chr1', 'chr2'], ['chr2'])
-(a & b).to_records()
-# -> [('chr2', 500, 600, '+')]
+L.uids["chr2:500-600(+)"], L["chr2:500-600(+)"]
+# -> (5, Locus[5](chr2:500-600(+)))
+len(L | L.head(3))                # a set union: the three shared rows appear once
+# -> 7
+gb.Loci.from_records(["chr1:5-9", "chr1:50-60", "chr1:5-9"], on_duplicate="first").to_records()
+# -> [('chr1', 5, 9, '.'), ('chr1', 50, 60, '.')]
 ```
 
-**Sorted rows are chromosome blocks.** `Loci.make` sorts into genome order, so
-each chromosome is one contiguous run of rows; `chrom_offsets` gives the
-`(first, last + 1)` of each block and `by_chrom` is a slice. `take`,
-`from_frame` and `as_loci` keep the input order instead, because a frame's
-rows, an AnnData's `var` and the resulting Loci must line up one to one.
+## Read-only arrays, replaced columns
+{: .sec-green }
+
+Every array a `Loci` holds (`codes`, `starts`, `ends`, `strands` and each
+`cols` value) is a numpy array with `writeable=False`, and the coordinate
+attributes and `genome` have no setter. A table is built, never edited.
+Columns are replaced, never edited: `L["x"] = arr` adds or replaces a column
+of that table only. An input that is already a read-only array of the right
+dtype is shared; anything else is copied once and the copy is frozen, so the
+caller's own array stays writable and is never aliased.
+
+Three things follow from this.
+
+- **Nothing goes stale.** The uid array, the `uid → row` map, the sortedness
+  flag and what the table keeps for interval work are built on first use and
+  kept for the table's lifetime; no write can invalidate them.
+- **Sharing is safe.** A slice, `head`, `tail` and `copy` reuse the parent's
+  arrays; `slop`, `resize` and `rename_chroms` reuse `codes`, `strands` and
+  every column and allocate only what changes; `to_arrow` wraps `starts` and
+  `ends` without a copy. None of them can change another table.
+- **A row view cannot write.** `L[i]` is a `LocusView` that reads the arrays.
 
 ```python
-L.is_sorted, L.chrom_offsets
-# -> (True, {'chr1': (0, 5), 'chr2': (5, 7)})
+v = L.head(3)
+np.shares_memory(v.starts, L.starts), np.shares_memory(L.slop(10).codes, L.codes)
+# -> (True, True)
+v.starts[0] = 0
+# -> ValueError: assignment destination is read-only
+w = L.copy()
+w["score"] = w["score"] / 10          # replace the column of w; L keeps its own
+L["score"][:2], w["score"][:2]
+# -> (array([10., 20.]), array([1., 2.]))
 ```
 
 ## Locus and LocusView
@@ -89,15 +141,16 @@ L.is_sorted, L.chrom_offsets
 
 A `Locus` is a small dataclass: `chrom`, `start`, `end` (half-open) and
 `strand` (`.` by default). `L[i]` does not copy anything: it returns a
-`LocusView`, a real `Locus` whose fields read and write the columns, with the
-extra columns one attribute away.
+`LocusView`, a read-only `Locus` whose fields read the columns, with the
+extra columns one attribute away. Setting any attribute of a view raises
+`AttributeError` naming the fix; `view.copy()` gives a plain `Locus`.
 
 | Attribute | Value | Used for |
 |---|---|---|
-| `uid` | `"chr1:100-200(+)"` | equality, hashing, `L[uid]`, `Architecture[uid]`, index of motif matrices |
+| `uid` | `"chr1:100-200(+)"` | equality, hashing, `L[uid]`, the index of motif matrices |
 | `center` | `(start + end) // 2` | signal windows, motif windows, loop distances |
 | `row` | position in the table (`LocusView` only) | going back to the columns |
-| ordering | by `chrom`, then `start` | `sorted()` on plain `Locus` objects |
+| ordering | the `sort` key: natural chromosome order, start, end, strand | `sorted()` on `Locus` objects |
 
 ```python
 L[1]
@@ -107,31 +160,21 @@ L[1].score, L[1].row
 ```
 
 `Locus.parse("chr8:127.7-128.1 Mb")` and `Locus.from_uid` read the two string
-spellings; `L.uid` and `L.uids` (`uid → row`) are built once per table and
-dropped when a coordinate changes.
+spellings; `L.uid` and `L.uids` (`uid → row`) are built once per table.
 
-## The boundary: anything in, one representation inside
+## Inputs are objects
 {: .sec-green }
 
-Every public function calls `as_loci()` on its interval inputs, so a pandas or
-polars frame, a pyarrow table, a bioframe / pyranges / pybedtools object, a
-dict of columns, a structured array, an AnnData, a BED / CSV / parquet path, a
-region string, a `Locus` or a list of any of these is accepted wherever a
-`Loci` is. Normalisation happens once, at the boundary, through narwhals
-(`interop.frame`), and the code inside never branches on the input type.
+An argument that takes a set of intervals takes a `Loci`, and an argument
+that takes one region takes a region string or a `Locus`. Anything else (a
+frame, a path, a tuple, a list) raises `TypeError` naming the reader to use:
+`Loci.make`, `Loci.from_frame` or `Loci.from_records` for a table,
+`Locus(chrom, start, end)` for one region. Conversion happens once, where a
+table is built, and it is visible in the code that builds it.
 
-```python
-import pandas as pd
-
-df = pd.DataFrame({"Chromosome": ["chr1", "chr2"], "Start": [1000, 0], "End": [1050, 10_000]})
-hits = L & df                      # a frame is fine where a Loci is expected
-hits.to_records()
-# -> [('chr1', 900, 1100, '+'), ('chr2', 500, 600, '+'), ('chr2', 5000, 5100, '+')]
-hits.cols["name"]                  # rows of L come back whole, with their columns
-# -> array(['p1', 'p6', 'p7'], dtype=object)
-```
-
-`Loci.from_frame` finds the coordinate columns by name, case-insensitively
+The readers are lenient. `Loci.from_frame` takes pandas, polars (eager or
+lazy), pyarrow, bioframe, PyRanges, DuckDB and other frames through narwhals
+(`interop.frame`), finds the coordinate columns by name, case-insensitively
 (`chrom` / `chromosome` / `chr` / `seqnames` / `Chromosome` ..., `start` /
 `chromStart` / `Start`, `end` / `chromEnd` / `End`, `strand`), falls back to
 position only for a header-less text + int + int frame, and otherwise raises
@@ -139,10 +182,60 @@ naming the accepted spellings. Nulls in a coordinate column are an error, not
 a dropped row. Every other column is kept (`keep=True`) unless a list says
 which.
 
+```python
+import pandas as pd
+
+df = pd.DataFrame({"Chromosome": ["chr1", "chr2"], "Start": [1000, 0], "End": [1050, 10_000]})
+L & df
+# -> TypeError: expected a Loci, a region string ('chr1:1,000-2,000') or a Locus, not DataFrame: build Locus(chrom, start, end) for one region, or a table with Loci.make / Loci.from_frame / Loci.from_records
+hits = L & gb.Loci.from_frame(df)
+hits.to_records(), hits["name"]       # rows of L come back whole, with their columns
+# -> ([('chr1', 900, 1100, '+'), ('chr2', 500, 600, '+'), ('chr2', 5000, 5100, '+')], array(['p1', 'p6', 'p7'], dtype=object))
+```
+
 {: .note }
 Column names are lenient on the way in and strict inside: once a frame is a
 `Loci`, the columns are `codes`, `starts`, `ends`, `strands` and nothing else
 is consulted.
+
+## One Genome, re-coded on contact
+{: .sec-green }
+
+Tables made from one another hold the same `Genome` object, so their codes
+compare directly. Two tables read separately hold two `Genome`s. A call
+between them (`&`, `-`, `|`, `^`, `overlap_pairs`, `count_overlaps`,
+`coverage`, `subtract`, `nearest`, `equals`, ...) first runs the **naming
+check**, then re-codes the other table onto `self.genome` through a lookup
+table with one entry per chromosome (O(n)), adding the names `self.genome`
+has not seen.
+
+The naming check is one rule wherever two sets of chromosome names meet: two
+tables, a table and a region, a reader given a `genome=`, a FASTA, a bigWig, a
+`chrom_sizes`. A naming-style mismatch (`chr1` against `1`, `chrM` against
+`MT`) raises `ValueError` naming both styles and the fix,
+`rename_chroms(mapping)`, before any name is added. Under one style, rows on
+chromosomes outside a known chromosome list (a file's names, a `chrom_sizes`,
+or the sizes `self.genome` holds) give one `UserWarning` with their count, and
+the call goes on.
+
+```python
+a = gb.Loci.make("peaks.bed")
+b = gb.Loci.from_records(["chr2:400-700", "chrX:1-2"])
+a.genome.names, b.genome.names
+# -> (['chr1', 'chr2'], ['chr2', 'chrX'])
+(a & b).to_records(), a.genome.names
+# -> ([('chr2', 500, 600, '+')], ['chr1', 'chr2', 'chrX'])
+a & gb.Loci.from_records(["2:400-700"])
+# -> ValueError: chromosome names in another naming style: Ensembl style (2) against UCSC style (chr2); rename them first with Loci.rename_chroms({'2': 'chr2'})
+```
+
+**Two-table calls on separate Genomes stay fast.** Tables on one `Genome`
+skip the check (`o.genome is self.genome`). Otherwise the names checked are
+the distinct codes of the rows, one `np.bincount`. The re-coded copy of the
+other table is kept on that table together with what it holds for interval
+work, so a second call between the same two tables costs what a call on one
+`Genome` costs. Passing one `genome=` to several readers skips even the first
+re-coding.
 
 ## Set algebra keeps whole rows
 {: .sec-green }
@@ -155,24 +248,29 @@ is consulted.
 
 | Expression | Result |
 |---|---|
-| `A & B`, `A.intersect(B)` | rows of A overlapping at least one row of B |
-| `A - B`, `A / B`, `A.difference(B)` | rows of A overlapping nothing in B |
-| `A + B`, `A | B`, `A.union(B)` | concatenation, columns both sides have kept (follow with `.sort().merge()` to fuse) |
-| `A ^ B` | `(A - B) + (B - A)` |
+| `A & B`, `A.overlaps(B)` | rows of A overlapping at least one row of B |
+| `A - B`, `A.difference(B)` | rows of A overlapping nothing in B |
+| `A + B`, `A | B`, `A.union(B)` | set union by uid; columns both sides have kept (follow with `.merge()` to fuse) |
+| `A ^ B` | `(A - B) | (B - A)` |
 | `A.overlap_any(B)` | boolean mask over A |
 | `A.overlap_pairs(B)` | `(rows of A, rows of B)` for every overlapping pair, sorted |
+| `A.count_overlaps(B)`, `A.coverage(B)` | per row of A: the number of overlapping rows of B, the bases B covers |
+| `A.subtract(B)`, `A.complement()` | the bases of A that B does not cover; the bases no row of A covers |
 | `A.nearest(B)` | `(row in B, distance)` per row of A; overlaps are 0, book-ended are 0, nothing on the chromosome is `(-1, -1)` |
-| `A.slop(n)` | every row widened by `n` bp (start clamped at 0) |
+| `A.slop(n)`, `A.resize(w)` | every row widened by `n` bp, or a `w` bp window around its centre, clipped at 0 and at the chromosome size |
 | `A.sort()`, `A.merge()` | genome order; fused overlapping / book-ended rows, strand of the first |
 | `A.overlaps(region)`, `A.overlap_rows(region)` | one window: the rows (or row numbers) it touches |
 
-Two intervals overlap when `s1 < e2 and s2 < e1`. A zero-length interval
-`[p, p)` is the point between two bases and overlaps `[s, e)` exactly when
-`s < p < e`; every backend's answer is filtered to this rule, so the engines
-agree on it.
+Two intervals overlap when they share a chromosome and `s1 < e2 and s2 < e1`.
+A zero-length interval `[p, p)` is the point between two bases and overlaps
+`[s, e)` exactly when `s < p < e`. This is the one overlap definition of the
+library: every kernel, `Locus.overlaps` and the counts follow it, so
+`count_overlaps` of a row equals its number of pairs. Strand is ignored.
+`overlaps`, `overlap_any`, `overlap_rows` and `difference` also take
+`mode="center"` or `mode="fraction"` with `min_fraction=`.
 
 ```python
-other = gb.as_loci([("chr1", 1000, 1050), "chr2:0-10,000"])
+other = gb.Loci.from_records([("chr1", 1000, 1050), "chr2:0-10,000"])
 L.overlap_pairs(other)
 # -> (array([0, 5, 6]), array([0, 1, 1]))
 L.nearest(other)
@@ -182,110 +280,88 @@ L.nearest(other)
 ## The numpy kernels
 {: .sec-green }
 
-The default engine is `genomeblocks._intervals`: a handful of numpy calls over
-the whole genome, with no per-chromosome or per-interval Python loop. Every
-chromosome is laid end to end on one axis, `code · 2⁴⁰ + position`
-(`STRIDE = 1 << 40`, larger than any chromosome), so two tables that share a
-`Genome` compare directly on that axis.
+Interval work runs in `genomeblocks._intervals`: numpy, plus two linear
+passes from scipy, with no per-chromosome or per-interval Python loop and no
+data handed to another library.
+
+**The genome axis.** Every position is placed on one axis,
+`genome.rank[code] × 2⁴⁰ + position`, so each chromosome follows the
+previous one in `sort` order and positions (below 2⁴⁰, about 1.1 Tb) never
+reach the next chromosome. Overlap questions become sorted searches on that
+axis. For a row `x` of one table against the rows `y` of the other in start
+order, three ranks answer them, each one `np.searchsorted`:
+`e = #(y.end ≤ x.start)`, `a = #(y.start < x.start)` and
+`b = #(y.start < x.end)`.
+
+**What a table keeps.** For interval work a `Loci` keeps, built on first use
+like its other caches:
+
+- its **start order**, the rows by (chromosome rank, start, end), when it is
+  not already sorted (one sort of a packed key, stable, so rows with the same
+  start and end keep their row order);
+- its starts and ends on the genome axis, in start order;
+- whether it is **nested**: whether, in start order, some row ends before an
+  earlier row ends. Peaks from one caller, bins, fixed-width windows and
+  merged blocks are not nested; gene bodies and transcripts are;
+- its **layers**, after the first call that reads them.
+
+The coordinate arrays are read-only, so none of this goes stale. The axis
+positions are recomputed when the `Genome` has gained names (ranks can
+shift); the order, nesting and layers cannot change. The constructor keeps
+the start order it computed for the one-interval-one-row check, and `sort`
+hands everything to its result, so neither pays for it twice. Pickling drops
+it all.
+
+**Layers.** A table's rows are split once into layers. Layer 0 holds the
+rows that, in start order, end at or after every earlier row; layer 1 applies
+the same rule to the rows left; and so on for four layers, with rows nested
+deeper kept in a remainder block. A table that is not nested has one layer.
+Inside a layer starts and ends both ascend, so the rows overlapping `[s, e)`
+are one run of the layer, `[#(ends ≤ s), #(starts < e))`: two bisects and no
+filter, and the run is the half-open rule itself, zero-length rows included.
+Every row of layer k + 1 lies inside a row of layer k, so a lookup stops at
+the first layer with no hit; the remainder block is scanned from the first
+row whose running maximum of ends passes `s`, with a filter.
 
 | Kernel | How |
 |---|---|
-| `overlaps_any` | sort the reference by start, keep a running maximum of ends; query `[s, e)` overlaps iff the largest end among references starting before `e` exceeds `s`. Works for references of any length, O((n + m) log m). |
-| `overlap_pairs` | references sorted once; a reference can only reach `[s, e)` if it starts in `(s − maxlen, e)`, so each query's candidates are one `searchsorted` range, expanded with `repeat` and filtered by `end > s`. |
-| `merge` | sort by start, running maximum of ends; a new block starts where a start exceeds the running max. Returns the first input row of each block too. |
-| `nearest` | left neighbour from the running max and its argmax, right neighbour from the first start at or after `e`, overlaps from `overlap_pairs` (lowest start wins); the closer side wins, the left one on a tie. |
+| `overlap_pairs` | The **rank kernel**, in one of two forms. *Runs on layers:* the rows of one table ask, and the other table is read as one run per layer and asking row; used when the table read has one layer, or is nested and has at least 8 times the rows of the asking table. *Two cases:* a pair overlaps exactly when the row that starts later starts inside the other, so the pairs where `y` starts inside `x` are ranks `[a, b)`, and the pairs where `x` starts inside `y` are found from `y`'s side and regrouped by one counting pass (scipy's CSR → CSC conversion, linear, no comparison sort). The kernel takes the cheaper form for the two table sizes. No candidate is a non-overlap, nothing depends on the longest row, and the number of pairs of each row (`b − e`) is known before a pair is written. The result is sorted by `(self row, other row)`; tables in genome order need no extra sort. |
+| `overlap_any`, `&`, `-`, `^` | The other table sorted by start with a running maximum of its ends: a row `[s, e)` overlaps when the largest end among rows starting before `e` exceeds `s`. Works for rows of any length. `mode="fraction"` lists pairs. |
+| `count_overlaps` | `b − e` per row, two bisects and no pairs; a zero-length row `[p, p)` adds back the zero-length rows of the other table at `p`, so the count is the number of pairs. |
+| `coverage`, `subtract`, `complement` | The other table merged into disjoint blocks, then `searchsorted` against the blocks. |
+| `merge` | Sort by start, running maximum of ends; a new block starts where a start exceeds the running maximum, so book-ended rows fuse. |
+| `nearest` | No pairs listed. Over the other table by (chromosome, start, row) with `run_max` the running maximum of ends: `i = searchsorted(run_max, q.s, "right")` and `k0 = searchsorted(starts, q.s, "left")`. If `i < k0`, row `i` overlaps; else the first row that starts inside the query does (a zero-length row at `q.s` is not an overlap); else the left neighbour (largest end at or before the start) and the right neighbour (lowest start at or after the end) decide, the left one on a tie. |
+| `sort`, `is_sorted`, duplicate check | One `np.lexsort` (or a packed-key sort) over `(rank, start, end, strand)`. |
 
-The `maxlen` window in `overlap_pairs` is tight for peak-like data. A set
-that mixes peaks with megabase domains widens every window to the longest
-domain; `overlaps_any`, `merge` and `nearest` do not have that dependence,
-and for pair enumeration on such a set `backend="ncls"` or `"bioframe"` is the
-alternative.
-
-## Single-window lookups and the index cache
+## Single-region lookups
 {: .sec-green }
 
-Browsers, `Architecture.near`, `Genes` lookups and `L.overlaps(region)` ask
-for one window at a time. That goes through `overlap_rows`, which keeps a
-lookup index on the `Loci`: built on first use, one per backend, cached until
-the rows change.
+Browsers, `Architecture.near`, `Genes.overlaps`, `Pairs.overlaps` and
+`L.overlaps(region)` ask for one window at a time. That goes through the same
+kept layers as `overlap_pairs`: per layer two bisects, stopping at the first
+layer without a hit, so a lookup costs O(log n + k) for k hits and the layers
+are built once per table. A region's chromosome is looked up by name and is
+not added to the table's `Genome`.
 
 <figure class="gb-fig"><div class="gb-fig-body">
 {% include diagrams/loci-index.svg %}
 </div><figcaption>
-<strong>Two <code>searchsorted</code> calls bound the scan.</strong> The default <code>PointIndex</code> keeps the rows sorted by start together with the running maximum of their ends. No row before the first position whose running max passes <code>qs</code> can reach the query, and no row starting at or after <code>qe</code> can either, so only <code>lo:hi</code> is tested for <code>end &gt; qs</code>. A lookup costs O(log n + k). The other engines answer the same window with their own structure (a cgranges or NCLS tree cached on the Loci, or a one-row <code>overlap_pairs</code> for bioframe / pyranges / bedtools) and come back as the same sorted row numbers.
+<strong>One run per layer, two bisects each.</strong> A <code>Loci</code> keeps, from its first interval call on, its start order, its starts and ends on the genome axis, whether it is nested, and its layers. This nested table splits into three layers: layer 0 holds the rows that end at or after every earlier row, and each row of layer 1 lies inside a row of layer 0, as each row of layer 2 lies inside one of layer 1. Inside a layer starts and ends both ascend, so the rows overlapping <code>[s, e)</code> are the run <code>[#(ends ≤ s), #(starts &lt; e))</code>: row 3 in layer 0 and row 6 in layer 1. Row 4 ends at <code>s</code>, so it is not in the run. Layer 2 has an empty run and the lookup stops there. <code>overlap_rows</code> returns the rows of the runs in ascending order.
 </figcaption></figure>
 
 ```python
 L.overlap_rows("chr1:1,000-2,000")
 # -> array([0, 1])
-list(L._indexes), type(L._indexes["genomeblocks"]).__name__
-# -> (['genomeblocks'], 'PointIndex')
-L.overlaps("chr1:1,000-2,000", backend="ncls").to_records()
-# -> [('chr1', 900, 1100, '+'), ('chr1', 1900, 2100, '-')]
-list(L._indexes)                   # one index per engine
-# -> ['genomeblocks', 'ncls']
+L.overlaps(gb.Locus("chr2", 0, 550)).to_records()
+# -> [('chr2', 500, 600, '+')]
+U = gb.Loci.tile_genome("genome.chrom.sizes", 5000)
+[L.overlap_rows(t).tolist() for t in U]        # one lookup per row of another table
+# -> [[0, 1, 2], [2, 3], [3, 4], [], [5], [6]]
 ```
 
-Adding or replacing a column (`L["score"] = ...`) keeps the indexes: only a
-coordinate write through a `LocusView`, or a new `Loci`, invalidates them
-(`_dirty`), together with the cached `uid` array and `uids` map.
-
-## The backend seam
-{: .sec-green }
-
-Whole-set operations dispatch to `genomeblocks.backends.intervals`, which
-takes two `Loci` on one `Genome` and returns row numbers. The caller never
-sees which engine ran, and the engines' answers are normalised to one set of
-rules before they come back:
-
-- pairs are filtered to the half-open rule and sorted by `(query row,
-  reference row)`;
-- `nearest` distances are recomputed as the gap in bases from the engine's
-  chosen row, overlaps are re-ranked by the genomeblocks tie rule (lowest
-  start, then lowest row), and -1 marks a chromosome with nothing;
-- `merge` results are re-sorted and the first input row of every block is
-  recovered with one `searchsorted`;
-- chromosome codes, not names, are handed to the engines as labels, so both
-  sides agree without decoding and names never clash.
-
-| Operation | genomeblocks | cgranges | ncls | bioframe | pyranges | bedtools |
-|---|---|---|---|---|---|---|
-| overlap (`&`, `-`, `overlap_pairs`) | yes | yes | yes | yes | yes | yes |
-| `nearest` | yes | – | – | yes | yes | yes |
-| `merge` | yes | – | – | yes | yes | yes |
-| point lookup | yes | yes | yes | yes | yes | yes |
-
-The default is always `genomeblocks`; there is no automatic switch to another
-engine, because the others exist for comparison and for users who already
-depend on them. `backend=` on a call, or `with gb.use_backend(intervals=...)`
-for a block, chooses one; a missing engine raises with its install command,
-and an operation an engine lacks raises `NotImplementedError` naming the ones
-that have it.
-
-```python
-for b in ("genomeblocks", "ncls", "bioframe", "pyranges"):
-    qi, ri = L.overlap_pairs(other, backend=b)
-    print(b, qi.tolist(), ri.tolist())
-# -> genomeblocks [0, 5, 6] [0, 1, 1]
-# -> ncls [0, 5, 6] [0, 1, 1]
-# -> bioframe [0, 5, 6] [0, 1, 1]
-# -> pyranges [0, 5, 6] [0, 1, 1]
-
-with gb.use_backend(intervals="bioframe"):
-    len(L & other), L.nearest(other)[1].tolist()
-# -> (3, [0, 850, 3850, 8900, 9850, 0, 0])
-
-L.overlap_pairs(other, backend="cgranges")          # without cgranges
-# -> ImportError: the 'cgranges' intervals backend is not installed: conda install -c bioconda cgranges  (or pip install git+https://github.com/lh3/cgranges)
-L.nearest(other, backend="ncls")
-# -> NotImplementedError: the 'ncls' intervals backend has no nearest; use one of: genomeblocks, bioframe, pyranges, bedtools
-```
-
-{: .warning }
-bedtools widens zero-length intervals on its side before intersecting, so it
-can still miss a pair that needs the widened base; every other engine matches
-the default exactly. The parity tests in `tests/test_loci.py` run every
-installed engine against brute force.
+Adding or replacing a column (`L["score"] = ...`) keeps everything the table
+keeps for interval work: only the coordinates matter to it, and they cannot
+change.
 
 ## Out: converters and protocols
 {: .sec-green }
@@ -296,13 +372,11 @@ object as it is.
 
 | Call | Gives | Copies? |
 |---|---|---|
-| `to_arrow()` | pyarrow Table: `chrom` and `strand` as dictionary arrays, `start` / `end` int64, then `cols` | numeric columns are wrapped, not copied; object columns are converted |
+| `to_arrow()` | pyarrow Table: `chrom` and `strand` as dictionary arrays, `start` / `end` int64, then `cols` | `start` / `end` and numeric columns are wrapped, not copied; object columns are converted |
 | `to_polars()` | polars DataFrame, through Arrow | numeric columns not copied |
-| `to_pandas(uid=False)` | DataFrame with categorical `chrom` / `strand` (bioframe's column names) | builds the categoricals; numeric columns are shared |
-| `to_bioframe()` | plain `chrom` / `start` / `end` / `strand` strings | decodes names |
-| `to_pyranges()`, `to_bedtool()`, `to_cgranges()` | the library's own object | yes (their formats) |
-| `to_anndata(X, obs=)` | AnnData with the loci as `var` (names `chrom:start-end`) | `var` built from `to_pandas` |
-| `to_records()`, `to_numpy()`, `to_bed(path)` | tuples, a structured array, BED6 text | yes |
+| `to_pandas(uid=False)` | DataFrame with categorical `chrom` / `strand` (bioframe's column names) | yes |
+| `to_numpy()`, `to_records()` | a structured array, a list of tuples | yes |
+| `to_bed(path)`, `to_fasta(path, fasta)`, `to_bigwig(path, values)` | BED6, FASTA, bigWig files | file |
 | `save(path)` / `Loci.load(path)` | parquet via Arrow, read back on any `Genome` | file |
 
 ```python
@@ -320,24 +394,31 @@ L.save("peaks.parquet"); gb.Loci.load("peaks.parquet").equals(L, cols=True)
 
 `_table.TableMixin` derives `__arrow_c_stream__`, `__dataframe__`,
 `__narwhals_dataframe__`, `to_polars` and `shape` from `to_arrow()` alone, so
-`Genes`, `Pairs`, `Architecture`, `Atlas` and the motif `Library` get the same
-protocols by implementing one method. `__narwhals_dataframe__` is what makes
+`Genes`, `Pairs`, `Architecture`, `Atlas`, `Expression` and the motif
+`Library` get the same protocols by implementing one method. Each call builds
+a new Arrow table; nothing is cached. `__narwhals_dataframe__` is what makes
 altair accept the object, since altair cannot consume interchange-only
 objects.
 
 ## Costs
 {: .sec-green }
 
-- **Reading:** `Loci.make` parses the file through the `tables` backend
-  (polars when installed, else pandas, identical columns), encodes chromosome
-  names once per distinct name, and sorts once.
-- **`A & B`:** one sort of B plus two `searchsorted` passes over A, all in
-  numpy; nothing is copied for the mask, and `take` copies only the kept rows.
-- **Point lookups:** one index build per `Loci` and engine, then O(log n + k)
-  per window.
+- **Reading:** `Loci.make` parses the file with polars, encodes chromosome
+  names once per distinct name, checks coordinates and duplicates with one
+  lexsort, and sorts once.
+- **`A & B`:** a sort of B by start (kept with B) plus `searchsorted` passes
+  over A, all in numpy; nothing is copied for the mask, and `take` copies only
+  the kept rows.
+- **Pair listing:** proportional to the rows plus the pairs written, whatever
+  the longest row; one extra sort of the pairs only when the other table is
+  not in genome order.
+- **Single-region lookups:** one layer build per table, then O(log n + k) per
+  window.
 - **Memory:** 21 bytes per interval for the four columns (`4 + 8 + 8 + 1`),
-  plus the extra columns; `_repr_html_` shows the figure.
+  plus the extra columns and, once built, what the table keeps for interval
+  work: two int64 axis columns (16 bytes per row), the start order (8 more)
+  when the table is not in genome order, and the layers when read.
 - **Converters:** Arrow and polars share the numeric buffers; pandas builds
-  two categoricals; the library-specific exports copy.
+  two categoricals.
 
 Measured numbers are on the [Benchmarks]({{ '/benchmarks/' | relative_url }}) page.

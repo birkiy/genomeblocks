@@ -8,13 +8,12 @@ nav_order: 8
 # Motifs
 {: .no_toc }
 
-Scan transcription-factor motifs (JASPAR / TRANSFAC / MEME / your own matrices)
-over the windows of a `Loci` table, read straight from a FASTA. genomeblocks
-parses the motif files, builds the log-odds matrices and the p-value cutoffs
-itself, and hands them to a scanning engine: [lightmotif](https://github.com/althonos/lightmotif)
-when it is installed (up to 1.6x faster with a p-value cutoff), [MOODS](https://github.com/jhkorhonen/MOODS)
-otherwise (the conda package ships MOODS), Biopython on request (see [Credits]({{ '/credits/' | relative_url }})).
-Every engine reports the same hits.
+Scan transcription-factor motifs (JASPAR, TRANSFAC, UniPROBE, MEME or your own
+matrices) over the windows of a `Loci` table, read straight from a FASTA.
+genomeblocks parses the motif files, builds the log-odds matrices and the
+p-value cutoffs itself, and scans them with
+[lightmotif](https://github.com/althonos/lightmotif), a SIMD scanner that is
+installed with genomeblocks (see [Credits]({{ '/credits/' | relative_url }})).
 {: .fs-5 .fw-300 }
 
 ## Table of contents
@@ -28,45 +27,34 @@ Every engine reports the same hits.
 ## The pieces
 {: .sec-navy }
 
-| piece | what it is |
+| Piece | What it is |
 |---|---|
-| `gb.load_motifs(src, format=)` | any motif source → a `Library` (count matrices + names) |
-| a FASTA path, dict or open handle | where the sequence comes from (the `fasta` backend family) |
-| `scan_motifs_matrix(loci, fasta, motifs)` | hits per locus and motif, a DataFrame aligned to the rows |
-| `scan_motifs_profile(...)` | *where* in the window the hits fall: a `(rows, motifs, bins)` cube |
-| `bootstrap_enrichment`, `compare_motifs`, `compare_motifs_to_ref` | statistics on those matrices |
-| `pwm_distance_matrix`, `cluster_motifs`, `build_archetypes` | collapse a redundant library into archetypes |
+| `gb.load_motifs(src, format=)` | Reads any motif source into a `Library` (count matrices, names, descriptions). |
+| a FASTA path, a `{chrom: str}` dict or a FASTA source | Where the sequence comes from. |
+| `scan_motifs_matrix(loci, fasta, motifs)` | Hits per window and motif: a `DataFrame` aligned to the rows of `loci`. |
+| `bootstrap_enrichment`, `compare_motifs`, `compare_motifs_to_ref` | Statistics on those matrices. |
+| `pwm_distance_matrix`, `cluster_motifs`, `build_archetypes` | Collapse a redundant library into archetypes. |
+| `logo_heights` and `genomeblocks.motifs_draw` | Letter heights in bits, and the logos and dendrograms drawn from them. |
 
-Every function takes its loci as anything [`as_loci`]({{ '/interoperability/' | relative_url }})
-accepts — a `Loci`, a BED path, a pandas / polars frame, a list of region
-strings — and its motifs as anything `load_motifs` accepts. Results are aligned
-to the input rows: row *i* of a matrix or cube is locus *i*, and the index is
-the locus `uid`.
+The intervals are a `Loci`: read a BED file with `gb.Loci.make(path)`, convert
+a frame with `gb.Loci.from_frame(df)`, or list rows with
+`gb.Loci.from_records(rows)` (see [Loci]({{ '/guide/loci/' | relative_url }})).
+Any other type raises `TypeError` naming those calls. The motifs are anything
+`load_motifs` accepts. Results are aligned to the input rows: row *i* of a
+count matrix is row *i* of the `Loci`, and the index is its `uid`.
 
 ```python
 import genomeblocks as gb
 from genomeblocks import motifs as gm
 ```
 
-{: .warning }
-> **A bare `pip install genomeblocks` has no motif engine.** MOODS is C++ and
-> lightmotif is Rust, so neither is a core dependency. Install one:
->
-> - `conda install -c bioconda moods` — the conda package of genomeblocks already depends on it;
-> - `pip install 'genomeblocks[motifs]'` — MOODS-python, compiled at install time;
-> - `pip install 'genomeblocks[lightmotif]'` — prebuilt wheels, used automatically when MOODS is absent.
->
-> Without one, every `scan_*` call raises
-> `ImportError: no motifs backend is installed: conda install -c bioconda moods  (or pip install 'genomeblocks[motifs]', which compiles MOODS-python) or pip install 'genomeblocks[lightmotif]'  (prebuilt wheels)`.
-> Reading libraries, the statistics and the archetypes need no engine.
-
 ---
 
-## Motif libraries — `load_motifs` and `Library`
+## Motif libraries: `load_motifs` and `Library`
 {: .sec-navy }
 
 `gb.load_motifs` reads one motif collection into a `Library`: a list of
-`(W x 4)` count matrices (columns A C G T) with names and descriptions.
+`(W × 4)` count matrices (columns A C G T) with names and descriptions.
 
 ```python
 lib = gb.load_motifs("JASPAR2024_CORE.jaspar")                  # raw 4-row counts (JASPAR's .pfm layout)
@@ -76,42 +64,51 @@ lib = gb.load_motifs("uniprobe.txt", format="uniprobe")         # probabilities 
 lib = gb.load_motifs("archetypes.meme", format="meme")          # MEME minimal or full
 ```
 
-| `format` | layout |
+| `format` | Layout |
 |---|---|
-| `jaspar` (default) | `>name description` then four rows of counts, A C G T order |
+| `jaspar` (default) | `>name description`, then four rows of counts in A C G T order |
 | `jaspar16` | the bracketed JASPAR-2016 layout, `A  [ 10 0 0 ]` |
-| `transfac` | TRANSFAC `ID / P0 / 01 ...` blocks |
+| `transfac` | TRANSFAC `ID` / `P0` / `01 ...` blocks |
 | `uniprobe` | UniPROBE `A:` `C:` `G:` `T:` probability rows |
 | `meme` | MEME `MOTIF` blocks with a `letter-probability matrix` |
 
-All five are parsed by genomeblocks itself (`genomeblocks.backends.motifs`),
-not by the scanning engine, so a library reads the same way whichever engine
-is installed; `.gz` files are fine.
+genomeblocks parses all five formats itself (`genomeblocks.backends.motifs`),
+and `.gz` files are read as well. An unknown `format` raises `ValueError`
+listing the five; a file in which the format finds no motif raises
+`ValueError` suggesting `format=`.
 
 {: .warning }
 > `jaspar` is the **raw four-line count** layout, not the bracketed JASPAR-2016
-> one. A bracketed file read as `jaspar` fails with a parse error that names the
-> fix — pass `format='jaspar16'`. Counts must be integers in either layout.
+> one. A bracketed file read as `jaspar` raises a parse error that names the
+> fix: pass `format='jaspar16'`.
 
-Objects work too, so a library can come from anywhere:
+Motif objects and arrays work too:
 
 ```python
 import numpy as np
 from Bio import motifs as bm
 
-lib = gb.load_motifs(bm.parse(open("jaspar.txt"), "jaspar"))     # Biopython motifs (one or a list)
-lib = gb.load_motifs({"CTCF": pfm, "GATA1": pfm2})                # {name: matrix}, 4 x W or W x 4
-lib = gb.load_motifs([np.ones((5, 4)), np.ones((6, 4))])           # bare matrices → motif1, motif2
-lib = gb.load_motifs(lib)                                          # a Library is returned as is
+with open("jaspar.txt") as fh:                                   # Biopython motifs (one or a list)
+    lib = gb.load_motifs(list(bm.parse(fh, "jaspar")))
+pfm = np.array([[0.7, 0.1, 0.1, 0.1], [0.1, 0.1, 0.7, 0.1], [0.1, 0.1, 0.1, 0.7]])
+gb.load_motifs({"AGT": pfm})                                    # {name: matrix}, (W, 4) or (4, W)
+# -> Library(1 motifs: AGT)
+gb.load_motifs([np.ones((5, 4)), np.ones((6, 4))])              # bare matrices are named motif1, motif2
+# -> Library(2 motifs: motif1, motif2)
+gb.load_motifs(lib) is lib                                       # a Library is returned as is
+# -> True
 ```
 
-A `{name: matrix}` dict accepts counts or probabilities (a matrix whose rows sum
-to 1 is scaled to 100 sites) and either orientation.
+A `{name: matrix}` dict holds counts or probabilities (a matrix whose rows sum
+to 1 is scaled to 100 sites) in either orientation; a `4 × 4` matrix is read
+as `(W, 4)`. lightmotif motif objects are read as well.
 
 ### A `Library` is a table
 
-The rest of this page uses a two-motif library — `motifs.jaspar`, the same file
-the test suite uses:
+The rest of this page uses a two-motif library, `motifs.jaspar`, and a FASTA,
+`genome.fa`, with two chromosomes of random sequence (`chr1`, 20,000 bp;
+`chr2`, 8,000 bp). `ACGT` is written three times in a row at chr1:1000 and
+`GGAA` three times at chr1:5000.
 
 ```
 >M1 TFA
@@ -148,117 +145,144 @@ lib.describe()
 
 `len(lib)`, `list(lib)` (the names), `lib.head()` / `lib.tail()`,
 `lib.describe()`, `lib.to_pandas()` / `to_polars()` / `to_arrow()` and the
-Arrow / dataframe-interchange protocols are all there, so polars, DuckDB and
-seaborn take a `Library` as they are:
+Arrow and dataframe-interchange protocols are all there, so polars, DuckDB and
+seaborn take a `Library` as it is:
 
 ```python
 import polars as pl, duckdb, seaborn as sns
 
-pl.DataFrame(lib)                                       # shape: (2, 4)
-duckdb.sql("select name, width from lib").fetchall()    # [('M1', 4), ('M2', 4)]
+pl.DataFrame(lib).shape
+# -> (2, 4)
+duckdb.sql("select name, width from lib").fetchall()
+# -> [('M1', 4), ('M2', 4)]
 sns.barplot(lib, x="name", y="width")
 ```
 
-Indexing gives matrices:
+Indexing gives count matrices. The arrays a `Library` holds are read-only:
+writing into one raises `ValueError`, so a library and the libraries
+`select` and `take` build from it share their matrices safely.
 
 ```python
-lib["M1"]                 # the (W x 4) count matrix, by name ...
+lib["M1"]                 # the (W × 4) count matrix, by name ...
 lib[0]                    # ... or by position
+lib["M1"][0, 0] = 5
+# -> ValueError: assignment destination is read-only
 lib.names, lib.descriptions, lib.widths
 # -> (['M1', 'M2'], ['TFA', 'TFB'], array([4, 4]))
-lib.consensus(1)          # -> 'GGAA'
-lib.logodds(0)            # (W x 4) log2-odds matrix — what the scanners score
-lib.pfm(0)                # (4 x W) probabilities (rows A C G T), for logos and archetypes
+lib.consensus(1)
+# -> 'GGAA'
+lib.logodds(0).round(2)[0]  # (W × 4) log2-odds matrix: what the scan scores
+# -> array([ 1.96, -4.7 , -4.7 , -4.7 ])
+lib.pfm(0).shape          # (4 × W) probabilities (rows A C G T), for logos and archetypes
+# -> (4, 4)
 ```
 
 Every motif is scored with one log-odds matrix,
-`log2((count + 0.1) / (column total + 0.4) / 0.25)`, which genomeblocks
-computes (`genomeblocks.backends.motifs.logodds_matrix`: float32, summed in
-the same order lightmotif uses, so it matches that library bit for bit) and
-every engine scans that same matrix — MOODS, lightmotif and Biopython never
-see the counts, only this matrix and a cutoff.
+`log2((count + 0.1) / (column total + 0.4) / 0.25)` against a uniform
+background. `lib.logodds(i)` computes it in float32 in lightmotif's summation
+order, so it is bit for bit the matrix lightmotif itself would build, and
+keeps it: the same read-only array comes back on every call.
 
-### Selecting motifs
+### Selecting motifs and naming factors
 
 ```python
 lib.select("tfa")                          # case-insensitive substring over names and descriptions
 # -> Library(1 motifs: M1)
-lib.select(["M2"], match="exact")          # verbatim names
-lib.indices("tf")                          # -> [0, 1]   (positions, same matching rules)
+lib.select(["M2"], match="exact")          # names, verbatim
+# -> Library(1 motifs: M2)
+lib.indices("tf")                          # positions, same matching rules
+# -> [0, 1]
+lib.factors()                              # motif rows to factor symbols, from the descriptions
+# ->    row name factor
+# -> 0    0   M1    TFA
+# -> 1    1   M2    TFB
 ```
 
-`select` searches the description too, so a TF symbol finds its JASPAR
+`select` searches the descriptions too, so a TF symbol finds its JASPAR
 matrix (`lib.select("CTCF")` matches `MA0139.1 CTCF`). `lib["ctcf"]` works the
-same way when exactly one motif matches.
+same way when exactly one motif matches. A query that matches nothing gives
+one `UserWarning` naming it. `lib.factors()` splits JASPAR heterodimer names
+(`MAX::MYC`) into one row per factor; for HOCOMOCO, pass its annotation table
+as `lib.factors(annotation=path)`.
 
 ### Writing a library out
 
 ```python
 lib.to_jaspar("lib.jaspar16")              # bracketed JASPAR counts (read back with format='jaspar16')
 lib.to_meme("lib.meme")                    # MEME minimal format, probabilities
-lib.to_biopython()                         # list[Bio.motifs.Motif] (counts; name = description, matrix_id = name)
-lib.to_moods()                             # MOODS matrices: one 4 x W log-odds list of lists per motif
 ```
 
-`gm.write_meme({name: pfm}, path)` writes any `{name: (4 x W) probabilities}`
-dict — the archetypes below, for example — as MEME.
+`gm.write_meme({name: pfm}, path)` writes any `{name: (4 × W) probabilities}`
+dict as MEME, for example the archetypes below.
 
 ---
 
-## Sequence — the FASTA side
+## Sequence: the FASTA side
 {: .sec-navy }
 
-Scanning reads each window from a FASTA. Pass the path and the fasta backend
-does the rest:
+The scan reads each window from a FASTA. Pass the path:
 
 ```python
+loci = gb.Loci.make("peaks.bed")
 M = gm.scan_motifs_matrix(loci, "hg38.fa", "JASPAR2024_CORE.jaspar")
 ```
 
-| `fasta` argument | how it is read |
+| `fasta` argument | How it is read |
 |---|---|
-| a plain FASTA path | genomeblocks' indexed reader: a samtools `.fai` (built next to the file when missing) and a memory map, so only the requested bases are read |
-| a `.gz` FASTA path | gzip cannot be indexed: the file is read into memory once |
-| `{chrom: str}` dict | used as is (`gb.read_fasta(path)` makes one) |
-| an open `pyfaidx.Fasta`, `pysam.FastaFile` or `Bio.SeqIO.index` | used as is |
+| a plain FASTA path | `IndexedSource`: a samtools `.fai` index (built next to the file when missing) and a memory map, so only the requested bases are read |
+| a `.gz` or `.bgz` FASTA path | `MemorySource`: gzip cannot be indexed, so the file is read into memory once |
+| a `{chrom: str}` dict | `MemorySource`, sharing the dict (`gb.read_fasta(path)` makes one) |
+| an `IndexedSource` or `MemorySource` | used as given |
 
-The other readers are backends — `pysam`, `pyfaidx`, `memory`, `biopython` —
-chosen per call with `fasta_backend=` (or `backend=` on `Loci.sequences`), or
-for a block with `gb.use_backend(fasta=...)`. All return the same bases.
+`genomeblocks.backends.fasta.open_fasta` makes that choice. A source opened
+from a path is closed when the scan returns; a source you pass in is left
+open, so one index serves many scans. Any other kind of `fasta` raises
+`TypeError`.
 
 ```python
-seqs = gb.read_fasta("hg38.fa")             # {chrom: str}, the whole file in memory
-genome = gb.Genome.from_fasta("hg38.fa")    # chromosome names and sizes from the .fai
-genome.sizes                                # {'chr1': <length>, 'chr2': <length>, ...}
+from genomeblocks.backends.fasta import open_fasta
 
-L = gb.as_loci(["chr1:950-1050", "chr1:4950-5050", "chr1:7000-7100"])
-L.sequences("genome.fa")                    # one string per row, as stored
-L.sequences("genome.fa", r=6)               # centre ± 6 bp
+L = gb.Loci.from_records(["chr1:950-1050", "chr1:4950-5050", "chr1:7000-7100"])
+src = open_fasta("genome.fa")
+type(src).__name__, src.fetch("chr1", 1000, 1012)
+# -> ('IndexedSource', 'ACGTACGTACGT')
+M = gm.scan_motifs_matrix(L, src, lib, r=50, threshold=7.0)    # the source stays open for the next scan
+src.close()
+
+seqs = gb.read_fasta("genome.fa")           # {chrom: str}, the whole file in memory
+type(open_fasta(seqs)).__name__
+# -> 'MemorySource'
+gb.Genome.from_fasta("genome.fa").sizes      # chromosome names and sizes from the .fai
+# -> {'chr1': 20000, 'chr2': 8000}
+
+L.sequences("genome.fa", r=6)               # centre ± 6 bp, as stored
 # -> ['ATCAGCACGTAC', 'TCGTTAGGAAGG', 'CGTATATGAGGA']
-L.sequences("genome.fa", r=6, backend="pysam")       # same bases, another reader
 L.sequences("genome.fa", strand=True, upper=True)    # reverse-complement '-' rows, upper-case
-L.to_seqrecords("genome.fa", r=6)           # Biopython SeqRecords, id = uid
+L.gc("genome.fa", r=50)                     # GC fraction of each window
+# -> array([0.54, 0.45, 0.46])
 L.to_fasta("windows.fa", "genome.fa", r=6)  # write the windows as FASTA
+# -> 'windows.fa'
 ```
 
-Windows are clipped to the chromosome, so a window at a chromosome end comes
-back shorter; the scanners treat such windows (and chromosomes missing from the
-FASTA) as zero hits and say how many rows that affected.
+The chromosome names of the `Loci` and of the FASTA must follow one naming
+style. When they do not (`chr1` against `1`), the scan raises `ValueError`
+naming both styles and the `Loci.rename_chroms` call that fixes it.
 
 {: .note }
 > The indexed reader needs fixed-width records (every line of a chromosome the
-> same length, as `samtools faidx` does). A FASTA with uneven lines raises an
-> error that names the fix: reformat it, or pass `backend='memory'`, `'pysam'`
-> or `'pyfaidx'`.
+> same length, as `samtools faidx` requires). A FASTA with uneven lines raises
+> `ValueError` that names the fix: reformat it (`seqkit seq -w 60`), or read it
+> into memory with `genomeblocks.backends.fasta.MemorySource(path)` and pass
+> that source.
 
 ---
 
-## Per-locus x per-motif matrix — `scan_motifs_matrix`
+## Per-window × per-motif matrix: `scan_motifs_matrix`
 {: .sec-navy }
 
-The workhorse. One row per locus, one column per motif, each cell the number
-of positions in the locus's **centre ± `r`** window whose log-odds score
-reaches the threshold.
+One row per window, one column per motif. Each cell is the number of
+positions in the row's **centre ± `r`** window whose log-odds score reaches
+the motif's cutoff.
 
 ```python
 M = gm.scan_motifs_matrix(
@@ -268,44 +292,48 @@ M = gm.scan_motifs_matrix(
     norm=True,             # divide counts by motif width
     both_strands=False,    # also count reverse-strand matches
     workers=None,          # processes over motifs; None = half the cores
-    backend=None,          # 'lightmotif' (default when installed; MOODS otherwise), 'moods', 'biopython'
-    fasta_backend=None,    # 'genomeblocks' (default), 'pysam', 'pyfaidx', 'memory', 'biopython'
+    progress=None,         # True for a progress bar, or a callable(done, total)
 )
-# -> pandas.DataFrame, index = uid (in the loci's order), columns = motif names
+# M: a pandas.DataFrame, index = uid (in the loci's order), columns = motif names
 ```
 
 The same call is a method on `Loci`: `loci.scan_motifs_matrix(fasta, motifs, **kw)`.
 
-On the two-motif library and three windows around the planted sites
-(`ACGT` x 3 at chr1:1000, `GGAA` x 3 at chr1:5000):
+On the two-motif library and the three windows around the planted sites:
 
 ```python
-L = gb.as_loci(["chr1:950-1050", "chr1:4950-5050", "chr1:7000-7100"])
-M = gm.scan_motifs_matrix(L, "genome.fa", "motifs.jaspar", r=50, threshold=7.0, norm=False, verbose=False)
+M = gm.scan_motifs_matrix(L, "genome.fa", "motifs.jaspar", r=50, threshold=7.0, norm=False)
 M
 # ->                    M1  M2
 # -> uid
 # -> chr1:950-1050(.)    3   1
 # -> chr1:4950-5050(.)   0   3
 # -> chr1:7000-7100(.)   2   0
+M.sum()                    # totals per motif over all windows
+# -> M1    5
+# -> M2    4
+# -> dtype: int64
 ```
+
+Load a library once (`lib = gb.load_motifs(path)`) and pass the `Library` to
+repeated scans: it keeps each motif's log-odds matrix and, with `pvalue=`,
+each motif's cutoff, so later scans reuse them.
 
 ### Threshold or p-value
 
-`threshold` is a log2-odds score: a scalar for every motif, or one value per
-motif. `pvalue` replaces it with a per-motif cutoff — the score each motif
-reaches with that probability under a uniform background — so motifs of
-different widths and information content are cut at a comparable stringency.
-The cutoff comes from genomeblocks' own `threshold_from_pvalue`: the exact
-score distribution of the log-odds matrix on a 0.001-bit grid (it agrees with
-MOODS' `threshold_from_p` to a few thousandths of a bit), computed once per
-motif and handed to whichever engine scans, so the hits do not depend on the
-engine.
+`threshold` is a log2-odds score: one value for every motif, or one value per
+motif. `pvalue` replaces it with a per-motif cutoff: the smallest score a
+position reaches with probability at most `pvalue` under a uniform
+background. Motifs of different widths and information content are then cut
+at a comparable stringency. `threshold_from_pvalue` (in
+`genomeblocks.backends.motifs`) computes the cutoff from the exact score
+distribution of the log-odds matrix on a 0.001-bit grid, once per motif and
+p-value.
 
 <figure class="gb-fig"><div class="gb-fig-body">
 {% include diagrams/motifs-threshold.svg %}
 </div><figcaption>
-<strong>One matrix, one cutoff, every engine.</strong> The count matrix becomes a log-odds matrix through <code>logodds_matrix()</code> — <code>log2((c + 0.1) / (total + 0.4) / 0.25)</code> in float32, summed in lightmotif's order — and that is the only matrix any engine sees. <code>threshold_from_pvalue()</code> builds the matrix's exact score distribution on a 0.001-bit grid and returns the smallest score whose upper tail is at most <code>p</code>: 7.49 bits for <code>p = 0.001</code> on this matrix (MOODS' <code>threshold_from_p</code> gives 7.4875). MOODS, lightmotif and Biopython each receive the same matrix and the same cutoff, so their hits are identical; <code>threshold=</code> skips the distribution and uses the number as given.
+<strong>One matrix, one cutoff.</strong> The count matrix becomes a log-odds matrix through <code>Library.logodds(i)</code>: <code>log2((c + 0.1) / (total + 0.4) / 0.25)</code> in float32, summed in lightmotif's order. <code>threshold_from_pvalue()</code> builds that matrix's exact score distribution on a 0.001-bit grid and returns the smallest score whose upper tail is at most <code>p</code>: 7.49 bits for <code>p = 0.001</code> on this matrix. lightmotif receives the matrix and the cutoff, never the counts; <code>threshold=</code> skips the distribution and uses the number as given. A cutoff at or below the lowest score the motif can reach raises <code>ValueError</code>, and a cutoff of <code>inf</code> gives no hit.
 </figcaption></figure>
 
 ```python
@@ -313,45 +341,50 @@ gm.scan_motifs_matrix(L, "genome.fa", "motifs.jaspar", r=50, threshold=[7.0, 5.0
 gm.scan_motifs_matrix(L, "genome.fa", "motifs.jaspar", r=50, pvalue=0.01, both_strands=True)       # per-motif cutoff
 ```
 
-A 4-mer cannot reach `pvalue=1e-3` (one exact match has p = 1/256), so a
-very strict p-value on a short motif gives zero hits — pick the p-value for
-the widths in your library.
+Two rules hold for every cutoff:
 
-### `norm`, `both_strands`, `workers`
+- A cutoff at or below the lowest score a motif can reach raises
+  `ValueError`, because every position would be a hit.
+- A cutoff of `inf` gives no hit. `pvalue=` gives that cutoff to a motif too
+  short to reach the p-value: a 4-mer's best match has p = 1/256, so at
+  `pvalue=1e-3` it has no hits. Pick the p-value for the widths in your
+  library.
 
-- `norm=True` (default) divides each count by the motif width, so long motifs
-  do not dominate a sum over the library. Set `norm=False` for raw counts.
+```python
+gm.scan_motifs_matrix(L, "genome.fa", lib, r=50, pvalue=1e-3, norm=False).to_numpy().tolist()
+# -> [[0, 0], [0, 0], [0, 0]]
+gm.scan_motifs_matrix(L, "genome.fa", lib, r=50, threshold=-100.0)
+# -> ValueError: threshold -100 is at or below -18.8018, the lowest score this motif can reach: every position would be a hit
+```
+
+### `norm`, `both_strands`, `workers`, `progress`
+
+- `norm=True` (the default) divides each count by the motif width, so long
+  motifs do not dominate a sum over the library. Set `norm=False` for raw
+  counts.
 - `both_strands=True` also scans the reverse complement of each matrix and
-  adds those hits; a hit that straddles two windows is dropped.
-- `workers` spreads the motifs over a process pool. `None` means half the
-  cores; small jobs (fewer than 16 motifs or 200 windows) stay serial because
-  process start-up would dominate.
+  adds those hits.
+- `workers` spreads the motifs over a process pool. `None` (the default)
+  uses half the cores and `1` runs in the calling process. Jobs with fewer
+  than 16 motifs or fewer than 200 windows run in the calling process,
+  because starting processes would cost more than the scan. The counts do not
+  depend on `workers`. A script that scans at import level with `workers`
+  other than 1 needs an `if __name__ == "__main__":` guard.
+- `progress=True` shows a progress bar over batches of motifs; a callable is
+  called as `progress(done, total)` after each batch.
 
-Windows that run off a chromosome end or sit on a chromosome missing from the
-FASTA count 0 and are reported:
-
-```python
-gm.scan_motifs_matrix(gb.as_loci(["chr1:10-30", "chrZ:100-200"]), "genome.fa", "motifs.jaspar", r=50)
-# -> [motifs] 2 of 2 windows run off a chromosome or are missing from the FASTA; their rows count 0.
-```
-
----
-
-## Totals per motif — `scan_motifs`
-{: .sec-navy }
-
-When you only need the per-motif total over all windows:
+Windows that run off a chromosome end, sit on a chromosome missing from the
+FASTA, or hold letters other than A C G T N count 0, and one `UserWarning`
+gives the three counts:
 
 ```python
-counts = gm.scan_motifs(L, "genome.fa", "motifs.jaspar", r=50, threshold=7.0, norm=False, verbose=False)
-counts
-# -> {'M1': 5.0, 'M2': 4.0}
-import pandas as pd
-pd.Series(counts).sort_values(ascending=False).head(20)
+gm.scan_motifs_matrix(gb.Loci.from_records(["chr1:10-30", "chrZ:100-200"]), "genome.fa", "motifs.jaspar", r=50)
+# -> UserWarning: 2 of 2 windows score 0: 1 on chromosomes missing from the FASTA, 1 running off a chromosome end, 0 holding letters other than A C G T N
+# ->                   M1   M2
+# -> uid
+# -> chr1:10-30(.)    0.0  0.0
+# -> chrZ:100-200(.)  0.0  0.0
 ```
-
-It is `scan_motifs_matrix(...).sum(axis=0)` with the same arguments (minus
-`workers`), also available as `loci.scan_motifs(fasta, motifs)`.
 
 ---
 
@@ -361,117 +394,33 @@ It is `scan_motifs_matrix(...).sum(axis=0)` with the same arguments (minus
 1. `load_motifs` turns the source into a `Library`; each motif gets one
    log-odds matrix and one cutoff (`threshold`, or `pvalue` through
    `threshold_from_pvalue`), both computed by genomeblocks.
-2. Every window (centre ± `r`) is read from the FASTA once, upper-cased, and
-   the windows are laid end to end into one block.
-3. Each motif is scanned once over that block by the engine — MOODS scans the
-   whole library in one pass, lightmotif and Biopython one matrix at a time;
-   hits are split back per window (a hit spanning two windows is dropped), so
+2. Every window (centre ± `r`) is read from the FASTA once and upper-cased.
+   The windows are joined end to end into one `Block`.
+3. lightmotif scans each motif once over the whole block. Each hit is mapped
+   back to its window; a hit that would straddle two windows is dropped, so
    the result equals scanning each window on its own.
 4. Counts are divided by the motif width when `norm=True` and returned as a
-   DataFrame indexed by `uid`.
+   `DataFrame` indexed by `uid`.
 
-A window containing a letter other than A C G T N never hits; `N` positions
-score `-inf`.
+A placement that covers an `N` never hits: the scoring matrix gives `N` a
+score of minus infinity.
 
 <figure class="gb-fig"><div class="gb-fig-body">
 {% include diagrams/motifs-block.svg %}
 </div><figcaption>
-<strong>One engine call per motif over all windows.</strong> The windows are joined into one block once; each motif is scanned over the whole block (MOODS takes the whole library in one call), and every hit is mapped back to its window by position, with hits that straddle a boundary dropped. The result equals scanning each window alone, at a fraction of the calls; with <code>workers</code> the motifs are split across processes that each hold the block.
+<strong>One lightmotif call per motif over all windows.</strong> The windows are joined into one block once and striped once; each motif is scanned over the whole block in one call, and every hit is mapped back to its window by position, with hits that straddle a boundary dropped. The result equals scanning each window alone, at a fraction of the calls. With <code>workers</code>, the motifs are split across processes that each hold the block.
 </figcaption></figure>
-
----
-
-## Masking an anchor motif — `scan_motifs_matrix_masked`
-{: .sec-navy }
-
-"Which co-factors set these regions apart *besides* CTCF?" Mask every match of
-the anchor motifs before scanning the library:
-
-```python
-masked = gm.scan_motifs_matrix_masked(
-    loci, "hg38.fa", "JASPAR2024_CORE.jaspar",
-    anchors=["CTCF"],        # case-insensitive substring against motif names and descriptions
-    r=250, threshold=13.0,
-    window=10,               # ±bp around each anchor hit replaced by random bases
-    anchor_threshold=None,   # a separate cutoff for finding the anchor hits (default: threshold / pvalue)
-    skip_anchors=True,       # leave the anchor motifs out of the result
-    seed=0,
-)
-```
-
-On the small library, masking `M1` removes its `ACGT` sites and the column:
-
-```python
-gm.scan_motifs_matrix_masked(L, "genome.fa", "motifs.jaspar", ["M1"], r=50, threshold=7.0, norm=False,
-                             seed=0, verbose=False)
-# ->                    M2
-# -> uid
-# -> chr1:950-1050(.)    1
-# -> chr1:4950-5050(.)   3
-# -> chr1:7000-7100(.)   1
-```
-
-(The third window had two `M1` sites; the random bases that replaced them
-happen to contain one `GGAA`.) `threshold` may be a list with one value per library motif, and `pvalue` works
-as in `scan_motifs_matrix`. With `skip_anchors=False` the anchor columns stay
-(and show the hits left after masking).
-
-{: .warning }
-> **Mask the reference the same way** before a differential test. A masked
-> query against an unmasked pool looks depleted for every motif that
-> co-occurs with the anchor, for reasons unrelated to biology.
-
----
-
-## Positional profiles — `scan_motifs_profile` and `plot_motif_heatmap`
-{: .sec-navy }
-
-Where in the window do the hits fall? `scan_motifs_profile` returns a
-`(rows, motifs, bins)` cube — the layout of a [signal cube]({{ '/guide/signal/' | relative_url }}),
-so the same heatmap code draws it — plus the names of the motifs on the middle
-axis.
-
-```python
-M, names = gm.scan_motifs_profile(
-    loci, "hg38.fa", "JASPAR2024_CORE.jaspar",
-    select=["CTCF", "GATA", "SOX"],   # motifs by name (substring; match='exact' for verbatim); None = all
-    r=500, n_bins=100,                # window centre ± r, split into n_bins (10 bp/bin here)
-    threshold=13.0,                   # or pvalue=
-    both_strands=True,                # default here: reverse matches in forward coordinates
-    smooth=1.0,                       # Gaussian sigma in bins along each row; 0 = raw counts
-    norm=False,                       # divide by motif width
-)
-fig = gb.plot_motif_heatmap(loci, M, names, r=500, groups={"A": a, "B": b})
-```
-
-Each hit is credited to the bin of its centre. On the planted sites:
-
-```python
-M, names = gm.scan_motifs_profile(L, "genome.fa", "motifs.jaspar", ["M1", "M2"], r=60, n_bins=12,
-                                  threshold=7.0, smooth=0, verbose=False)
-M.shape, names
-# -> ((3, 2, 12), ['M1', 'M2'])
-M[0, 0]                      # M1 hits along the first window: three overlapping ACGT at the centre
-# -> array([0., 0., 0., 0., 0., 0., 4., 2., 0., 0., 0., 0.], dtype=float32)
-```
-
-`gb.plot_motif_heatmap(loci, M, names, *, r=500, groups=None, vmax=None, ymax=None, cmap="Purples")`
-draws one column per motif with `signal_draw.plot_heatmap`: `groups` splits the
-rows like the signal heatmap (`{name: Loci | mask | row numbers}`), `r` labels
-the x axis, and `vmax` / `ymax` default to a per-motif scale (98th percentile
-of the non-zero cells; the top of the group mean profiles). The method form is
-`loci.scan_motifs_profile(fasta, motifs, select, **kw)`.
 
 ---
 
 ## Enrichment and differential tests
 {: .sec-navy }
 
-All three take the matrices `scan_motifs_matrix` (or the masked variant)
-returns. Columns are aligned by name, so the matrices need not share a motif
-set — missing columns count 0.
+All three take the matrices `scan_motifs_matrix` returns. Columns are aligned
+by name, so the matrices need not share a motif set: a missing column counts
+0. A matrix with no rows raises `ValueError`.
 
-### Bootstrapped log fold change — `bootstrap_enrichment`
+### Bootstrapped log fold change: `bootstrap_enrichment`
 
 Point estimates of each group's mean hit rate against a reference pool, with
 bootstrap resampling for stability:
@@ -485,29 +434,54 @@ enr = gm.bootstrap_enrichment({"A": mat_a, "B": mat_b}, ref=mat_pool,
                               boot=100, sample=500, pseudo=0.1, seed=0)
 ```
 
-One row per motif: `Factor`, `mean_ref`, then `mean_<g>` and
-`LFC_<g> = log2((mean_g + pseudo) / (mean_ref + pseudo))` per group. With
-exactly two groups there is also `LFC = LFC_<first> - LFC_<second>`, the
-motif's preference for one set over the other. `boot` iterations each draw
-`sample` rows without replacement (capped at the group size).
+One row per motif, sorted by name: `Factor`, `mean_ref`, then `mean_<g>` and
+`LFC_<g> = log2((pseudo + mean_<g>) / (pseudo + mean_ref))` per group. With
+exactly two groups there is also `LFC = LFC_<first> − LFC_<second>`, the
+motif's preference for one set over the other. Each of the `boot` iterations
+draws `sample` rows without replacement (all rows when a matrix has fewer,
+with a `UserWarning` naming it). Every draw comes from one generator seeded
+with `seed` (0 by default), in a fixed order, so a call gives the same result
+every time; `seed=None` draws fresh entropy.
 
 ```python
 enr.sort_values("LFC", ascending=False)[["Factor", "LFC", "LFC_A", "LFC_B"]]
 ```
 
-### Two sets against each other — `compare_motifs`
+### Two sets against each other: `compare_motifs`
 
-A per-motif Mann-Whitney U test on the per-locus counts (rank-based, right for
-zero-inflated counts) plus a log2 fold change of the means, with
+A per-motif Mann-Whitney U test on the per-window counts (rank-based, right
+for zero-inflated counts) plus a log2 fold change of the means, with
 Benjamini-Hochberg FDR:
 
 ```python
 diff = gm.compare_motifs(mat_a, mat_b, pseudo=0.1, alternative="two-sided")
 diff.head()
-# columns: Factor, mean_A, mean_B, LFC, U, p, p_adj  — sorted by LFC
+# columns: Factor, mean_A, mean_B, LFC, U, p, p_adj, sorted by LFC
 ```
 
-### Sets against a background — `compare_motifs_to_ref`
+When the control set is a weighted draw that matches the target on a
+covariate, pass its weights as `weights_b`. `genomeblocks.stats.matched_background`
+draws such a control from a pool and returns the drawn rows and their
+weights:
+
+```python
+from genomeblocks import stats
+
+gc = all_cre.gc("hg38.fa", r=250)                      # the covariate, one value per row of all_cre
+is_a = all_cre.overlap_any(a_cre)                      # target rows
+rows, w, kept = stats.matched_background(is_a, ~is_a, gc)
+diff_w = gm.compare_motifs(mat_a, mat_pool.iloc[rows], weights_b=w)
+# extra columns: rate_a, rate_b, n_a, n_b, rate_ratio, rate_ratio_low, rate_ratio_high
+```
+
+`rate_a` is the fraction of target windows with a hit (presence is
+`M > 0`), `rate_b` the weighted fraction of control windows with a hit,
+`n_b` the Kish size of the weighted control, and `rate_ratio` with
+`rate_ratio_low` / `rate_ratio_high` the ratio `rate_a / rate_b` and its
+Katz interval at level `ci` (0.95). The U test and `LFC` do not use the
+weights.
+
+### Sets against a background: `compare_motifs_to_ref`
 
 The same test of one or several query sets against a reference pool, when you
 want per-motif significance rather than the bootstrap's point estimates:
@@ -520,34 +494,40 @@ res = gm.compare_motifs_to_ref(mat_a, ref=mat_pool)        # one query: the grou
 ```
 
 `pseudo` is added to both means before the log ratio; set it near the median
-non-zero column mean so it does not dominate small rates.
+non-zero column mean so it does not dominate small rates. `alternative`
+outside `"two-sided"`, `"greater"` and `"less"` raises `ValueError`.
 
 ---
 
-## Motif archetypes — clustering to consensus matrices
+## Motif archetypes: clustering to consensus matrices
 {: .sec-navy }
 
 A motif library is redundant (dozens of forkhead matrices). Collapse it:
-pairwise Sandelin-Wasserman similarity → hierarchical clustering → one
-consensus matrix per cluster.
+pairwise Sandelin-Wasserman similarity, then hierarchical clustering, then
+one consensus matrix per cluster.
 
 ```python
-res = gm.build_archetypes("JASPAR2024_CORE.jaspar", cutoff=0.3, workers=None)
+res = gm.build_archetypes("JASPAR2024_CORE.jaspar", cutoff=0.3, min_overlap=3)
 res.keys()
 # -> dict_keys(['D', 'Z', 'labels', 'names', 'pwms', 'archetypes', 'members'])
-res["archetypes"]           # {'ARCH_01': (4 x W) PFM, ...}
-res["members"]              # {'ARCH_01': ['MA0139.1 CTCF', ...], ...}
+res["archetypes"]           # {'ARCH_01': (4 × W) consensus, ...}
+res["members"]              # {'ARCH_01': [motif names], ...}
 gm.write_meme(res["archetypes"], "archetypes.meme")       # scan with the archetypes instead
 ```
 
-`cutoff` is a distance (`1 - similarity`): motifs with similarity ≥
-`1 - cutoff` merge. 0.25–0.35 is a typical range; tune it on the dendrogram.
-The steps are available on their own:
+`cutoff` is a distance (`1 − similarity`): motifs with similarity of at least
+`1 − cutoff` merge. 0.25–0.35 is a typical range; tune it on the dendrogram.
+`min_overlap` (5 by default) is the fewest aligned columns an alignment may
+have: a motif narrower than that has no allowed alignment, gets the distance
+2 to every other motif, and a `UserWarning` names it. `workers` spreads the
+motif pairs over processes (`None` = half the cores, with the same
+`__main__` guard as the scan); fewer than 1,000 pairs run in the calling
+process. The steps are available on their own:
 
 ```python
-D, names, pwms = gm.pwm_distance_matrix("motifs.jaspar", min_overlap=3)   # (n x n) distances in [0, 1]
+D, names, pwms = gm.pwm_distance_matrix("motifs.jaspar", min_overlap=3)   # (n × n) distances
 labels, Z = gm.cluster_motifs(D, cutoff=0.5, linkage_method="average")    # 1-based cluster ids, linkage matrix
-pfm = gm.archetype([pwms[0], pwms[1]], min_overlap=3)                     # one consensus (4 x W) from members
+pfm = gm.archetype([pwms[0], pwms[1]], min_overlap=3)                     # one consensus (4 × W) from members
 pfm.shape
 # -> (4, 5)
 ```
@@ -556,71 +536,45 @@ pfm.shape
 strand) and averages the aligned columns, weighting each member by its mean
 information content (`weight_by_ic=True`).
 
-A consensus from a named subset — say the top hits of a differential test —
+A consensus from a named subset (say the top hits of a differential test)
 without clustering the whole library:
 
 ```python
-fox = gm.archetype_from_names("JASPAR2024_CORE.jaspar", ["FOXA1", "FOXA2", "FOXA3"])
-fox["archetype"], fox["members"], fox["pwms"]      # the (4 x W) consensus, the matched names, their PFMs
+fox = gm.archetype_from_names("JASPAR2024_CORE.jaspar", ["TFA", "TFB"], min_overlap=3)
+# -> [archetype_from_names] 2 motifs → 1 archetype: M1, M2
+fox["archetype"].shape, fox["members"], len(fox["pwms"])   # the consensus, the matched names, their matrices
+# -> ((4, 5), ['M1', 'M2'], 2)
 ```
 
 ### Logos
 
-`genomeblocks.motifs_draw` renders logos with `logomaker`
-(`pip install genomeblocks[viz]`):
+`gm.logo_heights(pfm)` returns the `(W × 4)` letter heights in bits of a
+`(4 × W)` matrix: each letter's probability times its column's information
+content. These are the numbers the logos draw.
+
+```python
+gm.logo_heights(lib.pfm(1)).round(2)
+# ->       A    C     G    T
+# -> 0  0.00  0.0  1.96  0.0
+# -> 1  0.00  0.0  1.96  0.0
+# -> 2  1.96  0.0  0.00  0.0
+# -> 3  1.96  0.0  0.00  0.0
+```
+
+`genomeblocks.motifs_draw` draws them with `logomaker`
+(`pip install 'genomeblocks[viz]'`). Each function draws into the axes you
+pass as `ax` and returns the axes it drew on: one `Axes` for
+`plot_archetype` and `plot_dendrogram`, a list of `Axes` for
+`plot_archetypes` and `plot_cluster_members`.
 
 ```python
 from genomeblocks.motifs_draw import plot_archetype, plot_archetypes, plot_cluster_members, plot_dendrogram
 
-plot_archetype(lib.pfm(0), title=lib.names[0])                      # one (4 x W) PFM as a bits logo
-plot_archetypes(res["archetypes"], members=res["members"])          # a grid, sized by cluster
-plot_cluster_members(res["archetypes"]["ARCH_01"], member_pwms, member_names)   # archetype + members for QC
-plot_dendrogram(Z, names=names, cutoff=0.5)                          # the clustering with the cutoff line
+ax = plot_archetype(lib.pfm(0), title=lib.names[0])                     # one (4 × W) matrix as a bits logo
+axes = plot_archetypes(res["archetypes"], members=res["members"])       # a grid, largest clusters first
+axes = plot_cluster_members(fox["archetype"], fox["pwms"], fox["members"])   # archetype + members, for QC
+ax = plot_dendrogram(Z, names=names, cutoff=0.5)                        # the clustering with the cutoff line
 ```
-
----
-
-## The three engines agree
-{: .sec-navy }
-
-The `motifs` backend family has three members. genomeblocks parses the
-library, builds the log-odds matrices and turns a p-value into a cutoff; the
-engine only slides those matrices along the block. So all three report the
-same hits, and they differ in speed and in what they need installed.
-
-| backend | engine | install |
-|---|---|---|
-| `moods` (default without lightmotif) | MOODS, C++ — scans the whole library in one pass | `conda install -c bioconda moods`, or `pip install 'genomeblocks[motifs]'` (MOODS-python, compiled at install) |
-| `lightmotif` (default when installed) | SIMD scanner, Rust — one matrix per call | `pip install 'genomeblocks[lightmotif]'` (prebuilt wheels) |
-| `biopython` | `Bio.motifs` PSSM, numpy | `pip install biopython`; never picked automatically |
-
-With `backend=None` the choice is automatic between the two engines that are
-interchangeable (`lightmotif`, then `moods`); Biopython is always a request.
-
-```python
-ref = gm.scan_motifs_matrix(L, "genome.fa", "motifs.jaspar", r=50, threshold=7.0, verbose=False)
-for b in ["moods", "lightmotif", "biopython"]:
-    assert gm.scan_motifs_matrix(L, "genome.fa", "motifs.jaspar", r=50, threshold=7.0, backend=b,
-                                 verbose=False).equals(ref)
-
-with gb.use_backend(motifs="lightmotif", fasta="pyfaidx"):     # for a block of code
-    M = gm.scan_motifs_matrix(L, "genome.fa", "motifs.jaspar", r=50, threshold=7.0, verbose=False)
-M.equals(ref)
-# -> True
-gb.backends().query("family == 'motifs'")
-# ->     family     backend  installed  default  in use install
-# -> 9   motifs       moods       True     True    True
-# -> 10  motifs  lightmotif       True    False   False
-# -> 11  motifs   biopython       True    False   False
-```
-
-A backend that is requested but not installed raises `ImportError` with its
-install command (`the 'lightmotif' motifs backend is not installed: pip install
-'genomeblocks[lightmotif]'  (prebuilt wheels)`); an unknown name raises
-`ValueError` listing the choices; with no engine at all the error names both
-extras (see the top of this page). There is no silent switch. `gb.backends()`
-shows what is installed and which engine each family uses; see
-[Backends]({{ '/backends/' | relative_url }}).
 
 ---
 
@@ -635,10 +589,9 @@ shows what is installed and which engine each family uses; see
 - Scanning the background pool is usually the slow step (it is the largest
   set). `workers` parallelises over motifs; subsample a pool of hundreds of
   thousands of regions to a few thousand first.
-- `loci.sequences(fasta, r=...)` is the windowed slice the scanners use. For
-  repeated scans, load the motifs once (`lib = gb.load_motifs(path)`) and pass
-  the `Library` instead of the path; the FASTA index is built once and read
-  back from the `.fai` on every later call.
+- `loci.sequences(fasta, r=...)` is the windowed slice the scan uses. For
+  repeated scans, pass one `Library` and one open FASTA source; the `.fai`
+  index is built once and read back on every later call.
 - See [API → motifs]({{ '/api/motifs/' | relative_url }}) for every signature
   and [Design → Motifs]({{ '/design/motifs/' | relative_url }}) for how the
-  block scanner works.
+  block scan works.

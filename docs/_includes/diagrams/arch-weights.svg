@@ -1,4 +1,4 @@
-<svg class="gbd" viewBox="0 0 880 300" role="img" aria-label="make turns each loop into edges between the CREs under its two anchors; add_mcool gives every edge its Hi-C pixel count, split between edges sharing the pixel; normalize divides by the distance-decay expectation (cis) or the mean trans weight (trans)." xmlns="http://www.w3.org/2000/svg">
+<svg class="gbd" viewBox="0 0 940 300" role="img" aria-label="make turns each loop into edges between the CREs under its two anchors and stores their centre distance in ep.d; add_mcool gives every edge the count of the pixel of its two centre bins, split between the edges sharing that pixel; normalize, when called, divides by the distance-decay expectation (cis) or the mean trans weight (trans)." xmlns="http://www.w3.org/2000/svg">
 <text class="cap" x="20" y="22">1 · MAKE</text>
 <polyline class="ln faint" points="20,112 280,112"/>
 <rect class="iv fg" x="40" y="106" width="26" height="12" rx="2"></rect>
@@ -13,83 +13,84 @@
 <text class="m" x="53" y="102" text-anchor="middle">a</text>
 <text class="m" x="94" y="102" text-anchor="middle">b</text>
 <text class="m" x="236" y="102" text-anchor="middle">c</text>
-<polyline class="ln purple thick" points="70,206 230,222"/>
-<polyline class="ln purple thick" points="110,246 230,222"/>
-<circle class="dot green" cx="70" cy="206" r="9"/>
-<text class="m" x="54" y="210" text-anchor="end">a</text>
-<circle class="dot green" cx="110" cy="246" r="9"/>
-<text class="m" x="94" y="250" text-anchor="end">b</text>
-<circle class="dot green" cx="230" cy="222" r="9"/>
-<text class="m" x="246" y="226">c</text>
-<text class="s" x="150" y="280" text-anchor="middle">edges a–c, b–c (never within one anchor)</text>
-<text class="cap" x="330" y="22">2 · ADD_MCOOL</text>
-<rect class="iv fpl" x="330" y="44" width="23" height="23" rx="2"></rect>
-<rect class="iv fpl" x="356" y="44" width="23" height="23" rx="2"></rect>
-<rect class="chip" x="382" y="44" width="23" height="23" rx="2"></rect>
-<rect class="chip" x="408" y="44" width="23" height="23" rx="2"></rect>
-<rect class="chip" x="434" y="44" width="23" height="23" rx="2"></rect>
-<rect class="chip" x="460" y="44" width="23" height="23" rx="2"></rect>
-<rect class="iv fpl" x="356" y="70" width="23" height="23" rx="2"></rect>
-<rect class="iv fpl" x="382" y="70" width="23" height="23" rx="2"></rect>
-<rect class="chip" x="408" y="70" width="23" height="23" rx="2"></rect>
-<rect class="iv fp" x="434" y="70" width="23" height="23" rx="2"></rect>
-<rect class="chip" x="460" y="70" width="23" height="23" rx="2"></rect>
-<rect class="iv fpl" x="382" y="96" width="23" height="23" rx="2"></rect>
-<rect class="iv fpl" x="408" y="96" width="23" height="23" rx="2"></rect>
-<rect class="chip" x="434" y="96" width="23" height="23" rx="2"></rect>
-<rect class="chip" x="460" y="96" width="23" height="23" rx="2"></rect>
-<rect class="iv fpl" x="408" y="122" width="23" height="23" rx="2"></rect>
-<rect class="iv fpl" x="434" y="122" width="23" height="23" rx="2"></rect>
-<rect class="chip" x="460" y="122" width="23" height="23" rx="2"></rect>
-<rect class="iv fpl" x="434" y="148" width="23" height="23" rx="2"></rect>
-<rect class="iv fpl" x="460" y="148" width="23" height="23" rx="2"></rect>
-<rect class="iv fpl" x="460" y="174" width="23" height="23" rx="2"></rect>
-<text class="s w" x="445" y="87" text-anchor="middle">12</text>
-<text class="ms" x="367" y="214" text-anchor="middle">bin i</text>
-<text class="ms" x="445" y="214" text-anchor="middle">bin j</text>
-<text class="ms" x="330" y="240">a, b → bin i · c → bin j</text>
-<text class="s" x="330" y="258">edges a–c, b–c share pixel (i, j)</text>
-<text class="m" x="330" y="276">ep.w = 12 / 2 = 6 each</text>
-<text class="cap" x="610" y="22">3 · NORMALIZE</text>
-<polyline class="ln faint" points="610,52 610,210 860,210"/>
-<text class="s" x="614" y="56">w (log)</text>
-<text class="s" x="860" y="226" text-anchor="end">distance d (log)</text>
-<circle class="dot muted" cx="620" cy="72" r="2.6"/>
-<circle class="dot muted" cx="626.667" cy="88.1046" r="2.6"/>
-<circle class="dot muted" cx="633.333" cy="59.1604" r="2.6"/>
-<circle class="dot muted" cx="640" cy="91.5625" r="2.6"/>
-<circle class="dot muted" cx="646.667" cy="90.6645" r="2.6"/>
-<circle class="dot muted" cx="653.333" cy="78.6258" r="2.6"/>
-<circle class="dot muted" cx="660" cy="109.597" r="2.6"/>
-<circle class="dot muted" cx="666.667" cy="89.7214" r="2.6"/>
-<circle class="dot muted" cx="673.333" cy="94.5898" r="2.6"/>
-<circle class="dot muted" cx="680" cy="122.489" r="2.6"/>
-<circle class="dot muted" cx="686.667" cy="97.1935" r="2.6"/>
-<circle class="dot muted" cx="693.333" cy="114.784" r="2.6"/>
-<circle class="dot muted" cx="700" cy="128.274" r="2.6"/>
-<circle class="dot muted" cx="706.667" cy="104.335" r="2.6"/>
-<circle class="dot muted" cx="713.333" cy="135.959" r="2.6"/>
-<circle class="dot muted" cx="720" cy="127.304" r="2.6"/>
-<circle class="dot muted" cx="726.667" cy="117.094" r="2.6"/>
-<circle class="dot muted" cx="733.333" cy="153.767" r="2.6"/>
-<circle class="dot muted" cx="740" cy="129.517" r="2.6"/>
-<circle class="dot muted" cx="746.667" cy="135.943" r="2.6"/>
-<circle class="dot muted" cx="753.333" cy="156.631" r="2.6"/>
-<circle class="dot muted" cx="760" cy="132.929" r="2.6"/>
-<circle class="dot muted" cx="766.667" cy="158.645" r="2.6"/>
-<circle class="dot muted" cx="773.333" cy="162.901" r="2.6"/>
-<circle class="dot muted" cx="780" cy="141.247" r="2.6"/>
-<circle class="dot muted" cx="786.667" cy="173.656" r="2.6"/>
-<circle class="dot muted" cx="793.333" cy="164.714" r="2.6"/>
-<circle class="dot muted" cx="800" cy="156.656" r="2.6"/>
-<circle class="dot muted" cx="806.667" cy="188.778" r="2.6"/>
-<circle class="dot muted" cx="813.333" cy="165.178" r="2.6"/>
-<circle class="dot muted" cx="820" cy="179.576" r="2.6"/>
-<circle class="dot muted" cx="826.667" cy="198.392" r="2.6"/>
-<circle class="dot muted" cx="833.333" cy="168.645" r="2.6"/>
-<circle class="dot muted" cx="840" cy="199.196" r="2.6"/>
-<polyline class="ln navy thick" points="616,68 846,196"/>
-<text class="m" x="738" y="118">fit: E(d) = C / d^α</text>
-<text class="m" x="610" y="250">cis: ep.n = w / E(d)</text>
-<text class="m" x="610" y="268">trans: d = ∞, E = mean trans w</text>
+<polyline class="ln purple thick" points="70,192 230,208"/>
+<polyline class="ln purple thick" points="110,232 230,208"/>
+<circle class="dot green" cx="70" cy="192" r="9"/>
+<text class="m" x="54" y="196" text-anchor="end">a</text>
+<circle class="dot green" cx="110" cy="232" r="9"/>
+<text class="m" x="94" y="236" text-anchor="end">b</text>
+<circle class="dot green" cx="230" cy="208" r="9"/>
+<text class="m" x="246" y="212">c</text>
+<text class="s" x="20" y="268">edges a–c, b–c: anchor 1 × anchor 2</text>
+<text class="m" x="20" y="286">ep.d = centre distance · ep.w = 0</text>
+<text class="cap" x="320" y="22">2 · ADD_MCOOL</text>
+<rect class="iv fpl" x="360" y="48" width="23" height="23" rx="2"></rect>
+<rect class="iv fpl" x="386" y="48" width="23" height="23" rx="2"></rect>
+<rect class="chip" x="412" y="48" width="23" height="23" rx="2"></rect>
+<rect class="chip" x="438" y="48" width="23" height="23" rx="2"></rect>
+<rect class="chip" x="464" y="48" width="23" height="23" rx="2"></rect>
+<rect class="chip" x="490" y="48" width="23" height="23" rx="2"></rect>
+<rect class="iv fpl" x="386" y="74" width="23" height="23" rx="2"></rect>
+<rect class="iv fpl" x="412" y="74" width="23" height="23" rx="2"></rect>
+<rect class="chip" x="438" y="74" width="23" height="23" rx="2"></rect>
+<rect class="iv fp" x="464" y="74" width="23" height="23" rx="2"></rect>
+<rect class="chip" x="490" y="74" width="23" height="23" rx="2"></rect>
+<rect class="iv fpl" x="412" y="100" width="23" height="23" rx="2"></rect>
+<rect class="iv fpl" x="438" y="100" width="23" height="23" rx="2"></rect>
+<rect class="chip" x="464" y="100" width="23" height="23" rx="2"></rect>
+<rect class="chip" x="490" y="100" width="23" height="23" rx="2"></rect>
+<rect class="iv fpl" x="438" y="126" width="23" height="23" rx="2"></rect>
+<rect class="iv fpl" x="464" y="126" width="23" height="23" rx="2"></rect>
+<rect class="chip" x="490" y="126" width="23" height="23" rx="2"></rect>
+<rect class="iv fpl" x="464" y="152" width="23" height="23" rx="2"></rect>
+<rect class="iv fpl" x="490" y="152" width="23" height="23" rx="2"></rect>
+<rect class="iv fpl" x="490" y="178" width="23" height="23" rx="2"></rect>
+<text class="s w" x="475" y="91" text-anchor="middle">12</text>
+<text class="ms" x="354" y="89" text-anchor="end">bin i</text>
+<text class="ms" x="475" y="42" text-anchor="middle">bin j</text>
+<text class="ms" x="320" y="232">centres: a, b → bin i · c → bin j</text>
+<text class="s" x="320" y="250">edges a–c, b–c share pixel (i, j)</text>
+<text class="m" x="320" y="268">ep.w = 12 / 2 = 6 each</text>
+<text class="cap" x="640" y="22">3 · NORMALIZE · WHEN CALLED</text>
+<polyline class="ln faint" points="660,52 660,206 920,206"/>
+<text class="s" x="666" y="56">ep.w (log)</text>
+<text class="s" x="920" y="222" text-anchor="end">ep.d (log)</text>
+<circle class="dot muted" cx="672" cy="74" r="2.6"/>
+<circle class="dot muted" cx="678.848" cy="88.8499" r="2.6"/>
+<circle class="dot muted" cx="685.697" cy="62.7464" r="2.6"/>
+<circle class="dot muted" cx="692.545" cy="92.4122" r="2.6"/>
+<circle class="dot muted" cx="699.394" cy="91.8052" r="2.6"/>
+<circle class="dot muted" cx="706.242" cy="81.0703" r="2.6"/>
+<circle class="dot muted" cx="713.091" cy="109.435" r="2.6"/>
+<circle class="dot muted" cx="719.939" cy="91.5759" r="2.6"/>
+<circle class="dot muted" cx="726.788" cy="96.2111" r="2.6"/>
+<circle class="dot muted" cx="733.636" cy="121.784" r="2.6"/>
+<circle class="dot muted" cx="740.485" cy="98.9969" r="2.6"/>
+<circle class="dot muted" cx="747.333" cy="115.197" r="2.6"/>
+<circle class="dot muted" cx="754.182" cy="127.67" r="2.6"/>
+<circle class="dot muted" cx="761.03" cy="106.117" r="2.6"/>
+<circle class="dot muted" cx="767.879" cy="135.076" r="2.6"/>
+<circle class="dot muted" cx="774.727" cy="127.417" r="2.6"/>
+<circle class="dot muted" cx="781.576" cy="118.344" r="2.6"/>
+<circle class="dot muted" cx="788.424" cy="151.893" r="2.6"/>
+<circle class="dot muted" cx="795.273" cy="130.057" r="2.6"/>
+<circle class="dot muted" cx="802.121" cy="136.108" r="2.6"/>
+<circle class="dot muted" cx="808.97" cy="155.124" r="2.6"/>
+<circle class="dot muted" cx="815.818" cy="133.787" r="2.6"/>
+<circle class="dot muted" cx="822.667" cy="157.374" r="2.6"/>
+<circle class="dot muted" cx="829.515" cy="161.453" r="2.6"/>
+<circle class="dot muted" cx="836.364" cy="141.976" r="2.6"/>
+<circle class="dot muted" cx="843.212" cy="171.649" r="2.6"/>
+<circle class="dot muted" cx="850.061" cy="163.729" r="2.6"/>
+<circle class="dot muted" cx="856.909" cy="156.613" r="2.6"/>
+<circle class="dot muted" cx="863.758" cy="186.024" r="2.6"/>
+<circle class="dot muted" cx="870.606" cy="164.779" r="2.6"/>
+<circle class="dot muted" cx="877.455" cy="178.077" r="2.6"/>
+<circle class="dot muted" cx="884.303" cy="195.392" r="2.6"/>
+<circle class="dot muted" cx="891.152" cy="168.559" r="2.6"/>
+<circle class="dot muted" cx="898" cy="196.541" r="2.6"/>
+<polyline class="ln navy thick" points="668,70 904,194"/>
+<text class="m" x="794" y="114">fit: E(d) = C / d^α</text>
+<text class="m" x="640" y="250">cis: ep.n = w / E(d)</text>
+<text class="m" x="640" y="268">trans: d = ∞, E = mean trans w</text>
 </svg>

@@ -8,9 +8,10 @@ nav_order: 1
 # Loci
 {: .no_toc }
 
-`Loci` is the table at the heart of `genomeblocks`: genomic intervals as numpy
-columns, with set algebra, merge / nearest / point lookups through a swappable
-interval engine, and converters to and from every frame library in the field.
+`Loci` is the table at the heart of `genomeblocks`: genomic intervals as
+read-only numpy columns, one row per interval, with set algebra, merge,
+nearest and single-region lookups on the package's numpy kernels, and
+readers and writers for the frame libraries of the field.
 {: .fs-5 .fw-300 }
 
 ## Table of contents
@@ -45,25 +46,34 @@ is; a GTF is shifted by one on the way in ([Genes]({{ '/guide/genes/' | relative
 <strong>Half-open coordinates make lengths and overlaps plain arithmetic.</strong> <code>[3, 7)</code> covers bases 3–6, so its length is <code>end − start = 4</code>. <code>[7, 10)</code> starts exactly where it ends: 3 &lt; 10 holds but 7 &lt; 7 does not, so the two do not overlap. <code>[5, 9)</code> shares bases 5 and 6 with it because both <code>s1 &lt; e2</code> and <code>s2 &lt; e1</code> hold. <code>[5, 5)</code> has no bases — it is the point between bases 4 and 5 — and lies inside <code>[3, 7)</code> because 3 &lt; 5 &lt; 7. A GTF row's 1-based start 4 is stored as 3; its end stays 7.
 </figcaption></figure>
 
-**The row number is the join key.** A signal cube, a motif matrix, an
-annotation vector or an Architecture vertex column computed from a `Loci` has
-one row per locus, in this order. Selecting rows (`L[mask]`, `L.take(rows)`)
-gives a new table whose rows line up with `mask` / `rows`, so you subset the
-other arrays the same way.
+Three rules hold for every `Loci`:
+
+- **One interval, one row.** A table holds each `(chrom, start, end, strand)`
+  once, so a uid names exactly one row. Readers refuse a file or frame that
+  repeats an interval, unless you pass `on_duplicate="first"`.
+- **Read-only arrays.** Coordinates and columns are never edited in place.
+  You add or replace a column (`L["x"] = values`) or build a new table
+  (`slop`, `resize`, a new `Loci` from new arrays).
+- **The row number is the join key.** A signal cube, a motif matrix, an
+  annotation vector or an Architecture vertex column computed from a `Loci`
+  has one row per interval, in this order. Selecting rows (`L[mask]`,
+  `L.take(rows)`) gives a new table whose rows line up with `mask` / `rows`,
+  so you subset the other arrays the same way.
 
 <figure class="gb-fig"><div class="gb-fig-body">
 {% include diagrams/columnar-rows.svg %}
 </div><figcaption>
-<strong>The row number is the join key.</strong> Every array you build from a <code>Loci</code> — annotation labels, a signal cube, the vertex columns of an Architecture — has one entry per row, in this order, and an Architecture's edges store row numbers rather than uids. Subset them together: <code>L[mask]</code> and <code>cube[mask]</code> keep lining up, and <code>cube[i]</code> is always locus <code>L[i]</code>.
+<strong>The row number is the join key.</strong> Every array you build from a <code>Loci</code> — annotation labels, a signal cube, the vertex columns of an Architecture — has one entry per row, in this order, and an Architecture's edges store row numbers rather than uids. Subset them together: <code>L[mask]</code> and <code>cube[mask]</code> keep lining up, and <code>cube[i]</code> is always locus <code>L[i]</code>. A <code>Genes</code> works the same way: its record tables (<code>genes</code>, <code>transcripts</code>, <code>links</code>) hold row numbers into its interval tables (<code>spans</code>, <code>tss</code>, <code>features</code>).
 </figcaption></figure>
 
 Each `Loci` has a [`Genome`]({{ '/concepts/' | relative_url }}) mapping
 chromosome names to codes. Tables derived from one another share it; two tables
-read separately each have their own, and any operation between them re-codes
-the second onto the first (an O(n) lookup). Pass `genome=` to several
-constructors to share one from the start.
+read separately each have their own, and an operation between them re-codes
+the second onto the first (an O(n) lookup, done once per pair of tables). Pass
+`genome=` to several readers to share one from the start.
 
 ```python
+import numpy as np
 import genomeblocks as gb
 
 peaks = gb.Loci.make("peaks.bed", keep=True)
@@ -101,17 +111,21 @@ atac.columns
 | arg | default | meaning |
 |---|---|---|
 | `keep` | `False` | `True` keeps every standard column under its usual name (`name`, `score`, `signalValue`, `pValue`, `qValue`, `peak` for narrowPeak; `thickStart` ... `blockStarts` for BED12; `col11` ... beyond); a list keeps those |
-| `sort` | `True` | sort into genome order (natural chromosome order, then start, end) |
+| `sort` | `True` | sort into genome order (natural chromosome order, then start, end, strand) |
 | `genome` | `None` | a `Genome` to code chromosomes on (shared with other tables) |
-| `backend` | `None` | the table parser: `'polars'` (default when installed) or `'pandas'`; both give the same columns |
+| `on_duplicate` | `"raise"` | a repeated interval raises `ValueError`; `"first"` keeps the first row of each interval |
 
-`.gz` files are fine. Leading `#`, `track` and `browser` lines are skipped.
-Coordinates and strand are always read; column 6 is the strand when present.
-narrowPeak / broadPeak columns are typed (`peak` int, `signalValue` float).
+`.gz` files are fine. Leading blank lines and lines starting with `#`,
+`track` or `browser` are skipped; a column-name header line raises. Coordinates
+and strand are always read; column 6 is the strand when present. narrowPeak /
+broadPeak columns are typed (`peak` int, `signalValue` float). A row with
+`end < start` or `start < 0` raises `ValueError` naming the file and the row.
 
 ```python
 summits = gb.Loci(atac.codes, atac.starts + atac["peak"], atac.starts + atac["peak"] + 1,
                   genome=atac.genome)             # 1-bp summits, same rows
+summits.to_records()[:2]
+# -> [('chr1', 1000, 1001, '.'), ('chr1', 2000, 2001, '.')]
 ```
 
 {: .note }
@@ -141,61 +155,50 @@ gb.Loci.from_frame(pl.DataFrame({"chrom": ["chr1"], "start": [5], "end": [9], "s
 ```
 
 `chrom=`, `start=`, `end=`, `strand=` name the columns when the names are
-unusual; `keep=` works as in `make`. A frame without recognisable columns
-raises an error that lists the accepted spellings. Missing values in `chrom`,
-`start` or `end` raise too — drop or fill those rows first.
+unusual; `keep=` works as in `make` (default `True` here). A frame without
+recognisable columns raises an error that lists the accepted spellings.
+Missing values in `chrom`, `start` or `end` raise too — drop or fill those
+rows first.
 
 `from_pandas`, `from_polars`, `from_arrow`, `from_bioframe` are the same
 function; `from_pyranges`, `from_bedtool` and `from_anndata` (the regions of
 `adata.var`, from columns or from `chr1:100-200` names) complete the set.
 
-### From anything: `gb.as_loci`
+### From records, uids and regions
 
-Every public function in `genomeblocks` calls `as_loci` on its interval inputs,
-so wherever a `Loci` is expected you can hand over the raw thing:
-
-| Input | Example |
-|---|---|
-| a `Loci` | returned as is |
-| a path | `.bed`, `.narrowPeak`, `.broadPeak`, `.bedGraph`, `.csv` / `.tsv` / `.txt` (with or without a header), `.parquet`, `.gz` of any of these |
-| a region string | `'chr1:1,000-2,000'`, `'chr8:127.7-128.1 Mb'`, `'chr2:5kb-12kb'` |
-| a `Locus` | one row |
-| a frame | pandas, polars, pyarrow, bioframe, PyRanges, BedTool, dict of columns, structured array, any Arrow / interchange object |
-| an AnnData | its `var` regions |
-| a tuple of arrays | `(chroms, starts, ends[, strands])` |
-| a list of records | `Locus` objects, `(chrom, start, end[, strand])` tuples, region strings, uids |
-| a list of any of the above | concatenated in order |
+`Loci.from_records(items)` builds a table from `Locus` objects,
+`(chrom, start, end[, strand])` tuples, region strings or uids, in order;
+`Loci.from_uids(uids)` reads `chrom:start-end(strand)` strings; `Loci.load(path)`
+reads a parquet written by `save`.
 
 ```python
-gb.as_loci("chr1:1,000-2,000").to_records()
-# -> [('chr1', 1000, 2000, '.')]
-gb.as_loci([("chr1", 5, 15, "+"), "chr2:100-200", gb.Locus("chr1", 50, 60)]).uid
+gb.Loci.from_records([("chr1", 5, 15, "+"), "chr2:100-200", gb.Locus("chr1", 50, 60)]).uid
 # -> array(['chr1:5-15(+)', 'chr2:100-200(.)', 'chr1:50-60(.)'], dtype=object)
-gb.as_loci({"chrom": ["chr1", "chr1"], "start": [1, 7], "end": [5, 9]}).to_records()
-# -> [('chr1', 1, 5, '.'), ('chr1', 7, 9, '.')]
-gb.as_loci("peaks.bed")                           # file order, every column kept
-# -> Loci(n=7, chroms=2, cols=[name, score])
+gb.Loci.from_records(["chr1:5-15", "chr1:5-15"])
+# -> ValueError: 1 row repeats an earlier interval; the first is chr1:5-15(.) (row 1). A Loci holds each interval once: pass on_duplicate='first' to keep the first row of each interval
+gb.Loci.from_records(["chr1:5-15", "chr1:5-15"], on_duplicate="first").to_records()
+# -> [('chr1', 5, 15, '.')]
 ```
 
-{: .tip }
-> `as_loci(path)` keeps the file's row order and all its columns;
-> `Loci.make(path)` sorts and keeps only coordinates unless you ask. Use
-> `make` when you are building a table to work with, `as_loci` when you are
-> passing a file straight into a function.
+Functions that take a set of intervals take a `Loci`, and raise `TypeError`
+for anything else, naming these readers. Build the table once with the
+reader that fits your input, then pass it on.
 
-`Loci.from_records(items)` and `Loci.from_uids(uids)` build from lists of
-records or `chrom:start-end(strand)` strings; `Loci.load(path)` reads a parquet
-written by `save`.
+```python
+peaks & df
+# -> TypeError: expected a Loci, a region string ('chr1:1,000-2,000') or a Locus, not DataFrame: build Locus(chrom, start, end) for one region, or a table with Loci.make / Loci.from_frame / Loci.from_records
+peaks.overlap_any(gb.Loci.from_frame(df).slop(500))
+# -> array([ True, False, False, False, False,  True, False])
+```
 
 ---
 
 ## Rows, columns and indexing
 {: .sec-green }
 
-`L[i]` is a `LocusView`: a real `Locus` (`chrom`, `start`, `end`, `strand`,
-`uid`, `length`, `center`, `overlaps`, `distance_to`) whose fields read the
-columns. Nothing is copied, and extra columns are one attribute away. Writing
-to a view writes through to the table.
+`L[i]` is a `LocusView`: a read-only `Locus` (`chrom`, `start`, `end`,
+`strand`, `uid`, `length`, `center`, `overlaps`, `distance_to`) whose fields
+read the columns. Nothing is copied, and extra columns are one attribute away.
 
 ```python
 peaks = gb.Loci.make("peaks.bed", keep=True)
@@ -217,7 +220,7 @@ for l in peaks.head(2):
 | `L['start']`, `L['score']` | the column as a numpy array (`chrom` / `start` / `end` / `strand` or any extra column) |
 | `L['chr1:900-1100(+)']` | the row with that uid |
 | `L[['chr2:500-600(+)', 'chr1:900-1100(+)']]` | those rows, in that order, as a `Loci` |
-| `L[mask]`, `L[[0, 2]]`, `L[1:3]` | a new `Loci` of those rows (`L.take(idx)` does the same) |
+| `L[mask]`, `L[[0, 2]]`, `L[1:3]` | a new `Loci` of those rows (`L.take(idx)` does the same); a repeated row raises `ValueError` |
 
 ```python
 peaks["start"][:3], peaks["name"][:3]
@@ -231,15 +234,19 @@ peaks[["chr2:500-600(+)", "chr1:900-1100(+)"]].to_records()
 ```
 
 `L['name'] = values` adds or replaces a column: one value per row, or a scalar
-broadcast to every row. Coordinates cannot be assigned this way — build a new
-`Loci` (for example with `slop`, or from the arrays) instead.
+broadcast to every row. The arrays a table holds are read-only, so compute a
+new array and assign it; writing into a column (`L['score'][0] = 1`) raises
+`ValueError: assignment destination is read-only`. Coordinates cannot be
+assigned — build a new `Loci` (with `slop`, `resize`, or from the arrays)
+instead.
 
 ```python
-import numpy as np
 peaks["log_score"] = np.log10(peaks["score"])
 peaks["set"] = "atac"
 peaks.columns
 # -> ['chrom', 'start', 'end', 'strand', 'name', 'score', 'log_score', 'set']
+peaks["score"][0] = 1.0
+# -> ValueError: assignment destination is read-only
 ```
 
 Derived columns are properties: `L.chroms` (names), `L.strand` (symbols),
@@ -264,12 +271,6 @@ peaks.describe()
 # -> genome-sorted                 True
 ```
 
-{: .warning }
-> Each `Loci` caches its uid map and its lookup indexes. Writing through a
-> `LocusView` (`peaks[0].start = 950`) or assigning `L.starts = ...` directly
-> invalidates them on the next access, but a `Loci` is meant to be built, not
-> edited: prefer making a new table over mutating one.
-
 ---
 
 ## Set algebra
@@ -279,6 +280,7 @@ The operators work on **overlap**: a row of `a` is kept when it overlaps at
 least one row of `b` under the half-open rule (`s1 < e2 and s2 < e1`, same
 chromosome). Book-ended intervals (`[100, 200)` and `[200, 300)`) do not
 overlap. Rows come back whole, in their original order, with their columns.
+Strand is ignored.
 
 <figure class="gb-fig"><div class="gb-fig-body">
 {% include diagrams/loci-setops.svg %}
@@ -287,28 +289,27 @@ overlap. Rows come back whole, in their original order, with their columns.
 </figcaption></figure>
 
 ```python
-a = gb.as_loci([("chr1", 100, 200), ("chr1", 300, 400), ("chr1", 500, 600), ("chr2", 0, 100)])
-b = gb.as_loci([("chr1", 200, 300), ("chr1", 350, 360), ("chr2", 50, 60)])
+a = gb.Loci.from_records([("chr1", 100, 200), ("chr1", 300, 400), ("chr1", 500, 600), ("chr2", 0, 100)])
+b = gb.Loci.from_records([("chr1", 200, 300), ("chr1", 350, 360), ("chr2", 50, 60)])
 
 (a & b).to_records()        # rows of a that overlap b          (bedtools intersect -u)
 # -> [('chr1', 300, 400, '.'), ('chr2', 0, 100, '.')]
 (a - b).to_records()        # rows of a that overlap nothing in b (bedtools intersect -v)
 # -> [('chr1', 100, 200, '.'), ('chr1', 500, 600, '.')]
-(a | b).to_records()        # concatenation: every row of a, then every row of b
+(a | b).to_records()        # set union: every row of a, then the rows of b not already in a
 # -> [('chr1', 100, 200, '.'), ('chr1', 300, 400, '.'), ('chr1', 500, 600, '.'), ('chr2', 0, 100, '.'), ('chr1', 200, 300, '.'), ('chr1', 350, 360, '.'), ('chr2', 50, 60, '.')]
-(a ^ b).to_records()        # (a - b) + (b - a)
+(a ^ b).to_records()        # (a - b) | (b - a)
 # -> [('chr1', 100, 200, '.'), ('chr1', 500, 600, '.'), ('chr1', 200, 300, '.')]
 ```
 
 | Operator | Method | Meaning |
 |---|---|---|
-| `a & b` | `a.intersect(b)` | rows of `a` overlapping any row of `b` |
-| `a - b`, `a / b` | `a.difference(b)` | rows of `a` overlapping no row of `b` |
-| `a + b`, `a \| b` | `a.union(b)` | concatenation (duplicates kept; `merge()` collapses them). Only the columns both sides have are kept |
+| `a & b` | `a.overlaps(b)` | rows of `a` overlapping any row of `b` |
+| `a - b` | `a.difference(b)` | rows of `a` overlapping no row of `b` |
+| `a + b`, `a | b` | `a.union(b)` | set union by uid: an interval on both sides appears once (with `a`'s columns); only the columns both sides have are kept; `merge()` fuses overlapping rows |
 | `a ^ b` | | rows of either set that do not overlap the other |
 
-The named methods take `backend=`. Two lower-level calls return arrays instead
-of a table:
+Two calls return arrays instead of a table:
 
 ```python
 a.overlap_any(b)            # bool per row of a
@@ -317,16 +318,36 @@ a.overlap_pairs(b)          # (rows of a, rows of b) for every overlapping pair,
 # -> (array([1, 3]), array([1, 2]))
 ```
 
-`overlap_pairs` is what you want when one row can hit several (the 1.x `map`);
+`overlap_pairs` is what you want when one row can hit several;
 `overlap_any` is the mask behind `&` and `-`.
 
-The right-hand side can be anything `as_loci` takes — a frame, a path, a region
-string, a list of tuples — and it is re-coded onto the left side's `Genome`
-automatically:
+### Overlap rules
+
+`overlaps`, `overlap_any`, `overlap_rows` and `difference` take `mode=`:
+`"any"` (the default, at least one shared base), `"center"` (the row's centre
+lies in an interval of the query) or `"fraction"` with `min_fraction=` (one
+interval of the query covers at least that fraction of the row, as bedtools
+`intersect -f`). The operators `&` and `-` use `"any"`. To widen the query,
+`slop` it first.
 
 ```python
-len(a & b.to_pandas()), (a - [("chr1", 150, 160)]).to_records()
-# -> (2, [('chr1', 300, 400, '.'), ('chr1', 500, 600, '.'), ('chr2', 0, 100, '.')])
+c = gb.Loci.from_records([("chr1", 0, 100), ("chr1", 180, 260)])
+q = gb.Loci.from_records([("chr1", 40, 200)])
+c.overlap_any(q), c.overlap_any(q, mode="center"), c.overlap_any(q, mode="fraction", min_fraction=0.5)
+# -> (array([ True,  True]), array([ True, False]), array([ True, False]))
+c.overlap_any(q.slop(100), mode="center")
+# -> array([ True,  True])
+```
+
+A zero-length row `[p, p)` is the point between two bases. It overlaps
+`[s, e)` only when `s < p < e`, so a point at the edge of an interval, or two
+points at the same place, do not overlap. Under `"center"` its centre is `p`,
+and it is in `[s, e)` when `s <= p < e`.
+
+```python
+pts = gb.Loci.from_records([("chr1", 100, 100), ("chr1", 150, 150)])
+pts.overlap_any(gb.Loci.from_records([("chr1", 100, 200)])), pts.overlap_rows("chr1:100-200", mode="center")
+# -> (array([False,  True]), array([0, 1]))
 ```
 
 ### Counts, covered bases, subtract, complement
@@ -348,29 +369,44 @@ a.complement({"chr1": 1000, "chr2": 200}).to_records()    # the genome a does no
 `subtract` keeps each piece's strand and columns and adds `source_row` (the row
 of `a` it came from); `a - b` (`difference`) is different: it drops the rows of
 `a` that touch `b` and keeps the others whole. `complement` takes the
-chromosome sizes from its argument or from the Genome. All four are numpy on
-the genome axis, a few sorted searches whatever the number of rows; on 1 M
-intervals each takes 0.08 – 0.3 s, faster than bedtools, BEDOPS, GenomicRanges,
-valr, pyranges and polars-bio on the [landscape]({{ '/benchmarks/landscape/' | relative_url }}) runs.
+chromosome sizes from its argument (`chrom_sizes=`) or from the Genome. All
+four run on the genome axis with a few sorted searches, whatever the number of
+rows; [Benchmarks]({{ '/benchmarks/' | relative_url }}) has the timings.
 
 ---
 
-## slop, sort, merge
+## slop, resize, sort, merge
 {: .sec-green }
 
 ```python
 a.slop(50).to_records()                    # ± n bp on each side, clipped at 0
 # -> [('chr1', 50, 250, '.'), ('chr1', 250, 450, '.'), ('chr1', 450, 650, '.'), ('chr2', 0, 150, '.')]
+a.resize(20).to_records()                  # a 20 bp window around each centre
+# -> [('chr1', 140, 160, '.'), ('chr1', 340, 360, '.'), ('chr1', 540, 560, '.'), ('chr2', 40, 60, '.')]
 
-u = gb.as_loci([("chr10", 5, 6), ("chr2", 5, 6), ("chr1", 9, 10), ("chr1", 1, 2), ("chrX", 0, 1)])
+u = gb.Loci.from_records([("chr10", 5, 6), ("chr2", 5, 6), ("chr1", 9, 10), ("chr1", 1, 2), ("chrX", 0, 1)])
 u.is_sorted
 # -> False
-u.sort().to_records()                      # natural chromosome order, then start, end
+u.sort().to_records()                      # natural chromosome order, then start, end, strand
 # -> [('chr1', 1, 2, '.'), ('chr1', 9, 10, '.'), ('chr2', 5, 6, '.'), ('chr10', 5, 6, '.'), ('chrX', 0, 1, '.')]
 
-m = gb.as_loci([("chr1", 10, 20, "+"), ("chr1", 20, 30, "-"), ("chr1", 25, 28), ("chr1", 40, 50, "-"), ("chr2", 0, 5)])
+m = gb.Loci.from_records([("chr1", 10, 20, "+"), ("chr1", 20, 30, "-"), ("chr1", 25, 28), ("chr1", 40, 50, "-"), ("chr2", 0, 5)])
 m.merge().to_records()                     # overlapping or book-ended rows fuse
 # -> [('chr1', 10, 30, '+'), ('chr1', 40, 50, '-'), ('chr2', 0, 5, '.')]
+```
+
+`slop` and `resize` clip at 0, and at the chromosome end when the table's
+`Genome` holds sizes (`Genome.from_sizes`, `Genome.from_fasta`, or
+`genome.set_sizes(...)`). A table holds each interval once, so two rows that
+the call would turn into one interval raise `ValueError`; `merge()` them
+first.
+
+```python
+p = gb.Loci.from_records([("chr1", 0, 10), ("chr1", 5, 10)])
+p.slop(20)
+# -> ValueError: slop: rows 0 and 1 would both become chr1:0-30(.); a Loci holds each interval once: merge() first
+p.merge().slop(20).to_records()
+# -> [('chr1', 0, 30, '.')]
 ```
 
 `merge()` has bedtools-merge semantics: overlapping **or book-ended** rows fuse
@@ -382,14 +418,12 @@ idiomatic:
 cre = gb.Loci.make("peaks.bed").slop(100).merge()
 ```
 
-`sort()` returns a new table in genome order and marks it sorted. Sorted tables
-expose their chromosome blocks:
+`sort()` returns a new table in genome order and marks it sorted. The rows of
+one chromosome are a mask away:
 
 ```python
-peaks.is_sorted, peaks.chrom_offsets
-# -> (True, {'chr1': (0, 5), 'chr2': (5, 7)})
-peaks.by_chrom("chr2").to_records()        # a slice on a sorted table, a selection otherwise
-# -> [('chr2', 500, 600, '+'), ('chr2', 5000, 5100, '+')]
+peaks.is_sorted, peaks.take(peaks.codes == peaks.genome["chr2"]).to_records()
+# -> (True, [('chr2', 500, 600, '+'), ('chr2', 5000, 5100, '+')])
 ```
 
 ---
@@ -398,11 +432,11 @@ peaks.by_chrom("chr2").to_records()        # a slice on a sorted table, a select
 {: .sec-green }
 
 `q.nearest(r)` returns two arrays aligned to the rows of `q`: the row of `r`
-that is nearest, and the distance.
+that is nearest, and the distance. Strand is ignored.
 
 ```python
-q = gb.as_loci([("chr1", 100, 110), ("chr1", 200, 210), ("chr1", 150, 155), ("chr3", 0, 10)])
-r = gb.as_loci([("chr1", 110, 120), ("chr1", 150, 160)])
+q = gb.Loci.from_records([("chr1", 100, 110), ("chr1", 200, 210), ("chr1", 150, 155), ("chr3", 0, 10)])
+r = gb.Loci.from_records([("chr1", 110, 120), ("chr1", 150, 160)])
 rows, dist = q.nearest(r)
 rows, dist
 # -> (array([ 0,  1,  1, -1]), array([ 0, 40,  0, -1]))
@@ -427,35 +461,68 @@ Distances are gaps between interval ends, not centre-to-centre. Rows with
 ```python
 hit = rows >= 0
 r_uid = np.where(hit, r.uid[np.maximum(rows, 0)], "")
+r_uid
+# -> array(['chr1:110-120(.)', 'chr1:150-160(.)', 'chr1:150-160(.)', ''],
+#          dtype=object)
 ```
 
-[`Genes.nearest_tss`]({{ '/guide/genes/' | relative_url }}) is this call against
-the promoter windows of an annotation.
+[`Genes.nearest`]({{ '/guide/genes/' | relative_url }}) answers the same
+question against the genes of an annotation.
 
 ---
 
-## Point lookups
+## Single-region lookups
 {: .sec-green }
 
 `overlaps` returns the rows overlapping **one** region as a `Loci`;
-`overlap_rows` returns their row numbers. The region can be a string, a
-`Locus`, or `(chrom, start, end)` arguments. The lookup index is built on the
-first call and cached until the rows change, so repeated lookups are cheap.
+`overlap_rows` returns their row numbers. The region is a string or a
+`Locus` (a row of another table included); a tuple raises `TypeError` — build
+`gb.Locus(chrom, start, end)`. What the lookup reads is built on the first
+call and kept with the table, so repeated lookups cost a few binary searches
+each.
 
 ```python
 peaks.overlaps("chr1:1,000-2,000").to_records()
 # -> [('chr1', 900, 1100, '+'), ('chr1', 1900, 2100, '-')]
-peaks.overlap_rows("chr1", 1000, 2000), peaks.overlap_rows(gb.Locus("chr1", 1000, 2000))
-# -> (array([0, 1]), array([0, 1]))
+peaks.overlap_rows(gb.Locus("chr1", 1000, 2000))
+# -> array([0, 1])
 peaks.overlaps("chr1:4.9-5.1 kb").to_records()
 # -> [('chr1', 4900, 5100, '+')]
 peaks.overlap_rows("chr9:1-100")           # an unknown chromosome is simply empty
 # -> array([], dtype=int64)
+genes_like = gb.Loci.from_records([("chr1", 0, 3000), ("chr2", 0, 1000)])
+[peaks.overlap_rows(g).tolist() for g in genes_like]       # one lookup per row of another table
+# -> [[0, 1], [5]]
 ```
 
 Region strings take thousands separators and `kb` / `Mb` units on either
 number: `'chr1:1,000-2,000'`, `'chr8:127.7-128.1 Mb'`, `'chr2:5kb-12kb'`.
 `gb.Locus.parse(text)` gives the `Locus` for one.
+
+---
+
+## Chromosome naming styles
+{: .sec-green }
+
+UCSC names chromosomes `chr1 ... chrX, chrM`; Ensembl names them `1 ... X,
+MT`. When two tables (or a table and a FASTA, a bigWig or a `chrom_sizes`)
+use different styles, the call raises `ValueError` naming both styles and the
+fix, instead of finding no overlap. Rename one side once with
+`rename_chroms`; `Genome.match_names` gives the mapping.
+
+```python
+ens = gb.Loci.from_records([("1", 1000, 1050), ("2", 0, 10_000)])
+peaks & ens
+# -> ValueError: chromosome names in another naming style: Ensembl style (1, 2) against UCSC style (chr1, chr2); rename them first with Loci.rename_chroms({'1': 'chr1', '2': 'chr2'})
+verdict, mapping = peaks.genome.match_names(ens.genome.names)
+verdict, mapping
+# -> ('rename', {'1': 'chr1', '2': 'chr2'})
+(peaks & ens.rename_chroms(mapping)).uid.tolist()
+# -> ['chr1:900-1100(+)', 'chr2:500-600(+)', 'chr2:5000-5100(+)']
+```
+
+`rename_chroms` returns a table on a new `Genome`; the original table and its
+`Genome` are unchanged.
 
 ---
 
@@ -484,28 +551,28 @@ gb.Loci.tile("chr2", 3000, "genome.chrom.sizes").to_records()     # one chromoso
 {: .sec-green }
 
 `sequences` fetches the bases of every row — or of `center ± r` — from a FASTA
-path (its `.fai` is used when present, else built), a `{chrom: seq}` dict, or
-an open pysam / pyfaidx / Biopython handle. Windows are clipped to the
+path (its `.fai` is used when present, else built; a `.gz` / `.bgz` file is
+read into memory) or a `{chrom: seq}` dict. Windows are clipped to the
 chromosome, so a sequence can come back shorter; `strand=True`
-reverse-complements `-` rows; `upper=True` upper-cases.
+reverse-complements `-` rows; `upper=True` upper-cases. `gc` gives the GC
+fraction of the same windows.
 
 ```python
 seqs = peaks.sequences("genome.fa")
 [len(s) for s in seqs[:3]]
 # -> [200, 200, 200]
-site = gb.as_loci([("chr1", 1000, 1012, "-")])
+site = gb.Loci.from_records([("chr1", 1000, 1012, "-")])
 site.sequences("genome.fa"), site.sequences("genome.fa", strand=True)
 # -> (['ACGTACGTACGT'], ['ACGTACGTACGT'])
 peaks.sequences("genome.fa", r=5)[:2]      # 10 bp around each centre
 # -> ['TCAGCACGTA', 'TGATGTTGTG']
+peaks.gc("genome.fa", r=50)[:3]
+# -> array([0.54, 0.41, 0.45])
 ```
 
-`to_fasta(path, fasta, r=None)` writes them as FASTA with uids as headers;
-`to_seqrecords(fasta)` gives Biopython `SeqRecord`s. The engine is the fasta
-backend (`backend='pysam'`, `'pyfaidx'`, `'biopython'`, `'memory'`); the
-default is the package's own indexed reader. `gb.read_fasta(path)` opens a
-handle you can pass around, and `gb.Genome.from_fasta(path)` reads chromosome
-names and sizes:
+`to_fasta(path, fasta, r=None)` writes them as FASTA with uids as headers.
+`gb.read_fasta(path)` reads a FASTA into a `{chrom: str}` dict you can pass
+around, and `gb.Genome.from_fasta(path)` reads chromosome names and sizes:
 
 ```python
 peaks.to_fasta("peaks.fa", "genome.fa", r=10)
@@ -527,10 +594,10 @@ UCSC base-fraction rule. Rows that do not lift are dropped; the new table's
 subset to match.
 
 ```python
-lifted = peaks.liftover("old_to_new.chain", min_match=0.95)
+lifted = peaks.liftover("t.chain", min_match=0.95)
 # -> [INFO] liftover: 7 → 5 (2 dropped, min_match=0.95)
-lifted["source_row"]
-# -> array([0, 1, 2, 3, 4])
+lifted["source_row"], peaks["name"][lifted["source_row"]]
+# -> (array([0, 1, 2, 3, 4]), array(['p1', 'p2', 'p3', 'p4', 'p5'], dtype=object))
 ```
 
 ---
@@ -547,35 +614,39 @@ peaks.save("peaks.parquet")
 gb.Loci.load("peaks.parquet").equals(peaks, cols=True)
 # -> True
 peaks.to_bed("peaks6.bed", name="name", score="score")
+# -> 'peaks6.bed'
 print(peaks.to_bed().splitlines()[0])            # no path: the text
 # -> chr1	900	1100	chr1:900-1100(+)	0	+
 ```
 
-Converters, in and out (see [Interoperability]({{ '/interoperability/' | relative_url }})
-for the details and what copies):
+Readers and writers, in and out (see
+[Interoperability]({{ '/interoperability/' | relative_url }}) for the details
+and what copies):
 
 | Library | In | Out |
 |---|---|---|
 | pandas | `Loci.from_frame(df)` | `L.to_pandas()` — `chrom` and `strand` categorical, extra columns follow; `uid=True` adds the uid |
 | polars | `Loci.from_frame(df)` (lazy frames too) | `L.to_polars()` |
 | pyarrow | `Loci.from_frame(table)` | `L.to_arrow()` — dictionary-encoded `chrom` / `strand` |
-| bioframe | `Loci.from_frame(df)` | `L.to_bioframe()` — plain string `chrom` |
-| pyranges | `Loci.from_pyranges(gr)` | `L.to_pyranges()` — `Chromosome / Start / End / Strand` (0.x groups rows by chromosome: sort first if order matters) |
-| pybedtools | `Loci.from_bedtool(bt)` | `L.to_bedtool()` — BED6 |
-| cgranges | — | `L.to_cgranges()` — a built index, label = row |
-| AnnData | `Loci.from_anndata(adata)` | `L.to_anndata(X, obs=...)` — loci as `var`, `X` is obs x loci |
-| numpy | `as_loci((chroms, starts, ends))` | `L.to_numpy()` — a structured array; `np.asarray(L)` |
+| bioframe | `Loci.from_frame(df)` | `L.to_pandas()`, which bioframe reads as it is |
+| pyranges | `Loci.from_pyranges(gr)` | `pr.PyRanges(df)` on `L.to_pandas()` renamed to `Chromosome / Start / End / Strand` |
+| pybedtools | `Loci.from_bedtool(bt)` | `pybedtools.BedTool(L.to_bed(path))` |
+| AnnData | `Loci.from_anndata(adata)` | `AnnData(X, var=L.to_pandas().set_index(L.names))` — loci as `var` |
+| numpy | `Loci(codes, starts, ends, strands, genome=g)` | `L.to_numpy()` — a structured array; `np.asarray(L)` |
 | records | `Loci.from_records`, `from_uids` | `L.to_records()` — `(chrom, start, end, strand)` tuples |
 | BED | `Loci.make(path)` | `L.to_bed(path)` |
+| bigWig | — | `L.to_bigwig(path, values)` — one value per row |
 | parquet | `Loci.load(path)` | `L.save(path)` |
 
 ```python
 peaks.to_pandas().dtypes.tolist()[:4]
 # -> [CategoricalDtype(categories=['chr1', 'chr2'], ordered=False, categories_dtype=object), dtype('int64'), dtype('int64'), CategoricalDtype(categories=['.', '+', '-'], ordered=False, categories_dtype=object)]
+import anndata
 X = np.random.default_rng(0).random((3, len(peaks)))
-peaks.to_anndata(X, obs=["s1", "s2", "s3"])
+anndata.AnnData(X, var=peaks.to_pandas().set_index(peaks.names))
 # -> AnnData object with n_obs × n_vars = 3 × 7
 # ->     var: 'chrom', 'start', 'end', 'strand', 'name', 'score', 'log_score', 'set'
+# ->     layers: None
 ```
 
 And through the protocols, with no conversion call at all:
@@ -590,65 +661,17 @@ duckdb.sql("select chrom, count(*) n from peaks group by chrom order by chrom").
 
 ---
 
-## Picking the interval engine
-{: .sec-green }
-
-Overlap, merge, nearest and point lookups run through the **intervals**
-backend. The default is the package's own numpy kernels, which install with
-`pip install genomeblocks`. The others are there for comparison or because a
-pipeline already standardises on one; every engine returns the same rows
-(the test suite checks them against each other, and
-[Benchmarks]({{ '/benchmarks/' | relative_url }}) times them).
-
-| Backend | overlap | nearest | merge | point lookup |
-|---|---|---|---|---|
-| `genomeblocks` (default) | yes | yes | yes | yes |
-| `cgranges` | yes | — | — | yes |
-| `ncls` | yes | — | — | yes |
-| `bioframe` | yes | yes | yes | yes |
-| `pyranges` | yes | yes | yes | yes |
-| `bedtools` | yes | yes | yes | yes |
-
-Pass `backend=` on a call, or wrap a stretch of code:
-
-```python
-a.intersect(b, backend="bioframe").equals(a & b)
-# -> True
-with gb.use_backend(intervals="pyranges"):
-    hits = a & b                                  # every interval call in the block
-```
-
-A requested backend that is missing raises `ImportError` with the install
-command; one that cannot do the operation raises `NotImplementedError` naming
-the ones that can. Nothing falls back silently.
-
-```python
-try:
-    a.intersect(b, backend="cgranges")
-except ImportError as e:
-    print(e)
-# -> the 'cgranges' intervals backend is not installed: conda install -c bioconda cgranges  (or pip install git+https://github.com/lh3/cgranges)
-try:
-    a.nearest(b, backend="ncls")
-except NotImplementedError as e:
-    print(e)
-# -> the 'ncls' intervals backend has no nearest; use one of: genomeblocks, bioframe, pyranges, bedtools
-```
-
-`gb.backends()` lists every family with what is installed and in use; see
-[Backends]({{ '/backends/' | relative_url }}).
-
----
-
 ## Example: a CRE catalogue
 {: .sec-green }
 
 ```python
+import numpy as np
 import genomeblocks as gb
 
-atac    = gb.Loci.make("atac.narrowPeak", keep=["signalValue"])
-h3k27ac = gb.Loci.make("H3K27ac.bed")
-h3k4me1 = gb.Loci.make("H3K4me1.bed")
+g = gb.Genome.from_sizes("genome.chrom.sizes")       # one Genome for every table
+atac    = gb.Loci.make("atac.narrowPeak", keep=["signalValue"], genome=g)
+h3k27ac = gb.Loci.make("H3K27ac.bed", genome=g)
+h3k4me1 = gb.Loci.make("H3K4me1.bed", genome=g)
 
 # CRE = ATAC peak widened by 100 bp, merged
 cre = atac.slop(100).merge()
@@ -658,10 +681,11 @@ active   = cre & h3k27ac
 primed   = (cre & h3k4me1) - h3k27ac
 inactive = cre - h3k27ac - h3k4me1
 
-# one label column on the catalogue, by row
-cre["tier"] = "inactive"
-cre["tier"][cre.overlap_any(h3k4me1)] = "primed"
-cre["tier"][cre.overlap_any(h3k27ac)] = "active"
+# one label column on the catalogue, by row: compute the array, then assign it
+tier = np.full(len(cre), "inactive", dtype=object)
+tier[cre.overlap_any(h3k4me1)] = "primed"
+tier[cre.overlap_any(h3k27ac)] = "active"
+cre["tier"] = tier
 
 cre.to_bed("cre.bed", name="tier")
 cre.save("cre.parquet")
@@ -680,6 +704,6 @@ grouped by `cre["tier"]` straight away — see
 
 - [Loci API]({{ '/api/loci/' | relative_url }}) — every method and argument.
 - [Locus API]({{ '/api/locus/' | relative_url }}) — the one-interval class and region parsing.
-- [Design: Loci]({{ '/design/loci/' | relative_url }}) — how the kernels and the cached indexes work.
+- [Design: Loci]({{ '/design/loci/' | relative_url }}) — how the kernels and the kept layers work.
 - [Concepts]({{ '/concepts/' | relative_url }}) — tables, the `Genome`, rows as the join key, coordinates.
-- [Interoperability]({{ '/interoperability/' | relative_url }}) and [Backends]({{ '/backends/' | relative_url }}).
+- [Interoperability]({{ '/interoperability/' | relative_url }}).

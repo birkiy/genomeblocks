@@ -2,9 +2,13 @@
 # The first entry is the current one, served at the site root; every other
 # entry is a frozen build under /<path>/, made by .github/workflows/pages.yml
 # from the commit named in `ref`.
-- version: "2.0"
-  label: "2.0 (stable)"
+- version: "3.0"
+  label: "3.0 (stable)"
   path: ""
+- version: "2.0"
+  label: "2.0"
+  path: "2.0"
+  ref: 301c8854537e8f5c007d07242b1574b12f96c503
 - version: "1.1"
   label: "1.1"
   path: "1.1"

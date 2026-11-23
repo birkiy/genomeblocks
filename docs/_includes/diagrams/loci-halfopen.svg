@@ -40,7 +40,7 @@
 <polyline class="ln" points="816,242 816,250"/>
 <text class="ms" x="816" y="264" text-anchor="middle">12</text>
 <text class="s" x="108" y="250" text-anchor="end">0-based position</text>
-<rect class="bx dark" x="20" y="14" width="262" height="24" rx="8"></rect>
+<rect class="bx dark" x="20" y="14" width="330" height="24" rx="8"></rect>
 <text class="m w" x="32" y="31">GTF row:  start 4 · end 7  (1-based, closed)</text>
 <polyline class="ln navy" points="200,40 290.096,60.1279"/>
 <polygon class="hd navy" points="294.0,61.0 287.3,62.9 288.7,56.4"/>

@@ -2,14 +2,14 @@
 title: Credits
 layout: default
 nav_order: 90
-description: "Third-party tools that genomeblocks builds on — and how to cite them."
+description: "Third-party tools that genomeblocks builds on or reproduces, and how to cite them."
 permalink: /credits/
 ---
 
 # Credits & references
 {: .no_toc }
 
-`genomeblocks` is a thin, opinionated surface on top of excellent open-source libraries. If a particular backend or converter was load-bearing in your analysis, please cite the upstream tool in addition to `genomeblocks`. The list below maps each library to where it is used and gives the canonical citation. `gb.backends()` tells you which engines ran.
+`genomeblocks` is a thin, opinionated surface on top of open-source libraries, and several of its functions reproduce published tools. If a library or a reproduced method was load-bearing in your analysis, please cite it in addition to `genomeblocks`. Each family of operations runs on one library; the list below says where each one is used and gives the canonical citation.
 {: .fs-5 .fw-300 }
 
 ## Table of contents
@@ -20,12 +20,135 @@ permalink: /credits/
 
 ---
 
-## The boundary and the protocols
+## The engines
+
+### pybigtools — bigWig reading and writing
+{: #pybigtools }
+
+Every bigWig read goes through pybigtools' Rust core: `loci.signal()`, `signal_draw.compare_heatmap`, `Genes.select_isoforms(bw=...)`, `Genes.promoter_signal`, `se.call_se`, the browser's bigWig tracks, `View.signal` and `igv_html`'s embedded signal. `signal.write_bigwig`, `Loci.to_bigwig`, `bam.bam_to_bigwig` and `hichip.to_bigwig` write through it. genomeblocks requires `pybigtools>=0.3.0`.
+
+- **Author:** Jack Huey (the bigtools project)
+- **Repository:** [github.com/jackh726/bigtools](https://github.com/jackh726/bigtools)
+- **License:** MIT
+
+> Huey, J. (2023). *bigtools: A high-performance BigWig and BigBed library in Rust, with Python bindings.* GitHub: jackh726/bigtools.
+
+{% raw %}
+```bibtex
+@misc{pybigtools,
+  author = {Huey, Jack},
+  title  = {bigtools: A high-performance BigWig/BigBed library in Rust with Python bindings (pybigtools)},
+  year   = {2023},
+  url    = {https://github.com/jackh726/bigtools}
+}
+```
+{% endraw %}
+
+### lightmotif — PSSM scanning
+{: #lightmotif }
+
+The motif engine: `motifs.scan_motifs_matrix` and `Loci.scan_motifs_matrix` hand each log-odds matrix to lightmotif's SIMD scanner over a striped block of the windows. `Library.logodds` reproduces lightmotif's float32 log-odds arithmetic bit for bit, and `load_motifs` accepts lightmotif motif objects. genomeblocks requires `lightmotif>=0.10.1`.
+
+- **Author:** Martin Larralde (EMBL)
+- **Repository:** [github.com/althonos/lightmotif](https://github.com/althonos/lightmotif)
+- **License:** MIT
+
+> Larralde, M. (2023). *lightmotif: PSSM scoring with SIMD in Python and Rust.* GitHub: althonos/lightmotif.
+
+{% raw %}
+```bibtex
+@misc{lightmotif,
+  author = {Larralde, Martin},
+  title  = {lightmotif: A lightweight library for PSSM scoring, with SIMD backends},
+  year   = {2023},
+  url    = {https://github.com/althonos/lightmotif}
+}
+```
+{% endraw %}
+
+### graph-tool — chromatin-contact networks
+{: #graph-tool }
+
+The graph engine: `Architecture.graph()` builds a `graph_tool.Graph` from the edge table, and `components`, `pagerank` and the spring layout of `draw` / `draw_tables` run on it. graph-tool is a compiled Boost / C++ library and comes from conda-forge (`conda install -c conda-forge graph-tool`).
+
+- **Author:** Tiago P. Peixoto
+- **Site:** [graph-tool.skewed.de](https://graph-tool.skewed.de/)
+- **License:** LGPL-3.0
+
+> Peixoto, T. P. (2014). *The graph-tool python library.* figshare. doi: [10.6084/m9.figshare.1164194](https://doi.org/10.6084/m9.figshare.1164194)
+
+{% raw %}
+```bibtex
+@article{peixoto_graph-tool_2014,
+  author  = {Peixoto, Tiago P.},
+  title   = {The graph-tool python library},
+  journal = {figshare},
+  year    = {2014},
+  doi     = {10.6084/m9.figshare.1164194},
+  url     = {https://graph-tool.skewed.de/}
+}
+```
+{% endraw %}
+
+{: .note }
+> If you run block-model inference, community detection or SBM layouts on `A.graph()`, please also cite the specific method paper; graph-tool keeps [a citation guide](https://graph-tool.skewed.de/static/doc/index.html) for each algorithm.
+
+### cooler — contact matrices
+{: #cooler }
+
+`Contacts.open` reads `.cool` and `.mcool` files through cooler, so `Contacts`, `Architecture.add_mcool` and the loop callers `gb.fithichip`, `gb.maps`, `gb.mustache` and `gb.hiccups` read their pixels through it. Chromosome sizes can come from a cooler in `Loci.tile` and `Genome.from_sizes`.
+
+- **Authors:** Nezar Abdennur and Leonid A. Mirny (Open2C)
+- **Repository:** [github.com/open2c/cooler](https://github.com/open2c/cooler)
+- **License:** BSD-3-Clause
+
+> Abdennur, N. and Mirny, L. A. (2020). *Cooler: scalable storage for Hi-C data and other genomically labeled arrays.* Bioinformatics 36(1): 311–316. doi: [10.1093/bioinformatics/btz540](https://doi.org/10.1093/bioinformatics/btz540)
+
+{% raw %}
+```bibtex
+@article{abdennur2020cooler,
+  author  = {Abdennur, Nezar and Mirny, Leonid A.},
+  title   = {Cooler: scalable storage for Hi-C data and other genomically labeled arrays},
+  journal = {Bioinformatics},
+  volume  = {36},
+  number  = {1},
+  pages   = {311--316},
+  year    = {2020},
+  doi     = {10.1093/bioinformatics/btz540}
+}
+```
+{% endraw %}
+
+### polars — text files and a hand-off target
+{: #polars }
+
+Every text file is read with polars: BED / narrowPeak in `Loci.make`, GTF / GFF3 / genePred in `Genes.make`, BEDPE in `Pairs.make`, quantification tables and sample sheets in `Expression.make`, the track files of `Atlas.make`, and the pairs files of `bedpe.read_pairs_chunks`, `count_pairs` and `gb.maps`. Also `to_polars()` on every container and `Loci.from_polars`.
+
+- **Authors:** Ritchie Vink and the polars contributors
+- **Repository:** [github.com/pola-rs/polars](https://github.com/pola-rs/polars)
+- **License:** MIT
+
+> Vink, R. et al. (2023). *Polars: Blazingly fast DataFrames in Rust, Python, Node.js, R and SQL.* GitHub: pola-rs/polars.
+
+{% raw %}
+```bibtex
+@misc{polars,
+  author = {Vink, Ritchie and the Polars contributors},
+  title  = {Polars: Blazingly fast DataFrames in Rust, Python, Node.js, R and SQL},
+  year   = {2023},
+  url    = {https://github.com/pola-rs/polars}
+}
+```
+{% endraw %}
+
+---
+
+## The protocols
 
 ### narwhals — one frame API over pandas, polars and Arrow
 {: #narwhals }
 
-Used by `gb.as_loci` / `genomeblocks.interop.frame` to read any pandas, polars (eager or lazy), pyarrow or interchange-protocol table once at the boundary, and by the `__narwhals_dataframe__` protocol that lets altair, plotly and other narwhals-based tools take every genomeblocks table directly.
+Used by `Loci.from_frame` and the other `from_frame` constructors to read any pandas, polars (eager or lazy), pyarrow or interchange-protocol table, and by the `__narwhals_dataframe__` protocol that lets altair, plotly and other narwhals-based tools take every genomeblocks table directly.
 
 - **Authors:** Marco Gorelli and the narwhals contributors
 - **Repository:** [github.com/narwhals-dev/narwhals](https://github.com/narwhals-dev/narwhals)
@@ -66,110 +189,16 @@ Every container's `to_arrow()` is the basis of `to_polars()`, the Arrow C stream
 ```
 {% endraw %}
 
-### polars — table parsing and a hand-off target
-{: #polars }
-
-The default `tables` backend when installed (`pip install "genomeblocks[fast]"`): GTF / GFF3 / BED / BEDPE parsing in `Loci.make`, `Genes.make` and `Pairs.make` (pandas gives the same columns otherwise). Also `to_polars()` on every container and polars frames as inputs everywhere.
-
-- **Authors:** Ritchie Vink and the polars contributors
-- **Repository:** [github.com/pola-rs/polars](https://github.com/pola-rs/polars)
-- **License:** MIT
-
-> Vink, R. et al. (2023). *Polars: Blazingly fast DataFrames in Rust, Python, Node.js, R and SQL.* GitHub: pola-rs/polars.
-
-{% raw %}
-```bibtex
-@misc{polars,
-  author = {Vink, Ritchie and the Polars contributors},
-  title  = {Polars: Blazingly fast DataFrames in Rust, Python, Node.js, R and SQL},
-  year   = {2023},
-  url    = {https://github.com/pola-rs/polars}
-}
-```
-{% endraw %}
-
 ---
 
-## Interval engines
+## Frames that come in
 
-### cgranges — C interval overlap index
-{: #cgranges }
-
-An optional `intervals` backend (`backend="cgranges"`) for overlap and point lookups; `Loci.to_cgranges()` builds the index for your own code. conda-only (`conda install -c bioconda cgranges`).
-
-- **Author:** Heng Li (Broad Institute)
-- **Repository:** [github.com/lh3/cgranges](https://github.com/lh3/cgranges)
-- **License:** MIT
-
-> Li, H. (2021). *cgranges: a C library for computing genomic interval overlaps.* GitHub: lh3/cgranges.
-
-{% raw %}
-```bibtex
-@misc{cgranges,
-  author = {Li, Heng},
-  title  = {cgranges: A C library for computing interval overlaps on a generic genome},
-  year   = {2021},
-  url    = {https://github.com/lh3/cgranges}
-}
-```
-{% endraw %}
-
-### PyRanges — genomic interval DataFrames
-{: #pyranges }
-
-An optional `intervals` backend (`backend="pyranges"`: overlap, nearest, merge, point lookups) and a converter target: `Loci.from_pyranges` / `to_pyranges`, `Genes.from_frame(pyranges.read_gtf(...))`.
-
-- **Authors:** Endre Bakken Stovner and Pål Sætrom (NTNU)
-- **Repository:** [github.com/pyranges/pyranges](https://github.com/pyranges/pyranges)
-- **License:** MIT
-
-> Stovner, E. B. and Sætrom, P. (2020). *PyRanges: efficient comparison of genomic intervals in Python.* Bioinformatics 36(3): 918–919. doi: [10.1093/bioinformatics/btz615](https://doi.org/10.1093/bioinformatics/btz615)
-
-{% raw %}
-```bibtex
-@article{stovner2020pyranges,
-  author  = {Stovner, Endre Bakken and S{\ae}trom, P{\aa}l},
-  title   = {PyRanges: efficient comparison of genomic intervals in Python},
-  journal = {Bioinformatics},
-  volume  = {36},
-  number  = {3},
-  pages   = {918--919},
-  year    = {2020},
-  doi     = {10.1093/bioinformatics/btz615}
-}
-```
-{% endraw %}
-
-### NCLS — nested containment lists
-{: #ncls }
-
-An optional `intervals` backend (`backend="ncls"`) for overlap and point lookups, through the `ncls` Python package from the PyRanges project.
-
-- **Authors:** Alexander V. Alekseyenko and Christopher J. Lee (algorithm); Endre Bakken Stovner (Python package)
-- **Repository:** [github.com/pyranges/ncls](https://github.com/pyranges/ncls)
-- **License:** BSD-3-Clause
-
-> Alekseyenko, A. V. and Lee, C. J. (2007). *Nested Containment List (NCList): a new algorithm for accelerating interval query of genome alignment and interval databases.* Bioinformatics 23(11): 1386–1393. doi: [10.1093/bioinformatics/btl647](https://doi.org/10.1093/bioinformatics/btl647)
-
-{% raw %}
-```bibtex
-@article{alekseyenko2007ncls,
-  author  = {Alekseyenko, Alexander V. and Lee, Christopher J.},
-  title   = {Nested Containment List (NCList): a new algorithm for accelerating interval query of genome alignment and interval databases},
-  journal = {Bioinformatics},
-  volume  = {23},
-  number  = {11},
-  pages   = {1386--1393},
-  year    = {2007},
-  doi     = {10.1093/bioinformatics/btl647}
-}
-```
-{% endraw %}
+genomeblocks does not run these libraries; it builds a `Loci` from their frames, so a table made with them enters without a conversion step.
 
 ### bioframe — genomic intervals in pandas
 {: #bioframe }
 
-An optional `intervals` backend (`backend="bioframe"`: overlap, nearest, merge, point lookups) and the column convention of `Loci.to_pandas()` / `to_bioframe()` (`chrom`, `start`, `end`).
+`Loci.from_bioframe(df)` reads a bioframe frame; `Loci.to_pandas()` writes the same column convention (`chrom`, `start`, `end`), which bioframe reads as it is.
 
 - **Authors:** Open2C (Nezar Abdennur et al.)
 - **Repository:** [github.com/open2c/bioframe](https://github.com/open2c/bioframe)
@@ -192,10 +221,36 @@ An optional `intervals` backend (`backend="bioframe"`: overlap, nearest, merge, 
 ```
 {% endraw %}
 
+### PyRanges — genomic interval DataFrames
+{: #pyranges }
+
+`Loci.from_pyranges(gr)` reads a PyRanges object, and `Genes.from_frame` takes the result of `pyranges.read_gtf(...)`.
+
+- **Authors:** Endre Bakken Stovner and Pål Sætrom (NTNU)
+- **Repository:** [github.com/pyranges/pyranges](https://github.com/pyranges/pyranges)
+- **License:** MIT
+
+> Stovner, E. B. and Sætrom, P. (2020). *PyRanges: efficient comparison of genomic intervals in Python.* Bioinformatics 36(3): 918–919. doi: [10.1093/bioinformatics/btz615](https://doi.org/10.1093/bioinformatics/btz615)
+
+{% raw %}
+```bibtex
+@article{stovner2020pyranges,
+  author  = {Stovner, Endre Bakken and S{\ae}trom, P{\aa}l},
+  title   = {PyRanges: efficient comparison of genomic intervals in Python},
+  journal = {Bioinformatics},
+  volume  = {36},
+  number  = {3},
+  pages   = {918--919},
+  year    = {2020},
+  doi     = {10.1093/bioinformatics/btz615}
+}
+```
+{% endraw %}
+
 ### pybedtools / BEDTools
 {: #pybedtools }
 
-An optional `intervals` backend (`backend="bedtools"`: overlap, nearest, merge, point lookups through the `bedtools` binary) and a converter target: `Loci.from_bedtool` / `to_bedtool`. The binary is conda-only (`conda install -c bioconda bedtools`).
+`Loci.from_bedtool(bt)` reads a `pybedtools.BedTool`, file-backed or not, and `Loci.to_bed(path)` writes a file BEDTools reads. genomeblocks' `count_overlaps`, `coverage`, `subtract`, `complement`, `difference` and `hichip.coverage` give the answers of `bedtools intersect -c`, `coverage`, `subtract`, `complement`, `intersect -v` and `genomecov -bg`.
 
 - **Authors:** Ryan K. Dale, Brent S. Pedersen and Aaron R. Quinlan (pybedtools); Aaron R. Quinlan and Ira M. Hall (BEDTools)
 - **Repository:** [github.com/daler/pybedtools](https://github.com/daler/pybedtools), [github.com/arq5x/bedtools2](https://github.com/arq5x/bedtools2)
@@ -232,218 +287,12 @@ An optional `intervals` backend (`backend="bedtools"`: overlap, nearest, merge, 
 
 ---
 
-## Graph engines
-
-### graph-tool — chromatin-contact networks
-{: #graph-tool }
-
-The default `graph` backend when installed (scipy otherwise): `Architecture.components`, `pagerank`, the spring layout of `A.draw`, and `A.graph()` / `A.to_graph_tool()` build a `graph_tool.Graph` from the edge table on demand. graph-tool is a compiled Boost/C++ library and comes from conda (`conda install -c conda-forge graph-tool`).
-
-- **Author:** Tiago P. Peixoto
-- **Site:** [graph-tool.skewed.de](https://graph-tool.skewed.de/)
-- **License:** LGPL-3.0
-
-> Peixoto, T. P. (2014). *The graph-tool python library.* figshare. doi: [10.6084/m9.figshare.1164194](https://doi.org/10.6084/m9.figshare.1164194)
-
-{% raw %}
-```bibtex
-@article{peixoto_graph-tool_2014,
-  author  = {Peixoto, Tiago P.},
-  title   = {The graph-tool python library},
-  journal = {figshare},
-  year    = {2014},
-  doi     = {10.6084/m9.figshare.1164194},
-  url     = {https://graph-tool.skewed.de/}
-}
-```
-{% endraw %}
-
-{: .note }
-> If you run block-model inference, community detection or SBM layouts on `A.to_graph_tool()`, please also cite the specific method paper — Peixoto maintains [a citation guide](https://graph-tool.skewed.de/static/doc/index.html) for each algorithm.
-
-### igraph
-{: #igraph }
-
-An optional `graph` backend (`backend="igraph"`) and a converter target: `Architecture.to_igraph()`.
-
-- **Authors:** Gábor Csárdi and Tamás Nepusz
-- **Site:** [igraph.org](https://igraph.org/)
-- **License:** GPL-2.0-or-later
-
-> Csárdi, G. and Nepusz, T. (2006). *The igraph software package for complex network research.* InterJournal, Complex Systems 1695.
-
-{% raw %}
-```bibtex
-@article{csardi2006igraph,
-  author  = {Cs{\'a}rdi, G{\'a}bor and Nepusz, Tam{\'a}s},
-  title   = {The igraph software package for complex network research},
-  journal = {InterJournal},
-  volume  = {Complex Systems},
-  pages   = {1695},
-  year    = {2006},
-  url     = {https://igraph.org}
-}
-```
-{% endraw %}
-
-### NetworkX
-{: #networkx }
-
-An optional `graph` backend (`backend="networkx"`) and a converter target: `Architecture.to_networkx()`.
-
-- **Authors:** Aric A. Hagberg, Daniel A. Schult and Pieter J. Swart
-- **Site:** [networkx.org](https://networkx.org/)
-- **License:** BSD-3-Clause
-
-> Hagberg, A. A., Schult, D. A. and Swart, P. J. (2008). *Exploring network structure, dynamics, and function using NetworkX.* Proceedings of the 7th Python in Science Conference (SciPy 2008), 11–15.
-
-{% raw %}
-```bibtex
-@inproceedings{hagberg2008networkx,
-  author    = {Hagberg, Aric A. and Schult, Daniel A. and Swart, Pieter J.},
-  title     = {Exploring network structure, dynamics, and function using {NetworkX}},
-  booktitle = {Proceedings of the 7th Python in Science Conference (SciPy 2008)},
-  pages     = {11--15},
-  year      = {2008}
-}
-```
-{% endraw %}
-
----
-
-## Sequence and motif engines
-
-### MOODS — motif occurrence detection
-{: #moods }
-
-A `motifs` backend (the default when lightmotif is not installed, as in the conda package): `scan_motifs`, `scan_motifs_matrix`, `scan_motifs_matrix_masked` and `scan_motifs_profile` hand each log-odds matrix — a whole batch of them for a library — to a `MOODS.scan.Scanner`, and `Library.to_moods()` exports the matrices. The conda package depends on bioconda's `moods`; on pip it is `pip install 'genomeblocks[motifs]'` (MOODS-python, compiled at install).
-
-- **Authors:** Janne H. Korhonen, Petri Martinmäki, Cinzia Pizzi, Pasi Rastas, Esko Ukkonen
-- **Repository:** [github.com/jhkorhonen/MOODS](https://github.com/jhkorhonen/MOODS)
-- **License:** GPL-3.0 / Biopython License (dual)
-
-> Korhonen, J., Martinmäki, P., Pizzi, C., Rastas, P. and Ukkonen, E. (2009). *MOODS: fast search for position weight matrix matches in DNA sequences.* Bioinformatics 25(23): 3181–3182. doi: [10.1093/bioinformatics/btp554](https://doi.org/10.1093/bioinformatics/btp554)
->
-> Korhonen, J. H., Palin, K., Taipale, J. and Ukkonen, E. (2017). *Fast motif matching revisited: high-order PWMs, SNPs and indels.* Bioinformatics 33(4): 514–521. doi: [10.1093/bioinformatics/btw683](https://doi.org/10.1093/bioinformatics/btw683)
-
-{% raw %}
-```bibtex
-@article{korhonen2009moods,
-  author  = {Korhonen, Janne and Martinm{\"a}ki, Petri and Pizzi, Cinzia and Rastas, Pasi and Ukkonen, Esko},
-  title   = {MOODS: fast search for position weight matrix matches in DNA sequences},
-  journal = {Bioinformatics},
-  volume  = {25},
-  number  = {23},
-  pages   = {3181--3182},
-  year    = {2009},
-  doi     = {10.1093/bioinformatics/btp554}
-}
-```
-{% endraw %}
-
-### lightmotif — Rust-backed PSSM scanning
-{: #lightmotif }
-
-The alternative `motifs` backend (`backend="lightmotif"`, `pip install 'genomeblocks[lightmotif]'`, prebuilt wheels), picked automatically only when MOODS is absent: its SIMD core scans the striped block one matrix at a time and reports the same hits. genomeblocks' `logodds_matrix` reproduces lightmotif's float32 log-odds arithmetic bit for bit, and `load_motifs` accepts lightmotif motif objects.
-
-- **Author:** Martin Larralde (EMBL)
-- **Repository:** [github.com/althonos/lightmotif](https://github.com/althonos/lightmotif)
-- **License:** MIT
-
-> Larralde, M. (2023). *lightmotif: PSSM scoring with SIMD in Python and Rust.* GitHub: althonos/lightmotif.
-
-{% raw %}
-```bibtex
-@misc{lightmotif,
-  author = {Larralde, Martin},
-  title  = {lightmotif: A lightweight library for PSSM scoring, with SIMD backends},
-  year   = {2023},
-  url    = {https://github.com/althonos/lightmotif}
-}
-```
-{% endraw %}
-
-### pyfaidx — indexed FASTA access
-{: #pyfaidx }
-
-An optional `fasta` backend (`backend="pyfaidx"`) for `Loci.sequences`, motif scanning windows and the browser's reference track.
-
-- **Authors:** Matthew D. Shirley, Zhaorong Ma, Brent S. Pedersen, Sarah J. Wheelan
-- **Repository:** [github.com/mdshw5/pyfaidx](https://github.com/mdshw5/pyfaidx)
-- **License:** BSD-3-Clause
-
-> Shirley, M. D., Ma, Z., Pedersen, B. S. and Wheelan, S. J. (2015). *Efficient "pythonic" access to FASTA files using pyfaidx.* PeerJ PrePrints 3: e1196. doi: [10.7287/peerj.preprints.970v1](https://doi.org/10.7287/peerj.preprints.970v1)
-
-{% raw %}
-```bibtex
-@article{shirley2015pyfaidx,
-  author  = {Shirley, Matthew D. and Ma, Zhaorong and Pedersen, Brent S. and Wheelan, Sarah J.},
-  title   = {Efficient ``pythonic'' access to FASTA files using pyfaidx},
-  journal = {PeerJ PrePrints},
-  volume  = {3},
-  pages   = {e1196},
-  year    = {2015},
-  doi     = {10.7287/peerj.preprints.970v1}
-}
-```
-{% endraw %}
-
-### pyliftover — assembly lift-over
-{: #pyliftover }
-
-`Loci.liftover(chain_file)` reads UCSC chain files through pyliftover (`pip install pyliftover`); genomeblocks adds the inward walk that implements UCSC's base-fraction rule.
-
-- **Author:** Konstantin Tretyakov
-- **Repository:** [github.com/konstantint/pyliftover](https://github.com/konstantint/pyliftover)
-- **License:** MIT
-
-> Tretyakov, K. (2013). *pyliftover: pure-Python implementation of UCSC liftOver genome coordinate conversion.* GitHub: konstantint/pyliftover.
-
-{% raw %}
-```bibtex
-@misc{pyliftover,
-  author = {Tretyakov, Konstantin},
-  title  = {pyliftover: Pure-python implementation of UCSC liftOver genome coordinate conversion},
-  year   = {2013},
-  url    = {https://github.com/konstantint/pyliftover}
-}
-```
-{% endraw %}
-
----
-
-## Signal engines
-
-### pybigtools — threaded bigWig reader
-{: #pybigtools }
-
-The default `bigwig` backend: `loci.signal()`, `compare_heatmap`, `select_isoforms(bw=...)`, the browser's bigWig tracks and `igv_html`'s embedded signal all read `.bw` / `.bigWig` files through pybigtools' Rust core. `backend="pybigwig"` and the pure-Python `backend="python"` reader give the same bins.
-
-- **Author:** Jack Huey (the bigtools project)
-- **Repository:** [github.com/jackh726/bigtools](https://github.com/jackh726/bigtools)
-- **License:** MIT
-
-> Huey, J. (2023). *bigtools: A high-performance BigWig and BigBed library in Rust, with Python bindings.* GitHub: jackh726/bigtools.
-
-{% raw %}
-```bibtex
-@misc{pybigtools,
-  author = {Huey, Jack},
-  title  = {bigtools: A high-performance BigWig/BigBed library in Rust with Python bindings (pybigtools)},
-  year   = {2023},
-  url    = {https://github.com/jackh726/bigtools}
-}
-```
-{% endraw %}
-
----
-
-## Data containers
+## Optional libraries
 
 ### AnnData
 {: #anndata }
 
-`Loci.from_anndata(adata)` reads scATAC peaks from an AnnData's `var` (columns or `chr1:100-200` names) in its order; `Loci.to_anndata(X)` and `Architecture.to_anndata()` (adjacencies in `obsp`) build one; `interop.cube_to_anndata` stores a signal cube.
+The `interop` extra. `Loci.from_anndata(adata)` reads scATAC peaks from an AnnData's `var` (columns or `chr1:100-200` names) in its order; `Expression.from_anndata` reads a count matrix; `interop.cube_to_anndata` stores a signal cube.
 
 - **Authors:** Isaac Virshup, Sergei Rybakov, Fabian J. Theis, Philipp Angerer, F. Alexander Wolf
 - **Repository:** [github.com/scverse/anndata](https://github.com/scverse/anndata)
@@ -469,7 +318,7 @@ The default `bigwig` backend: `loci.signal()`, `compare_heatmap`, `select_isofor
 ### xarray
 {: #xarray }
 
-`interop.cube_to_xarray(S, loci, tracks)` labels a `(rows, tracks, bins)` signal cube with region, track and bin-offset coordinates.
+The `interop` extra. `interop.cube_to_xarray(S, loci, tracks)` labels a `(rows, tracks, bins)` signal cube with region, track and bin-offset coordinates.
 
 - **Authors:** Stephan Hoyer, Joe Hamman and the xarray developers
 - **Repository:** [github.com/pydata/xarray](https://github.com/pydata/xarray)
@@ -492,35 +341,86 @@ The default `bigwig` backend: `loci.signal()`, `compare_heatmap`, `select_isofor
 ```
 {% endraw %}
 
+### pyliftover — assembly lift-over
+{: #pyliftover }
+
+The `interop` extra. `Loci.liftover(chain_file)` reads UCSC chain files through pyliftover; genomeblocks adds the inward walk that implements UCSC liftOver's base-fraction rule.
+
+- **Author:** Konstantin Tretyakov
+- **Repository:** [github.com/konstantint/pyliftover](https://github.com/konstantint/pyliftover)
+- **License:** MIT
+
+> Tretyakov, K. (2013). *pyliftover: pure-Python implementation of UCSC liftOver genome coordinate conversion.* GitHub: konstantint/pyliftover.
+
+{% raw %}
+```bibtex
+@misc{pyliftover,
+  author = {Tretyakov, Konstantin},
+  title  = {pyliftover: Pure-python implementation of UCSC liftOver genome coordinate conversion},
+  year   = {2013},
+  url    = {https://github.com/konstantint/pyliftover}
+}
+```
+{% endraw %}
+
+### pysam and logomaker
+
+| Library | Extra | Where | Citation |
+|---|---|---|---|
+| [pysam](https://github.com/pysam-developers/pysam) / htslib (MIT) | `bam` | the `genomeblocks.bam` module (`coverage`, `pileup_counts`, `reference_seq`, `bam_to_bigwig`) and BAM tracks in `gb.browser` | Bonfield, J. K. et al. (2021). HTSlib: C library for reading/writing high-throughput sequencing data. *GigaScience* 10(2): giab007. doi: [10.1093/gigascience/giab007](https://doi.org/10.1093/gigascience/giab007) |
+| [logomaker](https://github.com/jbkinney/logomaker) (MIT) | `viz` | motif logos in `genomeblocks.motifs_draw` | Tareen, A. and Kinney, J. B. (2020). Logomaker: beautiful sequence logos in Python. *Bioinformatics* 36(7): 2272–2274. doi: [10.1093/bioinformatics/btz921](https://doi.org/10.1093/bioinformatics/btz921) |
+
+---
+
+## Methods genomeblocks reproduces
+
+These functions reimplement a published method in numpy and are checked against the reference tool (the test suite holds the comparisons). If you use one, cite the original method.
+
+| genomeblocks | Reproduces | Citation |
+|---|---|---|
+| `gb.fithichip` | FitHiChIP 11.0's peak-to-all loop model: coverage-bias regression, binomial test, BH, merging of adjacent loops | Bhattacharyya, S., Chandra, V., Vijayanand, P. and Ay, F. (2019). Identification of significant chromatin contacts from HiChIP data by FitHiChIP. *Nature Communications* 10: 4221. doi: [10.1038/s41467-019-11950-y](https://doi.org/10.1038/s41467-019-11950-y) |
+| `gb.fithichip` (its spline) | R's `smooth.spline(cv = TRUE)` | R Core Team. *R: A language and environment for statistical computing.* R Foundation for Statistical Computing, Vienna. [r-project.org](https://www.r-project.org/) |
+| `gb.maps` | MAPS: AND / XOR zero-truncated Poisson regression, its calls and clusters | Juric, I. et al. (2019). MAPS: Model-based analysis of long-range chromatin interactions from PLAC-seq and HiChIP experiments. *PLoS Computational Biology* 15(4): e1006982. doi: [10.1371/journal.pcbi.1006982](https://doi.org/10.1371/journal.pcbi.1006982) |
+| `gb.maps` (its fit) | VGAM's zero-truncated Poisson fit | Yee, T. W. (2015). *Vector Generalized Linear and Additive Models: With an Implementation in R.* Springer. doi: [10.1007/978-1-4939-2818-7](https://doi.org/10.1007/978-1-4939-2818-7) |
+| `gb.mustache` | Mustache 1.3.3's multi-scale loop detection | Roayaei Ardakany, A., Gezer, H. T., Lonardi, S. and Ay, F. (2020). Mustache: multi-scale detection of chromatin loops from Hi-C and Micro-C maps using scale-space representation. *Genome Biology* 21: 256. doi: [10.1186/s13059-020-02167-0](https://doi.org/10.1186/s13059-020-02167-0) |
+| `gb.hiccups` | Juicer's HiCCUPS: local backgrounds, lambda-chunk FDR, clustering, the resolution merge | Rao, S. S. P. et al. (2014). A 3D map of the human genome at kilobase resolution reveals principles of chromatin looping. *Cell* 159(7): 1665–1680. doi: [10.1016/j.cell.2014.11.021](https://doi.org/10.1016/j.cell.2014.11.021); Durand, N. C. et al. (2016). Juicer provides a one-click system for analyzing loop-resolution Hi-C experiments. *Cell Systems* 3(1): 95–98. doi: [10.1016/j.cels.2016.07.002](https://doi.org/10.1016/j.cels.2016.07.002) |
+| `Atlas.giggle`, `Loci.giggle` | GIGGLE's `search -s` score, odds ratio and Fisher test | Layer, R. M. et al. (2018). GIGGLE: a search engine for large-scale integrated genome analysis. *Nature Methods* 15: 123–126. doi: [10.1038/nmeth.4556](https://doi.org/10.1038/nmeth.4556) |
+| `signal.tmm`, `Expression.tmm` | edgeR's TMM normalisation (`calcNormFactors`), `cpm` and `filterByExpr` | Robinson, M. D. and Oshlack, A. (2010). A scaling normalization method for differential expression analysis of RNA-seq data. *Genome Biology* 11: R25. doi: [10.1186/gb-2010-11-3-r25](https://doi.org/10.1186/gb-2010-11-3-r25) |
+| `Expression.size_factors` | DESeq2's median-of-ratios size factors | Love, M. I., Huber, W. and Anders, S. (2014). Moderated estimation of fold change and dispersion for RNA-seq data with DESeq2. *Genome Biology* 15: 550. doi: [10.1186/s13059-014-0550-8](https://doi.org/10.1186/s13059-014-0550-8) |
+| `Expression.to_genes`, `Expression.make` | tximport's `summarizeToGene` | Soneson, C., Love, M. I. and Robinson, M. D. (2015). Differential analyses for RNA-seq: transcript-level estimates improve gene-level inferences. *F1000Research* 4: 1521. doi: [10.12688/f1000research.7563.1](https://doi.org/10.12688/f1000research.7563.1) |
+| `se.call_se`, `se.stitch_peaks` | ROSE: stitching, ranking by total signal, the knee | Whyte, W. A. et al. (2013). Master transcription factors and mediator establish super-enhancers at key cell identity genes. *Cell* 153(2): 307–319. doi: [10.1016/j.cell.2013.03.035](https://doi.org/10.1016/j.cell.2013.03.035); Lovén, J. et al. (2013). Selective inhibition of tumor oncogenes by disruption of super-enhancers. *Cell* 153(2): 320–334. doi: [10.1016/j.cell.2013.03.036](https://doi.org/10.1016/j.cell.2013.03.036) |
+| `bam.bam_to_bigwig` | deepTools `bamCoverage`: per-base or binned coverage, CPM / RPKM / BPM / RPGC | Ramírez, F. et al. (2016). deepTools2: a next generation web server for deep-sequencing data analysis. *Nucleic Acids Research* 44(W1): W160–W165. doi: [10.1093/nar/gkw257](https://doi.org/10.1093/nar/gkw257) |
+| `stats.bh` | R's `p.adjust(p, "BH")` | Benjamini, Y. and Hochberg, Y. (1995). Controlling the false discovery rate: a practical and powerful approach to multiple testing. *Journal of the Royal Statistical Society B* 57(1): 289–300. doi: [10.1111/j.2517-6161.1995.tb02031.x](https://doi.org/10.1111/j.2517-6161.1995.tb02031.x) |
+| `stats.fisher` | R's `fisher.test` on 2 × 2 tables (two-sided p by the probability rule) | R Core Team (as above) |
+
 ---
 
 ## Also used
 
 | Library | Where | Citation |
 |---|---|---|
-| [cooler](https://github.com/open2c/cooler) (MIT) | `Architecture.add_mcool`; chromosome sizes from a cooler in `Loci.tile` / `Genome.from_sizes` | Abdennur, N. and Mirny, L. A. (2020). Cooler: scalable storage for Hi-C data and other genomically labeled arrays. *Bioinformatics* 36(1): 311–316. doi: [10.1093/bioinformatics/btz540](https://doi.org/10.1093/bioinformatics/btz540) |
-| [pyBigWig](https://github.com/deeptools/pyBigWig) (MIT) | the `pybigwig` bigwig backend | Ramírez, F. et al. (2016). deepTools2: a next generation web server for deep-sequencing data analysis. *Nucleic Acids Research* 44(W1): W160–W165. doi: [10.1093/nar/gkw257](https://doi.org/10.1093/nar/gkw257) |
-| [pysam](https://github.com/pysam-developers/pysam) / htslib (MIT) | the `pysam` fasta backend; BAM pileups in `browser` and `gb.coverage` | Bonfield, J. K. et al. (2021). HTSlib: C library for reading/writing high-throughput sequencing data. *GigaScience* 10(2): giab007. doi: [10.1093/gigascience/giab007](https://doi.org/10.1093/gigascience/giab007) |
-| [Biopython](https://biopython.org/) (Biopython License) | the `biopython` motifs and fasta backends; `Library.to_biopython`, `load_motifs(Bio.motifs)`, `Loci.to_seqrecords` | Cock, P. J. A. et al. (2009). Biopython: freely available Python tools for computational molecular biology and bioinformatics. *Bioinformatics* 25(11): 1422–1423. doi: [10.1093/bioinformatics/btp163](https://doi.org/10.1093/bioinformatics/btp163) |
-| [SciPy](https://scipy.org/) (BSD-3) | the default `graph` backend when graph-tool is absent (sparse adjacency, components, PageRank); the power-law fit of `normalize`; Fisher tests in `Atlas` | Virtanen, P. et al. (2020). SciPy 1.0: fundamental algorithms for scientific computing in Python. *Nature Methods* 17: 261–272. doi: [10.1038/s41592-019-0686-2](https://doi.org/10.1038/s41592-019-0686-2) |
-| [pandas](https://pandas.pydata.org/) (BSD-3) | the fallback `tables` backend; `to_pandas()`; `gb.backends()` | McKinney, W. (2010). Data structures for statistical computing in Python. *Proceedings of the 9th Python in Science Conference*, 56–61. doi: [10.25080/Majora-92bf1922-00a](https://doi.org/10.25080/Majora-92bf1922-00a) |
 | [NumPy](https://numpy.org/) (BSD-3) | every table | Harris, C. R. et al. (2020). Array programming with NumPy. *Nature* 585: 357–362. doi: [10.1038/s41586-020-2649-2](https://doi.org/10.1038/s41586-020-2649-2) |
-| [edgeR](https://bioconductor.org/packages/edgeR/) (GPL) | the TMM algorithm vendored in `gb.tmm` | Robinson, M. D. and Oshlack, A. (2010). A scaling normalization method for differential expression analysis of RNA-seq data. *Genome Biology* 11: R25. doi: [10.1186/gb-2010-11-3-r25](https://doi.org/10.1186/gb-2010-11-3-r25) |
+| [SciPy](https://scipy.org/) (BSD-3) | the power-law fit of `Architecture.normalize`; sparse matrices of `to_scipy` / `from_scipy`; distributions and filters in the loop callers | Virtanen, P. et al. (2020). SciPy 1.0: fundamental algorithms for scientific computing in Python. *Nature Methods* 17: 261–272. doi: [10.1038/s41592-019-0686-2](https://doi.org/10.1038/s41592-019-0686-2) |
+| [pandas](https://pandas.pydata.org/) (BSD-3) | `to_pandas()` and the frames calls return | McKinney, W. (2010). Data structures for statistical computing in Python. *Proceedings of the 9th Python in Science Conference*, 56–61. doi: [10.25080/Majora-92bf1922-00a](https://doi.org/10.25080/Majora-92bf1922-00a) |
+| [Matplotlib](https://matplotlib.org/) (PSF-based) | `browser`, `plot_heatmap`, `plot_profiles`, `compare_heatmap`, `Architecture.draw` and the motif figures | Hunter, J. D. (2007). Matplotlib: A 2D graphics environment. *Computing in Science & Engineering* 9(3): 90–95. doi: [10.1109/MCSE.2007.55](https://doi.org/10.1109/MCSE.2007.55) |
+| [Biopython](https://biopython.org/) (Biopython License) | `load_motifs` reads `Bio.motifs` objects | Cock, P. J. A. et al. (2009). Biopython: freely available Python tools for computational molecular biology and bioinformatics. *Bioinformatics* 25(11): 1422–1423. doi: [10.1093/bioinformatics/btp163](https://doi.org/10.1093/bioinformatics/btp163) |
 | [igv.js](https://github.com/igvteam/igv.js) (MIT) | `gb.igv_html` loads igv.js from a CDN or a local file | Robinson, J. T. et al. (2023). igv.js: an embeddable JavaScript implementation of the Integrative Genomics Viewer (IGV). *Bioinformatics* 39(1): btac830. doi: [10.1093/bioinformatics/btac830](https://doi.org/10.1093/bioinformatics/btac830) |
 
 ---
 
 ## At-a-glance map
 
-| Family / module | Default | Other engines and targets |
+| Family / module | Runs on | Also uses |
 |---|---|---|
-| [Loci]({{ '/guide/loci/' | relative_url }}) — intervals | genomeblocks (numpy) | cgranges, ncls, bioframe, pyranges, bedtools; pandas, polars, Arrow, AnnData, pyliftover |
-| [Genes]({{ '/guide/genes/' | relative_url }}) — annotation tables | polars / pandas parsing | the interval engines above; PyRanges frames in |
-| [Architecture]({{ '/guide/architecture/' | relative_url }}) — contact networks | graph-tool, else scipy | igraph, networkx, AnnData; cooler for Hi-C weights |
-| [Signal]({{ '/guide/signal/' | relative_url }}) — bigWig cubes | pybigtools | pyBigWig, the pure-Python reader; xarray, AnnData out; edgeR TMM |
-| [Motifs]({{ '/guide/motifs/' | relative_url }}) — PSSM scanning | MOODS, else lightmotif (`genomeblocks[motifs]` / `[lightmotif]`) | Biopython; FASTA via genomeblocks, pysam, pyfaidx, Biopython |
+| [Loci]({{ '/guide/loci/' | relative_url }}) — intervals | genomeblocks' numpy kernels | polars (reading); frames from pandas, polars, Arrow, bioframe, PyRanges, pybedtools, AnnData; pyliftover |
+| [Genes]({{ '/guide/genes/' | relative_url }}) — annotation tables | polars (reading), the interval kernels | pybigtools for `bw=` |
+| [Expression]({{ '/guide/expression/' | relative_url }}) — RNA-seq tables | polars (reading) | the edgeR, DESeq2 and tximport methods above |
+| [Architecture]({{ '/guide/architecture/' | relative_url }}) — contact networks | graph-tool | cooler through `Contacts`; scipy |
+| Loop callers | numpy / scipy | cooler through `Contacts`; polars for pairs files |
+| [Signal]({{ '/guide/signal/' | relative_url }}) — bigWig cubes | pybigtools | matplotlib; xarray, AnnData out; edgeR TMM |
+| [Motifs]({{ '/guide/motifs/' | relative_url }}) — PSSM scanning | lightmotif | genomeblocks' FASTA readers; logomaker for logos |
 | [Browser]({{ '/guide/browser/' | relative_url }}) — views | matplotlib | pysam for BAM tracks; igv.js for `igv_html` |
-| [Atlas]({{ '/guide/atlas/' | relative_url }}) — enrichment | genomeblocks (scipy sparse) | — |
+| [Atlas]({{ '/guide/atlas/' | relative_url }}) — enrichment | genomeblocks' interval index | polars (reading); `stats.fisher` |
 
 ---
 

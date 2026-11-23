@@ -1,128 +1,211 @@
-<svg class="gbd" viewBox="0 0 880 318" role="img" aria-label="Genes.make reads GTF lines into three row-aligned tables: genes, transcripts (gene = the gene&#x27;s row) and features (kind, transcript = the transcript&#x27;s row); every table is a Loci with 0-based starts, so start − 1 is applied once while parsing." xmlns="http://www.w3.org/2000/svg">
-<rect class="bx dark" x="20" y="20" width="300" height="278" rx="8"></rect>
-<text class="cap" x="36" y="42">GTF LINES · 1-BASED, CLOSED</text>
-<text class="m w" x="36" y="68">gene</text>
-<text class="ms w2" x="146" y="68">chr8  127735434  +</text>
-<text class="m w" x="304" y="68" text-anchor="end">MYC</text>
-<text class="m w" x="36" y="88">transcript</text>
-<text class="ms w2" x="146" y="88">chr8  127735434  +</text>
-<text class="m w" x="304" y="88" text-anchor="end">T1</text>
-<text class="m w" x="36" y="108">exon</text>
-<text class="ms w2" x="146" y="108">chr8  127735434  +</text>
-<text class="m w" x="304" y="108" text-anchor="end">T1 #1</text>
-<text class="m w" x="36" y="128">five_prime_UTR</text>
-<text class="ms w2" x="146" y="128">chr8  127735434  +</text>
-<text class="m w" x="304" y="128" text-anchor="end">T1</text>
-<text class="m w" x="36" y="148">CDS</text>
-<text class="ms w2" x="146" y="148">chr8  127736231  +</text>
-<text class="m w" x="304" y="148" text-anchor="end">T1</text>
-<text class="m w" x="36" y="168">exon</text>
-<text class="ms w2" x="146" y="168">chr8  127740396  +</text>
-<text class="m w" x="304" y="168" text-anchor="end">T1 #2</text>
-<text class="m w" x="36" y="188">transcript</text>
-<text class="ms w2" x="146" y="188">chr8  127736623  +</text>
-<text class="m w" x="304" y="188" text-anchor="end">T2</text>
-<text class="m w" x="36" y="208">exon</text>
-<text class="ms w2" x="146" y="208">chr8  127736623  +</text>
-<text class="m w" x="304" y="208" text-anchor="end">T2 #1</text>
-<text class="m w" x="36" y="228">…</text>
-<text class="ms w2" x="146" y="228"></text>
-<text class="m w" x="304" y="228" text-anchor="end"></text>
-<text class="s w2" x="36" y="268">polars (else pandas) parses the file;</text>
-<text class="s w2" x="36" y="284">joins on gene_id / transcript_id give the links</text>
-<polyline class="ln" points="322,150 352,150"/>
-<polygon class="hd" points="356.0,150.0 349.8,153.3 349.8,146.7"/>
-<text class="ms" x="339" y="138" text-anchor="middle">make</text>
-<rect class="bx navy" x="360" y="20" width="520" height="52" rx="8"></rect>
-<text class="t" x="370" y="37">genes</text>
-<text class="s" x="372" y="54">row</text>
-<text class="s" x="406" y="54">chrom</text>
-<text class="s" x="452" y="54">start</text>
-<text class="s" x="534" y="54">end</text>
-<text class="s" x="616" y="54">±</text>
-<text class="s" x="640" y="54">gene_id</text>
-<text class="s" x="710" y="54">gene_name</text>
-<text class="s" x="786" y="54">gene_type</text>
-<text class="m" x="372" y="72">0</text>
-<text class="m" x="406" y="72">chr8</text>
-<text class="m" x="452" y="72">127735433</text>
-<text class="m" x="534" y="72">127742951</text>
-<text class="m" x="616" y="72">+</text>
-<text class="m" x="640" y="72">ENSG…</text>
-<text class="m" x="710" y="72">MYC</text>
-<text class="m" x="786" y="72">protein_coding</text>
-<text class="s" x="370" y="86">0-based: 127735434 − 1 · TSS = start on &#x27;+&#x27;, end − 1 on &#x27;−&#x27;</text>
-<rect class="bx navy" x="360" y="104" width="436" height="72" rx="8"></rect>
-<text class="t" x="370" y="121">transcripts</text>
-<text class="s" x="372" y="138">row</text>
-<text class="s" x="406" y="138">chrom</text>
-<text class="s" x="452" y="138">start</text>
-<text class="s" x="534" y="138">end</text>
-<text class="s" x="616" y="138">±</text>
-<text class="s" x="640" y="138">transcript_id</text>
-<text class="s" x="736" y="138">gene →</text>
-<text class="m" x="372" y="156">0</text>
-<text class="m" x="406" y="156">chr8</text>
-<text class="m" x="452" y="156">127735433</text>
-<text class="m" x="534" y="156">127742951</text>
-<text class="m" x="616" y="156">+</text>
-<text class="m" x="640" y="156">T1</text>
-<text class="m" x="736" y="156">0</text>
-<text class="m" x="372" y="176">1</text>
-<text class="m" x="406" y="176">chr8</text>
-<text class="m" x="452" y="176">127736622</text>
-<text class="m" x="534" y="176">127742951</text>
-<text class="m" x="616" y="176">+</text>
-<text class="m" x="640" y="176">T2</text>
-<text class="m" x="736" y="176">0</text>
-<rect class="bx navy" x="360" y="196" width="500" height="112" rx="8"></rect>
-<text class="t" x="370" y="213">features</text>
-<text class="s" x="372" y="230">row</text>
-<text class="s" x="406" y="230">chrom</text>
-<text class="s" x="452" y="230">start</text>
-<text class="s" x="534" y="230">end</text>
-<text class="s" x="616" y="230">±</text>
-<text class="s" x="640" y="230">kind</text>
-<text class="s" x="684" y="230">transcript →</text>
-<text class="s" x="772" y="230">exon_number</text>
-<text class="m" x="372" y="248">0</text>
-<text class="m" x="406" y="248">chr8</text>
-<text class="m" x="452" y="248">127735433</text>
-<text class="m" x="534" y="248">127736230</text>
-<text class="m" x="616" y="248">+</text>
-<text class="m" x="640" y="248">exon</text>
-<text class="m" x="684" y="248">0</text>
-<text class="m" x="772" y="248">1</text>
-<text class="m" x="372" y="268">1</text>
-<text class="m" x="406" y="268">chr8</text>
-<text class="m" x="452" y="268">127735433</text>
-<text class="m" x="534" y="268">127735582</text>
-<text class="m" x="616" y="268">+</text>
-<text class="m" x="640" y="268">5UTR</text>
-<text class="m" x="684" y="268">0</text>
-<text class="m" x="772" y="268">1</text>
-<text class="m" x="372" y="288">2</text>
-<text class="m" x="406" y="288">chr8</text>
-<text class="m" x="452" y="288">127736230</text>
-<text class="m" x="534" y="288">127736623</text>
-<text class="m" x="616" y="288">+</text>
-<text class="m" x="640" y="288">CDS</text>
-<text class="m" x="684" y="288">0</text>
-<text class="m" x="772" y="288">1</text>
-<text class="m" x="372" y="308">3</text>
-<text class="m" x="406" y="308">chr8</text>
-<text class="m" x="452" y="308">127736622</text>
-<text class="m" x="534" y="308">127737000</text>
-<text class="m" x="616" y="308">+</text>
-<text class="m" x="640" y="308">exon</text>
-<text class="m" x="684" y="308">1</text>
-<text class="m" x="772" y="308">1</text>
-<path class="ln navy" d="M760,150 C806,150 806,66 404,66"/>
-<polygon class="hd navy" points="404.0,66.0 409.3,63.2 409.3,68.8"/>
-<path class="ln navy thin" d="M760,170 C806,170 806,66 404,66"/>
-<path class="ln navy thin" d="M706,246 C744,246 744,156 404,156"/>
-<path class="ln navy thin" d="M706,306 C750,306 750,176 404,176"/>
-<polygon class="hd navy" points="404.0,156.0 409.3,153.2 409.3,158.8"/>
-<polygon class="hd navy" points="404.0,176.0 409.3,173.2 409.3,178.8"/>
-<text class="s" x="370" y="316">links are row numbers: transcripts[&#x27;gene&#x27;][k] indexes the genes table, features[&#x27;transcript&#x27;][j] the transcripts table</text>
+<svg class="gbd" viewBox="0 0 940 500" role="img" aria-label="Genes.make reads a GTF with polars into three record tables, genes, transcripts and links, whose pointer columns hold row numbers into three Loci of distinct intervals, spans, tss and features, on one Genome; records that share an interval point to the same row." xmlns="http://www.w3.org/2000/svg">
+<rect class="bx dark" x="20" y="12" width="404" height="26" rx="8"></rect>
+<text class="m w" x="32" y="29">chr1  x  gene  1001  5000  .  +  .  gene_id &quot;G1&quot;; …</text>
+<polyline class="ln" points="430,25 458,25"/>
+<polygon class="hd" points="462.0,25.0 455.8,28.3 455.8,21.7"/>
+<text class="s" x="470" y="29">Genes.make, read with polars: start − 1, end kept, each interval once</text>
+<text class="cap" x="20" y="62">RECORD TABLES · PROPS OF NUMPY COLUMNS</text>
+<text class="cap" x="650" y="62">INTERVAL TABLES · LOCI ON ONE GENOME</text>
+<rect class="bx navy" x="20" y="72" width="380" height="107" rx="8"></rect>
+<text class="t" x="30" y="90">genes</text>
+<text class="s" x="390" y="90" text-anchor="end">Props · 3 records</text>
+<text class="s" x="32" y="106">row</text>
+<text class="ms" x="32" y="135">0</text>
+<text class="ms" x="32" y="152">1</text>
+<text class="ms" x="32" y="169">2</text>
+<text class="s" x="66" y="106">gene_id</text>
+<text class="m" x="66" y="135">G1</text>
+<text class="m" x="66" y="152">G2</text>
+<text class="m" x="66" y="169">G3</text>
+<text class="s" x="128" y="106">gene_name</text>
+<text class="m" x="128" y="135">GENE_A</text>
+<text class="m" x="128" y="152">GENE_B</text>
+<text class="m" x="128" y="169">GENE_C</text>
+<text class="s" x="214" y="106">strand</text>
+<text class="m" x="214" y="135">+</text>
+<text class="m" x="214" y="152">−</text>
+<text class="m" x="214" y="169">+</text>
+<text class="s ink-navy" x="268" y="106">tss</text>
+<text class="ms" x="268" y="119">→ tss</text>
+<text class="m" x="268" y="135">0</text>
+<text class="m" x="268" y="152">1</text>
+<text class="m" x="268" y="169">2</text>
+<text class="s ink-navy" x="312" y="106">span</text>
+<text class="ms" x="312" y="119">→ spans</text>
+<rect class="bx hl" x="308" y="123" width="22" height="16" rx="3"></rect>
+<text class="m" x="312" y="135">0</text>
+<text class="m" x="312" y="152">1</text>
+<text class="m" x="312" y="169">2</text>
+<rect class="bx navy" x="20" y="193" width="380" height="124" rx="8"></rect>
+<text class="t" x="30" y="211">transcripts</text>
+<text class="s" x="390" y="211" text-anchor="end">Props · 4 records</text>
+<text class="s" x="32" y="227">row</text>
+<text class="ms" x="32" y="256">0</text>
+<text class="ms" x="32" y="273">1</text>
+<text class="ms" x="32" y="290">2</text>
+<text class="ms" x="32" y="307">3</text>
+<text class="s" x="66" y="227">transcript_id</text>
+<text class="m" x="66" y="256">T1</text>
+<text class="m" x="66" y="273">T1b</text>
+<text class="m" x="66" y="290">T2</text>
+<text class="m" x="66" y="307">T3</text>
+<text class="s ink-navy" x="174" y="227">gene</text>
+<text class="ms" x="174" y="240">→ genes</text>
+<text class="m" x="174" y="256">0</text>
+<text class="m" x="174" y="273">0</text>
+<text class="m" x="174" y="290">1</text>
+<text class="m" x="174" y="307">2</text>
+<text class="s ink-navy" x="236" y="227">tss</text>
+<text class="ms" x="236" y="240">→ tss</text>
+<text class="m" x="236" y="256">0</text>
+<text class="m" x="236" y="273">3</text>
+<text class="m" x="236" y="290">1</text>
+<text class="m" x="236" y="307">2</text>
+<text class="s ink-navy" x="280" y="227">span</text>
+<text class="ms" x="280" y="240">→ spans</text>
+<rect class="bx hl" x="276" y="244" width="22" height="16" rx="3"></rect>
+<text class="m" x="280" y="256">0</text>
+<text class="m" x="280" y="273">3</text>
+<text class="m" x="280" y="290">1</text>
+<text class="m" x="280" y="307">2</text>
+<rect class="bx navy" x="20" y="331" width="380" height="141" rx="8"></rect>
+<text class="t" x="30" y="349">links</text>
+<text class="s" x="390" y="349" text-anchor="end">Props · 13 records, first 5</text>
+<text class="s" x="32" y="365">row</text>
+<text class="ms" x="32" y="394">0</text>
+<text class="ms" x="32" y="411">1</text>
+<text class="ms" x="32" y="428">2</text>
+<text class="ms" x="32" y="445">3</text>
+<text class="ms" x="32" y="462">4</text>
+<text class="s ink-navy" x="66" y="365">transcript</text>
+<text class="ms" x="66" y="378">→ transcripts</text>
+<text class="m" x="66" y="394">0</text>
+<text class="m" x="66" y="411">0</text>
+<text class="m" x="66" y="428">0</text>
+<text class="m" x="66" y="445">0</text>
+<text class="m" x="66" y="462">0</text>
+<text class="s" x="156" y="365">kind</text>
+<text class="s" x="156" y="394"><tspan class="m">0</tspan><tspan class="ms"> exon</tspan></text>
+<text class="s" x="156" y="411"><tspan class="m">0</tspan><tspan class="ms"> exon</tspan></text>
+<text class="s" x="156" y="428"><tspan class="m">0</tspan><tspan class="ms"> exon</tspan></text>
+<text class="s" x="156" y="445"><tspan class="m">1</tspan><tspan class="ms"> CDS</tspan></text>
+<text class="s" x="156" y="462"><tspan class="m">1</tspan><tspan class="ms"> CDS</tspan></text>
+<text class="s" x="226" y="365">exon_number</text>
+<text class="m" x="226" y="394">1</text>
+<text class="m" x="226" y="411">2</text>
+<text class="m" x="226" y="428">3</text>
+<text class="m" x="226" y="445">1</text>
+<text class="m" x="226" y="462">2</text>
+<text class="s ink-navy" x="322" y="365">feature</text>
+<text class="ms" x="322" y="378">→ features</text>
+<text class="m" x="322" y="394">0</text>
+<rect class="bx hl" x="318" y="399" width="22" height="16" rx="3"></rect>
+<text class="m" x="322" y="411">1</text>
+<text class="m" x="322" y="428">2</text>
+<text class="m" x="322" y="445">3</text>
+<rect class="bx hl" x="318" y="450" width="22" height="16" rx="3"></rect>
+<text class="m" x="322" y="462">1</text>
+<rect class="bx green" x="650" y="72" width="270" height="111" rx="8"></rect>
+<text class="t" x="660" y="90">spans</text>
+<text class="s" x="910" y="90" text-anchor="end">Loci · 4 rows</text>
+<rect class="bx hl" x="656" y="110" width="258" height="16" rx="3"></rect>
+<text class="s" x="662" y="106">row</text>
+<text class="ms" x="662" y="122">0</text>
+<text class="ms" x="662" y="139">1</text>
+<text class="ms" x="662" y="156">2</text>
+<text class="ms" x="662" y="173">3</text>
+<text class="s" x="696" y="106">chrom</text>
+<text class="m" x="696" y="122">chr1</text>
+<text class="m" x="696" y="139">chr1</text>
+<text class="m" x="696" y="156">chr2</text>
+<text class="m" x="696" y="173">chr1</text>
+<text class="s" x="748" y="106">start</text>
+<text class="m" x="748" y="122">1000</text>
+<text class="m" x="748" y="139">10000</text>
+<text class="m" x="748" y="156">20000</text>
+<text class="m" x="748" y="173">2000</text>
+<text class="s" x="810" y="106">end</text>
+<text class="m" x="810" y="122">5000</text>
+<text class="m" x="810" y="139">11000</text>
+<text class="m" x="810" y="156">30000</text>
+<text class="m" x="810" y="173">5000</text>
+<text class="s" x="872" y="106">strand</text>
+<text class="m" x="872" y="122">+</text>
+<text class="m" x="872" y="139">−</text>
+<text class="m" x="872" y="156">+</text>
+<text class="m" x="872" y="173">+</text>
+<rect class="bx green" x="650" y="198" width="270" height="111" rx="8"></rect>
+<text class="t" x="660" y="216">tss</text>
+<text class="s" x="910" y="216" text-anchor="end">Loci · 4 rows of 1 bp</text>
+<text class="s" x="662" y="232">row</text>
+<text class="ms" x="662" y="248">0</text>
+<text class="ms" x="662" y="265">1</text>
+<text class="ms" x="662" y="282">2</text>
+<text class="ms" x="662" y="299">3</text>
+<text class="s" x="696" y="232">chrom</text>
+<text class="m" x="696" y="248">chr1</text>
+<text class="m" x="696" y="265">chr1</text>
+<text class="m" x="696" y="282">chr2</text>
+<text class="m" x="696" y="299">chr1</text>
+<text class="s" x="748" y="232">start</text>
+<text class="m" x="748" y="248">1000</text>
+<text class="m" x="748" y="265">10999</text>
+<text class="m" x="748" y="282">20000</text>
+<text class="m" x="748" y="299">2000</text>
+<text class="s" x="810" y="232">end</text>
+<text class="m" x="810" y="248">1001</text>
+<text class="m" x="810" y="265">11000</text>
+<text class="m" x="810" y="282">20001</text>
+<text class="m" x="810" y="299">2001</text>
+<text class="s" x="872" y="232">strand</text>
+<text class="m" x="872" y="248">+</text>
+<text class="m" x="872" y="265">−</text>
+<text class="m" x="872" y="282">+</text>
+<text class="m" x="872" y="299">+</text>
+<rect class="bx green" x="650" y="324" width="270" height="128" rx="8"></rect>
+<text class="t" x="660" y="342">features</text>
+<text class="s" x="910" y="342" text-anchor="end">Loci · 12 rows, first 5</text>
+<rect class="bx hl" x="656" y="379" width="258" height="16" rx="3"></rect>
+<text class="s" x="662" y="358">row</text>
+<text class="ms" x="662" y="374">0</text>
+<text class="ms" x="662" y="391">1</text>
+<text class="ms" x="662" y="408">2</text>
+<text class="ms" x="662" y="425">3</text>
+<text class="ms" x="662" y="442">4</text>
+<text class="s" x="696" y="358">chrom</text>
+<text class="m" x="696" y="374">chr1</text>
+<text class="m" x="696" y="391">chr1</text>
+<text class="m" x="696" y="408">chr1</text>
+<text class="m" x="696" y="425">chr1</text>
+<text class="m" x="696" y="442">chr1</text>
+<text class="s" x="748" y="358">start</text>
+<text class="m" x="748" y="374">1000</text>
+<text class="m" x="748" y="391">2000</text>
+<text class="m" x="748" y="408">4000</text>
+<text class="m" x="748" y="425">1100</text>
+<text class="m" x="748" y="442">4000</text>
+<text class="s" x="810" y="358">end</text>
+<text class="m" x="810" y="374">1200</text>
+<text class="m" x="810" y="391">2500</text>
+<text class="m" x="810" y="408">5000</text>
+<text class="m" x="810" y="425">1200</text>
+<text class="m" x="810" y="442">4300</text>
+<text class="s" x="872" y="358">strand</text>
+<text class="m" x="872" y="374">+</text>
+<text class="m" x="872" y="391">+</text>
+<text class="m" x="872" y="408">+</text>
+<text class="m" x="872" y="425">+</text>
+<text class="m" x="872" y="442">+</text>
+<path class="ln navy" d="M330,131 L400,131 C525.0,131 525.0,118 644,118"/>
+<polygon class="hd navy" points="650.0,118.0 643.8,121.3 643.8,114.7"/>
+<path class="ln navy" d="M298,252 L400,252 C525.0,252 525.0,118 644,118"/>
+<polygon class="hd navy" points="650.0,118.0 643.8,121.3 643.8,114.7"/>
+<path class="ln navy" d="M340,407 L400,407 C525.0,407 525.0,387 644,387"/>
+<polygon class="hd navy" points="650.0,387.0 643.8,390.3 643.8,383.7"/>
+<path class="ln navy" d="M340,458 L400,458 C525.0,458 525.0,387 644,387"/>
+<polygon class="hd navy" points="650.0,387.0 643.8,390.3 643.8,383.7"/>
+<text class="s" x="525" y="98" text-anchor="middle">GENE_A and T1 share</text>
+<text class="s" x="525" y="112" text-anchor="middle">spans row 0</text>
+<text class="s" x="525" y="470" text-anchor="middle">an exon of T1 and a CDS piece</text>
+<text class="s" x="525" y="484" text-anchor="middle">share features row 1</text>
 </svg>
