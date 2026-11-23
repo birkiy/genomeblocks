@@ -17,16 +17,37 @@ and a featureCounts matrix of the summed gene counts.
                  filterByExpr — max |Δ|, disagreements
   featurecounts  one gene x sample file: genomeblocks vs R read.delim /
                  data.table::fread
+  real           real RNA-seq: every TMM option (default, each ref=, two trim
+                 settings, lib_size= on the filterByExpr-kept genes), CPM and
+                 log-CPM (prior 0.5 / 2 / 5, raw and TMM), filter_by_expr (no
+                 group, group, normalised library sizes, non-default cut-offs),
+                 DESeq2 size factors (estimateSizeFactorsForMatrix and
+                 estimateSizeFactors on a DESeqDataSet) on gene count matrices;
+                 Expression.make / align / to_genes against tximport (txOut)
+                 and summarizeToGene for each countsFromAbundance rule on
+                 transcript quantifications — sizes, shared rows, max |Δ|,
+                 max relative Δ, Spearman, the cell of the largest Δ, timings.
 
 R: GB_RSCRIPT="/path/Rscript:/other/Rscript" (default: Rscript on PATH); each
 R step runs on the first Rscript that has its packages, and is skipped (and
 listed) otherwise. GB_BENCH_EXPR="20000x6,60000x24" picks the sizes and
 GB_BENCH_PARTS="normalise,featurecounts" re-runs some parts (rows of the
 other parts already in results/expression.json are kept).
+
+The real part reads a JSON sample sheet named by GB_EXPR_REAL (kept outside
+the repository; results store only its names and descriptions):
+  {"count_sets": [{"name", "source", "path" (gene id + sample columns, a
+                   featureCounts table included), "group" (one label per
+                   sample column, or null)}],
+   "tx_sets":    [{"name", "source", "type" (salmon / rsem / kallisto),
+                   "files" ({sample: path}), "gtf"}]}
+Both sides read the same files; the transcript-to-gene table R gets is the
+one of the Genes parsed from "gtf".
 """
 from __future__ import annotations
 
 import json
+import math
 import os
 import shutil
 import subprocess
@@ -44,8 +65,12 @@ EXPR = DATA / "expression"
 EXPR.mkdir(parents=True, exist_ok=True)
 SIZES = [tuple(int(v) for v in s.split("x"))
          for s in os.environ.get("GB_BENCH_EXPR", "20000x6,60000x24,60000x96").split(",")]
-PARTS = set(os.environ.get("GB_BENCH_PARTS", "read,align,to_genes,normalise,featurecounts").split(","))
+PARTS = set(os.environ.get("GB_BENCH_PARTS", "read,align,to_genes,normalise,featurecounts,real").split(","))
 RSCRIPTS = [p for p in os.environ.get("GB_RSCRIPT", "Rscript").split(":") if p]
+REAL = os.environ.get("GB_EXPR_REAL")                    # JSON sample sheet of the real data (outside the repo)
+REAL_REPS = 3
+PRIORS = (0.5, 2, 5)
+TOL = 1e-9                                              # |gb - R| <= TOL * max(|R|, 1) counts as agreement
 
 # ── R side ──────────────────────────────────────────────────────────────────
 
@@ -116,6 +141,106 @@ fc <- file.path(dir, "featureCounts.txt")
 out$fc_read_delim <- tm(function() read.delim(fc, comment.char = "#", check.names = FALSE), reps)
 out$fc_fread <- tm(function() fread(fc, skip = 1), reps)
 writeLines(jsonlite::toJSON(out, auto_unbox = TRUE, digits = NA), file.path(outdir, "edger.json"))
+'''
+
+# real data: every value goes through little-endian float64 files (exact), ids through text files
+R_REAL = r'''
+suppressMessages({ library(edgeR); library(DESeq2); library(tximport); library(jsonlite) })
+args <- commandArgs(TRUE)
+job <- fromJSON(args[1], simplifyVector = FALSE)
+reps <- as.integer(job$reps)
+tm <- function(f) { ts <- numeric(reps); for (i in seq_len(reps)) ts[i] <- system.time(f())[["elapsed"]]; ts }
+wb <- function(v, o, name) { con <- file(file.path(o, paste0(name, ".bin")), "wb"); writeBin(as.double(v), con, size = 8L, endian = "little"); close(con) }
+# edgeR >= 4 says "calcNormFactors has been renamed to normLibSizes" on every call; same function
+calcNormFactors <- function(...) suppressMessages(edgeR::calcNormFactors(...))
+out <- list(versions = list(R = R.version.string), counts = list(), tx = list())
+for (p in c("edgeR", "limma", "DESeq2", "tximport", "readr", "jsonlite")) out$versions[[p]] <- as.character(packageVersion(p))
+
+read_counts <- function(path) {
+  head <- readLines(path, n = 20L)
+  skip <- 0L
+  while (skip < length(head) && startsWith(head[skip + 1L], "#")) skip <- skip + 1L
+  t <- read.delim(path, skip = skip, check.names = FALSE, stringsAsFactors = FALSE, quote = "")
+  num <- vapply(t, is.numeric, TRUE)
+  num[1] <- FALSE
+  if (ncol(t) >= 6 && all(names(t)[2:6] == c("Chr", "Start", "End", "Strand", "Length"))) num[1:6] <- FALSE
+  x <- as.matrix(t[, num, drop = FALSE])
+  storage.mode(x) <- "double"
+  rownames(x) <- as.character(t[[1]])
+  x
+}
+
+for (cs in job$count_sets) {
+  o <- cs$out
+  x <- read_counts(cs$path)
+  writeLines(rownames(x), file.path(o, "ids.txt"))
+  writeLines(colnames(x), file.path(o, "samples.txt"))
+  wb(x, o, "counts")
+  T <- list()
+  T$tmm <- tm(function() calcNormFactors(x))
+  wb(calcNormFactors(x), o, "tmm")
+  for (k in seq_len(ncol(x))) wb(calcNormFactors(x, refColumn = k), o, paste0("tmm_ref", k - 1L))
+  wb(calcNormFactors(x, logratioTrim = 0.2, sumTrim = 0.1), o, "tmm_trim_0.2_0.1")
+  wb(calcNormFactors(x, logratioTrim = 0.4, sumTrim = 0), o, "tmm_trim_0.4_0")
+  T$size_factors <- tm(function() estimateSizeFactorsForMatrix(x))
+  wb(estimateSizeFactorsForMatrix(x), o, "size_factors")
+  T$cpm <- tm(function() cpm(x))
+  wb(cpm(x), o, "cpm")
+  for (p in job$priors) wb(cpm(x, log = TRUE, prior.count = p), o, paste0("log_cpm_p", p))
+  group <- if (is.null(cs$group)) NULL else factor(unlist(cs$group))
+  y <- calcNormFactors(DGEList(x, group = group))
+  wb(cpm(y), o, "cpm_tmm")
+  T$log_cpm_tmm <- tm(function() cpm(y, log = TRUE))
+  for (p in job$priors) wb(cpm(y, log = TRUE, prior.count = p), o, paste0("log_cpm_tmm_p", p))
+  T$filter_nogroup <- tm(function() suppressMessages(filterByExpr(x)))
+  keep <- suppressMessages(filterByExpr(x))
+  wb(keep, o, "filter_nogroup")
+  wb(filterByExpr(y), o, "filter_dgelist")
+  if (!is.null(group)) {
+    T$filter_group <- tm(function() filterByExpr(x, group = group))
+    keep <- filterByExpr(x, group = group)
+    wb(keep, o, "filter_group")
+    wb(filterByExpr(x, group = group, min.count = 5, min.total.count = 10, large.n = 3, min.prop = 0.5), o, "filter_custom")
+  }
+  wb(keep, o, "kept")
+  wb(calcNormFactors(x[keep, , drop = FALSE], lib.size = colSums(x)), o, "tmm_kept_libsize")
+  if (all(x == round(x))) {
+    dds <- suppressMessages(DESeqDataSetFromMatrix(x, DataFrame(group = if (is.null(group)) factor(rep("a", ncol(x))) else group),
+                                                   if (is.null(group)) ~ 1 else ~ group))
+    T$size_factors_dds <- tm(function() estimateSizeFactors(dds))
+    wb(sizeFactors(estimateSizeFactors(dds)), o, "size_factors_dds")
+  }
+  out$counts[[cs$key]] <- T
+}
+
+for (ts in job$tx_sets) {
+  o <- ts$out
+  files <- unlist(ts$files)
+  iab <- isTRUE(ts$ignore_after_bar)
+  tx2gene <- read.delim(ts$tx2gene, header = FALSE, col.names = c("tx", "gene"), stringsAsFactors = FALSE, quote = "")
+  # dropInfReps: tximport otherwise looks for kallisto's bootstrap HDF5 next to abundance.tsv (needs rhdf5)
+  rd <- function() suppressMessages(tximport(files, type = ts$type, txOut = TRUE, dropInfReps = TRUE))
+  T <- list()
+  T$read <- tm(rd)
+  txi <- rd()
+  ids <- rownames(txi$counts)
+  writeLines(ids, file.path(o, "tx_ids.txt"))
+  wb(txi$counts, o, "tx_counts"); wb(txi$abundance, o, "tx_abundance"); wb(txi$length, o, "tx_length")
+  key <- if (iab) sub("\\|.*", "", ids) else ids
+  T$tx_not_in_tx2gene <- sum(!key %in% tx2gene$tx)
+  for (cfa in c("no", "scaledTPM", "lengthScaledTPM")) {
+    f <- function() suppressMessages(summarizeToGene(txi, tx2gene, ignoreAfterBar = iab, countsFromAbundance = cfa))
+    T[[paste0("summarize_", cfa)]] <- tm(f)
+    g <- f()
+    writeLines(rownames(g$counts), file.path(o, paste0("gene_ids_", cfa, ".txt")))
+    wb(g$counts, o, paste0("gene_counts_", cfa)); wb(g$abundance, o, paste0("gene_abundance_", cfa))
+    wb(g$length, o, paste0("gene_length_", cfa))
+  }
+  T$end_to_end <- tm(function() suppressMessages(tximport(files, type = ts$type, tx2gene = tx2gene, ignoreAfterBar = iab,
+                                                          countsFromAbundance = "lengthScaledTPM", dropInfReps = TRUE)))
+  out$tx[[ts$key]] <- T
+}
+writeLines(toJSON(out, auto_unbox = TRUE, digits = NA), job$result)
 '''
 
 
@@ -233,6 +358,282 @@ def diff(a, b):
     return {"max_abs_diff": float(d.max()), "max_rel_diff": float(rel.max()), "agrees": bool(d.max() < 1e-6)}
 
 
+# ── real data ────────────────────────────────────────────────────────────────
+
+def _bin(path, shape=None):
+    v = np.fromfile(path, dtype="<f8")
+    return v if shape is None else v.reshape(shape, order="F")         # R writes column-major
+
+
+def _lines(path):
+    return Path(path).read_text().splitlines()
+
+
+def _slug(name):
+    return "".join(c if c.isalnum() else "_" for c in name).strip("_").lower()
+
+
+def compare(a, b, ids=None) -> dict:
+    """genomeblocks ``a`` against R ``b`` (same shape): largest absolute and
+    relative difference over the cells finite on both sides (relative where R
+    is not 0), cells finite or zero on one side only, Spearman's rho, the cell
+    of the largest difference, and agreement within TOL."""
+    from scipy.stats import spearmanr
+    a, b = np.asarray(a, float), np.asarray(b, float)
+    if a.shape != b.shape:
+        return {"shape_gb": list(a.shape), "shape_r": list(b.shape), "agrees": False}
+    fa, fb = np.isfinite(a), np.isfinite(b)
+    ok = fa & fb
+    d = np.where(ok, np.abs(np.where(ok, a, 0.0) - np.where(ok, b, 0.0)), 0.0)
+    nz = ok & (b != 0)
+    rel = np.where(nz, d / np.where(nz, np.abs(b), 1.0), 0.0)
+    out = {"n_values": int(ok.sum()), "finite_mismatch": int((fa != fb).sum()),
+           "zero_mismatch": int((ok & ((a == 0) != (b == 0))).sum()),
+           "max_abs_diff": float(d.max()) if d.size else 0.0, "max_rel_diff": float(rel.max()) if d.size else 0.0}
+    if ok.sum() > 2 and np.ptp(b[ok]) > 0:
+        out["spearman"] = float(spearmanr(a[ok], b[ok]).statistic)
+    if d.size and d.max() > 0:
+        i = np.unravel_index(int(np.argmax(d)), d.shape)
+        out["max_abs_at"] = {"row": str(ids[i[0]]) if ids is not None else int(i[0]),
+                             **({"sample_index": int(i[1])} if d.ndim == 2 else {}),
+                             "gb": float(a[i]), "r": float(b[i])}
+    out["agrees"] = bool(out["finite_mismatch"] == 0 and (d <= TOL * np.maximum(np.where(ok, np.abs(b), 0.0), 1.0)).all())
+    return out
+
+
+def compare_sets(gb_keep, r_keep, ids) -> dict:
+    gb_keep, r_keep = np.asarray(gb_keep, bool), np.asarray(r_keep, bool)
+    dif = np.flatnonzero(gb_keep != r_keep)
+    return {"n_kept_gb": int(gb_keep.sum()), "n_kept_r": int(r_keep.sum()), "n_shared": int((gb_keep & r_keep).sum()),
+            "n_differ": int(len(dif)), "identical": bool(len(dif) == 0),
+            "differ_examples": [str(ids[i]) for i in dif[:5]]}
+
+
+def _median(ts):
+    return float(np.median(ts)) if ts is not None else None
+
+
+def real_counts(rec, cs, o, rt):
+    """Normalisations of one gene count matrix against edgeR / DESeq2."""
+    ids = np.array(_lines(o / "ids.txt"), dtype=object)
+    n, m = len(ids), len(_lines(o / "samples.txt"))
+    X = _bin(o / "counts.bin", (n, m))
+    base = dict(part="real", data="gene counts", dataset=cs["name"], n_genes=n, n_samples=m)
+
+    # both sides read the file; the normalisations then start from the same matrix
+    t = timeit(lambda: Expression.make(cs["path"], verbose=False), repeat=REAL_REPS)
+    E = Expression.make(cs["path"], verbose=False)
+    same = E.shape == (n, m) and list(E.ids) == list(ids) and np.array_equal(E.counts, X)
+    rec.add(**base, step="read counts table", genomeblocks="Expression.make(path)",
+            R="read.delim (comment lines skipped; numeric columns, featureCounts annotation columns dropped)",
+            seconds_gb=t["median"], seconds_r=None, n_rows_gb=len(E), n_samples_gb=E.n_samples, agrees=bool(same),
+            **({} if same else {"note": "the two sides parsed different matrices; the steps below use R's matrix"}))
+    if not same:
+        E = Expression({"counts": X}, [f"s{j}" for j in range(m)], ids=ids, level="gene")
+    group = None if cs.get("group") is None else np.asarray(cs["group"], dtype=object)
+    if group is not None and len(group) != m:
+        raise ValueError(f"{cs['name']}: {len(group)} group labels for {m} samples")
+
+    def R(name, shape=None):
+        return _bin(o / f"{name}.bin", shape)
+
+    lib = E.lib_size
+    # diagnostic for the TMM-based steps: the same call with correctly rounded library sizes (math.fsum), which
+    # is what R's colSums gives (long double accumulation); numpy's pairwise sum can be 1 ulp away on
+    # non-integer counts, and TMM's rank trimming can turn that ulp into a different kept set
+    lib_x = np.array([math.fsum(c) for c in E.counts.T])
+    f_x = E.tmm(lib_size=lib_x)
+    exact = {"tmm": lambda: f_x,
+             **{f"tmm ref={k}": (lambda k=k: E.tmm(ref=k, lib_size=lib_x)) for k in range(m)},
+             "tmm trim_lfc=0.2 trim_mag=0.1": lambda: E.tmm(trim_lfc=0.2, trim_mag=0.1, lib_size=lib_x),
+             "tmm trim_lfc=0.4 trim_mag=0": lambda: E.tmm(trim_lfc=0.4, trim_mag=0.0, lib_size=lib_x),
+             "tmm lib_size= (filterByExpr-kept genes, whole libraries)":
+                 lambda: E.take(np.flatnonzero(kept)).tmm(lib_size=lib_x),
+             "cpm (tmm)": lambda: E.cpm(factors=f_x),
+             **{f"log_cpm prior={p} (tmm)": (lambda p=p: E.log_cpm(prior=p, factors=f_x)) for p in PRIORS}}
+    steps = [("tmm", lambda: E.tmm(), "tmm", "E.tmm()", "calcNormFactors(x)", "tmm")]
+    steps += [(f"tmm ref={k}", (lambda k=k: E.tmm(ref=k)), f"tmm_ref{k}", f"E.tmm(ref={k})",
+               f"calcNormFactors(x, refColumn={k + 1})", None) for k in range(m)]
+    steps += [("tmm trim_lfc=0.2 trim_mag=0.1", lambda: E.tmm(trim_lfc=0.2, trim_mag=0.1), "tmm_trim_0.2_0.1",
+               "E.tmm(trim_lfc=0.2, trim_mag=0.1)", "calcNormFactors(x, logratioTrim=0.2, sumTrim=0.1)", None),
+              ("tmm trim_lfc=0.4 trim_mag=0", lambda: E.tmm(trim_lfc=0.4, trim_mag=0.0), "tmm_trim_0.4_0",
+               "E.tmm(trim_lfc=0.4, trim_mag=0)", "calcNormFactors(x, logratioTrim=0.4, sumTrim=0)", None)]
+    kept = R("kept").astype(bool)
+    steps.append(("tmm lib_size= (filterByExpr-kept genes, whole libraries)",
+                  lambda: E.take(np.flatnonzero(kept)).tmm(lib_size=lib), "tmm_kept_libsize",
+                  "E.take(kept).tmm(lib_size=E.lib_size)", "calcNormFactors(x[keep, ], lib.size=colSums(x))", None))
+    steps.append(("size_factors", lambda: E.size_factors(), "size_factors", "E.size_factors()",
+                  "DESeq2::estimateSizeFactorsForMatrix(x)", "size_factors"))
+    if (o / "size_factors_dds.bin").exists():
+        steps.append(("size_factors (DESeqDataSet)", lambda: E.size_factors(), "size_factors_dds", "E.size_factors()",
+                      "sizeFactors(estimateSizeFactors(DESeqDataSetFromMatrix(x, ...)))", "size_factors_dds"))
+    steps.append(("cpm", lambda: E.cpm(), "cpm", "E.cpm()", "cpm(x)", "cpm"))
+    steps.append(("cpm (tmm)", lambda: E.cpm(norm="tmm"), "cpm_tmm", 'E.cpm(norm="tmm")',
+                  "cpm(calcNormFactors(DGEList(x)))", None))
+    for p in PRIORS:
+        steps.append((f"log_cpm prior={p}", (lambda p=p: E.log_cpm(prior=p)), f"log_cpm_p{p}",
+                      f"E.log_cpm(prior={p})", f"cpm(x, log=TRUE, prior.count={p})", None))
+        steps.append((f"log_cpm prior={p} (tmm)", (lambda p=p: E.log_cpm(prior=p, norm="tmm")), f"log_cpm_tmm_p{p}",
+                      f'E.log_cpm(prior={p}, norm="tmm")', f"cpm(calcNormFactors(DGEList(x)), log=TRUE, prior.count={p})",
+                      "log_cpm_tmm" if p == 2 else None))
+    sets = [("filter_by_expr (no group)", lambda: E.filter_by_expr(), "filter_nogroup", "E.filter_by_expr()",
+             "filterByExpr(x)", "filter_nogroup"),
+            ("filter_by_expr (normalised library sizes)",
+             lambda: E.filter_by_expr(group, lib_size=lib * E.tmm()), "filter_dgelist",
+             "E.filter_by_expr(group, lib_size=E.lib_size * E.tmm())", "filterByExpr(calcNormFactors(DGEList(x, group=group)))",
+             None)]
+    if group is not None:
+        sets += [("filter_by_expr (group)", lambda: E.filter_by_expr(group), "filter_group", "E.filter_by_expr(group)",
+                  "filterByExpr(x, group=group)", "filter_group"),
+                 ("filter_by_expr (group, min_count=5, min_total_count=10, large_n=3, min_prop=0.5)",
+                  lambda: E.filter_by_expr(group, min_count=5, min_total_count=10, large_n=3, min_prop=0.5),
+                  "filter_custom", "E.filter_by_expr(group, min_count=5, min_total_count=10, large_n=3, min_prop=0.5)",
+                  "filterByExpr(x, group=group, min.count=5, min.total.count=10, large.n=3, min.prop=0.5)", None)]
+    for k, (step, fn, rname, gcall, rcall, timed) in enumerate(steps + sets):
+        a = fn()
+        tg = timeit(fn, repeat=REAL_REPS)["median"] if timed else None
+        tr = _median(rt.get(timed)) if timed else None
+        if k >= len(steps):                                         # a kept-gene mask
+            cmp = compare_sets(a, R(rname).astype(bool), ids)
+        else:
+            r = R(rname, (n, m) if a.ndim == 2 else None)
+            cmp = compare(a, r, ids if a.ndim == 2 else [f"sample {j}" for j in range(m)])
+            if step in exact:
+                cx = compare(exact[step](), r)
+                cmp["exactly_rounded_lib_sizes"] = {key: cx[key] for key in ("max_abs_diff", "max_rel_diff", "agrees")}
+        rec.add(**base, step=step, genomeblocks=gcall, R=rcall, seconds_gb=tg, seconds_r=tr, **cmp)
+    return {"n_genes": n, "n_samples": m, "parsed_alike": bool(same), "groups": None if group is None else
+            {str(g): int((group == g).sum()) for g in dict.fromkeys(group)}}
+
+
+def real_tx_prepare(ts, o, genes_cache):
+    """genomeblocks side of one transcript set, and the tx2gene table R gets (from the same Genes)."""
+    gtf_path = ts["gtf"]
+    if gtf_path not in genes_cache:
+        t0 = time.perf_counter()
+        genes_cache[gtf_path] = (Genes.make(gtf_path), time.perf_counter() - t0)
+    G, _ = genes_cache[gtf_path]
+    tx = np.asarray(G.transcripts["transcript_id"], dtype=object)
+    gid = np.asarray(G.genes["gene_id"], dtype=object)
+    with open(o / "tx2gene.tsv", "w") as f:
+        f.writelines(f"{t}\t{g}\n" for t, g in zip(tx, gid[G.transcripts["gene"]]))
+    E_tx = Expression.make(ts["files"], verbose=False)
+    iab = any("|" in str(i) for i in E_tx.ids[:1000])
+    return G, E_tx, iab
+
+
+def real_tx(rec, ts, o, rt, G, gtf_seconds, E_tx):
+    """Expression.make / align / to_genes against tximport + summarizeToGene."""
+    files = ts["files"]
+    m = len(files)
+    tx_g = np.asarray(G.transcripts["transcript_id"], dtype=object)
+    gid = np.asarray(G.genes["gene_id"], dtype=object)
+    dup_g = int(len(gid) - len(set(gid)))
+    dup_t = int(len(tx_g) - len(set(tx_g)))
+    base = dict(part="real", data="transcript quantifications", dataset=ts["name"], type=ts["type"], n_samples=m,
+                n_transcripts_gtf=len(tx_g), n_genes_gtf=len(gid), duplicate_gene_ids_gtf=dup_g,
+                duplicate_transcript_ids_gtf=dup_t)
+
+    # read: transcript-level matrices
+    t = timeit(lambda: Expression.make(files, verbose=False), repeat=REAL_REPS)
+    rid = np.array(_lines(o / "tx_ids.txt"), dtype=object)
+    pos = {k: i for i, k in enumerate(E_tx.ids)}
+    shared = np.array([k in pos for k in rid])
+    gi = np.array([pos[k] for k in rid[shared]], dtype=np.int64)
+    rows = {}
+    for layer, rname in (("counts", "tx_counts"), ("tpm", "tx_abundance"), ("length", "tx_length")):
+        rows[layer] = compare(E_tx.layer(layer)[gi], _bin(o / f"{rname}.bin", (len(rid), m))[shared], rid[shared])
+    # tximport sets RSEM effective lengths below 1 to 1 (txi$length[txi$length < 1] <- 1); genomeblocks keeps the
+    # file's value. The same comparison with that rule applied on the genomeblocks side isolates it.
+    clamp = ts["type"] == "rsem"
+    if clamp:
+        cx = compare(np.maximum(E_tx.length[gi], 1.0), _bin(o / "tx_length.bin", (len(rid), m))[shared], rid[shared])
+        rows["length"]["rsem_lengths_below_1_set_to_1"] = {k: cx[k] for k in ("max_abs_diff", "max_rel_diff", "agrees")}
+    rec.add(**base, step="read (transcript level)", genomeblocks="Expression.make(files)",
+            R=f'tximport(files, type="{ts["type"]}", txOut=TRUE)', seconds_gb=t["median"],
+            seconds_r=_median(rt["read"]), n_rows_gb=len(E_tx), n_rows_r=len(rid), n_shared=int(shared.sum()),
+            agrees=all(r["agrees"] for r in rows.values()), **{f"{k}_cmp": v for k, v in rows.items()})
+
+    # align
+    t = timeit(lambda: E_tx.align(genes=G, level="transcript", verbose=False), repeat=REAL_REPS)
+    A = E_tx.align(genes=G, level="transcript", verbose=False)
+    Ac = Expression({**A.layers, "length": np.maximum(A.length, 1.0)}, A.samples, ids=A.ids, names=A.names,
+                    rows=A.rows, level="transcript") if clamp else None
+    rec.add(**base, step="align to genes.transcripts", genomeblocks="E.align(genes=G, level='transcript')",
+            R="tx2gene lookup inside summarizeToGene", seconds_gb=t["median"], seconds_r=None,
+            rule=A.meta.get("key_rule"), n_input=len(E_tx), unmatched_gb=int(len(A.unmatched)),
+            unmatched_r=int(rt["tx_not_in_tx2gene"]),
+            agrees=int(len(A.unmatched)) == int(rt["tx_not_in_tx2gene"]))
+
+    # transcripts to genes, each countsFromAbundance rule, through to_genes and through make(genes=)
+    first = {}
+    for i, g in enumerate(gid):
+        first.setdefault(g, i)
+    for how, cfa in (("counts", "no"), ("scaled_tpm", "scaledTPM"), ("length_scaled_tpm", "lengthScaledTPM")):
+        g = A.to_genes(how=how, verbose=False)
+        t = timeit(lambda: A.to_genes(how=how, verbose=False), repeat=REAL_REPS)
+        mk = Expression.make(files, genes=G, how=how, verbose=False)
+        make_same = all(np.array_equal(mk.layer(k), g.layer(k), equal_nan=True) for k in ("counts", "tpm", "length"))
+        rg = np.array(_lines(o / f"gene_ids_{cfa}.txt"), dtype=object)
+        in_gb = np.array([k in first for k in rg])
+        gr = np.array([first[k] for k in rg[in_gb]], dtype=np.int64)
+        cmp = {}
+        for layer, rname in (("counts", "gene_counts"), ("tpm", "gene_abundance"), ("length", "gene_length")):
+            r = _bin(o / f"{rname}_{cfa}.bin", (len(rg), m))[in_gb]
+            cmp[layer] = compare(g.layer(layer)[gr], r, rg[in_gb])
+            if clamp:
+                cx = compare(Ac.to_genes(how=how, verbose=False).layer(layer)[gr], r, rg[in_gb])
+                cmp[layer]["rsem_lengths_below_1_set_to_1"] = {k: cx[k] for k in ("max_abs_diff", "max_rel_diff", "agrees")}
+        quant = ~g.missing
+        rec.add(**base, step=f"to_genes ({how})", genomeblocks=f'A.to_genes(how="{how}")',
+                R=f'summarizeToGene(txi, tx2gene, countsFromAbundance="{cfa}")', seconds_gb=t["median"],
+                seconds_r=_median(rt[f"summarize_{cfa}"]), n_genes_gb=int(quant.sum()), n_genes_r=len(rg),
+                n_shared=int(quant[gr].sum()), r_genes_not_in_gtf=int((~in_gb).sum()),
+                make_equals_to_genes=bool(make_same), agrees=all(c["agrees"] for c in cmp.values()),
+                **{f"{k}_cmp": v for k, v in cmp.items()})
+    t = timeit(lambda: Expression.make(files, genes=G, verbose=False), repeat=REAL_REPS)
+    rec.add(**base, step="read + align + to_genes (length_scaled_tpm)", genomeblocks="Expression.make(files, genes=G)",
+            R=f'tximport(files, type="{ts["type"]}", tx2gene=tx2gene, countsFromAbundance="lengthScaledTPM")',
+            seconds_gb=t["median"], seconds_r=_median(rt["end_to_end"]), seconds_gb_genes_make=gtf_seconds)
+    return {"n_transcripts_quantified": len(rid), "n_samples": m, "n_transcripts_gtf": len(tx_g), "n_genes_gtf": len(gid)}
+
+
+def real_part(rec, rscript):
+    """Every count set and transcript set of the GB_EXPR_REAL sheet: genomeblocks against R."""
+    sheet = json.loads(Path(REAL).read_text())
+    work = EXPR / "real"
+    work.mkdir(parents=True, exist_ok=True)
+    job = {"reps": REAL_REPS, "priors": list(PRIORS), "result": str(work / "r_result.json"),
+           "count_sets": [], "tx_sets": []}
+    for cs in sheet.get("count_sets", []):
+        o = work / ("counts_" + _slug(cs["name"]))
+        o.mkdir(exist_ok=True)
+        job["count_sets"].append({"key": cs["name"], "path": cs["path"], "group": cs.get("group"), "out": str(o)})
+    genes_cache, prepared = {}, {}
+    for ts in sheet.get("tx_sets", []):
+        o = work / ("tx_" + _slug(ts["name"]))
+        o.mkdir(exist_ok=True)
+        print(f"  [gb] {ts['name']}: genes + transcript table ...", flush=True)
+        prepared[ts["name"]] = real_tx_prepare(ts, o, genes_cache)
+        job["tx_sets"].append({"key": ts["name"], "type": ts["type"], "files": ts["files"], "out": str(o),
+                               "tx2gene": str(o / "tx2gene.tsv"), "ignore_after_bar": prepared[ts["name"]][2]})
+    (work / "job.json").write_text(json.dumps(job, indent=1))
+    print("  [R] edgeR / DESeq2 / tximport on the real data ...", flush=True)
+    run_r(R_REAL, "expr_real", [work / "job.json"], rscript)
+    rj = json.loads((work / "r_result.json").read_text())
+    datasets = []
+    for cs in sheet.get("count_sets", []):
+        info = real_counts(rec, cs, work / ("counts_" + _slug(cs["name"])), rj["counts"][cs["name"]])
+        datasets.append({"name": cs["name"], "data": "gene counts", "source": cs.get("source"), **info})
+    for ts in sheet.get("tx_sets", []):
+        G, E_tx, _ = prepared[ts["name"]]
+        info = real_tx(rec, ts, work / ("tx_" + _slug(ts["name"])), rj["tx"][ts["name"]], G,
+                       genes_cache[ts["gtf"]][1], E_tx)
+        datasets.append({"name": ts["name"], "data": "transcript quantifications", "type": ts["type"],
+                         "source": ts.get("source"), **info})
+    return rj["versions"], datasets
+
+
 # ── the bench ────────────────────────────────────────────────────────────────
 
 if __name__ == "__main__":
@@ -241,7 +642,8 @@ if __name__ == "__main__":
     r_tx = _rscript_with(["tximport", "data.table", "jsonlite"])
     r_edger = _rscript_with(["edgeR", "data.table", "jsonlite"])
     print(f"[R] tximport/DESeq2: {r_tx or 'not found'} · edgeR: {r_edger or 'not found'}")
-    for n_genes, n_samples in SIZES:
+    synthetic = bool(PARTS - {"real"})
+    for n_genes, n_samples in (SIZES if synthetic else []):
         reps = 3 if n_samples <= 24 else 1
         G = Genes.make(str(gtf(n_genes)))
         d = quants(n_genes, n_samples, G)
@@ -372,8 +774,23 @@ if __name__ == "__main__":
         elif not r_edger:
             rec.add(part="normalise", step="skipped", engine="R edgeR", reason="no Rscript with edgeR", **size)
 
+    meta = {}
+    if "real" in PARTS:
+        r_real = _rscript_with(["edgeR", "DESeq2", "tximport", "jsonlite"])
+        if not REAL:
+            print("[real] skipped: GB_EXPR_REAL names no sample sheet")
+        elif not r_real:
+            print("[real] skipped: no Rscript with edgeR, DESeq2, tximport and jsonlite")
+        else:
+            versions, datasets = real_part(rec, r_real)
+            r_versions.update(versions)
+            meta["real"] = {"datasets": datasets, "tolerance": f"|gb - R| <= {TOL:g} * max(|R|, 1)", "reps": REAL_REPS,
+                            "rscript": Path(r_real).name}
+    if synthetic:
+        meta.update(sizes=[{"n_genes": a, "n_samples": b} for a, b in SIZES],
+                    rscript={"tximport": Path(r_tx).name if r_tx else None,
+                             "edgeR": Path(r_edger).name if r_edger else None})
     prev = RESULTS / "expression.json"
     if prev.exists():                                   # a partial re-run keeps the versions the other parts recorded
         r_versions = {**json.loads(prev.read_text()).get("meta", {}).get("r_versions", {}), **r_versions}
-    rec.save(sizes=[{"n_genes": a, "n_samples": b} for a, b in SIZES], r_versions=r_versions,
-             rscript={"tximport": Path(r_tx).name if r_tx else None, "edgeR": Path(r_edger).name if r_edger else None})
+    rec.save(r_versions=r_versions, **meta)
