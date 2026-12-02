@@ -23,6 +23,7 @@ import genomeblocks as gb
 | `gb.Expression` | A features × samples matrix on the rows of a `Genes` or a `Loci`. | [expression]({{ '/api/expression/' | relative_url }}) |
 | `gb.Pairs`, `gb.Contacts` | Loops as a table over distinct anchors; a `.cool` / `.mcool` contact matrix. | [bedpe]({{ '/api/bedpe/' | relative_url }}) |
 | `gb.Architecture` | A CRE interaction graph: vertices = the rows of a `Loci`, edges = a table. | [architecture]({{ '/api/architecture/' | relative_url }}) |
+| `gb.Cell` | The blocks of one cell type, the relations between their rows, and lazy chains over both. | [cell]({{ '/api/cell/' | relative_url }}) |
 | `gb.Atlas` | An interval index over many tracks, for GIGGLE scores and enrichment. | [atlas]({{ '/api/atlas/' | relative_url }}) |
 | `gb.fithichip`, `gb.maps`, `gb.mustache`, `gb.hiccups` | Loop calling: FitHiChIP's and MAPS's HiChIP models; Mustache and Juicer's HiCCUPS on a contact matrix. | [loops]({{ '/api/loops/' | relative_url }}) |
 | `gb.read_fasta`, `gb.load_motifs` | A FASTA as `{chrom: seq}`; motifs as a `Library`. | [backends]({{ '/api/backends/' | relative_url }}) |
@@ -46,6 +47,7 @@ through its module: `from genomeblocks import signal`, then
 | `genomeblocks.contacts` | `Contacts` | [bedpe]({{ '/api/bedpe/' | relative_url }}) |
 | `genomeblocks.loops` | `fithichip`, `maps`, `mustache`, `hiccups`, `FitHiChIP`, `MAPS`, `Mustache`, `HiCCUPS` | [loops]({{ '/api/loops/' | relative_url }}) |
 | `genomeblocks.architecture` | `Architecture` | [architecture]({{ '/api/architecture/' | relative_url }}) |
+| `genomeblocks.cell` | `Cell`, `Chain` | [cell]({{ '/api/cell/' | relative_url }}) |
 | `genomeblocks.architecture_draw` | `draw`, `draw_tables` | [architecture]({{ '/api/architecture/' | relative_url }}) |
 | `genomeblocks.atlas` | `Atlas` | [atlas]({{ '/api/atlas/' | relative_url }}) |
 | `genomeblocks.stats` | `bh`, `fisher`, `rate_ratio`, `topk`, `matched_background`, `balance` | [atlas]({{ '/api/atlas/' | relative_url }}) |

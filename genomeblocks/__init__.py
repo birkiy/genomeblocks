@@ -32,6 +32,7 @@ _EXPORTS: Dict[str, tuple] = {
     "Architecture": (".architecture", "Architecture"),
     "Atlas": (".atlas", "Atlas"),
     "Expression": (".expression", "Expression"),
+    "Cell": (".cell", "Cell"),
     # readers
     "read_fasta": (".backends.fasta", "read_fasta"),
     "load_motifs": (".backends.motifs", "load_motifs"),

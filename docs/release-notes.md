@@ -16,6 +16,10 @@ permalink: /release-notes/
 
 ---
 
+## Unreleased
+
+- **`gb.Cell`** (new, on the `cell` branch): named blocks on one genome (`Loci`, `Pairs`, record tables, bigWig signal), relations between their rows (`relate(a, b, by="overlap" | by=<pairs block> | on=<column> | rows=<column>)`), and lazy chains over both (`where`, `to`, `having` / `lacking`, `count` / `sum` / `top`, `both` / `minus` / `either`, `collect` / `rows` / `paths`). See [cell]({{ '/api/cell/' | relative_url }}).
+
 ## v3.0.0 — one engine per family
 
 `3.0.0` re-implements every class and function from a written specification. The tables keep their shape and the row stays the join key; what changes is listed below, each item with what to write now. There are no compatibility shims: a call through a removed name raises `AttributeError`, and a removed argument raises `TypeError`. Upgrade: install graph-tool from conda-forge, then `pip install -U genomeblocks` (see [Installation]({{ '/installation/' | relative_url }})). The 2.0 documentation stays online: pick **2.0** in the version menu at the top of every page.
