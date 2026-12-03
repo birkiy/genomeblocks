@@ -64,9 +64,6 @@ all = ["genomeblocks[bam,viz,interop]"]
 [tool.setuptools.packages.find]
 include = ["genomeblocks*"]
 
-[tool.setuptools.package-data]
-"genomeblocks" = ["_view.js", "_view.css"]   # the one-file browser's assets
-
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-q"
