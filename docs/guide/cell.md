@@ -100,6 +100,24 @@ cre.columns
 # -> ['chrom', 'start', 'end', 'strand', 'name', 'signalValue']
 ```
 
+A name the block already has raises. Replacing a column is said with `overwrite=True`.
+
+```python
+try:
+    cell.column("cre", "width", cre.lengths // 2)
+except ValueError as error:
+    print(error)
+# -> column 'width' of block 'cre' exists; pass overwrite=True to replace it. Chains written before keep their rows, which were chosen on the old values
+
+wide = cell.cre.where("width >= 600")
+len(wide)                                                          # -> 4
+cell.column("cre", "width", cre.lengths // 2, overwrite=True)
+len(wide), len(cell.cre.where("width >= 600"))                    # -> (4, 0)
+cell.column("cre", "width", cre.lengths, overwrite=True)
+```
+
+A chain written before the replacement keeps its rows. They were chosen on the old values, and its table now shows the new ones. `cell.measure` follows the same rule and checks the name before it reads a file.
+
 The columns live in the cell. The stored `Loci` is not changed. `stat` is `mean`, `min`, `max`, `sum`, `std` or `coverage` over the bases of each row, and a row without data gets NaN. Several bigWig paths in one signal block are averaged.
 
 ---
@@ -403,7 +421,7 @@ Declaring is the encouraged way. A declared relation is built once and every cha
 
 A chain is the rows of the block it stands on, each once. `collect` is the one call that returns more than one block.
 
-A chain is a value. It holds the rows it had when it was written. When the cell gains or replaces a column later, a chain written before keeps its rows, and a chain written after sees the new column. The values that a table shows are the cell's own, read when the table is made.
+A chain is a value. It holds the rows it had when it was written. When the cell gains a column later, a chain written before can filter on it. A column is replaced only with `overwrite=True`. A chain written before the replacement keeps its rows, and a chain written after sees the new column. The values that a table shows are the cell's own, read when the table is made.
 
 A chain is not a sequence of rows, so `iter(chain)` raises `TypeError`. `chain[value]` looks a value up in the key column.
 
@@ -588,7 +606,7 @@ m.shape, m.nnz                        # -> ((6, 6), 8)
 m.toarray()[2]                        # -> array([30., 20.,  0.,  0.,  0.,  0.])
 ```
 
-`cell.column((a, b), name, values)` sets an edge column. `values` holds one value per edge, in the order of `cell.edges`.
+`cell.column((a, b), name, values)` sets an edge column. `values` holds one value per edge, in the order of `cell.edges`. A name the relation already has raises unless `overwrite=True` is passed. Two relations can each hold a column of the same name.
 
 ### Functions on contact columns
 

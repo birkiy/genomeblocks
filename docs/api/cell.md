@@ -63,14 +63,16 @@ cell.measure(("cre", "promoters"), "hic", resolution=5000)   # an edge column of
 | `cell[name]`, `cell.name` | A [`Chain`](#chain) standing on the block. A signal or contacts block has no rows and raises `TypeError`. |
 | `cell.data(name)` | The stored object. |
 | `cell.blocks` | `{name: kind}` in the order added. |
-| `cell.column(block, name, values)` | Add or replace a column of a block (one value per row). The column is kept in the cell; the stored object is not changed. `block` may be a relation, `(a, b)` or `(a, b, via)`. The column is then an edge column with one value per edge, in the order of `cell.edges`. |
-| `cell.measure(block, signal, *, stat=None, name=None, resolution=None, balance=False, share=False)` | Turn a block without rows into a column, named after the measured block unless `name` is given. See [Measure](#measure). |
+| `cell.column(block, name, values, *, overwrite=False)` | Add a column of a block (one value per row). The column is kept in the cell; the stored object is not changed. `block` may be a relation, `(a, b)` or `(a, b, via)`. The column is then an edge column with one value per edge, in the order of `cell.edges`. A name the block or the relation already has raises `ValueError`. `overwrite=True` replaces the column. A chain written before keeps its rows, which were chosen on the old values, and its table shows the new ones. |
+| `cell.measure(block, signal, *, stat=None, name=None, resolution=None, balance=False, share=False, overwrite=False)` | Turn a block without rows into a column, named after the measured block unless `name` is given. See [Measure](#measure). |
 
 ### Measure
 
 ```python
-cell.measure(block, signal, *, stat=None, name=None, resolution=None, balance=False, share=False)
+cell.measure(block, signal, *, stat=None, name=None, resolution=None, balance=False, share=False, overwrite=False)
 ```
+
+A name the block or the relation already has raises `ValueError` before any file is read. `overwrite=True` replaces the column, as in `cell.column`. The same name on two relations is two columns.
 
 | Measured block | `block` | Result |
 |---|---|---|
@@ -139,14 +141,14 @@ A relation is computed on first use and kept. Two blocks may be related in sever
 | `cell.relations` | `(a, b, name)` of every relation, in the order declared. |
 | `cell.edges(a, b, via=None)` | The relation as a DataFrame with one row per edge. Its columns are the row of `a`, the row of `b`, then the edge columns. The two row columns are named after the blocks. A block related to itself gives `name` and `name_2`, the lower row first. |
 | `cell.matrix(a, b, via=None, weight=None)` | The relation as a scipy CSR matrix over (rows of `a`, rows of `b`). It holds 1 (int8) for every edge, or the edge column `weight` (float64). A block related to itself gives a symmetric matrix. An unknown `weight` raises `ValueError` naming the edge columns. |
-| `cell.column((a, b), name, values)` | Add or replace an edge column, one value per edge in the order of `edges`. A filter on the edges sees the new values. |
+| `cell.column((a, b), name, values, *, overwrite=False)` | Add an edge column, one value per edge in the order of `edges`. A name the relation already has raises `ValueError` unless `overwrite=True`. A filter written after a replacement sees the new values. |
 
 ---
 
 ## `Chain`
 {: .sec-navy }
 
-A chain is the rows of the block it stands on, each once. Every verb below returns a new chain and computes its rows as it is written, so a wrong block, relation or column name raises on the line that names it. A chain is a value. It holds the rows it had when it was written, and a column the cell gains or replaces later shows in a chain written after that. The values that a table shows are the cell's own, read when the table is made. The class is exported as `gb.Chain`.
+A chain is the rows of the block it stands on, each once. Every verb below returns a new chain and computes its rows as it is written, so a wrong block, relation or column name raises on the line that names it. A chain is a value. It holds the rows it had when it was written. A column the cell gains later can be used by any chain, and a column replaced with `overwrite=True` shows in a chain written after that. The values that a table shows are the cell's own, read when the table is made. The class is exported as `gb.Chain`.
 
 | Verb | Does |
 |---|---|
