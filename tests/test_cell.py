@@ -231,3 +231,61 @@ def test_a_block_on_another_named_genome_is_refused():
 
 def test_chain_is_exported():
     assert gb.Chain is type(gb.Cell("t").add("a", {"x": np.arange(2)})["a"])
+
+
+def test_set_operators_are_the_set_verbs(cell):
+    a, b = cell.cre.where("h3k27ac > 10"), cell.cre.having("snps")           # rows 0 2 3 and rows 0 2
+    c = cell.cre.where("start >= 2000")                                      # rows 2 3 4
+    assert (a & c).rows().tolist() == a.both(c).rows().tolist() == [2, 3]
+    assert (a | c).rows().tolist() == a.either(c).rows().tolist() == [0, 2, 3, 4]
+    assert (a - b).rows().tolist() == a.minus(b).rows().tolist() == [3]
+    assert (a ^ c).rows().tolist() == [0, 4]
+    assert ((a | c) - b).rows().tolist() == [3, 4]
+    # two blocks of one cell are compared by overlap, with no relation declared
+    assert (cell.promoters & cell.snps).rows().tolist() == []
+    assert (cell.cre & cell.promoters).rows().tolist() == [1, 3]
+    assert (cell.cre - cell.promoters).rows().tolist() == [0, 2, 4]
+    for op in (lambda: a & "cre", lambda: a | 3, lambda: a - None, lambda: a ^ [1]):
+        with pytest.raises(TypeError, match="takes another chain"):
+            op()
+
+
+def test_a_chain_is_its_table(cell):
+    import polars as pl
+    import pyarrow as pa
+    q = cell.cre.where("h3k27ac > 10")
+    frame = q.to_pandas()
+    assert frame.equals(q.collect()) and frame["row"].tolist() == [0, 2, 3]
+    assert len(q) == 3 and q.shape == (3, 6) and q.columns == list(frame.columns)
+    assert q.head(2).equals(frame.head(2)) and q.tail(1).equals(frame.tail(1))
+    assert q.to_polars().to_pandas().equals(frame) and pl.DataFrame(q).shape == (3, 6)
+    assert pa.table(q).num_rows == 3 and q.to_arrow().column_names == q.columns
+    assert np.asarray(q).shape == (3, 6)
+    assert not cell.cre.where("h3k27ac > 100") and len(cell.cre.where("h3k27ac > 100")) == 0
+    with pytest.raises(TypeError, match="not iterable"):
+        iter(q)
+    # an aggregate and a route are tables too; to_pandas reads any block of the route
+    n = cell.genes.to("promoters").to("cre", via="overlap").count()
+    assert n.columns[-1] == "count" and n.to_pandas()["count"].tolist() == [1, 1, 0]
+    route = cell.snps.to("cre")
+    assert route.to_pandas(at="snps")["id"].tolist() == ["rs1", "rs2", "rs3"] and len(route) == 2
+
+
+def test_printing_a_chain_shows_its_plan_and_its_rows(cell):
+    q = cell.cre.where("h3k27ac > 10")
+    text = repr(q)
+    assert text.splitlines()[0] == "Chain(toy: cre [h3k27ac > 10])"
+    assert text.splitlines()[1] == "3 rows of cre" and len(text.splitlines()) == 6
+    assert "h3k27ac" in text.splitlines()[2] and text.splitlines()[-1].split()[:4] == ["3", "chr1", "5000", "5100"]
+    assert repr(cell.cre.where("h3k27ac > 100")).splitlines()[1:] == ["0 rows of cre"]
+    assert "cre · 3 rows" in q._repr_html_() and "h3k27ac &gt; 10" in q._repr_html_()
+    # a chain that cannot run says why and does not raise from repr
+    bad = repr(cell.cre.where("nope > 1"))
+    assert "not run: ValueError" in bad and "no column 'nope'" in bad
+    assert "not run" in cell.cre.where("nope > 1")._repr_html_()
+    # a long table shows its first and its last rows
+    big = gb.Cell("big")
+    big["x"] = gb.Loci.from_records([("chr1", i, i + 1) for i in range(0, 300, 10)])
+    lines = repr(big.x).splitlines()
+    assert lines[1] == "30 rows of x" and lines[8] == "..." and len(lines) == 14
+    assert lines[3].split()[0] == "0" and lines[-1].split()[0] == "29"

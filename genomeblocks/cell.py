@@ -22,8 +22,10 @@
 
 ``cell["x"]`` starts a :class:`Chain` at a block. A chain is a plan: ``where``, ``to``, ``having``,
 ``lacking``, ``count``, ``sum``, ``top``, ``minus``, ``both`` and ``either`` each return a new chain
-and compute nothing; ``collect``, ``rows`` and ``paths`` run it. A relation is the distinct pairs
-of rows of two blocks and is walked in either direction.
+and compute nothing. A chain is also its table: printing it, ``len``, ``to_pandas`` and every
+dataframe protocol run it, as do ``rows`` and ``paths``. ``a & b``, ``a | b`` and ``a - b`` are
+``both``, ``either`` and ``minus``. A relation is the distinct pairs of rows of two blocks and is
+walked in either direction.
 """
 from __future__ import annotations
 
@@ -37,6 +39,7 @@ import numpy as np
 import scipy.sparse as sp
 
 from ._props import Props, freeze
+from ._table import FrameTable
 from .bedpe import Pairs
 from .genome import _check_names
 from .loci import STRANDS, Loci
@@ -541,14 +544,21 @@ class _Result:
         self.forward, self.alive, self.extra, self.order = forward, alive, extra, order
 
 
-class Chain:
+class Chain(FrameTable):
     """A lazy selection of rows that walks from block to block along the cell's relations.
 
-    Every method returns a new chain; :meth:`collect`, :meth:`rows` and :meth:`paths` run it.
+    Every verb returns a new chain and computes nothing. The chain is also the table of its rows:
+    printing it, ``len``, ``columns``, ``head``, :meth:`to_pandas`, ``to_polars``, ``to_arrow`` and
+    the dataframe protocols run it once and keep the result. :meth:`rows` gives the row numbers
+    and :meth:`paths` one row per route.
+
     ``chain >> "block"`` is ``chain.to("block")``, ``chain >> other`` hops to the block of another
-    chain and keeps its rows, and ``chain[value]`` keeps the rows whose key column holds ``value``."""
+    chain and keeps its rows, and ``chain[value]`` keeps the rows whose key column holds ``value``.
+    ``a & b`` is ``a.both(b)``, ``a | b`` is ``a.either(b)``, ``a - b`` is ``a.minus(b)`` and
+    ``a ^ b`` is the rows of either that the other does not match."""
 
     __slots__ = ("_cell", "_src", "_pos", "_hops", "_res")
+    __iter__ = None                                         # a chain is a table, not a sequence of rows
 
     def __init__(self, cell: Cell, src, pos: tuple, hops: tuple):
         self._cell, self._src, self._pos, self._hops = cell, src, pos, hops
@@ -645,9 +655,22 @@ class Chain:
             out._blocks[name].key = key
         return out[name]
 
+    def __and__(self, other) -> "Chain":
+        return self.both(other)
+
+    def __or__(self, other) -> "Chain":
+        return self.either(other)
+
+    def __sub__(self, other) -> "Chain":
+        return self.minus(other)
+
+    def __xor__(self, other) -> "Chain":
+        return self.minus(other).either(self._other(other).minus(self))
+
     def _other(self, other) -> "Chain":
         if not isinstance(other, Chain):
-            raise TypeError(f"a set operation takes another chain, not {type(other).__name__}")
+            hint = "; start one at a block: cell[name]" if isinstance(other, str) else ""
+            raise TypeError(f"a set operation takes another chain, not {type(other).__name__}{hint}")
         g, h = self._cell.genome, other._cell.genome
         if g is not None and h is not None and g != h:
             raise ValueError(f"cells {self._cell.name!r} ({g}) and {other._cell.name!r} ({h}) are on different genomes")
@@ -699,11 +722,33 @@ class Chain:
         res, p = self._run(), self._at(at)
         return self._ordered(res, p)
 
-    def collect(self, at: Optional[str] = None):
+    def to_pandas(self, at: Optional[str] = None):
         """The selected rows of block ``at`` (default: where the chain stands) as a DataFrame:
         ``row``, the block's columns and the columns computed by ``count`` / ``sum``."""
         res, p = self._run(), self._at(at)
         return self._cell._block(self._pos[p].block).frame(self._ordered(res, p), res.extra[p])
+
+    collect = to_pandas                                     # the spelling of 3.0 drafts and of polars
+
+    def __len__(self) -> int:
+        return len(self.rows())
+
+    def __array__(self, dtype=None, copy=None):
+        return self.to_pandas().to_numpy(dtype=dtype)
+
+    @property
+    def columns(self) -> list:
+        """The columns of the chain's table, in the order of :meth:`to_pandas`."""
+        b, extra = self._cell._block(self.block), self._run().extra[-1]
+        return list(b.frame(np.empty(0, np.int64), extra).columns)
+
+    def _preview(self, n: int = 10):
+        """(number of rows, the first rows and the last rows as one DataFrame, rows in the first part)."""
+        res = self._run()
+        rows = self._ordered(res, len(self._pos) - 1)
+        first = len(rows) if len(rows) <= n else n // 2
+        shown = rows if len(rows) <= n else np.concatenate([rows[:first], rows[first - n:]])
+        return len(rows), self._cell._block(self.block).frame(shown, res.extra[-1]), first
 
     def paths(self, cols: Optional[dict] = None):
         """Every complete route as a DataFrame, one row per route: the row number at each block
@@ -900,7 +945,7 @@ class Chain:
             return Props({c: b.column(c)[rows] for c in b.columns()})
         raise TypeError(f"either() across two tables works on interval and record blocks, not {b.kind}")
 
-    def __repr__(self) -> str:
+    def _plan(self) -> str:
         def show(f):
             if f[0] == "expr":
                 return f[1]
@@ -916,6 +961,33 @@ class Chain:
             via = f" -{self._hops[p - 1][0].name}-> " if p else ""
             steps.append(via + pos.block + "".join(f" [{show(f)}]" for f in pos.filters))
         return f"Chain({self._cell.name}: {'(computed) ' if self._src is not None else ''}{''.join(steps)})"
+
+    def __repr__(self) -> str:
+        plan = self._plan()
+        try:
+            n, frame, first = self._preview()
+        except Exception as e:                               # noqa: BLE001 - a repr states the failure, it does not raise
+            return f"{plan}\n  not run: {type(e).__name__}: {e}"
+        head = f"{plan}\n{n:,} row{'' if n == 1 else 's'} of {self.block}"
+        if not n:
+            return head
+        lines = frame.to_string(index=False).split("\n")
+        if n > len(frame):
+            lines.insert(first + 1, "...")
+        return head + "\n" + "\n".join(lines)
+
+    def _repr_html_(self) -> str:
+        from html import escape
+        from ._display import table_html
+        plan = self._plan()
+        try:
+            n, frame, first = self._preview()
+        except Exception as e:                               # noqa: BLE001
+            return f"<div><b>{escape(plan)}</b><br>not run: {escape(type(e).__name__)}: {escape(str(e))}</div>"
+        body = [[f"{v:,}" if isinstance(v, (int, np.integer)) and c in ("row", "start", "end") else str(v)
+                 for c, v in zip(frame.columns, r)] for r in frame.itertuples(index=False)]
+        return table_html(f"{self.block} · {n:,} row{'' if n == 1 else 's'}", list(frame.columns), body,
+                          gap_after=first - 1 if n > len(frame) else None, note=plan)
 
 
 def _evaluate(b: _Block, expr: str, extra: dict) -> np.ndarray:

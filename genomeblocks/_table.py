@@ -18,6 +18,8 @@ from __future__ import annotations
 class TableMixin:
     """Protocols and conversions derived from ``to_arrow()``."""
 
+    __slots__ = ()
+
     def __arrow_c_stream__(self, requested_schema=None):
         return self.to_arrow().__arrow_c_stream__(requested_schema)
 
@@ -41,6 +43,8 @@ class TableMixin:
 class FrameTable(TableMixin):
     """A table whose rows are its ``to_pandas()`` frame: ``to_arrow``, ``head`` and ``tail`` come
     from that frame."""
+
+    __slots__ = ()
 
     def to_arrow(self):
         import pyarrow as pa
