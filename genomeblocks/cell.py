@@ -8,12 +8,14 @@
     cell.add("genes", annot.genes, key="gene_name")    # records: columns, no positions
     cell["loops"]     = loops                          # a Pairs: pairs of intervals
     cell["h3k27ac"]   = "h3k27ac.bw"                   # a bigWig path: signal
+    cell["hic"]       = "hic.mcool"                    # a .cool / .mcool path: contacts
 
     cell.relate("snps", "cre", by="overlap")           # computed from coordinates
     cell.relate("cre", "promoters", by="loops")        # through a Pairs block; edges carry loops.score
     cell.relate("genes", "promoters", rows="tss")      # a column of row numbers of the other block
     cell.relate("assoc", "snps", on="rsid")            # a column both blocks hold
     cell.measure("cre", "h3k27ac", stat="mean")        # signal becomes a column of cre
+    cell.measure(("cre", "promoters"), "hic", resolution=5000)   # contacts become a column of the edges
 
     (cell["snps"].where("p < 5e-8")
          .to("cre").where("h3k27ac > 10")
@@ -40,11 +42,13 @@ import scipy.sparse as sp
 
 from ._props import Props, freeze
 from ._table import FrameTable
+from .backends.cooler import is_cooler
 from .bedpe import Pairs
 from .genome import _check_names
 from .loci import STRANDS, Loci
 
 _INTERVALS = ("intervals", "points")
+_DENSE = ("signal", "contacts")                             # kinds without rows: they are measured
 _CORE = ("chrom", "start", "end", "strand", "length")
 
 
@@ -121,6 +125,8 @@ class _Block:
         elif _is_bigwig(data) or (isinstance(data, (list, tuple)) and data and all(_is_bigwig(p) for p in data)):
             data = (str(data),) if _is_bigwig(data) else tuple(str(p) for p in data)
             kind = "signal"
+        elif is_cooler(data):
+            data, kind = os.fspath(data), "contacts"
         elif isinstance(data, Mapping) or (hasattr(data, "columns") and hasattr(data, "to_numpy")):
             if not isinstance(data, Props):
                 data = Props({str(c): np.asarray(data[c]) for c in (data if isinstance(data, Mapping) else data.columns)})
@@ -136,10 +142,10 @@ class _Block:
                 hint = ("; read the file first: Loci.make(path) for BED, narrowPeak, bedGraph and VCF, "
                         "Pairs.make(path) for BEDPE, Genes.make(path) for GTF and GFF3")
             raise TypeError(f"block {name!r}: a Loci (intervals), a Pairs (pairs of intervals), a table of columns "
-                            f"(records: Props, dict or DataFrame) or a bigWig path (signal), "
-                            f"not {type(data).__name__}{hint}")
+                            f"(records: Props, dict or DataFrame), a bigWig path (signal) or a .cool / .mcool "
+                            f"path (contacts), not {type(data).__name__}{hint}")
         self.name, self.data, self.kind, self.extra = name, data, kind, {}
-        if key is not None and (kind == "signal" or key not in self.columns()):
+        if key is not None and (kind in _DENSE or key not in self.columns()):
             raise ValueError(f"block {name!r}: key {key!r} is not one of its columns ({_names(self.columns())})")
         self.key = key
 
@@ -147,6 +153,9 @@ class _Block:
         if self.kind == "signal":
             raise TypeError(f"block {self.name!r} is signal: it has no rows; measure it on an interval block "
                             f"(cell.measure(block, {self.name!r}))")
+        if self.kind == "contacts":
+            raise TypeError(f"block {self.name!r} is contacts: it has no rows; measure it on a relation or on a "
+                            f"pairs block (cell.measure((a, b), {self.name!r}))")
         if self.kind == "records":
             return len(next(iter(self.data.values()), ()))
         return len(self.data)
@@ -208,12 +217,15 @@ class _Relation:
     ``i``, ``j`` are the pairs, ``eid`` the edge of each pair and ``cols`` one value per edge.
     A relation of a block with itself lists every pair in both directions with one shared edge."""
 
-    __slots__ = ("a", "b", "name", "how", "_build", "_shape", "i", "j", "eid", "cols", "_mats")
+    __slots__ = ("a", "b", "name", "how", "_build", "_shape", "i", "j", "eid", "cols", "_mats", "_ends")
 
     def __init__(self, a: str, b: str, name: str, how: str, build, shape):
         self.a, self.b, self.name, self.how, self._build, self._shape = a, b, name, how, build, shape
-        self.i = None
+        self.i = self._ends = None
         self._mats = {}
+
+    def __str__(self) -> str:
+        return f"relation {self.name!r} of {self.a!r} and {self.b!r}"
 
     def _edges(self):
         if self.i is None:
@@ -228,8 +240,38 @@ class _Relation:
         self._edges()
         return int(self.eid.max()) + 1 if len(self.eid) else 0
 
-    def mat(self, reverse: bool) -> sp.csr_matrix:
-        """CSR over (rows of the block walked from, rows of the block walked to); values = edge + 1."""
+    def ends(self):
+        """(row of ``a``, row of ``b``) of every edge, in edge order. A relation of a block with
+        itself gives the lower row first."""
+        if self._ends is None:
+            self._edges()
+            keep = self.i < self.j if self.a == self.b else slice(None)
+            o = np.argsort(self.eid[keep], kind="stable")
+            self._ends = (freeze(self.i[keep][o]), freeze(self.j[keep][o]))
+        return self._ends
+
+    def set(self, name: str, values):
+        """Add (or replace) an edge column: one value per edge."""
+        v = freeze(np.asarray(values))
+        if v.shape != (self.n_edges,):
+            raise ValueError(f"column {name!r} of the {self}: one value per edge ({self.n_edges}), got shape {v.shape}")
+        if not isinstance(name, str) or not name.isidentifier():
+            raise ValueError(f"column name {name!r} must be an identifier, so that where= can name it")
+        self.cols[name] = v
+        self._mats = {k: m for k, m in self._mats.items() if isinstance(k, bool)}     # filtered matrices are stale
+
+    def mat(self, reverse: bool, where: Optional[str] = None) -> sp.csr_matrix:
+        """CSR over (rows of the block walked from, rows of the block walked to); values = edge + 1.
+        ``where`` keeps the edges for which an expression over the edge columns holds."""
+        if where is not None:
+            if (reverse, where) not in self._mats:
+                m = self.mat(reverse).copy()
+                keep = _evaluate(f"the {self}", list(self.cols), self.cols.__getitem__, self.n_edges, where,
+                                 "edge", "to(..., where=)")
+                m.data[~keep[m.data - 1]] = 0
+                m.eliminate_zeros()
+                self._mats[(reverse, where)] = m
+            return self._mats[(reverse, where)]
         if reverse not in self._mats:
             self._edges()
             m = sp.csr_matrix((self.eid + 1, (self.i, self.j)), shape=self._shape)
@@ -255,20 +297,27 @@ def _cross(x: sp.csr_matrix, ax, y: sp.csr_matrix, ay):
     return np.repeat(rx, rep), ry, np.repeat(k, rep)
 
 
-def _by_pairs(la: Loci, lb: Loci, p: Pairs, same: bool):
-    """Rows joined by a loop: one end of the loop overlaps the row of ``a``, the other the row of ``b``.
+def _by_pairs(la: Loci, lb: Loci, p: Pairs, same: bool, r: Optional[int] = None):
+    """Rows joined by a loop: one end of the loop meets the row of ``a``, the other the row of ``b``.
 
-    Each edge sums every numeric column of the loops that join its two rows, each loop once, and
-    counts them in ``n``."""
+    A row meets an end when it overlaps the end's interval, or with ``r`` when it overlaps the
+    window of ``r`` bases on each side of the end's midpoint. Each edge sums every numeric column
+    of the loops that join its two rows, each loop once, counts them in ``n`` and holds in ``d``
+    the distance between the midpoints of its two rows (inf on two chromosomes)."""
     anchors = p.anchors
+    a, b = np.asarray(p.a), np.asarray(p.b)
+    if r is not None:                                       # one window per distinct (chromosome, midpoint)
+        (codes, mid), window = _distinct(np.asarray(anchors.codes, np.int64), np.asarray(anchors.centers, np.int64))
+        anchors = Loci._new(anchors.genome, freeze(codes, np.int32), freeze(np.maximum(mid - r, 0)), freeze(mid + r),
+                            freeze(np.zeros(len(mid), np.int8)))
+        a, b = window[a], window[b]
 
     def meets(loci):
-        r, a = loci.overlap_pairs(anchors)
-        return sp.csr_matrix((np.ones(len(r), np.int8), (a, r)), shape=(len(anchors), len(loci)))
+        rows, end = loci.overlap_pairs(anchors)
+        return sp.csr_matrix((np.ones(len(rows), np.int8), (end, rows)), shape=(len(anchors), len(loci)))
 
     x = meets(la)
     y = x if same else meets(lb)
-    a, b = np.asarray(p.a), np.asarray(p.b)
     parts = [_cross(x, a, y, b), _cross(x, b, y, a)]
     i, j, k = (np.concatenate([t[c] for t in parts]) for c in range(3))
     if same:
@@ -287,6 +336,10 @@ def _by_pairs(la: Loci, lb: Loci, p: Pairs, same: bool):
     cols = {c: np.bincount(edge, weights=np.asarray(v, float)[loop], minlength=n)
             for c, v in p.cols.items() if np.asarray(v).dtype.kind in "biuf"}
     cols.setdefault("n", np.bincount(edge, minlength=n))
+    cis = la.codes[pi] == lb.codes[pj] if la.genome is lb.genome else la.chroms[pi] == lb.chroms[pj]
+    d = np.full(n, np.inf)
+    d[eid] = np.where(cis, np.abs(la.centers[pi] - lb.centers[pj]), np.inf)
+    cols.setdefault("d", d)
     return pi, pj, eid, cols
 
 
@@ -369,8 +422,14 @@ class Cell:
         """The object stored as block ``name`` (a Loci, a Pairs, a Props, or bigWig paths)."""
         return self._block(name).data
 
-    def column(self, block: str, name: str, values) -> "Cell":
-        """Add (or replace) a column of a block: one value per row, kept in the cell."""
+    def column(self, block, name: str, values) -> "Cell":
+        """Add (or replace) a column of a block: one value per row, kept in the cell.
+
+        ``block`` may be a relation, ``(a, b)`` or ``(a, b, via)``: the column is then one value
+        per edge, in the order of :meth:`edges`."""
+        if isinstance(block, tuple):
+            self._relation(block).set(name, values)
+            return self
         b = self._block(block)
         v = freeze(np.asarray(values))
         if v.shape != (len(b),):
@@ -380,15 +439,40 @@ class Cell:
         b.extra[name] = v
         return self
 
-    def measure(self, block: str, signal: str, *, stat: str = "mean", name: Optional[str] = None) -> "Cell":
-        """Summarise a signal block over every row of an interval block, as a column of that block.
+    def measure(self, block, signal: str, *, stat: Optional[str] = None, name: Optional[str] = None,
+                resolution: Optional[int] = None, balance=False, share: bool = False) -> "Cell":
+        """Turn a block without rows into a column: signal on rows, contacts on pairs of rows.
 
-        ``stat`` is a statistic of the bigWig handle (mean, min, max, sum, std, coverage) over the
-        bases of the row; rows without data get NaN; several files are averaged. The column is
-        named after the signal block unless ``name`` is given. A file whose chromosomes are named
-        in another style raises; rows on chromosomes a file lacks get NaN, with one warning."""
+        **Signal** on an interval block gives a column of that block. ``stat`` is a statistic of
+        the bigWig handle (mean, min, max, sum, std, coverage; default mean) over the bases of the
+        row; rows without data get NaN; several files are averaged.
+
+        **Contacts** on a relation, ``(a, b)`` or ``(a, b, via)``, give an edge column of that
+        relation. On a pairs block they give a column of that block. The value is the pixel
+        (bin of one row's midpoint, bin of the other's) of the matrix at ``resolution``, as stored:
+        0 where no pixel is stored. ``balance=True`` multiplies by the bins' ``weight`` (or the
+        bin-table column named), and a bin without a valid weight gives NaN. ``share=True`` hands
+        each pixel out once: its value is divided equally among the edges that fall in it, and an
+        edge whose two rows fall in one bin gets 0.
+
+        The column is named after the measured block unless ``name`` is given. A file whose
+        chromosomes are named in another style raises; rows on chromosomes a file lacks get NaN,
+        with one warning."""
+        s = self._block(signal)
+        if s.kind == "contacts":
+            if stat is not None:
+                raise TypeError(f"stat= is an option of a signal block; {signal!r} is contacts "
+                                f"(its options are resolution=, balance= and share=)")
+            return self._measure_contacts(block, s, name or signal, resolution, balance, share)
+        if resolution is not None or balance is not False or share:
+            raise TypeError(f"resolution=, balance= and share= are options of a contacts block; "
+                            f"{signal!r} is {s.kind}")
+        if isinstance(block, tuple):
+            raise TypeError(f"measure({block!r}, {signal!r}): a relation is measured with a contacts block "
+                            f"(a .cool / .mcool path); {signal!r} is {s.kind}")
+        stat = "mean" if stat is None else stat
         from .backends.bigwig import open_bigwig
-        b, s = self._block(block), self._block(signal)
+        b = self._block(block)
         if b.kind not in _INTERVALS or s.kind != "signal":
             raise TypeError(f"measure(block, signal): an interval block and a signal block, "
                             f"got {block!r} ({b.kind}) and {signal!r} ({s.kind})")
@@ -419,14 +503,61 @@ class Cell:
             values = per_file[0] if len(per_file) == 1 else np.nanmean(per_file, axis=0)
         return self.column(block, name or signal, values)
 
+    def _measure_contacts(self, block, s: _Block, name: str, resolution, balance, share) -> "Cell":
+        from .backends.cooler import open_cooler
+        if isinstance(block, tuple):
+            r = self._relation(block)
+            A, B = self._block(r.a), self._block(r.b)
+            for x in (A, B):
+                if x.kind not in _INTERVALS:
+                    raise TypeError(f"contacts are measured between rows with positions; {x.name!r} of the {r} "
+                                    f"is {x.kind}")
+            (i, j), la, lb, what = r.ends(), A.data, B.data, f"edges of the {r}"
+        else:
+            P = self._block(block)
+            if P.kind != "pairs":
+                fix = f"; name a relation of it: cell.measure(({block!r}, other), {s.name!r})" \
+                    if P.kind in _INTERVALS else ""
+                raise TypeError(f"measure(block, contacts): a relation (a, b) or a pairs block, "
+                                f"got {block!r} ({P.kind}){fix}")
+            la = lb = P.data.anchors
+            i, j, what = np.asarray(P.data.a), np.asarray(P.data.b), f"rows of {block!r}"
+        with open_cooler(s.data, resolution) as h:
+            ba, lacking = h.bins(la)
+            bb = ba
+            if lb is not la:
+                bb, more = h.bins(lb)
+                lacking = list(dict.fromkeys(lacking + more))
+            b1, b2 = ba[i], bb[j]
+            off = (b1 < 0) | (b2 < 0)
+            if off.any():
+                warnings.warn(f"{int(off.sum()):,} {what} have an end on chromosomes {h.path} lacks "
+                              f"({', '.join(lacking[:3])}{', ...' if len(lacking) > 3 else ''}): they get NaN",
+                              UserWarning, stacklevel=3)
+            values = h.pixels(b1, b2, balance=balance)
+            n_bins = h.n_bins
+        if share:
+            apart = ~off & (b1 != b2)
+            key = np.minimum(b1[apart], b2[apart]) * n_bins + np.maximum(b1[apart], b2[apart])
+            _, inverse, sharing = np.unique(key, return_inverse=True, return_counts=True)
+            values[apart] /= sharing[inverse]
+            values[~off & (b1 == b2)] = 0.0
+        if isinstance(block, tuple):
+            r.set(name, values)
+            return self
+        return self.column(block, name, values)
+
     # ── relations ────────────────────────────────────────────────────────
     def relate(self, a: str, b: str, *, by: Optional[str] = None, on: Optional[str] = None,
-               rows: Optional[str] = None) -> "Cell":
+               rows: Optional[str] = None, r: Optional[int] = None) -> "Cell":
         """Declare how the rows of two blocks are related; chains hop along it in both directions.
 
         ``by="overlap"``: rows that share a base (two interval blocks).
-        ``by=<pairs block>``: rows joined by a pair of that block, one end on each; the edges carry
-        the pairs' numeric columns, summed over the pairs that join the two rows.
+        ``by=<pairs block>``: rows joined by a pair of that block, one end on each. A row meets an
+        end when it overlaps the end's interval. With ``r`` it meets the end when it overlaps the
+        window of ``r`` bases on each side of the end's midpoint. The edges carry the pairs'
+        numeric columns, summed over the pairs that join the two rows, the number of those pairs
+        ``n`` and the distance ``d`` between the midpoints of the two rows (inf on two chromosomes).
         ``on=<column>``: rows with the same value in a column both blocks hold.
         ``rows=<column>``: a column of one block holding row numbers of the other (-1: none).
 
@@ -434,6 +565,12 @@ class Cell:
         given = [k for k, v in (("by", by), ("on", on), ("rows", rows)) if v is not None]
         if len(given) != 1:
             raise ValueError(f"relate({a!r}, {b!r}): give one of by=, on=, rows= (got {_names(given)})")
+        if r is not None:
+            if by is None or by == "overlap":
+                raise ValueError(f"relate({a!r}, {b!r}): r= is the window around the ends of a pairs block "
+                                 f"(by=<pairs block>)")
+            if isinstance(r, bool) or not isinstance(r, (int, np.integer)) or r < 1:
+                raise ValueError(f"r= is a positive number of bases, got {r!r}")
         A, B = self._block(a), self._block(b)
         shape = (len(A), len(B))
 
@@ -450,7 +587,7 @@ class Cell:
             if P.kind != "pairs":
                 raise TypeError(f"by={by!r}: 'overlap' or a pairs block; {by!r} is {P.kind}")
             name, how = by, "pairs"
-            build = lambda: _by_pairs(A.data, B.data, P.data, a == b)        # noqa: E731
+            build = lambda: _by_pairs(A.data, B.data, P.data, a == b, r)     # noqa: E731
         elif a == b:
             raise ValueError(f"a block is related to itself only through a pairs block (by=<pairs block>), not {given[0]}=")
         elif by == "overlap":
@@ -486,6 +623,33 @@ class Cell:
         """``(a, b, name)`` of every relation, in the order declared."""
         return [(r.a, r.b, r.name) for slot in self._relations.values() for r in slot.values()]
 
+    def _relation(self, spec) -> _Relation:
+        """The relation named by ``(a, b)`` or ``(a, b, via)``, built."""
+        if not isinstance(spec, tuple) or len(spec) not in (2, 3) or not all(isinstance(x, str) for x in spec):
+            raise TypeError(f"a relation is named (a, b) or (a, b, via) with block names, got {spec!r}")
+        self._block(spec[0])
+        return self._hop(spec[0], spec[1], spec[2] if len(spec) == 3 else None)[0]._edges()
+
+    def edges(self, a: str, b: str, via: Optional[str] = None):
+        """A relation as a DataFrame, one row per edge: the row of ``a``, the row of ``b`` and the
+        edge columns. The two row columns are named after the blocks. A block related to itself
+        gives ``name`` and ``name_2``, the lower row first."""
+        import pandas as pd
+        r = self._relation((a, b) if via is None else (a, b, via))
+        i, j = r.ends() if r.a == a else r.ends()[::-1]
+        return pd.DataFrame({a: i, (b if b != a else f"{b}_2"): j, **r.cols})
+
+    def matrix(self, a: str, b: str, via: Optional[str] = None, weight: Optional[str] = None) -> sp.csr_matrix:
+        """A relation as a scipy CSR matrix over (rows of ``a``, rows of ``b``): 1 for every edge,
+        or the edge column ``weight``. A block related to itself gives a symmetric matrix."""
+        r = self._relation((a, b) if via is None else (a, b, via))
+        if weight is not None and weight not in r.cols:
+            raise ValueError(f"the {r} has no edge column {weight!r}; it has {_names(r.cols)}")
+        m = r.mat(r.a != a).astype(np.float64 if weight is not None else np.int8)
+        m.data = np.asarray(r.cols[weight], float)[m.data.astype(np.int64) - 1] if weight is not None \
+            else np.ones(len(m.data), np.int8)
+        return m
+
     def _hop(self, x: str, y: str, via: Optional[str]):
         """The relation between two blocks and whether it is walked from its ``b`` side."""
         self._block(y)
@@ -519,7 +683,8 @@ class Cell:
         head = f"Cell {self.name!r}" + (f" ({self.genome})" if self.genome else "")
         lines = [f"{head}: {len(self._blocks)} blocks, {len(self.relations)} relations"]
         for k, b in self._blocks.items():
-            rows = f"{len(b.data)} file(s)" if b.kind == "signal" else f"{len(b):,} rows"
+            rows = (f"{len(b.data)} file(s)" if b.kind == "signal" else os.path.basename(b.data)
+                    if b.kind == "contacts" else f"{len(b):,} rows")
             lines.append(f"  {k:<14} {b.kind:<10} {rows}" + (f"  key={b.key}" if b.key else ""))
         lines += [f"  {a} -- {b}  by {n}" for a, b, n in self.relations]
         return "\n".join(lines)
@@ -583,7 +748,7 @@ class Chain(FrameTable):
         if expr is not None:
             if not isinstance(expr, str):
                 raise TypeError(f"where() takes an expression string, not {type(expr).__name__}")
-            ast.parse(expr, mode="eval")                    # a syntax error surfaces here, not at collect()
+            ast.parse(expr, mode="eval")                    # a syntax error surfaces here, not when the chain runs
             c = c._filtered(("expr", expr))
         return c._filtered(("eq", dict(equals))) if equals else c
 
@@ -594,33 +759,39 @@ class Chain(FrameTable):
                              f"cell.add({b.name!r}, data, key=...) or filter with where()")
         return self._filtered(("eq", {b.key: value}))
 
-    def to(self, block: str, via: Optional[str] = None) -> "Chain":
-        """Hop to a related block: the rows linked to the current rows."""
+    def to(self, block: str, via: Optional[str] = None, where: Optional[str] = None) -> "Chain":
+        """Hop to a related block: the rows linked to the current rows.
+
+        ``via`` picks the relation when the two blocks have several. ``where`` keeps the edges for
+        which an expression over the relation's edge columns holds (``"d < 1e6 and hic >= 10"``)."""
         r, reverse = self._cell._hop(self.block, block, via)
-        return Chain(self._cell, self._src, self._pos + (_Pos(block, ()),), self._hops + ((r, reverse),))
+        return Chain(self._cell, self._src, self._pos + (_Pos(block, ()),),
+                     self._hops + ((r, reverse, _edge_filter(where)),))
 
     def __rshift__(self, step) -> "Chain":
         if isinstance(step, Chain):
             return self.to(step.block).both(step)
-        if isinstance(step, tuple) and len(step) == 2:
+        if isinstance(step, tuple) and len(step) in (2, 3):
             return self.to(*step)
         if isinstance(step, str):
             return self.to(step)
-        raise TypeError(f">> takes a block name, a (block, via) tuple or a chain, not {type(step).__name__}")
+        raise TypeError(f">> takes a block name, a (block, via) or (block, via, where) tuple or a chain, "
+                        f"not {type(step).__name__}")
 
-    def _link(self, other, via, negate: bool) -> "Chain":
+    def _link(self, other, via, where, negate: bool) -> "Chain":
         target = other.block if isinstance(other, Chain) else other
         r, reverse = self._cell._hop(self.block, target, via)
-        return self._filtered(("link", r, reverse, other if isinstance(other, Chain) else None, negate))
+        return self._filtered(("link", r, reverse, other if isinstance(other, Chain) else None, negate,
+                               _edge_filter(where)))
 
-    def having(self, other, via: Optional[str] = None) -> "Chain":
+    def having(self, other, via: Optional[str] = None, where: Optional[str] = None) -> "Chain":
         """Keep the rows linked to a row of a related block (or to a row of a chain standing on
-        it), without moving."""
-        return self._link(other, via, False)
+        it), without moving. ``where`` counts only the edges for which the expression holds."""
+        return self._link(other, via, where, False)
 
-    def lacking(self, other, via: Optional[str] = None) -> "Chain":
+    def lacking(self, other, via: Optional[str] = None, where: Optional[str] = None) -> "Chain":
         """Keep the rows with no link to a related block (or to the rows of a chain), without moving."""
-        return self._link(other, via, True)
+        return self._link(other, via, where, True)
 
     def both(self, other: "Chain") -> "Chain":
         """Rows also selected by ``other``. On another table: rows that overlap its rows (interval
@@ -697,8 +868,8 @@ class Chain(FrameTable):
             if hop is None:
                 v = np.nan_to_num(np.asarray(self._cell._block(self._pos[q].block).column(column), float))
                 return self._compose(p, q, res) @ v
-            r, reverse = self._hops[hop]
-            m = r.mat(reverse)                               # rows at hop -> rows at hop + 1, values = edge + 1
+            r = self._hops[hop][0]
+            m = self._mat(hop)                               # rows at hop -> rows at hop + 1, values = edge + 1
             m = (_diag(res.alive[hop]) @ m @ _diag(res.alive[hop + 1])).tocoo()
             row, col, edge = m.row[m.data > 0], m.col[m.data > 0], m.data[m.data > 0] - 1
             side, at = (row, hop) if p <= hop else (col, hop + 1)
@@ -762,8 +933,8 @@ class Chain(FrameTable):
             raise ValueError(f"cols= names {_names(sorted(unknown))}, not a block of the route ({_names(labels)})")
         route = [self._ordered(res, 0)]
         edges = []
-        for h, (r, reverse) in enumerate(self._hops):
-            m = (r.mat(reverse) @ _diag(res.alive[h + 1])).tocsr()
+        for h in range(len(self._hops)):
+            m = (self._mat(h) @ _diag(res.alive[h + 1])).tocsr()
             m.eliminate_zeros()
             m.sort_indices()                                 # routes come out in row order
             at = route[-1]
@@ -817,7 +988,7 @@ class Chain(FrameTable):
             self._cell._block(self._pos[last].block).column(col)
             return None, last, col
         head, column = col.split(".", 1)
-        hops = [h for h, (r, _) in enumerate(self._hops) if r.name == head and column in r._edges().cols]
+        hops = [h for h, (r, *_) in enumerate(self._hops) if r.name == head and column in r._edges().cols]
         if len(hops) == 1:
             return hops[0], None, column
         if len(hops) > 1:
@@ -826,7 +997,7 @@ class Chain(FrameTable):
             q = labels.index(head)
             self._cell._block(self._pos[q].block).column(column)
             return None, q, column
-        via = sorted({r.name for r, _ in self._hops})
+        via = sorted({r.name for r, *_ in self._hops})
         raise ValueError(f"{col!r}: {head!r} is neither a block of the route ({_names(labels)}) nor a relation "
                          f"of it with that column ({_names(via)})")
 
@@ -847,11 +1018,15 @@ class Chain(FrameTable):
         step = 1 if q >= p else -1
         for k in range(p, q, step):
             h = k if step == 1 else k - 1
-            r, reverse = self._hops[h]
-            m = (m @ r.mat(reverse if step == 1 else not reverse) @ _diag(res.alive[k + step])).tocsr()
+            m = (m @ self._mat(h, flip=step != 1) @ _diag(res.alive[k + step])).tocsr()
             m.eliminate_zeros()
             m.data[:] = 1
         return m
+
+    def _mat(self, h: int, flip: bool = False) -> sp.csr_matrix:
+        """Hop ``h`` as a matrix over (rows walked from, rows walked to); ``flip`` walks it backwards."""
+        r, reverse, where = self._hops[h]
+        return r.mat(reverse != flip, where)
 
     def _ordered(self, res: _Result, p: int) -> np.ndarray:
         rows = np.flatnonzero(res.alive[p])
@@ -868,8 +1043,7 @@ class Chain(FrameTable):
             if p == 0:
                 mask, ex, od = self._src() if self._src is not None else (np.ones(len(b), bool), {}, None)
             else:
-                r, reverse = self._hops[p - 1]
-                mask, ex, od = _reach(r.mat(not reverse), forward[-1]), {}, None
+                mask, ex, od = _reach(self._mat(p - 1, flip=True), forward[-1]), {}, None
             for f in pos.filters:
                 mask, od = self._apply(b, f, mask, ex, od)
             forward.append(mask)
@@ -877,15 +1051,15 @@ class Chain(FrameTable):
             order.append(od)
         alive = list(forward)
         for p in range(len(self._pos) - 2, -1, -1):
-            r, reverse = self._hops[p]
-            alive[p] = alive[p] & _reach(r.mat(reverse), alive[p + 1])
+            alive[p] = alive[p] & _reach(self._mat(p), alive[p + 1])
         self._res = _Result(forward, alive, extra, order)
         return self._res
 
     def _apply(self, b: _Block, f: tuple, mask: np.ndarray, extra: dict, order):
         kind = f[0]
         if kind == "expr":
-            keep = _evaluate(b, f[1], extra)
+            keep = _evaluate(f"block {b.name!r}", list(extra) + b.columns(),
+                             lambda c: extra[c] if c in extra else b.column(c), len(b), f[1])
         elif kind == "eq":
             keep = np.ones(len(mask), bool)
             for c, v in f[1].items():
@@ -893,12 +1067,13 @@ class Chain(FrameTable):
                 many = isinstance(v, (list, tuple, set, frozenset, np.ndarray))
                 keep &= np.isin(col, list(v)) if many else np.asarray(col == v, bool)
         elif kind == "link":
-            _, r, reverse, other, negate = f
-            target = np.ones(r.mat(reverse).shape[1], bool)
+            _, r, reverse, other, negate, where = f
+            m = r.mat(reverse, where)
+            target = np.ones(m.shape[1], bool)
             if other is not None:
                 target[:] = False
                 target[other.rows()] = True
-            keep = _reach(r.mat(reverse), target) != negate
+            keep = _reach(m, target) != negate
         elif kind == "set":
             _, other, negate = f
             keep = self._shared(b, other) != negate
@@ -952,13 +1127,16 @@ class Chain(FrameTable):
             if f[0] == "eq":
                 return ", ".join(f"{k}={v!r}" for k, v in f[1].items())
             if f[0] == "link":
-                return ("lacking " if f[4] else "having ") + (f[1].a if f[2] else f[1].b)
+                return ("lacking " if f[4] else "having ") + (f[1].a if f[2] else f[1].b) + (f" [{f[5]}]" if f[5] else "")
             if f[0] == "set":
                 return ("minus " if f[2] else "both ") + f[1].block
             return f"top {f[1]}"
         steps = []
         for p, pos in enumerate(self._pos):
-            via = f" -{self._hops[p - 1][0].name}-> " if p else ""
+            via = ""
+            if p:
+                r, _, where = self._hops[p - 1]
+                via = f" -{r.name}{f'[{where}]' if where else ''}-> "
             steps.append(via + pos.block + "".join(f" [{show(f)}]" for f in pos.filters))
         return f"Chain({self._cell.name}: {'(computed) ' if self._src is not None else ''}{''.join(steps)})"
 
@@ -990,18 +1168,26 @@ class Chain(FrameTable):
                           gap_after=first - 1 if n > len(frame) else None, note=plan)
 
 
-def _evaluate(b: _Block, expr: str, extra: dict) -> np.ndarray:
-    """A boolean per row of the block from an expression over its columns."""
+def _edge_filter(where) -> Optional[str]:
+    """The ``where=`` of a hop, checked for its type and its syntax."""
+    if where is None:
+        return None
+    if not isinstance(where, str):
+        raise TypeError(f"where= takes an expression string over the edge columns, not {type(where).__name__}")
+    ast.parse(where, mode="eval")
+    return where
+
+
+def _evaluate(owner: str, names: list, column, n: int, expr: str, unit: str = "row", verb: str = "where") -> np.ndarray:
+    """A boolean per row of a block (or per edge of a relation) from an expression over its columns."""
     import pandas as pd
-    used = {n.id for n in ast.walk(ast.parse(expr, mode="eval")) if isinstance(n, ast.Name)}
-    have = set(b.columns()) | set(extra)
-    unknown = sorted(used - have - {"True", "False", "None"})
+    used = {x.id for x in ast.walk(ast.parse(expr, mode="eval")) if isinstance(x, ast.Name)}
+    unknown = sorted(used - set(names) - {"True", "False", "None", "inf", "nan"})
     if unknown:
-        raise ValueError(f"where({expr!r}): block {b.name!r} has no column {_names(unknown)}; "
-                         f"it has {_names(list(extra) + b.columns())}")
-    frame = pd.DataFrame({c: (extra[c] if c in extra else b.column(c)) for c in used & have}, index=range(len(b)))
-    out = np.asarray(frame.eval(expr, engine="python"))
-    if out.shape != (len(b),) or out.dtype != bool:
-        raise ValueError(f"where({expr!r}) must give one True / False per row of {b.name!r}; "
+        raise ValueError(f"{verb}({expr!r}): {owner} has no column {_names(unknown)}; it has {_names(names)}")
+    frame = pd.DataFrame({c: column(c) for c in used & set(names)}, index=range(n))
+    out = np.asarray(frame.eval(expr, engine="python", local_dict={"inf": np.inf, "nan": np.nan}))
+    if out.shape != (n,) or out.dtype != bool:
+        raise ValueError(f"{verb}({expr!r}) must give one True / False per {unit} of {owner}; "
                          f"it gave {out.dtype} of shape {out.shape}")
     return out

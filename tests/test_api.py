@@ -21,6 +21,8 @@ def test_removed_names_stay_gone():
     for module in ("signal", "motifs", "stats", "se", "hichip", "bam", "loops", "architecture", "atlas"):
         with pytest.raises(ImportError):
             __import__(f"genomeblocks.{module}")
+    import genomeblocks.contacts as contacts                 # functions on contact columns, no Contacts class
+    assert contacts.__all__ == ["observed_over_expected", "knee"]
     with pytest.raises(ImportError):
         __import__("genomeblocks.columnar")
 
