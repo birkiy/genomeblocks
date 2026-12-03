@@ -191,7 +191,10 @@ class Loci(TableMixin):
 
         Coordinates and strand are always read. ``keep=True`` also keeps the other columns under
         their usual names (name, score, signalValue, pValue, qValue, peak for narrowPeak); a list
-        keeps just those. Rows are sorted into genome order unless ``sort=False``. A repeated
+        keeps just those. A mapping keeps its keys and names each column by its value
+        (``keep={"signalValue": "signal"}``): a key that is not a column of the file, a new name
+        given twice and a new name that is ``chrom``, ``start``, ``end`` or ``strand`` raise.
+        Rows are sorted into genome order unless ``sort=False``. A repeated
         interval raises unless ``on_duplicate='first'`` (keep the first row of each, in file order).
 
         **bedGraph** (``.bedGraph``, ``.bdg``): column 4 is the float column ``value``.
@@ -200,20 +203,22 @@ class Loci(TableMixin):
         ``end = POS``) whatever the length of REF, so a deletion sits at its first base and a
         multi-allelic record is one row whose ``alt`` reads ``"A,T"``. ``keep`` names ``id``,
         ``ref``, ``alt``, ``qual``, ``filter`` and INFO keys as the file spells them
-        (``keep=["id", "P"]``); INFO keys are typed by the header (:func:`~genomeblocks.backends.tables.read_vcf`).
+        (``keep=["id", "P"]``, or ``keep={"id": "rsid", "P": "pvalue"}`` to rename them); INFO keys
+        are typed by the header (:func:`~genomeblocks.backends.tables.read_vcf`).
         Records at one position repeat an interval: ``on_duplicate='first'`` keeps the first.
         FORMAT and the sample columns are not read.
         """
-        from .backends.tables import first_fields, read_columns
+        from .backends.tables import first_fields, keep_names, read_columns
         if on_duplicate not in ("raise", "first"):
             raise ValueError(f"on_duplicate is 'raise' or 'first', not {on_duplicate!r}")
+        keep, new = keep_names(keep, f"{filename}: ", _CORE_NAMES)
         low = str(filename).lower().removesuffix(".gz").removesuffix(".bgz")
         if low.endswith((".gtf", ".gff", ".gff3")):
             raise ValueError("this is a gene annotation: use Genes.make()")
         if low.endswith(".bedpe"):
             raise ValueError("this is a BEDPE file: use Pairs.make()")
         if low.endswith(".vcf"):
-            return cls._make_vcf(filename, genome, sort, keep, on_duplicate)
+            return cls._make_vcf(filename, genome, sort, new or keep, on_duplicate)
         bedgraph = low.endswith((".bedgraph", ".bdg"))
         fields = first_fields(filename)
         ncol = len(fields)
@@ -228,6 +233,13 @@ class Loci(TableMixin):
         if keep is True:
             wanted = [i for i in range(3, ncol) if i != strand]
         elif keep:
+            can = [names[i] for i in range(3, ncol) if i != strand]
+            lost = [k for k in new if k not in can]
+            if lost:                                   # a mapping names what it renames: nothing is dropped
+                raise ValueError(f"{filename}: keep= names {', '.join(map(repr, lost))}, not "
+                                 f"{'a column' if len(lost) == 1 else 'columns'} this file can keep; it has "
+                                 f"{', '.join(map(repr, can)) or 'none'} (chrom, start, end and strand are "
+                                 f"always read)")
             wanted = [names.index(k) for k in keep if k in names and names.index(k) >= 3 and names.index(k) != strand]
         use = [0, 1, 2] + ([5] if ncol > 5 and not bedgraph else []) + wanted
         ints = [1, 2] + [i for i in wanted if names[i] in ("peak", "thickStart", "thickEnd", "blockCount")]
@@ -236,7 +248,8 @@ class Loci(TableMixin):
         g = genome if genome is not None else Genome()
         try:
             L = cls(_encode(g, d[0], stacklevel=4), d[1], d[2], _strand_codes(d[5]) if 5 in d else None, genome=g,
-                    cols={names[i]: d[i] for i in wanted}, filename=str(filename), on_duplicate=on_duplicate)
+                    cols={new.get(names[i], names[i]): d[i] for i in wanted}, filename=str(filename),
+                    on_duplicate=on_duplicate)
         except ValueError as e:
             raise ValueError(f"{filename}: {e}") from None
         return L.sort() if sort else L
@@ -259,7 +272,8 @@ class Loci(TableMixin):
         """From any table: pandas, polars (eager or lazy), pyarrow, or bioframe / pyranges frames.
         Columns are found by name (chrom / chromosome / Chromosome / seqnames / chr, start / Start /
         chromStart, end / End / chromEnd, strand / Strand) or else taken as the first three.
-        ``keep=True`` keeps the other columns (a list keeps those). Row order is kept."""
+        ``keep=True`` keeps the other columns (a list keeps those, and a mapping keeps its keys
+        under the names given as values). Row order is kept."""
         from . import interop
         return interop.loci_from_frame(df, chrom, start, end, strand, keep=keep, genome=genome,
                                        on_duplicate=on_duplicate)

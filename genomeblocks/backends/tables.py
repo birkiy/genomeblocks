@@ -109,6 +109,38 @@ def read_columns(path, columns: Sequence[int], *, ints: Sequence[int] = (),
     return out
 
 
+# ── keep= ────────────────────────────────────────────────────────────────────
+
+def keep_names(keep, where: str = "", fixed: Sequence[str] = ()):
+    """``keep=`` of a reader as ``(names, new)``.
+
+    ``names`` is True (every column) or the list of the columns to keep. ``new`` maps a kept column
+    to the name it gets: the mapping given as ``keep``, and empty for True, False or a list. A new
+    name must be a non-empty string, must not be one of ``fixed`` (the columns the reader always
+    produces) and is given to one column only; anything else raises ``ValueError`` naming the
+    column. ``where`` starts the message (``"peaks.bed: "``)."""
+    from collections.abc import Mapping
+    if keep is True:
+        return True, {}
+    if keep is None or keep is False:
+        return [], {}
+    if not isinstance(keep, Mapping):
+        return list(keep), {}
+    new, owner = {}, {}
+    for k, v in keep.items():
+        if not isinstance(v, str) or not v:
+            raise ValueError(f"{where}keep= renames {k!r} to {v!r}; a new name is a non-empty string")
+        if v in fixed:
+            raise ValueError(f"{where}keep= renames {k!r} to {v!r}, the name of a column every table has "
+                             f"({', '.join(fixed)}); choose another name")
+        if v in owner:
+            raise ValueError(f"{where}keep= renames {owner[v]!r} and {k!r} to {v!r}; each kept column needs "
+                             f"its own name")
+        owner[v] = k
+        new[k] = v
+    return list(new), new
+
+
 # ── VCF ──────────────────────────────────────────────────────────────────────
 
 VCF_FIXED = {"id": 2, "ref": 3, "alt": 4, "qual": 5, "filter": 6}      # name -> column (0-based)
@@ -144,7 +176,8 @@ def read_vcf(path, keep=False):
     ``keep=False`` reads positions only; a list names what to keep: ``id``, ``ref``, ``alt``,
     ``qual``, ``filter`` (the fixed columns, lower case) and INFO keys spelled as in the file;
     ``keep=True`` keeps the five fixed columns and every INFO key the header declares (the keys of
-    the records when it declares none).
+    the records when it declares none). A mapping keeps its keys and names each column by its
+    value (``keep={"id": "rsid", "P": "pvalue"}``).
 
     Types: ``qual`` is float64; an INFO key declared ``Number=1`` is int64 (``Type=Integer``;
     float64 when a record lacks it), float64 (``Float``) or text; a ``Flag`` is bool; a key with
@@ -153,11 +186,12 @@ def read_vcf(path, keep=False):
     key a record lacks are missing: NaN in a number column, None in a text column, False for a
     flag. FORMAT and the sample columns are not read."""
     import polars as pl
+    keep, new = keep_names(keep, f"{path}: ")
     skip, first, declared = _vcf_header(path)
     empty = np.zeros(0, object), np.zeros(0, np.int64)
-    names = list(VCF_FIXED) + list(declared) if keep is True else list(dict.fromkeys(keep or ()))
+    names = list(VCF_FIXED) + list(declared) if keep is True else list(dict.fromkeys(keep))
     if not first:
-        return *empty, {k: np.zeros(0, np.float64 if k == "qual" else object) for k in names}
+        return *empty, {new.get(k, k): np.zeros(0, np.float64 if k == "qual" else object) for k in names}
     if len(first) < 2:
         raise _vcf_error(path, f"the first record has {len(first)} column")
     info = [k for k in names if k not in VCF_FIXED]
@@ -214,4 +248,4 @@ def read_vcf(path, keep=False):
                     continue
                 num = value.cast(pl.Float64, strict=False)
                 cols[k] = num.to_numpy() if not (given & num.is_null()).any() else text(value)
-    return df["c0"].to_numpy().astype(object), pos, cols
+    return df["c0"].to_numpy().astype(object), pos, {new.get(k, k): v for k, v in cols.items()}

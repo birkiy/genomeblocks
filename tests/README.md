@@ -38,7 +38,7 @@ because a test skips when its library is missing. The repository's
 | `test_intervals.py` | the interval kernels (`genomeblocks._intervals`) against brute force |
 | `test_loci_intervals.py` | the interval side of `Loci`: set algebra, overlaps, nearest, merge, coverage, subtract, complement, the naming check |
 | `test_loci_tables.py` | the table side of `Loci`: constructors, readers, one interval per row, read-only state, exports and protocols |
-| `test_readers.py` | `Loci.make` on bedGraph and VCF files: one base per VCF record, INFO keys typed by the header, gzip, the float column `value`, and both read as `Cell` blocks |
+| `test_readers.py` | `Loci.make` on bedGraph and VCF files: one base per VCF record, INFO keys typed by the header, gzip, the float column `value`, and both read as `Cell` blocks. `keep=` as a mapping renames the kept columns in every reader that takes it |
 | `test_columnar.py` | the table contract every container keeps; seaborn, plotly and altair take a `Loci`; no hidden global state |
 | `test_genes.py` | `Genes` and `GeneView`: GTF / GFF3 / genePred tables, records over distinct intervals, annotation, nearest genes, promoters, isoform selection, save / load |
 | `test_pairs.py` | `Pairs`: anchors held once, constructors, filters, overlaps, exports, save / load |

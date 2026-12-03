@@ -106,7 +106,12 @@ peaks = gb.Loci.make("peaks.bed", keep=True)      # plus name, score (every stan
 atac  = gb.Loci.make("atac.narrowPeak", keep=["signalValue", "peak"])
 atac.columns
 # -> ['chrom', 'start', 'end', 'strand', 'signalValue', 'peak']
+atac  = gb.Loci.make("atac.narrowPeak", keep={"signalValue": "signal", "peak": "summit"})
+atac.columns
+# -> ['chrom', 'start', 'end', 'strand', 'signal', 'summit']
 ```
+
+A mapping given as `keep=` keeps its keys and names each column by its value, so a column is renamed as the file is read. It raises `ValueError` naming the column when a key is not a column of the file, when two columns get the same new name, or when a new name is `chrom`, `start`, `end` or `strand`.
 
 | arg | default | meaning |
 |---|---|---|
@@ -159,7 +164,9 @@ row, and its `alt` reads `"T,G"`.
 
 `keep=` names the columns to keep. They are `id`, `ref`, `alt`, `qual` and
 `filter`, and the INFO keys as the file spells them. `keep=True` keeps the
-five fixed columns and every INFO key the header declares. The `##INFO`
+five fixed columns and every INFO key the header declares. A mapping takes
+the same names as keys and renames them, as in
+`keep={"id": "rsid", "P": "pvalue"}`. The `##INFO`
 header types each key. A key declared `Number=1` reads as int or float when
 its `Type` says so, a `Flag` reads as bool, and any other declared key reads
 as text. A `.` and a key that a record lacks are missing values. FORMAT and

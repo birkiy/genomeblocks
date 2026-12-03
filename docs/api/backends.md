@@ -340,7 +340,9 @@ types.
 `keep=False` reads positions only. A list names the columns to keep. They are
 `id`, `ref`, `alt`, `qual` and `filter` in lower case, and INFO keys spelled
 as in the file. `keep=True` keeps the five fixed columns and every INFO key
-the header declares, or every key the records use when it declares none. The
+the header declares, or every key the records use when it declares none. A
+mapping keeps its keys and returns each column under the name given as its
+value. The
 types are those of the [`Loci.make` table]({{ '/api/loci/' | relative_url }}#construction).
 An undeclared key is float64 when every value it has is a number, bool when
 it only occurs as a flag, and text otherwise. FORMAT and the sample columns

@@ -87,6 +87,7 @@ Every reader takes `genome=` (to code chromosomes on a shared `Genome`) and,
 except `tile` / `tile_genome`, `on_duplicate=` (`"raise"`, the default, or
 `"first"` to keep the first row of a repeated interval). `keep=True` (the
 default of the frame readers) keeps every other column; a list keeps those;
+a mapping keeps its keys under the names given as values;
 `keep=False` keeps only the coordinates.
 
 ```python
