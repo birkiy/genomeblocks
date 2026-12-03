@@ -30,9 +30,10 @@ the rules each one is held to, and how the objects you hand in are used.
 |---|---|---|---|
 | intervals | overlap, count, nearest, merge, subtract, complement, coverage, single-region lookups | genomeblocks' own numpy kernels | every `Loci` method that takes another `Loci` or a region; `Genes`, `Pairs`, `Cell` relations by overlap and through pairs |
 | bigWig | reading signal | pybigtools (`>=0.3.0`), through `PyBigToolsHandle` | `Cell.measure`, `Genes.promoter_signal`, `Genes.select_isoforms` |
+| contacts | reading the pixels of `.cool` and `.mcool` files | h5py (`>=3.0`), through `CoolerHandle` | `Cell.measure` on a relation or a pairs block |
 | FASTA | fetching sequence | genomeblocks' `.fai` + mmap reader (`IndexedSource`); in memory (`MemorySource`) for dicts and gzip files | `Genome.from_fasta`, `Locus.sequence`, `Loci.sequences`, `Loci.gc`, `Loci.to_fasta` |
 | text tables | parsing BED, narrowPeak, bedGraph, VCF, BEDPE, GTF / GFF3, UCSC genePred | polars | `Loci.make`, `Pairs.make`, `Genes.make`, `Genes.make_ucsc` |
-| relations | walking the relations of a `Cell` | scipy.sparse | `Chain.to`, `having`, `count`, `sum`, `paths` |
+| relations | walking the relations of a `Cell` | scipy.sparse | `Chain.to`, `having`, `count`, `sum`, `paths`, `Cell.matrix` |
 
 Every library above is a requirement and installs with genomeblocks (see
 [Installation]({{ '/installation/' | relative_url }})). Each library is
@@ -41,8 +42,8 @@ pays only for what it calls.
 
 The [Benchmarks]({{ '/benchmarks/' | relative_url }}) page shows what each
 family costs; [API → backends]({{ '/api/backends/' | relative_url }})
-documents the objects you can hold. They are the bigWig handle, the FASTA
-sources and the VCF reader.
+documents the objects you can hold. They are the bigWig handle, the contact
+matrix handle, the FASTA sources and the VCF reader.
 
 ---
 
@@ -121,6 +122,35 @@ h.stats_array("chr1", 19_950, 20_050, n_bins=2, missing=-1)   # past the chromos
 h.close()
 ```
 
+### Contacts
+
+- **One pixel per pair of rows.** A row stands for the bin of its midpoint,
+  and a pair of rows reads the pixel of their two bins. A midpoint past the
+  end of its chromosome falls in the chromosome's last bin.
+- **As stored.** A raw value is the count the file stores, and 0 where it
+  stores no pixel. The matrix is symmetric, so the order of the two rows
+  does not matter.
+- **Balancing.** `balance=True` multiplies by the `weight` of the two bins,
+  and a bin without a valid weight gives NaN. Another column of the bin
+  table is named with a string. The columns `KR`, `VC` and `VC_SQRT` divide.
+- **Only what is needed.** The pixels are stored sorted by bin. The reader
+  reads the matrix rows that hold a wanted pixel, in bounded pieces, and no
+  pixel twice.
+- **Fixed bins.** Coolers with bins of one size are read. An `.mcool`
+  holds one such matrix per resolution.
+
+```python
+from genomeblocks.backends.cooler import open_cooler, write_cool
+write_cool("toy.cool", {"chr1": 20_000, "chr2": 8_000}, 2000, [0, 1, 10], [2, 5, 12], [7, 4, 3])
+h = open_cooler("toy.cool")
+bins, lacking = h.bins(gb.Loci.make("peaks.bed"))      # the bin of each peak's midpoint
+bins
+# -> array([ 0,  1,  2,  5,  5, 10, 12])
+h.pixels(bins[[0, 1, 5, 0]], bins[[2, 3, 6, 1]])       # the last pair has no stored pixel
+# -> array([7., 4., 3., 0.])
+h.close()
+```
+
 ### FASTA
 
 `IndexedSource` reads a FASTA through its samtools `.fai` index (built and
@@ -184,7 +214,9 @@ long session can open a file once and pass it to many calls.
 
 A signal block of a `Cell` is narrower. It is a path that ends in `.bw` or
 `.bigWig`, or a list of such paths, and `cell.measure` opens and closes each
-file.
+file. A contacts block is a path that ends in `.cool` or `.mcool`, with or
+without a `::group` suffix, and `cell.measure` opens and closes it the same
+way.
 
 ```python
 genes = gb.Genes.make("genes.gtf")

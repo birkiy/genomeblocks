@@ -29,35 +29,50 @@ cell["snps"]      = sites
 cell.add("genes", genes.genes, key="gene_name")
 cell["loops"]     = loops
 cell["h3k27ac"]   = "h3k27ac.bw"
+cell["hic"]       = "hic.cool"
 
 # blocks are related once
 cell.relate("snps", "cre", by="overlap")
 cell.relate("cre", "promoters", by="loops")
 cell.relate("cre", "cre", by="loops")
 cell.relate("genes", "promoters", rows="tss")
+# the same four in one call: cell.relate("snps & cre", "cre > promoters @ loops", "cre > cre @ loops", "genes ~ promoters @ tss")
 cell.measure("cre", "h3k27ac", stat="mean")
+cell.measure(("cre", "cre"), "hic", resolution=5000)
 
 # a question is a path across related blocks, in three spellings
 cell.path("snps", "cre", ("promoters", "loops"), "genes").where(gene_name="KLK3")
-cell.snps >> "cre" >> ("promoters", "loops") >> cell.genes["KLK3"]
-cell.genes["KLK3"].to("promoters").to("cre", via="loops").to("snps").collect()
-#    row  chrom  start    end strand   id             P
-# 0    0  chr19  11300  11301      .  rs1  3.000000e-12
-# 1    1  chr19  31200  31201      .  rs2  4.000000e-09
+cell.snps >> cell.cre >> cell.promoters @ "loops" >> cell.genes["KLK3"]
+cell.genes["KLK3"].to("promoters").to("cre", via="loops").to("snps")
+# Chain(LNCaP: genes [gene_name='KLK3'] -tss-> promoters -loops-> cre -overlap-> snps)
+# 2 rows of snps
+#  row chrom  start   end strand  id            P
+#    0 chr19  11300 11301      . rs1 3.000000e-12
+#    1 chr19  31200 31201      . rs2 4.000000e-09
 
 # the same blocks answer the next question
-cell.genes.to("promoters").to("cre").sum("loops.score").top(2).collect()
-#    row gene_id gene_name       gene_type  strand  span  tss  loops_score
-# 0    0      G1      KLK3  protein_coding       1     0    0         13.0
-# 1    1      G2      KLK2  protein_coding       1     1    1          3.0
+cell.genes.to("promoters").to("cre").sum("loops.score").top(2)
+# Chain(LNCaP: genes + loops_score (genes -tss-> promoters -loops-> cre) [top 2])
+# 2 rows of genes
+#  row gene_id gene_name      gene_type  strand  span  tss  loops_score
+#    0      G1      KLK3 protein_coding       1     0    0         13.0
+#    1      G2      KLK2 protein_coding       1     1    1          3.0
+
+# contacts are a column of the edges, so a hop can filter on them
+cell.cre.where(name="p_klk3").to("cre", where="hic >= 10")
+# Chain(LNCaP: cre [name='p_klk3'] -loops[hic >= 10]-> cre)
+# 2 rows of cre
+#  row chrom  start   end strand name  h3k27ac
+#    0 chr19  11000 11600      .   e1     14.0
+#    1 chr19  31000 31600      .   e2     22.0
 ```
 
-A chain is a plan. Nothing is computed until `collect`, `rows` or `paths` runs it.
+A chain is a plan, and it runs when it is used as a table. Printing it, `len`, `to_pandas`, `to_polars` and the dataframe protocols run it, and so do `rows` and `paths`.
 
 The model
 ---------
 
-A `Cell` holds named blocks of five kinds.
+A `Cell` holds named blocks of six kinds.
 
 | Kind | What it is | Set it from |
 |---|---|---|
@@ -66,6 +81,7 @@ A `Cell` holds named blocks of five kinds.
 | records | rows with columns and no position | a dict of columns, a DataFrame or a `Genes` table |
 | pairs | pairs of rows | a `Pairs` |
 | signal | a value along the genome | a bigWig path, read into a column by `cell.measure` |
+| contacts | a value for each pair of positions | a `.cool` or `.mcool` path, read into a column of pairs of rows by `cell.measure` |
 
 `cell.relate` declares a relation between the rows of two blocks.
 
@@ -76,6 +92,8 @@ A `Cell` holds named blocks of five kinds.
 | shared column | `on="rsid"` | rows with the same value in a column both blocks hold |
 | row pointer | `rows="tss"` | a column of one block holds row numbers of the other |
 
+The edges of a relation through a pairs block carry the sum of each numeric pair column, the number of pairs `n` and the distance `d` between the two rows. `cell.measure` adds the contacts of a matrix as one more edge column, and `to`, `having` and `lacking` filter on them with `where=`.
+
 A question is a chain of six verbs.
 
 | Verb | Spelling | What it does |
@@ -85,7 +103,7 @@ A question is a chain of six verbs.
 | hop | `to("promoters")` or `>>` | moves to the related rows of another block |
 | test for a link | `having(...)`, `lacking(...)` | keeps rows with or without a link, without moving |
 | aggregate | `count()`, `sum("loops.score")` | counts or sums what each starting row reaches |
-| combine sets | `minus`, `both`, `either` | set algebra on the rows of two chains |
+| combine sets | `a & b`, `a - b`, `a \| b`, `a ^ b` | set algebra on the rows of two chains (`both`, `minus`, `either`) |
 
 Files are read by `Loci.make` (BED, narrowPeak, broadPeak, bedGraph, VCF), `Pairs.make` (BEDPE) and `Genes.make` (GTF, GFF3). Frames come in through `Loci.from_frame` and `Pairs.from_frame`, which take pandas, polars and Arrow tables. `Loci` also reads bioframe, PyRanges, pybedtools and AnnData objects. Every table goes back out with `to_pandas`, `to_polars` and `to_arrow`.
 
@@ -96,7 +114,7 @@ Install
 pip install genomeblocks
 ```
 
-That installs every requirement, which is numpy, pandas, pyarrow, narwhals, scipy, polars and pybigtools. Python 3.10 or newer is needed.
+That installs every requirement, which is numpy, pandas, pyarrow, narwhals, scipy, polars, pybigtools and h5py. Python 3.10 or newer is needed.
 
 ```bash
 pip install "genomeblocks[all]"

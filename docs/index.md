@@ -51,21 +51,34 @@ cell["snps"]      = sites
 cell.add("genes", genes.genes, key="gene_name")
 cell["loops"]     = loops
 cell["h3k27ac"]   = "h3k27ac.bw"
+cell["hic"]       = "hic.cool"
 
 # blocks are related once
 cell.relate("snps", "cre", by="overlap")
 cell.relate("cre", "promoters", by="loops")
 cell.relate("cre", "cre", by="loops")
 cell.relate("genes", "promoters", rows="tss")
+# the same four in one call: cell.relate("snps & cre", "cre > promoters @ loops", "cre > cre @ loops", "genes ~ promoters @ tss")
 cell.measure("cre", "h3k27ac", stat="mean")
+cell.measure(("cre", "cre"), "hic", resolution=5000)
 
 # a question is a path across related blocks, in three spellings
 cell.path("snps", "cre", ("promoters", "loops"), "genes").where(gene_name="KLK3")
-cell.snps >> "cre" >> ("promoters", "loops") >> cell.genes["KLK3"]
-cell.genes["KLK3"].to("promoters").to("cre", via="loops").to("snps").collect()
-#    row  chrom  start    end strand   id             P
-# 0    0  chr19  11300  11301      .  rs1  3.000000e-12
-# 1    1  chr19  31200  31201      .  rs2  4.000000e-09
+cell.snps >> cell.cre >> cell.promoters @ "loops" >> cell.genes["KLK3"]
+cell.genes["KLK3"].to("promoters").to("cre", via="loops").to("snps")
+# Chain(LNCaP: genes [gene_name='KLK3'] -tss-> promoters -loops-> cre -overlap-> snps)
+# 2 rows of snps
+#  row chrom  start   end strand  id            P
+#    0 chr19  11300 11301      . rs1 3.000000e-12
+#    1 chr19  31200 31201      . rs2 4.000000e-09
+
+# contacts are a column of the edges, so a hop can filter on them
+cell.cre.where(name="p_klk3").to("cre", where="hic >= 10")
+# Chain(LNCaP: cre [name='p_klk3'] -loops[hic >= 10]-> cre)
+# 2 rows of cre
+#  row chrom  start   end strand name  h3k27ac
+#    0 chr19  11000 11600      .   e1     14.0
+#    1 chr19  31000 31600      .   e2     22.0
 ```
 
 <div class="gb-stage-rail">
@@ -102,7 +115,7 @@ cell.genes["KLK3"].to("promoters").to("cre", via="loops").to("snps").collect()
 ### Blocks
 {: .no_toc }
 
-A `Cell` holds named blocks of five kinds.
+A `Cell` holds named blocks of six kinds.
 
 | Kind | What it is | Set it from |
 |---|---|---|
@@ -111,6 +124,7 @@ A `Cell` holds named blocks of five kinds.
 | records | rows with columns and no position | a dict of columns, a DataFrame or a `Genes` table |
 | pairs | pairs of rows | a `Pairs` |
 | signal | a value along the genome | a bigWig path, read into a column by `cell.measure` |
+| contacts | a value for each pair of positions | a `.cool` or `.mcool` path, read into a column of pairs of rows by `cell.measure` |
 
 ### Relations
 {: .no_toc }
@@ -124,6 +138,8 @@ A `Cell` holds named blocks of five kinds.
 | shared column | `on="rsid"` | rows with the same value in a column both blocks hold |
 | row pointer | `rows="tss"` | a column of one block holds row numbers of the other |
 
+The edges of a relation through a pairs block carry the sum of each numeric pair column, the number of pairs `n` and the distance `d` between the two rows. `cell.measure` adds the contacts of a matrix as one more edge column, and `to`, `having` and `lacking` filter on them with `where=`.
+
 ### Six verbs
 {: .no_toc }
 
@@ -134,9 +150,9 @@ A `Cell` holds named blocks of five kinds.
 | hop | `to("promoters")` or `>>` | moves to the related rows of another block |
 | test for a link | `having(...)`, `lacking(...)` | keeps rows with or without a link, without moving |
 | aggregate | `count()`, `sum("loops.score")` | counts or sums what each starting row reaches |
-| combine sets | `minus`, `both`, `either` | set algebra on the rows of two chains |
+| combine sets | `a & b`, `a - b`, `a | b`, `a ^ b` | set algebra on the rows of two chains (`both`, `minus`, `either`) |
 
-A chain is a plan. `collect`, `rows` and `paths` run it. The [Cell guide]({{ '/guide/cell/' | relative_url }}) walks through every verb.
+A chain is a plan, and it runs when it is used as a table. It prints its rows and converts with `to_pandas`, `to_polars` and `to_arrow`, and `rows` and `paths` run it too. The [Cell guide]({{ '/guide/cell/' | relative_url }}) walks through every verb.
 
 ### Files and frames
 {: .no_toc }
@@ -148,6 +164,7 @@ A chain is a plan. `collect`, `rows` and `paths` run it. The [Cell guide]({{ '/g
 | `Genes.make` reads GTF and GFF3, `Genes.make_ucsc` reads genePred tables | `to_gtf(path)`, `to_bed12(path)`, `save(path)` |
 | `Loci.from_frame` and `Pairs.from_frame` take pandas, polars and Arrow tables. `Loci` also reads bioframe, PyRanges, pybedtools and AnnData objects | `to_pandas()`, `to_polars()`, `to_arrow()` |
 | a bigWig path set as a signal block | a column of an interval block, through `cell.measure` |
+| a `.cool` or `.mcool` path set as a contacts block | a column of the edges of a relation or of a pairs block, through `cell.measure` |
 
 Where two sets of chromosome names meet, names in another style (`chr1` against `1`) raise `ValueError` naming `Loci.rename_chroms`. See [Interoperability]({{ '/interoperability/' | relative_url }}).
 

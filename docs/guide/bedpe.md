@@ -296,8 +296,9 @@ A `Pairs` is a pairs block of a [`Cell`]({{ '/guide/cell/' | relative_url }}).
 `cell.relate(a, b, by="loops")` relates a row of block `a` to a row of block
 `b` when a loop joins them, with one end of the loop overlapping each row.
 The edge carries the numeric loop columns, summed over the loops that join
-the two rows, and their number in `n`. Filter the loops before you set the
-block.
+the two rows, their number in `n` and the distance `d` between the midpoints
+of the two rows. `r=` widens or narrows the anchors to `r` bases on each
+side of their midpoints. Filter the loops before you set the block.
 
 ```python
 genes = gb.Genes.make("genes.gtf")
@@ -309,10 +310,10 @@ cell["loops"] = gb.Pairs.make("loops.bedpe").filter(min_score=2)
 cell.relate("cre", "promoters", by="loops")
 cell.relate("genes", "promoters", rows="tss")
 cell["cre"].to("promoters").to("genes").paths(cols={"cre": ["name"]})
-# ->    cre cre.name  loops.score  loops.n  promoters  genes genes.gene_name
-# -> 0    1       p2          3.0        1          1      1          GENE_B
-# -> 1    2       p3          5.0        1          0      0          GENE_A
-# -> 2    4       p5          3.0        1          0      0          GENE_A
+# ->    cre cre.name  loops.score  loops.n  loops.d  promoters  genes genes.gene_name
+# -> 0    1       p2          3.0        1   8999.0          1      1          GENE_B
+# -> 1    2       p3          5.0        1   4000.0          0      0          GENE_A
+# -> 2    4       p5          3.0        1  10000.0          0      0          GENE_A
 ```
 
 Each route is one row. `p3` reaches `GENE_A` through loop `l1`, whose other

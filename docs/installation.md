@@ -32,6 +32,7 @@ is on PyPI, so no conda environment and no other step is needed.
 |---|---|---|
 | intervals: overlap, nearest, merge, lookups | genomeblocks' numpy kernels | built in |
 | bigWig reading | [pybigtools](https://github.com/jackh726/bigtools) | `pybigtools>=0.3.0` |
+| contact matrices (`.cool`, `.mcool`) | [h5py](https://www.h5py.org/) | `h5py>=3.0` |
 | FASTA | genomeblocks' indexed (`.fai`) and in-memory readers | built in |
 | text files: BED, narrowPeak, bedGraph, VCF, BEDPE, GTF / GFF3, genePred | [polars](https://pola.rs/) | `polars>=1.44` |
 | frames and the table protocols | pandas, [pyarrow](https://arrow.apache.org/), [narwhals](https://github.com/narwhals-dev/narwhals) | `pandas>=2.0`, `pyarrow`, `narwhals>=1.0` |
@@ -101,11 +102,11 @@ print(loci.merge().to_pandas())
 The required libraries import at the required versions.
 
 ```python
-import numpy, pandas, pyarrow, narwhals, scipy, polars, pybigtools
+import numpy, pandas, pyarrow, narwhals, scipy, polars, pybigtools, h5py
 from importlib.metadata import version
-{m: version(m) for m in ("numpy", "pandas", "pyarrow", "narwhals", "scipy", "polars", "pybigtools")}
+{m: version(m) for m in ("numpy", "pandas", "pyarrow", "narwhals", "scipy", "polars", "pybigtools", "h5py")}
 # -> {'numpy': '2.3.4', 'pandas': '2.3.3', 'pyarrow': '21.0.0', 'narwhals': '2.10.2',
-#     'scipy': '1.16.3', 'polars': '1.44.2', 'pybigtools': '0.3.0'}   on the machine these docs were checked on
+#     'scipy': '1.16.3', 'polars': '1.44.2', 'pybigtools': '0.3.0', 'h5py': '3.15.1'}   on the machine these docs were checked on
 ```
 
 The public surface is the set of names on the package. The modules (`genomeblocks.interop`, `genomeblocks.backends`, …) are imported by name.
@@ -119,7 +120,7 @@ gb.__all__
 
 ## Running the tests
 
-The suite is synthetic. It writes tiny BED, GTF, BEDPE, bigWig and FASTA files and needs no download. From a clone, install the `test` extra and run pytest. The whole suite takes about a minute.
+The suite is synthetic. It writes tiny BED, GTF, BEDPE, bigWig, cooler and FASTA files and needs no download. From a clone, install the `test` extra and run pytest. The whole suite takes about a minute.
 
 ```bash
 pip install -e ".[test]"

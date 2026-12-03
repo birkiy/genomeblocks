@@ -101,14 +101,16 @@ def _names(values) -> str:
     return ", ".join(repr(v) for v in values) or "none"
 
 
-def _once(fn):
-    """``fn`` computed on the first call and returned from then on."""
+def _once(fn, label: str):
+    """``fn`` computed on the first call and returned from then on. ``label`` says, in a chain's
+    plan line, what the rows it returns are."""
     box = []
 
     def run():
         if not box:
             box.append(fn())
         return box[0]
+    run.label = label
     return run
 
 
@@ -758,7 +760,8 @@ class Cell:
         head = f"Cell {self.name!r}" + (f" ({self.genome})" if self.genome else "")
         lines = [f"{head}: {len(self._blocks)} blocks, {len(self.relations)} relations"]
         for k, b in self._blocks.items():
-            rows = (f"{len(b.data)} file(s)" if b.kind == "signal" else os.path.basename(b.data)
+            file, sep, group = b.data.partition("::") if b.kind == "contacts" else ("", "", "")
+            rows = (f"{len(b.data)} file(s)" if b.kind == "signal" else os.path.basename(file) + sep + group
                     if b.kind == "contacts" else f"{len(b):,} rows")
             lines.append(f"  {k:<14} {b.kind:<10} {rows}" + (f"  key={b.key}" if b.key else ""))
         lines += [f"  {a} -- {b}  by {n}" for a, b, n in self.relations]
@@ -846,7 +849,10 @@ class Chain(FrameTable):
         r, reverse = self._cell._hop(self.block, target, via)
         hop = Chain(self._cell, self._src, self._pos + (_Pos(target, ()),),
                     self._hops + ((r, reverse, _edge_filter(where)),))
-        return hop.both(block) if isinstance(block, Chain) else hop
+        if not isinstance(block, Chain):
+            return hop
+        whole = block._cell is self._cell and block._src is None and not block._hops and not block._pos[0].filters
+        return hop if whole else hop.both(block)                # a chain that holds its whole block keeps every row
 
     def __rshift__(self, step) -> "Chain":
         if isinstance(step, tuple) and len(step) in (2, 3):
@@ -922,7 +928,7 @@ class Chain(FrameTable):
                 mask[self.rows()] = True
                 mask[other.rows()] = True
                 return mask, {}, None
-            return Chain(cell, _once(src), (_Pos(name, ()),), ())
+            return Chain(cell, _once(src, f"({self._steps()} | {other._steps()})"), (_Pos(name, ()),), ())
         mine, theirs = self._data(), other.minus(self)._data()
         if isinstance(mine, Loci):
             union = mine + theirs
@@ -1118,7 +1124,7 @@ class Chain(FrameTable):
         def src():
             res = self._run()
             return res.forward[p], {name: np.asarray(values(res))}, None
-        return Chain(self._cell, _once(src), (_Pos(block, ()),), ())
+        return Chain(self._cell, _once(src, f"{block} + {name} ({self._steps()})"), (_Pos(block, ()),), ())
 
     def _compose(self, p: int, q: int, res: _Result) -> sp.csr_matrix:
         """Pattern over (rows at position p, rows at position q): q is reached from p along the
@@ -1229,26 +1235,38 @@ class Chain(FrameTable):
             return Props({c: b.column(c)[rows] for c in b.columns()})
         raise TypeError(f"either() across two tables works on interval and record blocks, not {b.kind}")
 
-    def _plan(self) -> str:
+    def _steps(self) -> str:
+        """The route and its filters as one line: what the plan line shows after the cell's name."""
+        def operand(other):
+            text = other._steps()
+            if other._cell is not self._cell:
+                text = f"{other._cell.name}: {text}"
+            return text if text == other.block else f"({text})"
+
         def show(f):
             if f[0] == "expr":
                 return f[1]
             if f[0] == "eq":
                 return ", ".join(f"{k}={v!r}" for k, v in f[1].items())
             if f[0] == "link":
-                return ("lacking " if f[4] else "having ") + (f[1].a if f[2] else f[1].b) + (f" [{f[5]}]" if f[5] else "")
+                target = operand(f[3]) if f[3] is not None else (f[1].a if f[2] else f[1].b)
+                return f"{'lacking' if f[4] else 'having'} {target} @ {f[1].name}" + (f"[{f[5]}]" if f[5] else "")
             if f[0] == "set":
-                return ("minus " if f[2] else "both ") + f[1].block
-            return f"top {f[1]}"
+                return ("minus " if f[2] else "both ") + operand(f[1])
+            return f"top {f[1]}" + (f" by {f[2]}" if f[2] else "")
         steps = []
         for p, pos in enumerate(self._pos):
             via = ""
             if p:
                 r, _, where = self._hops[p - 1]
                 via = f" -{r.name}{f'[{where}]' if where else ''}-> "
-            steps.append(via + pos.block + "".join(f" [{show(f)}]" for f in pos.filters))
+            name = self._src.label if p == 0 and self._src is not None else pos.block
+            steps.append(via + name + "".join(f" [{show(f)}]" for f in pos.filters))
+        return "".join(steps)
+
+    def _plan(self) -> str:
         tag = f" @ {self._via[0]}" + (f"[{self._via[1]}]" if self._via[1] else "") if self._via[0] else ""
-        return f"Chain({self._cell.name}: {'(computed) ' if self._src is not None else ''}{''.join(steps)}{tag})"
+        return f"Chain({self._cell.name}: {self._steps()}{tag})"
 
     def __repr__(self) -> str:
         plan = self._plan()

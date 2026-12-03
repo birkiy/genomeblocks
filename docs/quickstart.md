@@ -22,7 +22,7 @@ The outputs after `# ->` come from the small files that the first block writes. 
 
 ## 0. The example files
 
-The files describe a toy locus on chr19 with three genes, six accessible regions, four loops, four GWAS variants, three CpGs, an H3K27ac track and an expression table.
+The files describe a toy locus on chr19 with three genes, six accessible regions, four loops, four GWAS variants, three CpGs, an H3K27ac track, a contact matrix and an expression table.
 
 <details markdown="block">
 <summary>A block that writes the example files into the working directory</summary>
@@ -30,6 +30,7 @@ The files describe a toy locus on chr19 with three genes, six accessible regions
 ```python
 from pathlib import Path
 import pybigtools
+from genomeblocks.backends.cooler import write_cool
 
 def gene(name, gid, start, end, strand):                      # 1-based, inclusive, as a GTF is
     tag = f'gene_id "{gid}"; gene_name "{name}"; gene_type "protein_coding";'
@@ -63,6 +64,8 @@ Path("expression.tsv").write_text("gene_name\ttpm\nKLK3\t850.0\nKLK2\t310.0\nKLK
 pybigtools.open("h3k27ac.bw", "w").write({"chr19": 200_000}, [                  # (chrom, start, end, value)
     ("chr19", 11_000, 11_600, 14.0), ("chr19", 31_000, 31_600, 22.0), ("chr19", 51_700, 52_400, 35.0),
     ("chr19", 71_800, 72_300, 16.0), ("chr19", 121_000, 121_500, 1.5), ("chr19", 151_000, 151_600, 3.0)])
+write_cool("hic.cool", {"chr19": 200_000}, 5_000,                                # 40 bins of 5 kb
+           bin1=[2, 6, 6, 24], bin2=[10, 10, 14, 30], count=[30, 20, 5, 8])      # one pixel per loop
 ```
 
 </details>
@@ -195,38 +198,41 @@ cell["snps"]      = sites                       # points
 cell["cpgs"]      = cpgs                        # points
 cell["loops"]     = loops                       # pairs
 cell["h3k27ac"]   = "h3k27ac.bw"                # signal
+cell["hic"]       = "hic.cool"                  # contacts
 
 expression = pd.read_table("expression.tsv")    # gene_name, tpm
 cell.add("genes", pd.DataFrame(genes.genes).merge(expression), key="gene_name")    # records
 ```
 
-Expression has no position, so it is a column of the gene records. The `key` names the column that `cell.genes["KLK3"]` looks a value up in.
+Expression has no position, so it is a column of the gene records. The `key` names the column that `cell.genes["KLK3"]` looks a value up in. A signal block and a contacts block have no rows. They are measured onto the rows of other blocks.
 
 ---
 
 ## 5. Blocks are related once
 {: .sec-purple }
 
-A relation is the set of row pairs of two blocks. It is declared once and walked in either direction.
+A relation is the set of row pairs of two blocks. It is declared once and walked in either direction. One call declares several, each written as a string.
 
 ```python
-cell.relate("snps", "cre", by="overlap")             # rows that share a base
-cell.relate("cpgs", "promoters", by="overlap")
-cell.relate("cre", "promoters", by="overlap")
-cell.relate("cre", "promoters", by="loops")          # one end of a loop on each row
-cell.relate("cre", "cre", by="loops")
-cell.relate("genes", "promoters", rows="tss")        # a column of row numbers
+cell.relate("snps & cre",                  # & is overlap: rows that share a base
+            "cpgs & promoters",
+            "cre & promoters",
+            "cre > promoters @ loops",     # > goes through a pairs block: one end of a loop on each row
+            "cre > cre @ loops",
+            "genes ~ promoters @ tss")     # ~ is a column: here a column of row numbers
 cell.measure("cre", "h3k27ac", stat="mean")          # the signal becomes a column of cre
+cell.measure(("cre", "cre"), "hic", resolution=5000) # the contacts become a column of the relation
 
 cell
-# -> Cell 'LNCaP' (hg38): 7 blocks, 6 relations
+# -> Cell 'LNCaP' (hg38): 8 blocks, 6 relations
 # ->   cre            intervals  6 rows
 # ->   promoters      intervals  3 rows
 # ->   snps           points     4 rows
 # ->   cpgs           points     3 rows
-# ->   genes          records    3 rows  key=gene_name
 # ->   loops          pairs      4 rows
 # ->   h3k27ac        signal     1 file(s)
+# ->   hic            contacts   hic.cool
+# ->   genes          records    3 rows  key=gene_name
 # ->   snps -- cre  by overlap
 # ->   cpgs -- promoters  by overlap
 # ->   cre -- promoters  by overlap
@@ -235,70 +241,109 @@ cell
 # ->   genes -- promoters  by tss
 ```
 
-Two blocks may hold more than one relation. `cre` and `promoters` are related by overlap and by loops here, so a hop between them names one with `via=`.
+Two blocks may hold more than one relation. `cre` and `promoters` are related by overlap and by loops here, so a hop between them names one. `cell.promoters @ "loops"` is the promoters reached through the loops, and `.to("promoters", via="loops")` is the same hop with a keyword.
+
+A relation through loops carries a value per edge. `score` is summed over the loops that join two rows, `n` counts those loops and `d` is the distance between the midpoints of the two rows. `hic` is the pixel of the contact matrix at those two midpoints.
+
+```python
+cell.edges("cre", "cre")
+# ->    cre  cre_2  score  n        d   hic
+# -> 0    0      2    8.0  1  40750.0  30.0
+# -> 1    1      2    5.0  1  20750.0  20.0
+# -> 2    1      3    3.0  1  40750.0   5.0
+# -> 3    4      5    2.0  1  30050.0   8.0
+```
 
 ---
 
 ## 6. A question is a chain
 {: .sec-navy }
 
-A chain starts at a block and applies verbs. It is a plan, and `collect`, `rows` or `paths` run it.
+A chain starts at a block and applies verbs. It is a plan, and it runs when it is used as a table. Printing a chain shows the plan and the rows it selects.
 
 **Filter** with `where`, and **hop** with `to`.
 
 ```python
-cell.cre.where("h3k27ac > 15").collect()[["row", "name", "h3k27ac"]]
-# ->    row    name  h3k27ac
-# -> 0    1      e2     22.0
-# -> 1    2  p_klk3     35.0
-# -> 2    3  p_klk2     16.0
+cell.cre.where("h3k27ac > 15")
+# -> Chain(LNCaP: cre [h3k27ac > 15])
+# -> 3 rows of cre
+# ->  row chrom  start   end strand   name  signalValue  h3k27ac
+# ->    1 chr19  31000 31600      .     e2         25.0     22.0
+# ->    2 chr19  51700 52400      . p_klk3         40.0     35.0
+# ->    3 chr19  71800 72300      . p_klk2         18.0     16.0
 
-cell.snps.where("P < 5e-8").to("cre").collect()[["row", "name"]]
-# ->    row name
-# -> 0    0   e1
-# -> 1    1   e2
+cell.snps.where("P < 5e-8").to("cre")
+# -> Chain(LNCaP: snps [P < 5e-8] -overlap-> cre)
+# -> 2 rows of cre
+# ->  row chrom  start   end strand name  signalValue  h3k27ac
+# ->    0 chr19  11000 11600      .   e1         12.0     14.0
+# ->    1 chr19  31000 31600      .   e2         25.0     22.0
+```
+
+A hop can walk some of its edges only. `where=` on `to` is an expression over the edge columns of the relation.
+
+```python
+cell.cre.where(name="p_klk3").to("cre", where="hic >= 10")      # regions in strong contact with the KLK3 promoter
+# -> Chain(LNCaP: cre [name='p_klk3'] -loops[hic >= 10]-> cre)
+# -> 2 rows of cre
+# ->  row chrom  start   end strand name  signalValue  h3k27ac
+# ->    0 chr19  11000 11600      .   e1         12.0     14.0
+# ->    1 chr19  31000 31600      .   e2         25.0     22.0
 ```
 
 **Test for a link** with `having` and `lacking`. The chain stays on its block.
 
 ```python
 # distal regions that loop to a promoter
-cell.cre.lacking("promoters", via="overlap").having("promoters", via="loops").collect()[["row", "name"]]
-# ->    row name
-# -> 0    0   e1
-# -> 1    1   e2
+cell.cre.lacking(cell.promoters @ "overlap").having(cell.promoters @ "loops")
+# -> Chain(LNCaP: cre [lacking promoters @ overlap] [having promoters @ loops])
+# -> 2 rows of cre
+# ->  row chrom  start   end strand name  signalValue  h3k27ac
+# ->    0 chr19  11000 11600      .   e1         12.0     14.0
+# ->    1 chr19  31000 31600      .   e2         25.0     22.0
 
 # expressed genes with a methylated CpG in a promoter
 methylated = cell.promoters.having(cell.cpgs.where("value > 0.8"))
-cell.genes.where("tpm > 1").having(methylated).collect()[["gene_name", "tpm"]]
-# ->   gene_name    tpm
-# -> 0      KLK2  310.0
+cell.genes.where("tpm > 1").having(methylated)
+# -> Chain(LNCaP: genes [tpm > 1] [having (promoters [having (cpgs [value > 0.8]) @ overlap]) @ tss])
+# -> 1 row of genes
+# ->  row gene_id gene_name      gene_type  strand  span  tss   tpm
+# ->    1      G2      KLK2 protein_coding       1     1    1 310.0
 ```
 
 **Aggregate** with `count` and `sum`. The result stands on the block the chain started at.
 
 ```python
-per_gene = cell.genes.to("promoters").to("cre", via="loops")
+per_gene = cell.genes >> cell.promoters >> cell.cre @ "loops"
 
-per_gene.count().collect()[["gene_name", "count"]]
+per_gene.count().to_pandas()[["gene_name", "count"]]
 # ->   gene_name  count
 # -> 0      KLK3      2
 # -> 1      KLK2      1
 # -> 2      KLK4      0
 
-per_gene.sum("loops.score").top(2).collect()[["gene_name", "loops_score"]]
+per_gene.sum("loops.score").top(2).to_pandas()[["gene_name", "loops_score"]]
 # ->   gene_name  loops_score
 # -> 0      KLK3         13.0
 # -> 1      KLK2          3.0
 ```
 
-**Combine sets** with `minus`, `both` and `either`.
+**Combine sets** with `-`, `&`, `|` and `^`. The first three are `minus`, `both` and `either`, and `^` keeps the rows of either chain that the other does not match.
 
 ```python
-cell.cre.having("snps").minus(cell.cre.where("h3k27ac > 15")).collect()[["row", "name"]]
-# ->    row name
-# -> 0    0   e1
-# -> 1    4   e3
+cell.cre.having("snps") - cell.cre.where("h3k27ac > 15")
+# -> Chain(LNCaP: cre [having snps @ overlap] [minus (cre [h3k27ac > 15])])
+# -> 2 rows of cre
+# ->  row chrom  start    end strand name  signalValue  h3k27ac
+# ->    0 chr19  11000  11600      .   e1         12.0     14.0
+# ->    4 chr19 121000 121500      .   e3          6.0      1.5
+
+cell.cre & cell.promoters          # regions in a promoter window: two interval blocks compare by overlap
+# -> Chain(LNCaP: cre [both promoters])
+# -> 2 rows of cre
+# ->  row chrom  start   end strand   name  signalValue  h3k27ac
+# ->    2 chr19  51700 52400      . p_klk3         40.0     35.0
+# ->    3 chr19  71800 72300      . p_klk2         18.0     16.0
 ```
 
 A long question is one path. `paths` returns every complete route with the row at each block.
@@ -310,26 +355,27 @@ q = (cell.snps.where("P < 5e-8")
          .to("genes").where("tpm > 1"))
 q
 # -> Chain(LNCaP: snps [P < 5e-8] -overlap-> cre -loops-> promoters -tss-> genes [tpm > 1])
-
-q.collect()[["row", "gene_name", "tpm"]]
-# ->    row gene_name    tpm
-# -> 0    0      KLK3  850.0
-# -> 1    1      KLK2  310.0
+# -> 2 rows of genes
+# ->  row gene_id gene_name      gene_type  strand  span  tss   tpm
+# ->    0      G1      KLK3 protein_coding       1     0    0 850.0
+# ->    1      G2      KLK2 protein_coding       1     1    1 310.0
 
 q.paths(cols={"snps": ["id"], "cre": ["name"]})
-# ->    snps snps.id  cre cre.name  loops.score  loops.n  promoters  genes genes.gene_name
-# -> 0     0     rs1    0       e1          8.0        1          0      0            KLK3
-# -> 1     1     rs2    1       e2          5.0        1          0      0            KLK3
-# -> 2     1     rs2    1       e2          3.0        1          1      1            KLK2
+# ->    snps snps.id  cre cre.name  loops.score  loops.n  loops.d  promoters  genes genes.gene_name
+# -> 0     0     rs1    0       e1          8.0        1  40700.0          0      0            KLK3
+# -> 1     1     rs2    1       e2          5.0        1  20700.0          0      0            KLK3
+# -> 2     1     rs2    1       e2          3.0        1  40700.0          1      1            KLK2
 ```
 
 The same route reads from the other end, and `>>` is a short spelling of `to`.
 
 ```python
-cell.genes["KLK3"].to("promoters").to("cre", via="loops").to("snps").collect()[["row", "id", "P"]]
-# ->    row   id             P
-# -> 0    0  rs1  3.000000e-12
-# -> 1    1  rs2  4.000000e-09
+cell.genes["KLK3"] >> cell.promoters >> cell.cre @ "loops" >> cell.snps
+# -> Chain(LNCaP: genes [gene_name='KLK3'] -tss-> promoters -loops-> cre -overlap-> snps)
+# -> 2 rows of snps
+# ->  row chrom  start   end strand  id            P
+# ->    0 chr19  11300 11301      . rs1 3.000000e-12
+# ->    1 chr19  31200 31201      . rs2 4.000000e-09
 
 (cell.snps >> "cre" >> ("promoters", "loops") >> cell.genes["KLK3"]).rows("snps")
 # -> array([0, 1])
@@ -342,9 +388,19 @@ See the [Cell guide]({{ '/guide/cell/' | relative_url }}).
 ## 7. Results leave as frames
 {: .sec-navy }
 
-`collect` and `paths` return pandas DataFrames. Every table also converts itself.
+A chain is a table. `len`, `shape` and `columns` describe it, `to_pandas`, `to_polars` and `to_arrow` convert it, and polars and pyarrow take it as it is. `rows` gives the row numbers and `paths` the routes. Every other table converts itself too.
 
 ```python
+import polars as pl
+
+strong = cell.cre.where("h3k27ac > 15")
+len(strong), strong.shape
+# -> (3, (3, 8))
+strong.to_pandas()["name"].tolist()
+# -> ['e2', 'p_klk3', 'p_klk2']
+pl.DataFrame(strong).columns
+# -> ['row', 'chrom', 'start', 'end', 'strand', 'name', 'signalValue', 'h3k27ac']
+
 cre.to_pandas()
 cre.to_polars()
 cre.to_arrow()

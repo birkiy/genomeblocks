@@ -39,6 +39,7 @@ The rest of this page takes the two abstractions in turn. First the row rule tha
 | a set of intervals on the genome | rows of a table, each distinct interval once | `Loci` |
 | a measurement on those intervals | a column, or a matrix with one row per row | a column of a `Loci` or of a block |
 | pairs of positions | pairs of row numbers of one table | `Pairs` |
+| a contact map | a value on each related pair of rows | an edge column of a relation, measured from a contacts block |
 | something without a position | a record with a column of row numbers | the tables of a `Genes`, a records block |
 
 ### An interval is a row
@@ -143,13 +144,13 @@ cell.relate("snps", "cre", by="overlap")            # a relation is declared onc
 cell.relate("cre", "promoters", by="loops")
 cell.relate("genes", "promoters", rows="tss")
 
-cell.genes["KLK3"].to("promoters").to("cre").to("snps").collect()["id"].tolist()
+cell.genes["KLK3"].to("promoters").to("cre").to("snps").to_pandas()["id"].tolist()
 # -> ['rs1', 'rs2']
 ```
 
-- A **block** is one of five kinds. Intervals, points, records, pairs and signal.
+- A **block** is one of six kinds. Intervals, points, records, pairs, signal and contacts.
 - A **relation** is the set of row pairs of two blocks. It comes from overlap, from a pairs block, from a shared column, or from a column of row numbers.
-- A **chain** starts at a block and applies six verbs. It filters with `where`, hops with `to`, tests for a link with `having` and `lacking`, aggregates with `count` and `sum`, and combines sets with `minus`, `both` and `either`.
+- A **chain** starts at a block and applies six verbs. It filters with `where`, hops with `to`, tests for a link with `having` and `lacking`, aggregates with `count` and `sum`, and combines sets with `-`, `&` and `|` (`minus`, `both` and `either`). A chain is a plan, and it runs when it is used as a table.
 
 The verbs see rows and relations only. The chain above does not know that `cre` came from ATAC-seq or that `loops` came from HiChIP. The [Cell guide]({{ '/guide/cell/' | relative_url }}) covers every verb.
 
@@ -280,8 +281,14 @@ Operators on two `Loci` are set operations by overlap, and each returns a table.
 (cre - genes.promoters(1000))["name"]           # -> array(['e1', 'e2', 'e3', 'e4'], dtype=object)
 ```
 
+The chains of a `Cell` take the same four operators. `a & b`, `a - b` and `a | b` are `both`, `minus` and `either`, and two interval blocks compare by overlap there too.
+
+```python
+(cell.cre - cell.promoters).to_pandas()["name"].tolist()      # -> ['e1', 'e2', 'e3', 'e4']
+```
+
 ### One engine per family, and no global state
 
-Intervals run on the numpy kernels of genomeblocks, text files on polars and bigWig on pybigtools. No call takes an engine argument, and no result depends on what else is installed. Nothing has to be configured before the first call. See [Backends]({{ '/backends/' | relative_url }}).
+Intervals run on the numpy kernels of genomeblocks, text files on polars, bigWig on pybigtools and contact matrices on h5py. No call takes an engine argument, and no result depends on what else is installed. Nothing has to be configured before the first call. See [Backends]({{ '/backends/' | relative_url }}).
 
 `import genomeblocks` is light. Public names load on first use, and pandas, polars and scipy are imported inside the calls that need them.

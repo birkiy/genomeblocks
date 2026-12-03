@@ -213,8 +213,9 @@ m = P.anchors.overlap_any(cre); m[P.a] & m[P.b]      # -> array([ True,  True,  
 
 **A `Cell` relation** joins the rows of two blocks the same way. It holds
 the distinct pairs `(row of a, row of b)`, and a relation through a `Pairs`
-block also holds the loop columns summed per pair and the loop count `n`. It
-is built on first use and walked in either direction as a sparse matrix.
+block also holds the loop columns summed per pair, the loop count `n` and the
+distance `d` between the two rows. It is built on first use and walked in
+either direction as a sparse matrix.
 
 ```python
 cell = gb.Cell("demo")
@@ -222,9 +223,9 @@ cell["cre"] = cre
 cell["loops"] = P
 cell.relate("cre", "cre", by="loops")
 cell["cre"].where("name == 'p1'").to("cre").paths()
-# ->    cre  loops.score  loops.n  cre_2
-#    0    0          5.0        1      2
-#    1    0          1.0        1      5
+# ->    cre  loops.score  loops.n  loops.d  cre_2
+# -> 0    0          5.0        1   4000.0      2
+# -> 1    0          1.0        1      inf      5
 ```
 
 See [Design: genes]({{ '/design/genes/' | relative_url }}) and

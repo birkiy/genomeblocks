@@ -50,10 +50,11 @@ def overview():
     d.text(X0 + 56, 36, "named blocks on one genome · the relations between their rows · chains over both",
            "s", "start")
     for k, (cap, s) in enumerate((
-            ("blocks", "intervals · points (a Loci) · pairs (a Pairs) · records (columns) · signal (bigWig)"),
+            ("blocks", "intervals · points (a Loci) · pairs (a Pairs) · records (columns) · signal (bigWig) · "
+                       "contacts (.cool)"),
             ("relations", "by overlap · by a Pairs block · on a shared column · by a column of row numbers"),
-            ("chains", "where · to · having · lacking · count · sum · top · both · minus · either  →  rows · "
-                       "collect · paths"))):
+            ("chains", "where · to · having · lacking · count · sum · top · both · minus · either (& - | ^)  →  "
+                       "a table · rows · paths"))):
         y = 58 + 18 * k
         d.text(X0 + 16, y, cap.upper(), "cap", "start")
         d.text(X0 + 96, y, s, "ms", "start")
@@ -109,8 +110,8 @@ def overview():
            "s", "start")
     fams = (("intervals", "numpy kernels", "green"), ("bigWig", "pybigtools", "green"),
             ("FASTA", ".fai + mmap", "navy"), ("text files", "polars", ""),
-            ("relations", "scipy.sparse", "purple"))
-    WE = (ex1 - ex0 - 32 - 4 * 8) / 5
+            ("relations", "scipy.sparse", "purple"), ("contacts", "h5py", "purple"))
+    WE = (ex1 - ex0 - 32 - (len(fams) - 1) * 8) / len(fams)
     for j, (fam, eng, k) in enumerate(fams):
         x = ex0 + 16 + j * (WE + 8)
         d.rect(x, ey + 30, WE, 50, f"bx {k}" if k else "bx")

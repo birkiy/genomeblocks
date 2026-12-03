@@ -376,7 +376,7 @@ cell["promoters"] = genes.promoters(1000)
 cell.add("genes", genes.genes, key="gene_name")
 cell.relate("genes", "promoters", rows="tss")
 cell.relate("cre", "promoters", by="overlap")
-cell["genes"].to("promoters").to("cre").count().collect()[["gene_name", "count"]]
+cell["genes"].to("promoters").to("cre").count().to_pandas()[["gene_name", "count"]]
 # ->   gene_name  count
 #    0    GENE_A      2
 #    1    GENE_B      2

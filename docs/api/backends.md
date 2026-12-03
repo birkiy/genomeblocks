@@ -9,7 +9,8 @@ nav_order: 11
 {: .no_toc }
 
 The parts of the engine layer that a user can hold or call. They are the
-bigWig handle (pybigtools), the FASTA sources and the VCF reader (polars).
+bigWig handle (pybigtools), the contact matrix handle (h5py), the FASTA
+sources and the VCF reader (polars).
 Each family has one engine and no call takes an engine argument. The library
 opens these objects itself when you pass a path; you open them yourself to
 read a file directly, or to pass one open object to many calls. See [Backends]({{ '/backends/' | relative_url }}) for
@@ -20,6 +21,7 @@ which library does what and the rules each one follows.
 import numpy as np
 import genomeblocks as gb
 from genomeblocks.backends.bigwig import open_bigwig, PyBigToolsHandle
+from genomeblocks.backends.cooler import open_cooler, CoolerHandle, write_cool, is_cooler
 from genomeblocks.backends.fasta import open_fasta, read_fasta, IndexedSource, MemorySource
 from genomeblocks.backends.tables import read_vcf
 ```
@@ -27,11 +29,12 @@ from genomeblocks.backends.tables import read_vcf
 | Module | Names | Top-level |
 |---|---|---|
 | `backends.bigwig` | `open_bigwig`, `PyBigToolsHandle` | |
+| `backends.cooler` | `open_cooler`, `CoolerHandle`, `write_cool`, `is_cooler` | |
 | `backends.fasta` | `open_fasta`, `read_fasta`, `IndexedSource`, `MemorySource` | `gb.read_fasta` |
 | `backends.tables` | `read_vcf` | |
 
-None of these objects is a context manager. Call `close()` on what you
-opened.
+A `CoolerHandle` is a context manager. The other objects are not, so call
+`close()` on what you opened.
 
 The examples use the small files of the test suite: `peaks.bed` (seven
 intervals on chr1 and chr2), `signal.bw` (50-bp records every 100 bp on
@@ -115,6 +118,115 @@ h.stats_array("chr1", 0, 100, stat="median")
 h.close()
 open_bigwig(object())
 # -> TypeError: a bigWig track is a path, an open pybigtools reader or a PyBigToolsHandle, not object
+```
+
+---
+
+## `backends.cooler`
+{: .sec-green }
+
+The reader behind a contacts block of a `Cell`. It reads `.cool` and `.mcool`
+files with h5py. A cooler stores one matrix as its non-zero pixels
+`(bin1, bin2, count)` sorted by bin, the bins numbering the genome
+chromosome by chromosome. `cell.measure` opens the file, finds the bin of
+each row's midpoint and reads the pixels it needs.
+
+### `open_cooler(path, resolution=None)`
+
+```python
+open_cooler(path, resolution=None) -> CoolerHandle
+```
+
+| `path` | The matrix opened |
+|---|---|
+| a `.cool` file | Its one matrix. A `resolution` that is not its bin size raises `ValueError`. |
+| an `.mcool` file | The matrix at `resolution`. It may be left out when the file holds one resolution. Otherwise `ValueError` names the resolutions the file holds. |
+| `"file.mcool::resolutions/5000"` | The group named after `::`. |
+
+A missing file raises `FileNotFoundError`, and a file that is not a cooler
+raises `ValueError`. Only coolers with bins of one size are read. Variable-size
+bins raise `ValueError`.
+
+### `CoolerHandle`
+
+| Member | Returns |
+|---|---|
+| `h.path`, `h.resolution`, `h.resolutions` | The file, the bin size of the open matrix and every bin size the file holds. |
+| `h.chroms()` | `{chrom: size}` in the order of the file. |
+| `h.n_bins` | The number of bins of the matrix. |
+| `h.columns` | The columns of the bin table other than `chrom`, `start` and `end`. These are the balancing weights. |
+| `h.bins(loci)` | `(bins, lacking)`. The bin of each row's midpoint, numbered over the whole genome, and the chromosome names of `loci` that the file lacks. A row on such a chromosome gets -1, and a midpoint past the end of its chromosome falls in the chromosome's last bin. Names in another style than the file's raise `ValueError` naming `Loci.rename_chroms`. |
+| `h.pixels(bin1, bin2, *, balance=False)` | A new float64 array with the value of pixel `(bin1[k], bin2[k])` for every `k`. |
+| `h.close()` | Closes the file. `with open_cooler(...) as h:` closes it on leaving the block. |
+
+`pixels` follows these rules.
+
+- **Raw.** With `balance=False` the value is the stored count, and 0 where
+  no pixel is stored.
+- **Balanced.** `balance=True` multiplies the count by the `weight` of the
+  two bins. A string names another column of the bin table. The columns
+  named `KR`, `VC` and `VC_SQRT` (hic2cool's names) divide the count instead.
+  A bin without a valid weight, 0, negative, infinite or NaN, gives NaN.
+  A column the bin table lacks raises `ValueError`.
+- **Off the file.** A negative bin gives NaN. A bin past the last one raises
+  `ValueError`.
+- **Symmetric.** The order of the two bins does not matter.
+- **Reads.** Only the matrix rows that hold a wanted pixel are read, in
+  bounded pieces, and no pixel is read twice.
+
+### `write_cool`
+
+```python
+write_cool(path, sizes, resolution, bin1, bin2, count, *, weight=None) -> str
+```
+
+A small writer of fixed-bin coolers for tests, examples and toy data. It
+returns `path`.
+
+| Argument | Meaning |
+|---|---|
+| `path` | A `.cool` file, written anew. `"file.mcool::resolutions/5000"` writes into a group of a file, so several calls build an `.mcool`. A group that holds a matrix already raises `ValueError`. |
+| `sizes` | `{chrom: size}`. The bins number the genome chromosome by chromosome in that order, each chromosome in steps of `resolution`. |
+| `resolution` | The bin size in bases. |
+| `bin1`, `bin2`, `count` | One pixel per entry. The two bins are stored in ascending order, and pixels given twice are summed. Integer counts are stored as int32, others as float64. A bin outside the genome raises `ValueError`. |
+| `weight` | One balancing weight per bin, stored as the bin-table column `weight`. |
+
+### `is_cooler(x)`
+
+`True` for a path (`str` or `os.PathLike`) that ends in `.cool` or `.mcool`,
+any case, with or without a `::group` suffix. This is how a `Cell` tells a
+contacts block from other paths. The file is not opened.
+
+```python
+sizes = {"chr1": 20_000, "chr2": 8_000}                    # 10 + 4 bins of 2 kb
+w = np.full(14, 0.5)
+w[12] = np.nan                                             # one bin without a weight
+write_cool("toy.mcool::resolutions/2000", sizes, 2000, [0, 1, 10, 0], [2, 5, 12, 10], [7, 4, 3, 1], weight=w)
+write_cool("toy.mcool::resolutions/4000", sizes, 4000, [0, 0, 5], [1, 2, 6], [9, 4, 3])
+open_cooler("toy.mcool")
+# -> ValueError: toy.mcool holds several resolutions: pass resolution= one of 2000, 4000
+h = open_cooler("toy.mcool", resolution=2000)
+h, h.resolutions, h.n_bins, h.columns
+# -> (CoolerHandle('toy.mcool', resolution=2000, 2 chroms), [2000, 4000], 14, ['weight'])
+h.chroms()
+# -> {'chr1': 20000, 'chr2': 8000}
+bins, lacking = h.bins(gb.Loci.make("peaks.bed"))         # the seven peaks
+bins, lacking
+# -> (array([ 0,  1,  2,  5,  5, 10, 12]), [])
+h.pixels(bins[[0, 1, 5]], bins[[2, 3, 6]])               # three peak pairs
+# -> array([7., 4., 3.])
+h.pixels([2, 5, -1], [0, 0, 0])                           # either order; 0 when not stored; NaN off the file
+# -> array([ 7.,  0., nan])
+h.pixels([0, 10], [2, 12], balance=True)                  # 7 * 0.5 * 0.5; bin 12 has no weight
+# -> array([1.75,  nan])
+h.pixels([0], [1], balance="KR")
+# -> ValueError: toy.mcool: no bin-table column 'KR' to balance with (columns: weight)
+h.close()
+with open_cooler("toy.mcool::resolutions/4000") as h:
+    print(h.resolution, h.n_bins, h.pixels([0, 1], [1, 0]))
+# -> 4000 7 [9. 9.]
+is_cooler("toy.mcool::resolutions/4000"), is_cooler("TOY.COOL"), is_cooler("signal.bw")
+# -> (True, True, False)
 ```
 
 ---

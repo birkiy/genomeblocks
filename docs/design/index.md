@@ -22,7 +22,7 @@ call it, and the [Benchmarks]({{ '/benchmarks/' | relative_url }}) page measures
 <figure class="gb-fig"><div class="gb-fig-body">
 {% include diagrams/overview.svg %}
 </div><figcaption>
-<strong>Cell, tables, core, engines, and the way in and out.</strong> A <code>Cell</code> holds tables as named blocks, the relations between their rows and lazy chains that walk them. A relation is made by overlap, through a <code>Pairs</code> block, on a shared column or by a column of row numbers. The <em>core</em> is three classes. <code>Genome</code> maps chromosome names to integer codes, <code>Loci</code> holds each interval once as read-only numpy columns, and a <code>Locus</code> is one row read from them. Two <em>tables</em> are built on these three. <code>Genes</code> is three record tables pointing by row into three interval tables, and <code>Pairs</code> holds loops that point to rows of one anchor table. Whole-set work runs on one library per family, with no engine argument. The libraries are the numpy interval kernels, pybigtools, the <code>.fai</code> + mmap FASTA reader, polars and scipy's sparse matrices. One reader per kind of input builds a table once. Tables leave through <code>to_*</code> methods, writers and the Arrow and dataframe protocols.
+<strong>Cell, tables, core, engines, and the way in and out.</strong> A <code>Cell</code> holds tables as named blocks, the relations between their rows and lazy chains that walk them. A bigWig and a contact matrix are blocks without rows, measured onto the rows of the others. A relation is made by overlap, through a <code>Pairs</code> block, on a shared column or by a column of row numbers. The <em>core</em> is three classes. <code>Genome</code> maps chromosome names to integer codes, <code>Loci</code> holds each interval once as read-only numpy columns, and a <code>Locus</code> is one row read from them. Two <em>tables</em> are built on these three. <code>Genes</code> is three record tables pointing by row into three interval tables, and <code>Pairs</code> holds loops that point to rows of one anchor table. Whole-set work runs on one library per family, with no engine argument. The libraries are the numpy interval kernels, pybigtools, the <code>.fai</code> + mmap FASTA reader, polars, scipy's sparse matrices and h5py. One reader per kind of input builds a table once. Tables leave through <code>to_*</code> methods, writers and the Arrow and dataframe protocols.
 </figcaption></figure>
 
 ```python
@@ -68,10 +68,11 @@ of them re-codes the second onto the first through a small lookup
 
 **The naming check.** The same check runs wherever two sets of chromosome
 names meet. That is two tables, a table and a region, a table and a FASTA,
-or the start windows of a `Genes` and a bigWig. Names in another style
-(`chr1` against `1`) raise `ValueError` naming `Loci.rename_chroms`, and rows
-on names the other side lacks give one `UserWarning` with their count. A
-mismatch never turns silently into an empty result.
+the start windows of a `Genes` and a bigWig, or a block and a contact matrix.
+Names in another style (`chr1` against `1`) raise `ValueError` naming
+`Loci.rename_chroms`, and rows on names the other side lacks give one
+`UserWarning` with their count. A mismatch never turns silently into an
+empty result.
 
 **Inputs are objects.** An argument that takes intervals takes a `Loci`,
 loops a `Pairs`, and a single region a region string or a `Locus`. Anything
@@ -86,8 +87,9 @@ caches built on the arrays never go stale. Arrays a call returns are new and
 writable.
 
 **One engine per family.** Intervals run on genomeblocks' numpy kernels,
-bigWigs on pybigtools, FASTA on an indexed reader (`.fai` + mmap), text files
-on polars, and the relations of a `Cell` on scipy's sparse matrices. No call
+bigWigs on pybigtools, contact matrices on h5py, FASTA on an indexed reader
+(`.fai` + mmap), text files on polars, and the relations of a `Cell` on
+scipy's sparse matrices. No call
 takes an engine argument. See [Backends]({{ '/backends/' | relative_url }}).
 
 **Protocols, not adapters.** Every table implements `__arrow_c_stream__`,
@@ -98,13 +100,14 @@ frame in a notebook.
 
 **Lazy imports.** `import genomeblocks` imports nothing but the names table
 and resolves `gb.Loci` and the rest on first use. pandas, pyarrow, narwhals,
-scipy, polars and pybigtools are imported by the module or function that
-needs them. The import costs milliseconds, and a pipeline pays only for what
-it calls.
+scipy, polars, pybigtools and h5py are imported by the module or function
+that needs them. The import costs milliseconds, and a pipeline pays only for
+what it calls.
 
 **Chainable results.** Every step returns a table, a numpy array or a frame,
 and the next step accepts it unchanged. A `Cell` chain is a plan. Each verb
-returns a new chain, and `rows`, `collect` and `paths` run it.
+returns a new chain, and the chain runs when it is used as a table, or
+through `rows` and `paths`.
 
 ## Module pages
 {: .sec-navy }

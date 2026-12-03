@@ -5,11 +5,11 @@
 <text class="t" x="126" y="36">Cell</text>
 <text class="s" x="166" y="36">named blocks on one genome · the relations between their rows · chains over both</text>
 <text class="cap" x="126" y="58">BLOCKS</text>
-<text class="ms" x="206" y="58">intervals · points (a Loci) · pairs (a Pairs) · records (columns) · signal (bigWig)</text>
+<text class="ms" x="206" y="58">intervals · points (a Loci) · pairs (a Pairs) · records (columns) · signal (bigWig) · contacts (.cool)</text>
 <text class="cap" x="126" y="76">RELATIONS</text>
 <text class="ms" x="206" y="76">by overlap · by a Pairs block · on a shared column · by a column of row numbers</text>
 <text class="cap" x="126" y="94">CHAINS</text>
-<text class="ms" x="206" y="94">where · to · having · lacking · count · sum · top · both · minus · either  →  rows · collect · paths</text>
+<text class="ms" x="206" y="94">where · to · having · lacking · count · sum · top · both · minus · either (&amp; - | ^)  →  a table · rows · paths</text>
 <polyline class="ln" points="525,112 525,134"/>
 <polygon class="hd" points="525.0,138.0 521.7,131.8 528.3,131.8"/>
 <text class="lbl" x="533" y="130">holds their tables as blocks</text>
@@ -65,21 +65,24 @@
 <text class="s" x="98" y="430" text-anchor="end">one per family</text>
 <rect class="bx page" x="140" y="374" width="770" height="92" rx="8"></rect>
 <text class="s" x="156" y="393">one library per family · no call takes an engine argument · each imported on first use</text>
-<rect class="bx green" x="156" y="404" width="141.2" height="50" rx="8"></rect>
-<text class="t" x="226.6" y="424" text-anchor="middle">intervals</text>
-<text class="m" x="226.6" y="442" text-anchor="middle">numpy kernels</text>
-<rect class="bx green" x="305.2" y="404" width="141.2" height="50" rx="8"></rect>
-<text class="t" x="375.8" y="424" text-anchor="middle">bigWig</text>
-<text class="m" x="375.8" y="442" text-anchor="middle">pybigtools</text>
-<rect class="bx navy" x="454.4" y="404" width="141.2" height="50" rx="8"></rect>
-<text class="t" x="525" y="424" text-anchor="middle">FASTA</text>
-<text class="m" x="525" y="442" text-anchor="middle">.fai + mmap</text>
-<rect class="bx" x="603.6" y="404" width="141.2" height="50" rx="8"></rect>
-<text class="t" x="674.2" y="424" text-anchor="middle">text files</text>
-<text class="m" x="674.2" y="442" text-anchor="middle">polars</text>
-<rect class="bx purple" x="752.8" y="404" width="141.2" height="50" rx="8"></rect>
-<text class="t" x="823.4" y="424" text-anchor="middle">relations</text>
-<text class="m" x="823.4" y="442" text-anchor="middle">scipy.sparse</text>
+<rect class="bx green" x="156" y="404" width="116.333" height="50" rx="8"></rect>
+<text class="t" x="214.167" y="424" text-anchor="middle">intervals</text>
+<text class="m" x="214.167" y="442" text-anchor="middle">numpy kernels</text>
+<rect class="bx green" x="280.333" y="404" width="116.333" height="50" rx="8"></rect>
+<text class="t" x="338.5" y="424" text-anchor="middle">bigWig</text>
+<text class="m" x="338.5" y="442" text-anchor="middle">pybigtools</text>
+<rect class="bx navy" x="404.667" y="404" width="116.333" height="50" rx="8"></rect>
+<text class="t" x="462.833" y="424" text-anchor="middle">FASTA</text>
+<text class="m" x="462.833" y="442" text-anchor="middle">.fai + mmap</text>
+<rect class="bx" x="529" y="404" width="116.333" height="50" rx="8"></rect>
+<text class="t" x="587.167" y="424" text-anchor="middle">text files</text>
+<text class="m" x="587.167" y="442" text-anchor="middle">polars</text>
+<rect class="bx purple" x="653.333" y="404" width="116.333" height="50" rx="8"></rect>
+<text class="t" x="711.5" y="424" text-anchor="middle">relations</text>
+<text class="m" x="711.5" y="442" text-anchor="middle">scipy.sparse</text>
+<rect class="bx purple" x="777.667" y="404" width="116.333" height="50" rx="8"></rect>
+<text class="t" x="835.833" y="424" text-anchor="middle">contacts</text>
+<text class="m" x="835.833" y="442" text-anchor="middle">h5py</text>
 <text class="cap" x="98" y="530" text-anchor="end">IN · OUT</text>
 <text class="s" x="98" y="544" text-anchor="end">objects inside</text>
 <rect class="bx page" x="110" y="486" width="830" height="106" rx="8"></rect>

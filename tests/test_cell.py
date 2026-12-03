@@ -391,3 +391,25 @@ def test_a_call_declares_all_its_relations_or_none(cell):
     for name in ("a b", "a@b", "a>b", "a~b", "a&b", "a|b"):
         with pytest.raises(ValueError, match="symbols that write a relation"):
             c[name] = cell.data("cre")
+
+
+def test_the_plan_line_states_the_whole_question(cell):
+    def plan(q):
+        return repr(q).splitlines()[0]
+    a = cell.cre.where("h3k27ac > 10")
+    assert plan(cell.genes.to("promoters").to("cre", via="loops").sum("loops.score").top(2)) == \
+        "Chain(toy: genes + loops_score (genes -tss-> promoters -loops-> cre) [top 2])"
+    assert plan(cell.cre.lacking("promoters", via="overlap")) == "Chain(toy: cre [lacking promoters @ overlap])"
+    assert plan(cell.cre.having(cell.snps.where("p < 1e-8"))) == "Chain(toy: cre [having (snps [p < 1e-8]) @ overlap])"
+    assert plan(a - cell.cre.having("snps")) == "Chain(toy: cre [h3k27ac > 10] [minus (cre [having snps @ overlap])])"
+    assert plan(a & cell.promoters) == "Chain(toy: cre [h3k27ac > 10] [both promoters])"
+    assert plan(a | cell.cre.where("start >= 2000")) == "Chain(toy: (cre [h3k27ac > 10] | cre [start >= 2000]))"
+    assert plan(a.top(2, "h3k27ac")) == "Chain(toy: cre [h3k27ac > 10] [top 2 by h3k27ac])"
+    assert plan(cell.snps >> cell.cre >> cell.promoters @ "loops" >> cell.genes["A"]) == \
+        "Chain(toy: snps -overlap-> cre -loops-> promoters -tss-> genes [both (genes [name='A'])])"
+    other = gb.Cell("other", genome="hg19")
+    other["cre"] = gb.Loci.from_records([("chr1", 150, 300)])
+    assert plan(a - other.cre) == "Chain(toy: cre [h3k27ac > 10] [minus (other: cre)])"
+    files = gb.Cell("files")
+    files["a"], files["b"] = "x/y/m.cool", "m.mcool::resolutions/5000"
+    assert "contacts   m.cool\n" in repr(files) + "\n" and "contacts   m.mcool::resolutions/5000" in repr(files)

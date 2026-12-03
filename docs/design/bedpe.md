@@ -121,8 +121,13 @@ P.take([0, 3]).anchors is P.anchors
   to a row of `b` when one end of a loop overlaps each. The overlaps run once
   against `P.anchors`, and the loops are crossed through `P.a` and `P.b` in
   both orientations. A loop joins two rows once, and each pair of rows
-  carries the sum of every numeric loop column and the loop count `n`. See
-  the [Cell guide]({{ '/guide/cell/' | relative_url }}).
+  carries the sum of every numeric loop column, the loop count `n` and the
+  distance `d` between the midpoints of the two rows. With `r=`, each
+  distinct anchor midpoint becomes a window of `r` bases on each side before
+  the overlaps run. See the [Cell guide]({{ '/guide/cell/' | relative_url }}).
+- **A `Cell` contacts block.** `cell.measure("loops", "hic")` reads, for each
+  loop, the pixel of a contact matrix at the midpoints of its two anchors and
+  keeps it as a column of the pairs block.
 - **`P.bin_size()`** reads the bin size of the matrix the loops were called
   on from the anchors. It is the most common anchor width, or, for anchors of
   1 or 2 bp, the most common gap between anchor centres.
@@ -134,7 +139,7 @@ cell["loops"] = P
 cell.relate("cre", "cre", by="loops")
 cell["cre"].having("cre").rows(), cell["cre"].lacking("cre").rows()
 # -> (array([0, 1, 2, 4, 5, 6]), array([3]))
-cell["cre"].to("cre").count(by="cre").collect()["count"].tolist()
+cell["cre"].to("cre").count(by="cre").to_pandas()["count"].tolist()
 # -> [2, 1, 1, 0, 1, 2, 1]
 P.bin_size()
 # -> 200

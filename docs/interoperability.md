@@ -180,6 +180,7 @@ mapping, (L & ens.rename_chroms(mapping)).uid.tolist()
 | UCSC genePred (refGene, refFlat, knownGene) | `Genes.make_ucsc(path)` | already 0-based |
 | FASTA (`.fai` built when missing; `.gz` / `.bgz` read into memory) | `Loci.sequences`, `Loci.gc`, `gb.read_fasta`, `Genome.from_fasta` | a path or a `{chrom: str}` dict |
 | bigWig | a `Cell` signal block (`cell.measure`), `Genes.promoter_signal`, `Genes.select_isoforms` | a path for a `Cell`; paths, a `{name: path}` dict or open pybigtools handles for `Genes` |
+| `.cool`, `.mcool` | a `Cell` contacts block (`cell.measure` on a relation or a pairs block) | a path. `"file.mcool::resolutions/5000"` names one matrix of the file |
 | `.chrom.sizes` | `Genome.from_sizes`, `Loci.tile_genome` | also a dict, a Series or a `Genome` |
 | UCSC chain | `Loci.liftover` | needs pyliftover |
 
@@ -201,11 +202,12 @@ gb.Loci.load("peaks.parquet")                                           # what L
 | `Loci` | chrom, start, end, strand + extra columns | `to_pandas(uid=False)`, `to_polars`, `to_arrow`, `to_numpy`, `to_records`, `to_bed(path, name=, score=)`, `to_fasta(path, fasta)`, `save(path)` (parquet) |
 | `Genes` | one of its record tables (`"genes"` by default; `"transcripts"`, `"links"`); the interval tables `spans`, `tss`, `features` are `Loci` | `to_pandas(table)`, `to_polars(table)`, `to_arrow(table)`, `to_gtf(path)`, `to_bed12(path)`, `save(dir)` |
 | `Pairs` | the BEDPE table | `to_pandas`, `to_polars`, `to_arrow`, `to_numpy`, `to_bedpe(path)`, `save(path)`; `P.anchors` is a `Loci` |
+| `Chain` | the rows a question over a `Cell` selects, with `row` first and the columns `count` and `sum` add | `to_pandas(at=None)`, `to_polars`, `to_arrow`, `np.asarray(chain)`, and `paths()` for the routes |
 
 Every container also has `shape`, `columns`, `head()`, `tail()`,
-`describe()`, a short `repr` and an HTML table in notebooks. A `Cell` is not
-a table. It hands its answers out as pandas frames, `chain.collect()` and
-`chain.paths()`.
+`describe()`, a short `repr` and an HTML table in notebooks. A chain has the
+same except `describe()`, and its `repr` shows the plan before the rows. A
+`Cell` itself is not a table. Its answers are chains.
 
 ```python
 L.to_pandas().dtypes.to_dict()
@@ -245,8 +247,8 @@ px.scatter(L, x="start", y="score", color="chrom")
 alt.Chart(L).mark_point().encode(x="start:Q", y="score:Q")
 ```
 
-The same holds for `Genes` (its genes table) and `Pairs` (one BEDPE row per
-loop). `duckdb.sql("select count(*) from P where chrom1 = chrom2")` counts the
+The same holds for `Genes` (its genes table), `Pairs` (one BEDPE row per
+loop) and a chain (the rows it selects). `duckdb.sql("select count(*) from P where chrom1 = chrom2")` counts the
 cis loops of a `Pairs`.
 
 {: .note }
@@ -261,7 +263,7 @@ cis loops of a `Pairs`.
 
 | Library / object | In | Out |
 |---|---|---|
-| **pandas** DataFrame | `Loci.from_frame(df)`, `Genes.from_frame(gtf_df)`, `Pairs.from_frame(bedpe_df)`, a records block of a `Cell` | `to_pandas()` on every container; `Loci.to_pandas(uid=True)` adds the uid; `chain.collect()`, `chain.paths()` |
+| **pandas** DataFrame | `Loci.from_frame(df)`, `Genes.from_frame(gtf_df)`, `Pairs.from_frame(bedpe_df)`, a records block of a `Cell` | `to_pandas()` on every container; `Loci.to_pandas(uid=True)` adds the uid; `chain.to_pandas()`, `chain.paths()` |
 | **polars** DataFrame / LazyFrame | the same readers (a LazyFrame is collected once) | `to_polars()` (through Arrow; numeric columns are not copied) |
 | **pyarrow** Table | the same readers, `Loci.from_arrow` | `to_arrow()`, `save()` (parquet) |
 | **bioframe** | `Loci.from_bioframe(df)` | `L.to_pandas()`: bioframe's column names (`chrom`, `start`, `end`), read by every `bioframe` function |
@@ -269,6 +271,7 @@ cis loops of a `Pairs`.
 | **pybedtools** `BedTool` | `Loci.from_bedtool(bt)`: a BedTool on a BED-like file is read from the file (header lines skipped, file order kept, extra columns kept); others through their frame | `pybedtools.BedTool(L.to_bed(path))` |
 | **AnnData** (scATAC) | `Loci.from_anndata(adata, axis='var')`: chrom / start / end columns, else names `chr1:100-200`, `chr1-100-200`, `chr1_100_200` | `AnnData(X, var=L.to_pandas().set_index(L.names))` |
 | **pybigtools** | the bigWig reader; open handles in `Genes.promoter_signal` and `Genes.select_isoforms` | — |
+| **h5py** | the reader of a `.cool` / `.mcool` contacts block | — |
 | **duckdb, seaborn, plotly, altair, marimo** | — | take any container as is through the protocols |
 | **R / anything that reads parquet** | — | `save()` on `Loci`, `Genes`, `Pairs` |
 
@@ -431,7 +434,7 @@ cell = gb.Cell("scATAC")
 cell["peaks"] = peaks
 cell["h3k27ac"] = "k27ac.bw"
 cell.measure("peaks", "h3k27ac")                   # the mean signal over each peak
-adata.var["H3K27ac"] = cell["peaks"].collect()["h3k27ac"].to_numpy()   # row i is var i
+adata.var["H3K27ac"] = cell["peaks"].to_pandas()["h3k27ac"].to_numpy()   # row i is var i
 adata.var
 # ->                  H3K27ac
 #    chr1:900-1100   6.598316
