@@ -28,7 +28,6 @@ _EXPORTS: Dict[str, tuple] = {
     "Loci": (".loci", "Loci"),
     "Genes": (".genes", "Genes"),
     "Pairs": (".bedpe", "Pairs"),
-    "Expression": (".expression", "Expression"),
     "Cell": (".cell", "Cell"),
     # readers
     "read_fasta": (".backends.fasta", "read_fasta"),
