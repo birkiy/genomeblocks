@@ -31,7 +31,6 @@ _EXPORTS: Dict[str, tuple] = {
     "Cell": (".cell", "Cell"),
     # readers
     "read_fasta": (".backends.fasta", "read_fasta"),
-    "load_motifs": (".backends.motifs", "load_motifs"),
 }
 
 __all__ = sorted(_EXPORTS)
