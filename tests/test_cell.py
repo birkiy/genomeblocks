@@ -192,6 +192,19 @@ def test_measure_turns_signal_into_a_column(cell, bw_path):
         cell["signal"]
 
 
+def test_measure_runs_the_naming_check_against_the_bigwig(bw_path):
+    c = gb.Cell("t")                                                              # signal.bw has chr1 only
+    c["cre"] = gb.Loci.from_records([("chr1", 100, 200), ("chr2", 100, 200), ("chr2", 300, 400)])
+    c["ens"] = gb.Loci.from_records([("1", 100, 200)])
+    c["signal"] = str(bw_path)
+    with pytest.warns(UserWarning, match=r"2 rows of 'cre' lie on chromosomes .* lacks \(chr2\): they get NaN"):
+        c.measure("cre", "signal")
+    v = c.cre.collect()["signal"].to_numpy()
+    assert v[0] > 0 and np.isnan(v[1:]).all()
+    with pytest.raises(ValueError, match="another naming style.*rename_chroms"):
+        c.measure("ens", "signal")
+
+
 def test_what_is_not_a_block_names_the_reader_or_the_constructor(cell):
     for path, reader in (("peaks.bed", "Loci.make"), ("loops.bedpe", "Pairs.make"), ("genes.gtf", "Genes.make")):
         with pytest.raises(TypeError, match=f"read the file first.*{reader}"):

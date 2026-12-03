@@ -32,7 +32,8 @@ def cell(bed_path, gtf_path, bedpe_path, bw_path):
     cell.relate("cre", "promoters", by="loops")
     cell.relate("cre", "cre", by="loops")
     cell.relate("genes", "promoters", rows="tss")
-    cell.measure("cre", "h3k27ac", stat="mean")
+    with pytest.warns(UserWarning, match="2 rows of 'cre' lie on chromosomes .* lacks \\(chr2\\)"):
+        cell.measure("cre", "h3k27ac", stat="mean")               # the bigWig has data on chr1 only
     return cell
 
 

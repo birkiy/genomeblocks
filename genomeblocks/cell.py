@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import ast
 import os
+import warnings
 from collections.abc import Mapping
 from typing import Optional
 
@@ -37,6 +38,7 @@ import scipy.sparse as sp
 
 from ._props import Props, freeze
 from .bedpe import Pairs
+from .genome import _check_names
 from .loci import STRANDS, Loci
 
 _INTERVALS = ("intervals", "points")
@@ -380,7 +382,8 @@ class Cell:
 
         ``stat`` is a statistic of the bigWig handle (mean, min, max, sum, std, coverage) over the
         bases of the row; rows without data get NaN; several files are averaged. The column is
-        named after the signal block unless ``name`` is given."""
+        named after the signal block unless ``name`` is given. A file whose chromosomes are named
+        in another style raises; rows on chromosomes a file lacks get NaN, with one warning."""
         from .backends.bigwig import open_bigwig
         b, s = self._block(block), self._block(signal)
         if b.kind not in _INTERVALS or s.kind != "signal":
@@ -389,14 +392,22 @@ class Cell:
         loci = b.data
         chroms, starts, ends = loci.chroms.tolist(), loci.starts.tolist(), loci.ends.tolist()
         per_file = np.empty((len(s.data), len(loci)))
+        on = {}
+        for c in chroms:
+            on[c] = on.get(c, 0) + 1
         for f, path in enumerate(s.data):
             h = open_bigwig(path)
             try:
                 known = set(h.chroms())
+                lack = _check_names(list(on), known)        # another naming style raises
                 if chroms and not known.intersection(chroms):
                     raise ValueError(f"{path}: none of the chromosomes of {block!r} "
                                      f"({_names(sorted(set(chroms))[:3])}, ...) is in the file "
                                      f"({_names(sorted(known)[:3])}, ...); rename one side (Loci.rename_chroms)")
+                if lack:
+                    warnings.warn(f"{sum(on[c] for c in lack):,} rows of {block!r} lie on chromosomes {path} lacks "
+                                  f"({', '.join(lack[:3])}{', ...' if len(lack) > 3 else ''}): they get NaN",
+                                  UserWarning, stacklevel=2)
                 per_file[f] = [h.stats_array(c, a, e, n_bins=1, stat=stat, missing=np.nan)[0]
                                for c, a, e in zip(chroms, starts, ends)]
             finally:
