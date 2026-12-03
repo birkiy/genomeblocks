@@ -48,7 +48,7 @@ _DTYPE = {"gene_id": object, "gene_name": object, "gene_type": object, "transcri
           "span": np.int64, "tss": np.int64, "gene": np.int64, "transcript": np.int64, "feature": np.int64,
           "tss_score": np.float64, "tss_support": bool}
 _FORMAT = "genomeblocks.Genes/3"
-# the gene_id version rule of Expression.align (a trailing .N goes, a following _PAR_Y stays), any case
+# the gene_id version rule: a trailing .N goes, a following _PAR_Y stays, any case
 _VERSION = re.compile(r"\.\d+(_PAR_Y)?$", re.IGNORECASE)
 _NOT_LOCI = "build one with Loci.make / Loci.from_frame"
 

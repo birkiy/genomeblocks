@@ -2,7 +2,7 @@
 
 Each table stores chromosomes as small integer *codes* instead of strings,
 relative to its :class:`Genome`. Tables made from one another (``take``,
-``slop``, an Architecture's vertices, ...) share their Genome; tables read
+``slop``, the anchors of a Pairs, ...) share their Genome; tables read
 separately each get their own, and an operation between two of them
 re-codes the second one onto the first (a small lookup table, O(n)). Pass
 one Genome to several constructors (``genome=g``) to skip even that.
@@ -78,7 +78,7 @@ class Genome:
     @classmethod
     def from_sizes(cls, sizes, name: Optional[str] = None) -> "Genome":
         """From chromosome sizes: a ``{chrom: length}`` dict, a ``.chrom.sizes``
-        path, a pandas Series, a cooler, or anything with a ``chromsizes`` mapping."""
+        path, a pandas Series, or anything with a ``chromsizes`` mapping."""
         return cls(sizes=read_sizes(sizes), name=name)
 
     @classmethod
@@ -216,7 +216,7 @@ def _check_names(incoming, against) -> List[str]:
 
 def read_sizes(chromsizes) -> Dict[str, int]:
     """{chrom: length} from a dict, a .chrom.sizes path, a pandas Series, a
-    Genome, a cooler, or anything with a ``chromsizes`` mapping."""
+    Genome, or anything with a ``chromsizes`` mapping."""
     if isinstance(chromsizes, Genome):
         return dict(chromsizes._sizes)
     if isinstance(chromsizes, str) or hasattr(chromsizes, "__fspath__"):

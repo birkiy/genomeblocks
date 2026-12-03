@@ -323,7 +323,7 @@ class Loci(TableMixin):
     @classmethod
     def tile(cls, chrom: str, size: int, chrom_sizes, *, genome: Optional[Genome] = None) -> "Loci":
         """Uniform ``size``-bp tiles across one chromosome (the last one clipped). ``chrom_sizes`` is a
-        length, a dict, a .chrom.sizes path, a Series, a Genome or a cooler."""
+        length, a dict, a .chrom.sizes path, a Series or a Genome."""
         n = (int(chrom_sizes) if isinstance(chrom_sizes, (int, np.integer))
              else read_sizes(chrom_sizes)[chrom])
         return cls.tile_genome({chrom: n}, size, genome=genome)

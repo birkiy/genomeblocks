@@ -6,7 +6,7 @@
     cell["promoters"] = annot.promoters(1000)          # a Loci
     cell["snps"]      = gwas_sites                     # a Loci of 1-base rows: points
     cell.add("genes", annot.genes, key="gene_name")    # records: columns, no positions
-    cell["loops"]     = hichip                         # a Pairs: pairs of intervals
+    cell["loops"]     = loops                          # a Pairs: pairs of intervals
     cell["h3k27ac"]   = "h3k27ac.bw"                   # a bigWig path: signal
 
     cell.relate("snps", "cre", by="overlap")           # computed from coordinates
