@@ -18,15 +18,8 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 DATA = Path(os.environ.get("GB_BENCH_DATA", HERE / "data"))
 RESULTS = HERE / "results"
-FIGURES = HERE / "figures"
-for _d in (DATA, RESULTS, FIGURES):
+for _d in (DATA, RESULTS):
     _d.mkdir(parents=True, exist_ok=True)
-
-
-def tool(name: str) -> str:
-    """An external program: the one on PATH, else the one next to this Python."""
-    import shutil
-    return shutil.which(name) or str(Path(sys.executable).parent / name)
 
 
 def timeit(fn, *, repeat: int = 5, warmup: int = 1, setup=None) -> dict:
@@ -103,8 +96,7 @@ def env_info() -> dict:
         mem_gb = None
     vers = {}
     for mod in ("genomeblocks", "numpy", "scipy", "pandas", "polars", "pyarrow", "narwhals", "pybigtools",
-                "pyBigWig", "cgranges", "ncls", "pyranges", "bioframe", "pybedtools", "lightmotif", "Bio",
-                "MOODS", "graph_tool", "igraph", "networkx", "intervaltree"):
+                "pyranges", "bioframe", "intervaltree"):
         try:
             m = __import__(mod)
             vers[mod] = getattr(m, "__version__", "installed")

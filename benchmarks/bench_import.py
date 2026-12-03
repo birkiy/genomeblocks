@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Import cost: the lazy ``__getattr__`` top level vs touching each block.
+"""Import cost: the lazy ``__getattr__`` top level vs touching each public name.
 
 Each statement runs in a fresh interpreter (median of 15); the bare
-interpreter start-up is subtracted.
+interpreter start-up is subtracted. The labels are the ones build_site.py
+shows (``IMPORT_ROWS``).
 """
 from __future__ import annotations
 
@@ -11,6 +12,8 @@ import subprocess
 import sys
 import time
 
+import genomeblocks
+
 from common import Recorder
 
 STMTS = [
@@ -18,10 +21,9 @@ STMTS = [
     ("+ Locus", "from genomeblocks import Locus"),
     ("+ Loci", "from genomeblocks import Loci"),
     ("+ Genes", "from genomeblocks import Genes"),
-    ("+ browser", "from genomeblocks import browser"),
-    ("+ Architecture", "from genomeblocks import Architecture"),
-    ("everything", "from genomeblocks import Loci, Genes, Pairs, Contacts, Atlas, Expression, "
-                   "Architecture, browser, View, load_motifs"),
+    ("+ Pairs", "from genomeblocks import Pairs"),
+    ("+ Cell", "from genomeblocks import Cell"),
+    ("+ every public name", "from genomeblocks import " + ", ".join(genomeblocks.__all__)),
 ]
 
 
