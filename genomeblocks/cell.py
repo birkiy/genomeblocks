@@ -1,4 +1,4 @@
-"""Cell: the blocks of one cell type, the relations between them, and lazy queries over both.
+"""Cell: the blocks of one cell type, the relations between them, and chains over both.
 
     cell = gb.Cell("LNCaP", genome="hg19")
 
@@ -22,13 +22,15 @@
     (cell["snps"].where("p < 5e-8")
          .to("cre").where("h3k27ac > 10")
          .to("promoters").to("genes").where("tpm > 1")
-         .paths())
+         .collect())
 
-``cell["x"]`` starts a :class:`Chain` at a block. A chain is a plan: ``where``, ``to``, ``having``,
-``lacking``, ``count``, ``sum``, ``top``, ``minus``, ``both`` and ``either`` each return a new chain
-and compute nothing. A chain is also its table: printing it, ``len``, ``to_pandas`` and every
-dataframe protocol run it, as do ``rows`` and ``paths``. ``a & b``, ``a | b`` and ``a - b`` are
-``both``, ``either`` and ``minus``. ``chain @ "loops"`` names the relation a hop to that chain
+``cell["x"]`` starts a :class:`Chain` at a block. ``where``, ``to``, ``having``, ``lacking``,
+``count``, ``sum``, ``top``, ``minus``, ``both`` and ``either`` each return a new chain, and each
+computes its rows as it is written, so a wrong name raises on its own line and a chain is a value
+that later changes to the cell do not touch. A chain is the table of the rows of the block it
+stands on: it prints, has a ``len`` and passes to pandas, polars and Arrow. ``collect`` gives the
+routes instead, one row for each. ``a & b``, ``a | b`` and ``a - b`` are ``both``, ``either`` and
+``minus``. ``chain @ "loops"`` names the relation a hop to that chain
 goes through: ``cell.cre >> cell.promoters @ "loops"``. A relation is the distinct pairs of rows of
 two blocks and is walked in either direction.
 
@@ -104,19 +106,6 @@ def _reach(m: sp.csr_matrix, mask: np.ndarray) -> np.ndarray:
 
 def _names(values) -> str:
     return ", ".join(repr(v) for v in values) or "none"
-
-
-def _once(fn, label: str):
-    """``fn`` computed on the first call and returned from then on. ``label`` says, in a chain's
-    plan line, what the rows it returns are."""
-    box = []
-
-    def run():
-        if not box:
-            box.append(fn())
-        return box[0]
-    run.label = label
-    return run
 
 
 # ── blocks ───────────────────────────────────────────────────────────────
@@ -452,8 +441,7 @@ class Cell:
 
     def __getitem__(self, name: str) -> "Chain":
         b = self._block(name)
-        len(b)                                              # a signal block has no rows: raises
-        return Chain(self, None, (_Pos(name, ()),), ())
+        return Chain._start(self, name, np.ones(len(b), bool))  # a signal block has no rows: len raises
 
     def __getattr__(self, name: str) -> "Chain":
         blocks = self.__dict__.get("_blocks")
@@ -788,20 +776,6 @@ class Cell:
         r = slot[via] if via is not None else next(iter(slot.values()))
         return r, r.a != x
 
-    # ── chains ───────────────────────────────────────────────────────────
-    def path(self, *blocks) -> "Chain":
-        """``cell.path("snps", "cre", "genes")`` is ``cell["snps"].to("cre").to("genes")``.
-        ``"block @ relation"`` or a ``(block, via)`` tuple picks the relation of a hop."""
-        if not blocks:
-            raise ValueError("path() needs at least one block")
-        first, rest = blocks[0], blocks[1:]
-        if not isinstance(first, str):
-            raise TypeError("a path starts at a block name")
-        c = self[first]
-        for step in rest:
-            c = c >> step
-        return c
-
     def __repr__(self) -> str:
         head = f"Cell {self.name!r}" + (f" ({self.genome})" if self.genome else "")
         lines = [f"{head}: {len(self._blocks)} blocks, {len(self.relations)} relations"]
@@ -825,8 +799,8 @@ class _Pos:
 
 
 class _Result:
-    """What running a chain gives: per position the rows selected walking forward, the rows on a
-    complete route, the columns computed on the way, and the row order of the last ``top``."""
+    """A chain's rows at every block of its route: the rows selected walking forward, the rows on
+    a complete route, the columns computed on the way, and the row order of the last ``top``."""
     __slots__ = ("forward", "alive", "extra", "order")
 
     def __init__(self, forward, alive, extra, order):
@@ -834,12 +808,18 @@ class _Result:
 
 
 class Chain(FrameTable):
-    """A lazy selection of rows that walks from block to block along the cell's relations.
+    """Rows of one block, reached by walking from block to block along the cell's relations.
 
-    Every verb returns a new chain and computes nothing. The chain is also the table of its rows:
-    printing it, ``len``, ``columns``, ``head``, :meth:`to_pandas`, ``to_polars``, ``to_arrow`` and
-    the dataframe protocols run it once and keep the result. :meth:`rows` gives the row numbers
-    and :meth:`paths` one row per route.
+    Every verb returns a new chain and computes its rows there and then: a wrong block, relation
+    or column name raises on the line that names it. A chain is a value. It holds the rows it had
+    when it was built, so a column the cell gains or replaces later shows in a chain written
+    after that and leaves the rows of an earlier one as they were.
+
+    The chain is the table of its rows: the rows of the block it stands on, each once. It prints,
+    has ``len``, ``columns`` and ``head``, and goes out through :meth:`to_pandas`, ``to_polars``,
+    ``to_arrow`` and the dataframe protocols. :meth:`rows` gives the row numbers. :meth:`collect`
+    is the one call that returns more than one block: a row per route, or per combination of rows
+    of the blocks it names.
 
     ``chain >> "block"`` is ``chain.to("block")``, ``chain >> other`` hops to the block of another
     chain and keeps its rows, and ``chain[value]`` keeps the rows whose key column holds ``value``.
@@ -847,18 +827,34 @@ class Chain(FrameTable):
     ``a ^ b`` is the rows of either that the other does not match. ``b @ "loops"`` on the right
     of ``&`` or ``-`` tests for a link through that relation in place of overlap."""
 
-    __slots__ = ("_cell", "_src", "_pos", "_hops", "_res", "_via")
+    # _pos: the blocks of the route and the filters applied on each. _hops: per hop the relation,
+    # its direction, its edge filter and the two matrices it had when the hop was written.
+    # _fwd, _extra, _order: per block the rows selected walking forward, the computed columns and
+    # the order of the last top(). _label: what the rows of the first block are, when not a block.
+    __slots__ = ("_cell", "_pos", "_hops", "_fwd", "_extra", "_order", "_label", "_via", "_res")
     __iter__ = None                                         # a chain is a table, not a sequence of rows
 
-    def __init__(self, cell: Cell, src, pos: tuple, hops: tuple, via: tuple = (None, None)):
-        self._cell, self._src, self._pos, self._hops, self._via = cell, src, pos, hops, via
+    def __init__(self, cell: Cell, pos: tuple, hops: tuple, fwd: tuple, extra: tuple, order: tuple,
+                 label: Optional[str] = None, via: tuple = (None, None)):
+        self._cell, self._pos, self._hops, self._via = cell, pos, hops, via
+        self._fwd, self._extra, self._order, self._label = fwd, extra, order, label
         self._res = None
+
+    @classmethod
+    def _start(cls, cell: Cell, block: str, mask: np.ndarray, extra: Optional[dict] = None,
+               label: Optional[str] = None) -> "Chain":
+        return cls(cell, (_Pos(block, ()),), (), (mask,), (extra or {},), (None,), label)
+
+    def _on(self, cell: Cell, via: tuple = (None, None)) -> "Chain":
+        """This chain on another cell that holds the same blocks, or with another relation mark."""
+        return Chain(cell, self._pos, self._hops, self._fwd, self._extra, self._order, self._label, via)
 
     # ── building ─────────────────────────────────────────────────────────
     def _filtered(self, f: tuple) -> "Chain":
         last = self._pos[-1]
-        return Chain(self._cell, self._src, self._pos[:-1] + (_Pos(last.block, last.filters + (f,)),), self._hops,
-                     self._via)
+        mask, order = self._apply(self._cell._block(last.block), f, self._fwd[-1], self._extra[-1], self._order[-1])
+        return Chain(self._cell, self._pos[:-1] + (_Pos(last.block, last.filters + (f,)),), self._hops,
+                     self._fwd[:-1] + (mask,), self._extra, self._order[:-1] + (order,), self._label, self._via)
 
     @property
     def block(self) -> str:
@@ -874,7 +870,6 @@ class Chain(FrameTable):
         if expr is not None:
             if not isinstance(expr, str):
                 raise TypeError(f"where() takes an expression string, not {type(expr).__name__}")
-            ast.parse(expr, mode="eval")                    # a syntax error surfaces here, not when the chain runs
             c = c._filtered(("expr", expr))
         return c._filtered(("eq", dict(equals))) if equals else c
 
@@ -912,8 +907,7 @@ class Chain(FrameTable):
             raise ValueError(f"a table that is not a block is reached by overlap or through a pairs block of the "
                              f"cell; {by!r} is not one ({_names(pairs)})")
         cell.relate(self.block, name, by=by or "overlap")
-        here = Chain(cell, self._src, self._pos, self._hops, self._via)
-        return here, cell[name] @ (by or "overlap", where)
+        return self._on(cell, self._via), cell[name] @ (by or "overlap", where)
 
     def _mine(self, other: "Chain") -> bool:
         """Whether the block ``other`` stands on is a block of this chain's cell."""
@@ -937,11 +931,14 @@ class Chain(FrameTable):
             block, via, where = adopted
         target, via, where = self._target(block, via, where)
         r, reverse = self._cell._hop(self.block, target, via)
-        hop = Chain(self._cell, self._src, self._pos + (_Pos(target, ()),),
-                    self._hops + ((r, reverse, _edge_filter(where)),))
+        where = _edge_filter(where)
+        out, back = r.mat(reverse, where), r.mat(not reverse, where)
+        hop = Chain(self._cell, self._pos + (_Pos(target, ()),), self._hops + ((r, reverse, where, out, back),),
+                    self._fwd + (_reach(back, self._fwd[-1]),), self._extra + ({},), self._order + (None,),
+                    self._label)
         if not isinstance(block, Chain):
             return hop
-        whole = self._mine(block) and block._src is None and not block._hops and not block._pos[0].filters
+        whole = self._mine(block) and block._label is None and not block._hops and not block._pos[0].filters
         return hop if whole else hop._set(block, False)         # a chain that holds its whole block keeps every row
 
     def __rshift__(self, step) -> "Chain":
@@ -963,7 +960,11 @@ class Chain(FrameTable):
         known = sorted({n for pair, slot in self._cell._relations.items() if self.block in pair for n in slot})
         if name not in known:
             raise ValueError(f"{self.block!r} has no relation named {name!r}; its relations are {_names(known)}")
-        return Chain(self._cell, self._src, self._pos, self._hops, (name, _edge_filter(where)))
+        where = _edge_filter(where)
+        if where is not None:                               # a wrong edge column raises here
+            next(r for slot in self._cell._relations.values() for r in slot.values()
+                 if r.name == name and self.block in (r.a, r.b)).mat(False, where)
+        return self._on(self._cell, (name, where))
 
     def _target(self, other, via, where):
         """(block name, via, where) of a hop or a link test: ``other`` is a block name,
@@ -1056,12 +1057,8 @@ class Chain(FrameTable):
         other = self._untagged(other, "|")
         cell, name = self._cell, self.block
         if other.block == name and self._mine(other):
-            def src():
-                mask = np.zeros(len(cell._block(name)), bool)
-                mask[self.rows()] = True
-                mask[other.rows()] = True
-                return mask, {}, None
-            return Chain(cell, _once(src, f"({self._steps()} | {other._steps()})"), (_Pos(name, ()),), ())
+            return Chain._start(cell, name, self._fwd[-1] | other._fwd[-1],
+                                label=f"({self._steps()} | {other._steps()})")
         mine, theirs = self._data(), other._set(self, True)._data()
         if isinstance(mine, Loci):
             union = mine + theirs
@@ -1101,9 +1098,7 @@ class Chain(FrameTable):
         of the current block it reaches. The result stands on ``by`` with the column ``name``."""
         p = self._by(by)
 
-        def values(res):
-            return np.asarray(self._compose(p, len(self._pos) - 1, res).sum(axis=1)).ravel()
-        return self._aggregated(p, name, values)
+        return self._aggregated(p, name, np.asarray(self._compose(p, len(self._pos) - 1).sum(axis=1)).ravel())
 
     def sum(self, col: str, by: Optional[str] = None, name: Optional[str] = None) -> "Chain":
         """Per row of block ``by``, the sum of ``col`` over the distinct rows (or edges) it reaches.
@@ -1113,21 +1108,20 @@ class Chain(FrameTable):
         p = self._by(by)
         hop, q, column = self._column(col)
 
-        def values(res):
-            if hop is None:
-                v = np.nan_to_num(np.asarray(self._cell._block(self._pos[q].block).column(column), float))
-                return self._compose(p, q, res) @ v
-            r = self._hops[hop][0]
-            m = self._mat(hop)                               # rows at hop -> rows at hop + 1, values = edge + 1
-            m = (_diag(res.alive[hop]) @ m @ _diag(res.alive[hop + 1])).tocoo()
-            row, col, edge = m.row[m.data > 0], m.col[m.data > 0], m.data[m.data > 0] - 1
-            side, at = (row, hop) if p <= hop else (col, hop + 1)
-            touch = sp.csr_matrix((np.ones(len(edge), np.int64), (side, edge)),
-                                  shape=(len(res.alive[at]), r.n_edges))
-            reach = (self._compose(p, at, res) @ touch).tocsr()
-            reach.data[:] = 1                                # an edge counts once per row of `by`
-            return reach @ np.nan_to_num(np.asarray(r.cols[column], float))
-        return self._aggregated(p, name or col.replace(".", "_"), values)
+        name, res = name or col.replace(".", "_"), self._run()
+        if hop is None:
+            v = np.nan_to_num(np.asarray(self._cell._block(self._pos[q].block).column(column), float))
+            return self._aggregated(p, name, self._compose(p, q) @ v)
+        r = self._hops[hop][0]
+        m = self._mat(hop)                                   # rows at hop -> rows at hop + 1, values = edge + 1
+        m = (_diag(res.alive[hop]) @ m @ _diag(res.alive[hop + 1])).tocoo()
+        row, col, edge = m.row[m.data > 0], m.col[m.data > 0], m.data[m.data > 0] - 1
+        side, at = (row, hop) if p <= hop else (col, hop + 1)
+        touch = sp.csr_matrix((np.ones(len(edge), np.int64), (side, edge)),
+                              shape=(len(res.alive[at]), r.n_edges))
+        reach = (self._compose(p, at) @ touch).tocsr()
+        reach.data[:] = 1                                    # an edge counts once per row of `by`
+        return self._aggregated(p, name, reach @ np.nan_to_num(np.asarray(r.cols[column], float)))
 
     def top(self, n: int, col: Optional[str] = None) -> "Chain":
         """The ``n`` rows with the highest ``col`` (default: the column of the last ``count`` / ``sum``)."""
@@ -1135,23 +1129,20 @@ class Chain(FrameTable):
             raise ValueError(f"top(n): n must be at least 1, got {n}")
         return self._filtered(("top", int(n), col))
 
-    # ── running ──────────────────────────────────────────────────────────
+    # ── the table ────────────────────────────────────────────────────────
     def rows(self, at: Optional[str] = None) -> np.ndarray:
         """Row numbers selected at block ``at`` of the route (default: where the chain stands):
         the rows that lie on a complete route."""
-        res, p = self._run(), self._at(at)
-        return self._ordered(res, p)
+        return self._ordered(self._at(at))
 
     def to_pandas(self, at: Optional[str] = None):
         """The selected rows of block ``at`` (default: where the chain stands) as a DataFrame:
         ``row``, the block's columns and the columns computed by ``count`` / ``sum``."""
-        res, p = self._run(), self._at(at)
-        return self._cell._block(self._pos[p].block).frame(self._ordered(res, p), res.extra[p])
-
-    collect = to_pandas                                     # the spelling of 3.0 drafts and of polars
+        p = self._at(at)
+        return self._cell._block(self._pos[p].block).frame(self._ordered(p), self._extra[p])
 
     def __len__(self) -> int:
-        return len(self.rows())
+        return int(self._fwd[-1].sum())
 
     def __array__(self, dtype=None, copy=None):
         return self.to_pandas().to_numpy(dtype=dtype)
@@ -1159,49 +1150,73 @@ class Chain(FrameTable):
     @property
     def columns(self) -> list:
         """The columns of the chain's table, in the order of :meth:`to_pandas`."""
-        b, extra = self._cell._block(self.block), self._run().extra[-1]
-        return list(b.frame(np.empty(0, np.int64), extra).columns)
+        return list(self._cell._block(self.block).frame(np.empty(0, np.int64), self._extra[-1]).columns)
 
     def _preview(self, n: int = 10):
         """(number of rows, the first rows and the last rows as one DataFrame, rows in the first part)."""
-        res = self._run()
-        rows = self._ordered(res, len(self._pos) - 1)
+        rows = self._ordered(len(self._pos) - 1)
         first = len(rows) if len(rows) <= n else n // 2
         shown = rows if len(rows) <= n else np.concatenate([rows[:first], rows[first - n:]])
-        return len(rows), self._cell._block(self.block).frame(shown, res.extra[-1]), first
+        return len(rows), self._cell._block(self.block).frame(shown, self._extra[-1]), first
 
-    def paths(self, cols: Optional[dict] = None):
-        """Every complete route as a DataFrame, one row per route: the row number at each block
-        (columns named by block; a block met twice is ``name_2``), ``block.key`` for blocks with a
-        key, the edge columns of each hop as ``relation.column``, and ``block.column`` for the
-        columns asked for in ``cols={block: [columns]}``."""
+    def collect(self, *blocks, **columns):
+        """The routes of the chain as a DataFrame, the one table that holds more than one block.
+
+        ``collect()`` gives one row per complete route, with every block walked.
+        ``collect("snps", "genes")`` gives each combination of rows of the blocks named once.
+        ``collect(snps="id", cre=["chrom", "start", "end"])`` does the same and chooses the
+        columns of each block. The two forms mix, and the table reads along the route whatever
+        the order the blocks are named in.
+
+        A block gives its row number in a column named after it (a block walked twice is
+        ``name_2``). Named without columns it also gives its key as ``block.key`` and the columns
+        computed by ``count`` / ``sum``, and named with columns it gives those as ``block.column``.
+        The edge columns of a hop come as ``relation.column``, after the block the hop leaves,
+        when both of its blocks are in the table. Blocks that are not next to each other on the
+        route are joined through the rows between them, and the edge columns of the hops between
+        them are left out."""
         import pandas as pd
         res, labels = self._run(), self._labels()
-        unknown = set(cols or {}) - set(labels)
-        if unknown:
-            raise ValueError(f"cols= names {_names(sorted(unknown))}, not a block of the route ({_names(labels)})")
-        route = [self._ordered(res, 0)]
-        edges = []
-        for h in range(len(self._hops)):
-            m = (self._mat(h) @ _diag(res.alive[h + 1])).tocsr()
-            m.eliminate_zeros()
+        chosen = {k: [v] if isinstance(v, str) else list(v) for k, v in columns.items()}
+        named = list(blocks) + list(chosen)
+        bad = [x for x in named if not isinstance(x, str) or x not in labels]
+        if bad:
+            raise ValueError(f"collect() names {_names(bad)}, not a block of the route ({_names(labels)})")
+        twice = sorted({x for x in named if named.count(x) > 1})
+        if twice:
+            raise ValueError(f"collect() names {_names(twice)} more than once")
+        stops = sorted(labels.index(x) for x in named) if named else list(range(len(labels)))
+        route, edges = [self._ordered(stops[0])], {}
+        for p, q in zip(stops, stops[1:]):
+            if q == p + 1:
+                m = (self._mat(p) @ _diag(res.alive[q])).tocsr()
+                m.eliminate_zeros()
+            else:
+                m = self._compose(p, q)
             m.sort_indices()                                 # routes come out in row order
             at = route[-1]
             n = np.diff(m.indptr)[at]
             pick = _ranges(m.indptr[at], n)
             back = np.repeat(np.arange(len(at)), n)
             route = [x[back] for x in route] + [m.indices[pick].astype(np.int64)]
-            edges = [e[back] for e in edges] + [m.data[pick] - 1]
+            edges = {h: e[back] for h, e in edges.items()}
+            if q == p + 1:
+                edges[p] = m.data[pick] - 1
+        rows = dict(zip(stops, route))
         out = {}
-        for p, label in enumerate(labels):
-            b = self._cell._block(self._pos[p].block)
-            out[label] = route[p]
-            wanted = ([b.key] if b.key else []) + [c for c in (cols or {}).get(label, []) if c != b.key]
-            for c in wanted:
-                out[f"{label}.{c}"] = b.column(c)[route[p]]
-            for c, v in res.extra[p].items():
-                out[f"{label}.{c}"] = v[route[p]]
-            if p < len(self._hops):
+        for p in stops:
+            label, b = labels[p], self._cell._block(self._pos[p].block)
+            out[label] = rows[p]
+            if label in chosen:
+                for c in chosen[label]:
+                    v = self._extra[p][c] if c in self._extra[p] else b.column(c)
+                    out[f"{label}.{c}"] = np.asarray(v)[rows[p]]
+            else:
+                if b.key:
+                    out[f"{label}.{b.key}"] = b.column(b.key)[rows[p]]
+                for c, v in self._extra[p].items():
+                    out[f"{label}.{c}"] = v[rows[p]]
+            if p in edges:                                   # the edges of the hop that leaves this block
                 r = self._hops[p][0]
                 for c, v in r.cols.items():
                     k = f"{r.name}.{c}"
@@ -1237,7 +1252,7 @@ class Chain(FrameTable):
             self._cell._block(self._pos[last].block).column(col)
             return None, last, col
         head, column = col.split(".", 1)
-        hops = [h for h, (r, *_) in enumerate(self._hops) if r.name == head and column in r._edges().cols]
+        hops = [h for h, hop in enumerate(self._hops) if hop[0].name == head and column in hop[0]._edges().cols]
         if len(hops) == 1:
             return hops[0], None, column
         if len(hops) > 1:
@@ -1246,7 +1261,7 @@ class Chain(FrameTable):
             q = labels.index(head)
             self._cell._block(self._pos[q].block).column(column)
             return None, q, column
-        via = sorted({r.name for r, *_ in self._hops})
+        via = sorted({hop[0].name for hop in self._hops})
         raise ValueError(f"{col!r}: {head!r} is neither a block of the route ({_names(labels)}) nor a relation "
                          f"of it with that column ({_names(via)})")
 
@@ -1254,54 +1269,40 @@ class Chain(FrameTable):
         if not name.isidentifier():
             raise ValueError(f"column name {name!r} must be an identifier, so that where() and top() can name it")
         block = self._pos[p].block
+        return Chain._start(self._cell, block, self._fwd[p], {name: freeze(np.asarray(values))},
+                            label=f"{block} + {name} ({self._steps()})")
 
-        def src():
-            res = self._run()
-            return res.forward[p], {name: np.asarray(values(res))}, None
-        return Chain(self._cell, _once(src, f"{block} + {name} ({self._steps()})"), (_Pos(block, ()),), ())
-
-    def _compose(self, p: int, q: int, res: _Result) -> sp.csr_matrix:
+    def _compose(self, p: int, q: int) -> sp.csr_matrix:
         """Pattern over (rows at position p, rows at position q): q is reached from p along the
         route through rows that lie on a complete route."""
-        m = _diag(res.alive[p])
+        alive = self._run().alive
+        m = _diag(alive[p])
         step = 1 if q >= p else -1
         for k in range(p, q, step):
             h = k if step == 1 else k - 1
-            m = (m @ self._mat(h, flip=step != 1) @ _diag(res.alive[k + step])).tocsr()
+            m = (m @ self._mat(h, flip=step != 1) @ _diag(alive[k + step])).tocsr()
             m.eliminate_zeros()
             m.data[:] = 1
         return m
 
     def _mat(self, h: int, flip: bool = False) -> sp.csr_matrix:
-        """Hop ``h`` as a matrix over (rows walked from, rows walked to); ``flip`` walks it backwards."""
-        r, reverse, where = self._hops[h]
-        return r.mat(reverse != flip, where)
+        """Hop ``h`` as a matrix over (rows walked from, rows walked to), as it was when the hop
+        was written; ``flip`` walks it backwards."""
+        return self._hops[h][4 if flip else 3]
 
-    def _ordered(self, res: _Result, p: int) -> np.ndarray:
-        rows = np.flatnonzero(res.alive[p])
-        order = res.order[p]
-        return rows if order is None else order[res.alive[p][order]]
+    def _ordered(self, p: int) -> np.ndarray:
+        alive = self._run().alive[p]
+        order = self._order[p]
+        return np.flatnonzero(alive) if order is None else order[alive[order]]
 
     def _run(self) -> _Result:
-        if self._res is not None:
-            return self._res
-        cell = self._cell
-        forward, extra, order = [], [], []
-        for p, pos in enumerate(self._pos):
-            b = cell._block(pos.block)
-            if p == 0:
-                mask, ex, od = self._src() if self._src is not None else (np.ones(len(b), bool), {}, None)
-            else:
-                mask, ex, od = _reach(self._mat(p - 1, flip=True), forward[-1]), {}, None
-            for f in pos.filters:
-                mask, od = self._apply(b, f, mask, ex, od)
-            forward.append(mask)
-            extra.append(ex)
-            order.append(od)
-        alive = list(forward)
-        for p in range(len(self._pos) - 2, -1, -1):
-            alive[p] = alive[p] & _reach(self._mat(p), alive[p + 1])
-        self._res = _Result(forward, alive, extra, order)
+        """The rows on a complete route at every block. It rests on what the chain holds only,
+        so it is worked out on first use and kept."""
+        if self._res is None:
+            alive = list(self._fwd)
+            for p in range(len(self._pos) - 2, -1, -1):
+                alive[p] = alive[p] & _reach(self._mat(p), alive[p + 1])
+            self._res = _Result(self._fwd, alive, self._extra, self._order)
         return self._res
 
     def _apply(self, b: _Block, f: tuple, mask: np.ndarray, extra: dict, order):
@@ -1392,9 +1393,9 @@ class Chain(FrameTable):
         for p, pos in enumerate(self._pos):
             via = ""
             if p:
-                r, _, where = self._hops[p - 1]
+                r, _, where = self._hops[p - 1][:3]
                 via = f" -{r.name}{f'[{where}]' if where else ''}-> "
-            name = self._src.label if p == 0 and self._src is not None else pos.block
+            name = self._label if p == 0 and self._label is not None else pos.block
             steps.append(via + name + "".join(f" [{show(f)}]" for f in pos.filters))
         return "".join(steps)
 
@@ -1403,12 +1404,8 @@ class Chain(FrameTable):
         return f"Chain({self._cell.name}: {self._steps()}{tag})"
 
     def __repr__(self) -> str:
-        plan = self._plan()
-        try:
-            n, frame, first = self._preview()
-        except Exception as e:                               # noqa: BLE001 - a repr states the failure, it does not raise
-            return f"{plan}\n  not run: {type(e).__name__}: {e}"
-        head = f"{plan}\n{n:,} row{'' if n == 1 else 's'} of {self.block}"
+        n, frame, first = self._preview()
+        head = f"{self._plan()}\n{n:,} row{'' if n == 1 else 's'} of {self.block}"
         if not n:
             return head
         lines = frame.to_string(index=False).split("\n")
@@ -1417,17 +1414,12 @@ class Chain(FrameTable):
         return head + "\n" + "\n".join(lines)
 
     def _repr_html_(self) -> str:
-        from html import escape
         from ._display import table_html
-        plan = self._plan()
-        try:
-            n, frame, first = self._preview()
-        except Exception as e:                               # noqa: BLE001
-            return f"<div><b>{escape(plan)}</b><br>not run: {escape(type(e).__name__)}: {escape(str(e))}</div>"
+        n, frame, first = self._preview()
         body = [[f"{v:,}" if isinstance(v, (int, np.integer)) and c in ("row", "start", "end") else str(v)
                  for c, v in zip(frame.columns, r)] for r in frame.itertuples(index=False)]
         return table_html(f"{self.block} · {n:,} row{'' if n == 1 else 's'}", list(frame.columns), body,
-                          gap_after=first - 1 if n > len(frame) else None, note=plan)
+                          gap_after=first - 1 if n > len(frame) else None, note=self._plan())
 
 
 def _edge_filter(where) -> Optional[str]:

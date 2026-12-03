@@ -1,4 +1,4 @@
-<svg class="gbd" viewBox="0 0 960 602" role="img" aria-label="Package map: a Cell holds tables as named blocks, relates their rows and runs lazy chains over them; Genes and Pairs are built on Genome, Loci and Locus; whole-set work runs on one library per family; readers turn each kind of input into a table once, and tables leave through to_* methods and the Arrow and dataframe protocols." xmlns="http://www.w3.org/2000/svg">
+<svg class="gbd" viewBox="0 0 960 602" role="img" aria-label="Package map: a Cell holds tables as named blocks, relates their rows and runs chains over them; Genes and Pairs are built on Genome, Loci and Locus; whole-set work runs on one library per family; readers turn each kind of input into a table once, and tables leave through to_* methods and the Arrow and dataframe protocols." xmlns="http://www.w3.org/2000/svg">
 <text class="cap" x="98" y="52" text-anchor="end">CELL</text>
 <text class="s" x="98" y="66" text-anchor="end">questions</text>
 <rect class="bx navy" x="110" y="14" width="830" height="96" rx="8"></rect>
@@ -9,7 +9,7 @@
 <text class="cap" x="126" y="76">RELATIONS</text>
 <text class="ms" x="206" y="76">by overlap · by a Pairs block · on a shared column · by a column of row numbers</text>
 <text class="cap" x="126" y="94">CHAINS</text>
-<text class="ms" x="206" y="94">where · to · having · lacking · count · sum · top · both · minus · either (&amp; - | ^)  →  a table · rows · paths</text>
+<text class="ms" x="206" y="94">where · to · having · lacking · count · sum · top · both · minus · either (&amp; - | ^)  →  a table · rows · collect</text>
 <polyline class="ln" points="525,112 525,134"/>
 <polygon class="hd" points="525.0,138.0 521.7,131.8 528.3,131.8"/>
 <text class="lbl" x="533" y="130">holds their tables as blocks</text>

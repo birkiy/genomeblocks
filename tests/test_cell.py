@@ -75,8 +75,8 @@ def test_hops_follow_overlap_loops_and_row_pointers(cell):
         cell["snps"].to("genes")
 
 
-def test_a_path_walks_both_ways_and_collects_at_any_block(cell):
-    fwd = cell.path("snps", "cre", ("promoters", "loops"), "genes")
+def test_a_chain_walks_both_ways_and_gives_the_rows_of_any_block(cell):
+    fwd = cell.snps >> "cre" >> "promoters @ loops" >> "genes"
     assert fwd.rows().tolist() == [0, 1]                                          # genes A and B
     assert fwd.where(name="B").rows("snps").tolist() == [0, 1, 2]                 # rs1, rs2 (c0-c3) and rs3 (c2-c3)
     assert fwd.where(name="A").rows("snps").tolist() == [0, 1]
@@ -98,7 +98,7 @@ def test_having_and_lacking_keep_the_block(cell):
 
 
 def test_loop_edges_sum_each_loop_once(cell):
-    t = cell["cre"].to("cre").paths()
+    t = cell["cre"].to("cre").collect()
     edge = {(a, b): s for a, b, s in zip(t["cre"], t["cre_2"], t["loops.score"])}
     # c0-c1 is joined by two loops (2 and 4), c0-c3 by one (5), c2-c3 by one (1); both directions are listed
     assert edge == {(0, 1): 6.0, (1, 0): 6.0, (0, 3): 5.0, (3, 0): 5.0, (2, 3): 1.0, (3, 2): 1.0}
@@ -147,12 +147,63 @@ def test_set_operations_on_one_block_and_across_cells(cell):
         cell["cre"].minus(hg38["cre"])
 
 
-def test_paths_list_every_route_with_keys_and_edge_columns(cell):
-    t = (cell["snps"].where("p < 5e-8").to("cre").where("h3k27ac > 10")
-         .to("promoters", via="loops").to("genes").where("tpm > 1").paths(cols={"snps": ["id"]}))
-    assert t[["snps.id", "cre", "promoters", "genes.name", "loops.score"]].values.tolist() == [["rs1", 0, 0, "A", 6.0]]
-    full = cell.path("snps", "cre", ("promoters", "loops"), "genes").paths()
+def test_collect_lists_every_route_with_keys_and_edge_columns(cell):
+    chain = (cell["snps"].where("p < 5e-8").to("cre").where("h3k27ac > 10")
+             .to("promoters", via="loops").to("genes").where("tpm > 1"))
+    t = chain.collect()
+    assert list(t.columns) == ["snps", "cre", "loops.score", "loops.n", "loops.d", "promoters", "genes", "genes.name"]
+    assert t[["snps", "cre", "promoters", "genes.name", "loops.score"]].values.tolist() == [[0, 0, 0, "A", 6.0]]
+    full = (cell.snps >> "cre" >> "promoters @ loops" >> "genes").collect()
     assert len(full) == 5                                                         # rs1, rs2 x {p0, p1}; rs3 x p1
+    # the two spellings that are gone
+    assert not hasattr(chain, "paths")
+    with pytest.raises(AttributeError, match="no attribute or block 'path'"):
+        cell.path
+
+
+def test_collect_names_blocks_and_chooses_columns(cell):
+    chain = cell.snps >> "cre" >> "promoters @ loops" >> "genes"
+    full = chain.collect()
+    # blocks that are not next to each other: each combination once, no edge columns
+    ends = chain.collect("snps", "genes")
+    assert list(ends.columns) == ["snps", "genes", "genes.name"]
+    want = full[["snps", "genes"]].drop_duplicates()
+    assert sorted(map(tuple, ends[["snps", "genes"]].values)) == sorted(map(tuple, want.values))
+    assert len(ends) == len(want) < len(full) or len(want) == len(full)
+    # the table reads along the route, whatever the order the blocks are named in
+    assert chain.collect("genes", "snps").equals(ends)
+    whole = chain.collect("promoters", "genes", snps="id", cre=["start"])
+    assert list(whole.columns) == ["snps", "snps.id", "cre", "cre.start", "loops.score", "loops.n", "loops.d",
+                                   "promoters", "genes", "genes.name"]
+    assert whole[["snps", "cre", "promoters", "genes"]].equals(full[["snps", "cre", "promoters", "genes"]])
+    # blocks next to each other keep the edge columns of the hop between them
+    hop = chain.collect("cre", "promoters")
+    assert list(hop.columns) == ["cre", "loops.score", "loops.n", "loops.d", "promoters"]
+    pairs = full[["cre", "promoters", "loops.score"]].drop_duplicates()
+    assert sorted(map(tuple, hop[["cre", "promoters", "loops.score"]].values)) == sorted(map(tuple, pairs.values))
+    # one block: its rows on a complete route
+    assert chain.collect("cre")["cre"].tolist() == chain.rows("cre").tolist()
+    # keywords choose the columns, and a block named with columns gives those only
+    t = chain.collect(snps="id", cre=["chrom", "start"])
+    assert list(t.columns) == ["snps", "snps.id", "cre", "cre.chrom", "cre.start"]
+    assert len(t) == len(full[["snps", "cre"]].drop_duplicates())
+    assert t["snps.id"].tolist() == cell.data("snps")["id"][t["snps"]].tolist()
+    mixed = chain.collect("snps", genes=["tpm"])
+    assert list(mixed.columns) == ["snps", "genes", "genes.tpm"] and len(mixed) == len(ends)
+    assert list(chain.collect(genes=[]).columns) == ["genes"]
+    # a computed column is a column of its block
+    n = cell.genes.to("promoters").count().to("promoters")
+    assert list(n.collect().columns) == ["genes", "genes.name", "genes.count", "promoters"]
+    assert list(n.collect(genes="count").columns) == ["genes", "genes.count"]
+    # a block walked twice
+    twice = cell.cre.to("cre").collect("cre", cre_2=["start"])
+    assert list(twice.columns) == ["cre", "loops.score", "loops.n", "loops.d", "cre_2", "cre_2.start"]
+    with pytest.raises(ValueError, match="not a block of the route"):
+        chain.collect("loops")
+    with pytest.raises(ValueError, match="more than once"):
+        chain.collect("snps", snps="id")
+    with pytest.raises(ValueError, match="has no column 'nope'"):
+        chain.collect(snps="nope")
 
 
 def test_relation_on_a_shared_column(cell):
@@ -168,14 +219,54 @@ def test_relation_on_a_shared_column(cell):
         bad.relate("b", "a", rows="ptr")
 
 
-def test_chains_are_lazy_and_accept_frames(cell):
+def test_a_wrong_name_raises_on_its_own_line_and_frames_are_blocks(cell):
     cell["calls"] = pd.DataFrame({"site": [0, 0, 3], "alt": ["T", "A", "G"]})
     cell.relate("calls", "snps", rows="site")
-    plan = cell["snps"].where("no_such_column > 1").to("calls")                  # nothing runs yet
-    assert "no_such_column" in repr(plan)
-    with pytest.raises(ValueError, match="no column"):
-        plan.to_pandas()
+    with pytest.raises(ValueError, match="no column 'no_such_column'"):
+        cell["snps"].where("no_such_column > 1")
+    with pytest.raises(ValueError, match="no column 'no_such_column'"):
+        cell["snps"].where(no_such_column=1)
+    with pytest.raises(KeyError, match="no block 'nope'"):
+        cell["snps"].to("nope")
+    with pytest.raises(ValueError, match="no relation named 'nope'"):
+        cell.cre @ "nope"
+    with pytest.raises(ValueError, match="has no edge column|has no column 'nope'"):
+        cell.cre @ ("loops", "nope > 1")
+    with pytest.raises(ValueError, match="has no column 'nope'"):
+        cell.cre.to("cre", where="nope > 1")
+    with pytest.raises(ValueError, match="has no column 'nope'"):
+        cell.cre.having("cre", where="nope > 1")
+    with pytest.raises(ValueError, match="has no column 'nope'"):
+        cell.genes.to("promoters").sum("nope")
+    with pytest.raises(ValueError, match="has no column 'nope'"):
+        cell.cre.top(2, "nope")
+    with pytest.raises(SyntaxError):
+        cell.cre.where("start >")
     assert cell["snps"].to("calls").count().to_pandas()["count"].tolist() == [2, 0, 0, 1]
+
+
+def test_a_chain_is_a_value(cell):
+    old = cell.cre.where("h3k27ac > 10")
+    hop = old >> "snps"
+    agg = cell.genes.to("promoters").to("cre", via="loops").sum("h3k27ac")
+    edge = cell.cre.to("cre", where="score >= 5")
+    seen = (old.rows().tolist(), hop.rows().tolist(), agg.to_pandas()["h3k27ac"].tolist(),
+            edge.rows().tolist(), edge.collect()[["cre", "cre_2"]].values.tolist())
+    assert len(old) == 3 and repr(old).splitlines()[1] == "3 rows of cre"       # looked at, as in the report
+    # the cell changes under them: a block column and an edge column are replaced
+    cell.column("cre", "h3k27ac", np.zeros(5))
+    cell.column(("cre", "cre"), "score", np.zeros(len(cell.edges("cre", "cre"))))
+    assert (old.rows().tolist(), hop.rows().tolist(), agg.to_pandas()["h3k27ac"].tolist(),
+            edge.rows().tolist(), edge.collect()[["cre", "cre_2"]].values.tolist()) == seen
+    assert len(old) == 3 and old.rows("cre").tolist() == seen[0]
+    # a chain written now sees the cell as it is now
+    assert len(cell.cre.where("h3k27ac > 10")) == 0 and len(cell.cre.where("h3k27ac == 0")) == 5
+    assert len(cell.cre.to("cre", where="score >= 5")) == 0
+    assert cell.genes.to("promoters").to("cre", via="loops").sum("h3k27ac").to_pandas()["h3k27ac"].tolist() == [0, 0, 0]
+    # a step added to an old chain is worked out when it is written, on the old chain's rows
+    assert old.where("h3k27ac == 0").rows().tolist() == seen[0]
+    # the values a table shows are the cell's own, read when the table is made
+    assert old.to_pandas()["h3k27ac"].tolist() == [0, 0, 0]
 
 
 def test_measure_turns_signal_into_a_column(cell, bw_path):
@@ -255,7 +346,7 @@ def test_a_chain_is_its_table(cell):
     import pyarrow as pa
     q = cell.cre.where("h3k27ac > 10")
     frame = q.to_pandas()
-    assert frame.equals(q.collect()) and frame["row"].tolist() == [0, 2, 3]
+    assert frame["row"].tolist() == [0, 2, 3] and q.collect()["cre"].tolist() == [0, 2, 3]
     assert len(q) == 3 and q.shape == (3, 6) and q.columns == list(frame.columns)
     assert q.head(2).equals(frame.head(2)) and q.tail(1).equals(frame.tail(1))
     assert q.to_polars().to_pandas().equals(frame) and pl.DataFrame(q).shape == (3, 6)
@@ -279,10 +370,6 @@ def test_printing_a_chain_shows_its_plan_and_its_rows(cell):
     assert "h3k27ac" in text.splitlines()[2] and text.splitlines()[-1].split()[:4] == ["3", "chr1", "5000", "5100"]
     assert repr(cell.cre.where("h3k27ac > 100")).splitlines()[1:] == ["0 rows of cre"]
     assert "cre · 3 rows" in q._repr_html_() and "h3k27ac &gt; 10" in q._repr_html_()
-    # a chain that cannot run says why and does not raise from repr
-    bad = repr(cell.cre.where("nope > 1"))
-    assert "not run: ValueError" in bad and "no column 'nope'" in bad
-    assert "not run" in cell.cre.where("nope > 1")._repr_html_()
     # a long table shows its first and its last rows
     big = gb.Cell("big")
     big["x"] = gb.Loci.from_records([("chr1", i, i + 1) for i in range(0, 300, 10)])
@@ -304,8 +391,8 @@ def test_at_names_the_relation_of_a_hop(cell):
     assert (cell.cre >> "promoters@overlap").rows().tolist() == by_overlap
     assert cell.cre.to(cell.promoters @ "loops").rows().tolist() == by_loops
     assert cell.cre.to("promoters @ loops").rows().tolist() == by_loops
-    assert cell.path("snps", "cre", "promoters @ loops", "genes").rows().tolist() == \
-        cell.path("snps", "cre", ("promoters", "loops"), "genes").rows().tolist()
+    assert (cell.snps >> "cre" >> "promoters @ loops" >> "genes").rows().tolist() == \
+        (cell.snps >> "cre" >> ("promoters", "loops") >> "genes").rows().tolist()
     # the chain after @ keeps its own rows: the hop lands on them only
     p1 = cell.promoters.where("start == 5000")
     assert (cell.cre >> p1 @ "loops").rows().tolist() == [1]
@@ -514,7 +601,7 @@ def test_a_loci_reached_through_a_pairs_block(cell):
     assert hop.block == "loci" and hop.rows().tolist() == extra.cre.where("start == 100").to("peaks", via="loops").rows().tolist()
     assert hop.to_pandas()[["chrom", "start", "end"]].values.tolist() == peaks.to_pandas().iloc[hop.rows()][["chrom", "start", "end"]].values.tolist()
     assert (cell.cre >> peaks).rows().tolist() == [0, 1] and cell.cre.to(peaks).rows("cre").tolist() == [1, 3]
-    routes = (cell.snps >> "cre" >> peaks @ "loops").paths()
+    routes = (cell.snps >> "cre" >> peaks @ "loops").collect()
     assert list(routes.columns) == ["snps", "cre", "loops.score", "loops.n", "loops.d", "loci"] and len(routes)
     assert repr(hop).splitlines()[0] == "Chain(toy: cre [start == 100] -loops-> loci)"
     # two tables in one question get two names

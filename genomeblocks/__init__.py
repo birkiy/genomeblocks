@@ -49,7 +49,7 @@ the same chain works whatever assay sits behind a block.
 The objects are :class:`Loci` (intervals, each once, the row number is the key),
 :class:`Pairs` (pairs of rows of one ``Loci``), :class:`Genes` (records that
 point to rows), :class:`Cell` (named blocks and the relations between their
-rows) and :class:`Chain` (a lazy path over them), on a shared :class:`Genome`.
+rows) and :class:`Chain` (a path over them), on a shared :class:`Genome`.
 
 Names are imported on first use, so ``import genomeblocks`` stays light.
 """

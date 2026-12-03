@@ -150,7 +150,7 @@ cell.genes["KLK3"].to("promoters").to("cre").to("snps").to_pandas()["id"].tolist
 
 - A **block** is one of six kinds. Intervals, points, records, pairs, signal and contacts.
 - A **relation** is the set of row pairs of two blocks. It comes from overlap, from a pairs block, from a shared column, or from a column of row numbers.
-- A **chain** starts at a block and applies six verbs. It filters with `where`, hops with `to`, tests for a link with `having` and `lacking`, aggregates with `count` and `sum`, and combines sets with `-`, `&` and `|` (`minus`, `both` and `either`). A chain is a plan, and it runs when it is used as a table.
+- A **chain** starts at a block and applies six verbs. It filters with `where`, hops with `to`, tests for a link with `having` and `lacking`, aggregates with `count` and `sum`, and combines sets with `-`, `&` and `|` (`minus`, `both` and `either`). A chain is the table of the rows it reaches, and each verb computes its rows as it is written.
 
 The verbs see rows and relations only. The chain above does not know that `cre` came from ATAC-seq or that `loops` came from HiChIP. The [Cell guide]({{ '/guide/cell/' | relative_url }}) covers every verb.
 

@@ -309,7 +309,7 @@ cell.add("genes", genes.genes, key="gene_name")
 cell["loops"] = gb.Pairs.make("loops.bedpe").filter(min_score=2)
 cell.relate("cre", "promoters", by="loops")
 cell.relate("genes", "promoters", rows="tss")
-cell["cre"].to("promoters").to("genes").paths(cols={"cre": ["name"]})
+cell["cre"].to("promoters").to("genes").collect("promoters", "genes", cre="name")
 # ->    cre cre.name  loops.score  loops.n  loops.d  promoters  genes genes.gene_name
 # -> 0    1       p2          3.0        1   8999.0          1      1          GENE_B
 # -> 1    2       p3          5.0        1   4000.0          0      0          GENE_A

@@ -33,7 +33,7 @@ the rules each one is held to, and how the objects you hand in are used.
 | contacts | reading the pixels of `.cool` and `.mcool` files | h5py (`>=3.0`), through `CoolerHandle` | `Cell.measure` on a relation or a pairs block |
 | FASTA | fetching sequence | genomeblocks' `.fai` + mmap reader (`IndexedSource`); in memory (`MemorySource`) for dicts and gzip files | `Genome.from_fasta`, `Locus.sequence`, `Loci.sequences`, `Loci.gc`, `Loci.to_fasta` |
 | text tables | parsing BED, narrowPeak, bedGraph, VCF, BEDPE, GTF / GFF3, UCSC genePred | polars | `Loci.make`, `Pairs.make`, `Genes.make`, `Genes.make_ucsc` |
-| relations | walking the relations of a `Cell` | scipy.sparse | `Chain.to`, `having`, `count`, `sum`, `paths`, `Cell.matrix` |
+| relations | walking the relations of a `Cell` | scipy.sparse | `Chain.to`, `having`, `count`, `sum`, `collect`, `Cell.matrix` |
 
 Every library above is a requirement and installs with genomeblocks (see
 [Installation]({{ '/installation/' | relative_url }})). Each library is

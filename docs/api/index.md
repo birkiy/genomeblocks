@@ -16,7 +16,7 @@ import genomeblocks as gb
 
 | Top-level name | What it is | Page |
 |---|---|---|
-| `gb.Cell`, `gb.Chain` | Named blocks, the relations between their rows, and lazy chains over both. | [cell]({{ '/api/cell/' | relative_url }}) |
+| `gb.Cell`, `gb.Chain` | Named blocks, the relations between their rows, and chains over both. | [cell]({{ '/api/cell/' | relative_url }}) |
 | `gb.Loci`, `gb.Locus` | Intervals as a table, and one interval. | [loci]({{ '/api/loci/' | relative_url }}), [locus]({{ '/api/locus/' | relative_url }}) |
 | `gb.Pairs` | Pairs of rows of one anchor table. | [bedpe]({{ '/api/bedpe/' | relative_url }}) |
 | `gb.Genes` | Gene, transcript and feature records that point to interval tables. | [genes]({{ '/api/genes/' | relative_url }}) |
@@ -50,7 +50,7 @@ These are the names of `gb.__all__`. Names are imported on first use, so `import
 - **Inputs are objects.** An argument that takes intervals takes a `Loci`, loops are a `Pairs` and genes are a `Genes`. One region is a string such as `"chr1:1,000-2,000"` or a `Locus`. A `(chrom, start, end)` tuple raises `TypeError`. File paths are `str` or `os.PathLike`.
 - **The naming check.** Where two sets of chromosome names meet, another naming style (`chr1` against `1`) raises `ValueError` naming `Loci.rename_chroms`. Rows on names the other side lacks give one `UserWarning` with their count.
 - **Read-only arrays.** Every array a table holds is read-only. Replace a column with `L["x"] = arr`. Arrays that a call returns are new and writable.
-- **Outputs.** Every table has `shape`, `columns`, `head()`, `tail()`, `describe()`, `to_pandas()`, `to_polars()`, `to_arrow()`, `_repr_html_()` and the Arrow C stream, dataframe interchange and narwhals protocols. polars, pyarrow, DuckDB, seaborn, plotly and altair take a table as it is. A `Chain` is a table of its rows too. It has all of these but `describe()`, and runs when one of them is used.
+- **Outputs.** Every table has `shape`, `columns`, `head()`, `tail()`, `describe()`, `to_pandas()`, `to_polars()`, `to_arrow()`, `_repr_html_()` and the Arrow C stream, dataframe interchange and narwhals protocols. polars, pyarrow, DuckDB, seaborn, plotly and altair take a table as it is. A `Chain` is a table of its rows too. It has all of these but `describe()`, and `collect()` gives its routes.
 - **Contacts are read where they are used.** A `.cool` or `.mcool` file is a block of a `Cell` and is read onto pairs of rows by `cell.measure`. A pixel is the bin of one row's midpoint against the bin of the other's, at one resolution.
 - **One engine per family.** No call takes an engine argument. There is no global `Genome` and no global setting. See [Backends]({{ '/backends/' | relative_url }}).
 - **Signatures** on these pages are copied from the source. Keyword-only arguments follow the `*`.

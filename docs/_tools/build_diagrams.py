@@ -38,7 +38,7 @@ def row_label(d, y, title, sub=None, x=88):
 @fig
 def overview():
     d = Diagram("overview", 960, 602,
-                "Package map: a Cell holds tables as named blocks, relates their rows and runs lazy chains over "
+                "Package map: a Cell holds tables as named blocks, relates their rows and runs chains over "
                 "them; Genes and Pairs are built on Genome, Loci and Locus; whole-set work runs on one library "
                 "per family; readers turn each kind of input into a table once, and tables leave through to_* "
                 "methods and the Arrow and dataframe protocols.")
@@ -54,7 +54,7 @@ def overview():
                        "contacts (.cool)"),
             ("relations", "by overlap · by a Pairs block · on a shared column · by a column of row numbers"),
             ("chains", "where · to · having · lacking · count · sum · top · both · minus · either (& - | ^)  →  "
-                       "a table · rows · paths"))):
+                       "a table · rows · collect"))):
         y = 58 + 18 * k
         d.text(X0 + 16, y, cap.upper(), "cap", "start")
         d.text(X0 + 96, y, s, "ms", "start")

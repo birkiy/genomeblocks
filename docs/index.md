@@ -62,8 +62,7 @@ cell.relate("genes", "promoters", rows="tss")
 cell.measure("cre", "h3k27ac", stat="mean")
 cell.measure(("cre", "cre"), "hic", resolution=5000)
 
-# a question is a path across related blocks, in three spellings
-cell.path("snps", "cre", ("promoters", "loops"), "genes").where(gene_name="KLK3")
+# a question is a path across related blocks, in two spellings
 cell.snps >> cell.cre >> cell.promoters @ "loops" >> cell.genes["KLK3"]
 cell.genes["KLK3"].to("promoters").to("cre", via="loops").to("snps")
 # Chain(LNCaP: genes [gene_name='KLK3'] -tss-> promoters -loops-> cre -overlap-> snps)
@@ -152,7 +151,7 @@ The edges of a relation through a pairs block carry the sum of each numeric pair
 | aggregate | `count()`, `sum("loops.score")` | counts or sums what each starting row reaches |
 | combine sets | `a & b`, `a - b`, `a | b`, `a ^ b` | set algebra on the rows of two chains (`both`, `minus`, `either`) |
 
-A chain is a plan, and it runs when it is used as a table. It prints its rows and converts with `to_pandas`, `to_polars` and `to_arrow`, and `rows` and `paths` run it too. The [Cell guide]({{ '/guide/cell/' | relative_url }}) walks through every verb.
+A chain is the table of the rows it reaches. Each verb computes its rows as it is written, so a wrong name raises on its own line. It prints its rows and converts with `to_pandas`, `to_polars` and `to_arrow`. `rows` gives the row numbers, and `collect` gives the routes. The [Cell guide]({{ '/guide/cell/' | relative_url }}) walks through every verb.
 
 ### Files and frames
 {: .no_toc }

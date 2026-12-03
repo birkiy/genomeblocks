@@ -40,8 +40,7 @@ cell.relate("genes", "promoters", rows="tss")
 cell.measure("cre", "h3k27ac", stat="mean")
 cell.measure(("cre", "cre"), "hic", resolution=5000)
 
-# a question is a path across related blocks, in three spellings
-cell.path("snps", "cre", ("promoters", "loops"), "genes").where(gene_name="KLK3")
+# a question is a path across related blocks, in two spellings
 cell.snps >> cell.cre >> cell.promoters @ "loops" >> cell.genes["KLK3"]
 cell.genes["KLK3"].to("promoters").to("cre", via="loops").to("snps")
 # Chain(LNCaP: genes [gene_name='KLK3'] -tss-> promoters -loops-> cre -overlap-> snps)
@@ -67,7 +66,7 @@ cell.cre.where(name="p_klk3").to("cre", where="hic >= 10")
 #    1 chr19  31000 31600      .   e2     22.0
 ```
 
-A chain is a plan, and it runs when it is used as a table. Printing it, `len`, `to_pandas`, `to_polars` and the dataframe protocols run it, and so do `rows` and `paths`.
+A chain is the table of the rows it reaches. Each verb computes its rows as it is written, so a wrong name raises on its own line, and a chain keeps its rows when the cell changes later. It prints, has a `len`, and goes out with `to_pandas`, `to_polars` and the dataframe protocols. `collect` returns the routes instead, one row for each, or each combination of the blocks it names.
 
 The model
 ---------

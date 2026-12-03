@@ -8,7 +8,7 @@ nav_order: 1
 # `genomeblocks.cell`
 {: .no_toc }
 
-A `Cell` holds the tables of one cell type under names (its **blocks**), the **relations** between their rows, and answers questions as lazy **chains** that walk from block to block. Nothing is joined by name or by coordinate string. A relation is the distinct pairs of rows of two blocks, and a hop follows it in either direction. The [Cell guide]({{ '/guide/cell/' | relative_url }}) works through every member on an example.
+A `Cell` holds the tables of one cell type under names (its **blocks**), the **relations** between their rows, and answers questions as **chains** that walk from block to block. Nothing is joined by name or by coordinate string. A relation is the distinct pairs of rows of two blocks, and a hop follows it in either direction. The [Cell guide]({{ '/guide/cell/' | relative_url }}) works through every member on an example.
 {: .fs-5 .fw-300 }
 
 ## Table of contents
@@ -130,7 +130,7 @@ Each edge of a relation through a pairs block carries three kinds of edge column
 | `n` | the number of those pairs |
 | `d` | the distance between the midpoints of the two rows, `inf` when they lie on two chromosomes |
 
-`cell.measure` and `cell.column` add more. A chain reads an edge column as `"loops.score"` in `sum` and `paths`, and as `score` in the `where=` of a hop.
+`cell.measure` and `cell.column` add more. A chain reads an edge column as `"loops.score"` in `sum` and `collect`, and as `score` in the `where=` of a hop.
 
 A relation is computed on first use and kept. Two blocks may be related in several ways, by overlap and through loops for example. A hop between them then names the relation, as `chain @ "loops"` or with `via=`.
 
@@ -141,18 +141,12 @@ A relation is computed on first use and kept. Two blocks may be related in sever
 | `cell.matrix(a, b, via=None, weight=None)` | The relation as a scipy CSR matrix over (rows of `a`, rows of `b`). It holds 1 (int8) for every edge, or the edge column `weight` (float64). A block related to itself gives a symmetric matrix. An unknown `weight` raises `ValueError` naming the edge columns. |
 | `cell.column((a, b), name, values)` | Add or replace an edge column, one value per edge in the order of `edges`. A filter on the edges sees the new values. |
 
-### Paths
-
-| Member | Does |
-|---|---|
-| `cell.path(*blocks)` | `cell.path("snps", "cre", "genes")` is `cell["snps"].to("cre").to("genes")`. `"block @ relation"` or a `(block, via)` tuple picks the relation of a hop. |
-
 ---
 
 ## `Chain`
 {: .sec-navy }
 
-A chain is a plan. Every verb below returns a new chain and computes nothing. A chain is also the table of its rows. It runs when it is used as a table, and `rows` and `paths` run it too. It runs once and keeps the result. The class is exported as `gb.Chain`.
+A chain is the rows of the block it stands on, each once. Every verb below returns a new chain and computes its rows as it is written, so a wrong block, relation or column name raises on the line that names it. A chain is a value. It holds the rows it had when it was written, and a column the cell gains or replaces later shows in a chain written after that. The values that a table shows are the cell's own, read when the table is made. The class is exported as `gb.Chain`.
 
 | Verb | Does |
 |---|---|
@@ -172,20 +166,20 @@ A chain is a plan. Every verb below returns a new chain and computes nothing. A 
 | `chain >> step` | `chain.to(step)` for a block name, `"block @ relation"` or another chain. For a chain, hop to its block and keep its rows. A `(block, via)` or `(block, via, where)` tuple gives those arguments to `to`. |
 | `chain @ "relation"` | The same chain, marked with the relation a hop to it goes through. `>>`, `to`, `having` and `lacking` read the mark, so `cell.cre >> cell.promoters @ "loops"` is `cell.cre.to("promoters", via="loops")`. `@` binds tighter than `>>`. `chain @ ("relation", "d < 1e6")` adds a filter on the edge columns. A name that is not a relation of the chain's block raises `ValueError`, and a mark that disagrees with `via=` or `where=` does too. |
 
-| Running | Returns |
+| The table | Returns |
 |---|---|
-| `repr(chain)`, `print(chain)`, `._repr_html_()` | The plan, `N rows of <block>` and the rows, the first and last five of a longer table. A chain that cannot run shows why instead of raising. |
+| `repr(chain)`, `print(chain)`, `._repr_html_()` | The route, `N rows of <block>` and the rows, the first and last five of a longer table. |
 | `.to_pandas(at=None)` | The rows selected at block `at` of the route as a DataFrame, by default where the chain stands. Its columns are `row`, the block's columns and the columns computed by `count` / `sum`. |
-| `.collect(at=None)` | The older name of `to_pandas`. It is the same method. |
 | `len(chain)`, `.shape`, `.columns`, `.head(n=5)`, `.tail(n=5)` | As on the DataFrame of `to_pandas()`. |
 | `.to_polars()`, `.to_arrow()`, `np.asarray(chain)` | The same table in polars, Arrow or numpy. The Arrow C stream, dataframe interchange and narwhals protocols hand it over as it is, so `pl.DataFrame(chain)` and `pa.table(chain)` work. |
 | `.rows(at=None)` | Row numbers selected at block `at` of the route (default: where the chain stands): the rows that lie on a complete route. |
-| `.paths(cols=None)` | Every complete route, one row per route: the row number at each block (a block met twice is `name_2`), `block.key` for blocks with a key, the edge columns of each hop as `relation.column`, and the columns asked for in `cols={block: [columns]}`. |
+| `.collect()` | Every complete route as a DataFrame, one row per route. It is the one call that returns more than one block. Each block gives its row number in a column named after it (a block met twice is `name_2`), `block.key` when it has a key, and the columns computed by `count` / `sum`. Each hop gives its edge columns as `relation.column`, after the block it leaves. |
+| `.collect("snps", "genes")` | Each combination of rows of the named blocks, once. Blocks that are not next to each other on the route are joined through the rows between them. The edge columns of a hop come only when both of its blocks are named. |
+| `.collect(snps="id", cre=["chrom", "start"])` | The same, and a keyword chooses the columns of its block. That block gives its row number and those columns as `block.column`. The two forms mix. The table reads along the route whatever the order the blocks are named in. A name that is not a block of the route raises `ValueError`. |
 | `iter(chain)` | Raises `TypeError`. A chain is a table and not a sequence of rows, and `chain[value]` is a key lookup. |
 
 ```python
-# Which SNPs can reach KLK3? Three ways to write one route.
-cell.path("snps", "cre", "promoters", "genes").where(gene_name="KLK3").to_pandas(at="snps")
+# Which SNPs can reach KLK3? Two ways to write one route.
 cell.snps >> cell.cre >> cell.promoters @ "loops" >> cell.genes["KLK3"]
 cell["genes"].where("gene_name == 'KLK3'").to("promoters").to("cre").to("snps")
 
@@ -201,7 +195,7 @@ lncap["cre"] - vcap["cre"]                                  # two cells, compare
      .to("cre").where("h3k27ac > 10")
      .to("promoters")
      .to("genes").where("tpm > 1")
-     .paths())
+     .collect())
 ```
 
 Errors name the fix: an unknown column lists the block's columns, two

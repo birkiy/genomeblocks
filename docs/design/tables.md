@@ -222,7 +222,7 @@ cell = gb.Cell("demo")
 cell["cre"] = cre
 cell["loops"] = P
 cell.relate("cre", "cre", by="loops")
-cell["cre"].where("name == 'p1'").to("cre").paths()
+cell["cre"].where("name == 'p1'").to("cre").collect()
 # ->    cre  loops.score  loops.n  loops.d  cre_2
 # -> 0    0          5.0        1   4000.0      2
 # -> 1    0          1.0        1      inf      5

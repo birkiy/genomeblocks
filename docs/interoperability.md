@@ -202,11 +202,11 @@ gb.Loci.load("peaks.parquet")                                           # what L
 | `Loci` | chrom, start, end, strand + extra columns | `to_pandas(uid=False)`, `to_polars`, `to_arrow`, `to_numpy`, `to_records`, `to_bed(path, name=, score=)`, `to_fasta(path, fasta)`, `save(path)` (parquet) |
 | `Genes` | one of its record tables (`"genes"` by default; `"transcripts"`, `"links"`); the interval tables `spans`, `tss`, `features` are `Loci` | `to_pandas(table)`, `to_polars(table)`, `to_arrow(table)`, `to_gtf(path)`, `to_bed12(path)`, `save(dir)` |
 | `Pairs` | the BEDPE table | `to_pandas`, `to_polars`, `to_arrow`, `to_numpy`, `to_bedpe(path)`, `save(path)`; `P.anchors` is a `Loci` |
-| `Chain` | the rows a question over a `Cell` selects, with `row` first and the columns `count` and `sum` add | `to_pandas(at=None)`, `to_polars`, `to_arrow`, `np.asarray(chain)`, and `paths()` for the routes |
+| `Chain` | the rows a question over a `Cell` selects, with `row` first and the columns `count` and `sum` add | `to_pandas(at=None)`, `to_polars`, `to_arrow`, `np.asarray(chain)`, and `collect()` for the routes |
 
 Every container also has `shape`, `columns`, `head()`, `tail()`,
 `describe()`, a short `repr` and an HTML table in notebooks. A chain has the
-same except `describe()`, and its `repr` shows the plan before the rows. A
+same except `describe()`, and its `repr` shows the route before the rows. A
 `Cell` itself is not a table. Its answers are chains.
 
 ```python
@@ -263,7 +263,7 @@ cis loops of a `Pairs`.
 
 | Library / object | In | Out |
 |---|---|---|
-| **pandas** DataFrame | `Loci.from_frame(df)`, `Genes.from_frame(gtf_df)`, `Pairs.from_frame(bedpe_df)`, a records block of a `Cell` | `to_pandas()` on every container; `Loci.to_pandas(uid=True)` adds the uid; `chain.to_pandas()`, `chain.paths()` |
+| **pandas** DataFrame | `Loci.from_frame(df)`, `Genes.from_frame(gtf_df)`, `Pairs.from_frame(bedpe_df)`, a records block of a `Cell` | `to_pandas()` on every container; `Loci.to_pandas(uid=True)` adds the uid; `chain.to_pandas()`, `chain.collect()` |
 | **polars** DataFrame / LazyFrame | the same readers (a LazyFrame is collected once) | `to_polars()` (through Arrow; numeric columns are not copied) |
 | **pyarrow** Table | the same readers, `Loci.from_arrow` | `to_arrow()`, `save()` (parquet) |
 | **bioframe** | `Loci.from_bioframe(df)` | `L.to_pandas()`: bioframe's column names (`chrom`, `start`, `end`), read by every `bioframe` function |

@@ -259,7 +259,7 @@ cell.edges("cre", "cre")
 ## 6. A question is a chain
 {: .sec-navy }
 
-A chain starts at a block and applies verbs. It is a plan, and it runs when it is used as a table. Printing a chain shows the plan and the rows it selects.
+A chain starts at a block and applies verbs. Each verb computes its rows as it is written, and the chain is the table of those rows. Printing a chain shows its route and the rows it selects.
 
 **Filter** with `where`, and **hop** with `to`.
 
@@ -346,7 +346,7 @@ cell.cre & cell.promoters          # regions in a promoter window: two interval 
 # ->    3 chr19  71800 72300      . p_klk2         18.0     16.0
 ```
 
-A long question is one path. `paths` returns every complete route with the row at each block.
+A long question is one path. A chain gives the rows of its last block. `collect` gives every block of the route, one row per route, and keywords choose the columns of a block.
 
 ```python
 q = (cell.snps.where("P < 5e-8")
@@ -360,7 +360,7 @@ q
 # ->    0      G1      KLK3 protein_coding       1     0    0 850.0
 # ->    1      G2      KLK2 protein_coding       1     1    1 310.0
 
-q.paths(cols={"snps": ["id"], "cre": ["name"]})
+q.collect("promoters", "genes", snps="id", cre="name")
 # ->    snps snps.id  cre cre.name  loops.score  loops.n  loops.d  promoters  genes genes.gene_name
 # -> 0     0     rs1    0       e1          8.0        1  40700.0          0      0            KLK3
 # -> 1     1     rs2    1       e2          5.0        1  20700.0          0      0            KLK3
@@ -388,7 +388,7 @@ See the [Cell guide]({{ '/guide/cell/' | relative_url }}).
 ## 7. Results leave as frames
 {: .sec-navy }
 
-A chain is a table. `len`, `shape` and `columns` describe it, `to_pandas`, `to_polars` and `to_arrow` convert it, and polars and pyarrow take it as it is. `rows` gives the row numbers and `paths` the routes. Every other table converts itself too.
+A chain is a table. `len`, `shape` and `columns` describe it, `to_pandas`, `to_polars` and `to_arrow` convert it, and polars and pyarrow take it as it is. `rows` gives the row numbers and `collect` the routes. Every other table converts itself too.
 
 ```python
 import polars as pl

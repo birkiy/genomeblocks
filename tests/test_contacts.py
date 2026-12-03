@@ -148,7 +148,7 @@ def test_measure_on_a_relation_is_the_pixel_of_the_two_midpoints(cell, pixels):
     strength = cell.cre.to("cre").sum("loops.hic").to_pandas()["loops_hic"].to_numpy()
     by_hand = np.bincount(e["cre"], e["hic"], len(cre)) + np.bincount(e["cre_2"], e["hic"], len(cre))
     assert np.allclose(strength, by_hand)
-    assert "loops.hic" in cell.cre.to("cre").paths().columns
+    assert "loops.hic" in cell.cre.to("cre").collect().columns
 
 
 def test_share_hands_each_pixel_out_once(cell, pixels):
@@ -247,10 +247,10 @@ def test_a_hop_filters_on_edge_columns(cell):
     assert np.array_equal(n, np.bincount(np.r_[keep["cre"], keep["cre_2"]], minlength=len(cre)))
     total = cell.cre.to("cre", where="d < 40000 and hic >= 10").sum("loops.hic").to_pandas()["loops_hic"]
     assert np.allclose(total, np.bincount(np.r_[keep["cre"], keep["cre_2"]], np.r_[keep["hic"], keep["hic"]], len(cre)))
-    routes = cell.cre.to("cre", where="d < 40000 and hic >= 10").paths()
+    routes = cell.cre.to("cre", where="d < 40000 and hic >= 10").collect()
     assert len(routes) == 2 * len(keep) and (routes["loops.d"] < 40_000).all() and (routes["loops.hic"] >= 10).all()
     # trans edges are the edges at an infinite distance
-    assert len(cell.cre.to("cre", where="d == inf").paths()) == 2 * int(np.isinf(e["d"]).sum())
+    assert len(cell.cre.to("cre", where="d == inf").collect()) == 2 * int(np.isinf(e["d"]).sum())
     # having and lacking count the kept edges only
     linked = set(keep["cre"]) | set(keep["cre_2"])
     assert set(cell.cre.having("cre", where="d < 40000 and hic >= 10").rows()) == linked
@@ -267,7 +267,6 @@ def test_an_edge_filter_names_what_it_cannot_do(cell):
         cell.cre.to("cre", where="d <")
     with pytest.raises(TypeError, match="expression string over the edge columns"):
         cell.cre.to("cre", where=3)
-    assert "not run: ValueError" in repr(cell.cre.to("cre", where="hic > 1"))
 
 
 # ── the anchor window ────────────────────────────────────────────────────
@@ -319,9 +318,9 @@ def test_a_relation_is_an_edge_table_and_a_matrix(cell):
     # a column set from outside is one value per edge, in the order of edges()
     assert cell.column(("cre", "cre"), "half", e["score"] / 2) is cell
     assert np.array_equal(cell.edges("cre", "cre", via="loops")["half"], e["score"] / 2)
-    assert len(cell.cre.to("cre", where="half > 20").paths()) == 2 * int((e["score"] / 2 > 20).sum())
+    assert len(cell.cre.to("cre", where="half > 20").collect()) == 2 * int((e["score"] / 2 > 20).sum())
     cell.column(("cre", "cre"), "half", np.zeros(len(e)))                    # replacing it refreshes the filter
-    assert len(cell.cre.to("cre", where="half > 20").paths()) == 0
+    assert len(cell.cre.to("cre", where="half > 20").collect()) == 0
     with pytest.raises(ValueError, match="one value per edge"):
         cell.column(("cre", "cre"), "half", [1.0])
     with pytest.raises(ValueError, match="must be an identifier"):

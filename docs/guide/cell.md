@@ -29,7 +29,7 @@ A question about regulation selects some elements, follows how they relate to el
 
 - A **block** is one dataset under a name. Its rows are numbered, and the row number is the key.
 - A **relation** is the set of row pairs of two blocks. It is declared once.
-- A **chain** starts at a block and walks relations. It is a plan, and it runs when it is used as a table.
+- A **chain** starts at a block and walks relations. It is the table of the rows it reaches, and each step is computed as it is written.
 
 No verb knows which assay produced a block. A chain written for ATAC peaks works on ChIP peaks, and a chain written for HiChIP loops works on any other set of pairs.
 
@@ -176,11 +176,11 @@ cell.relations
 ## The six verbs
 {: .sec-navy }
 
-Every verb returns a new chain and computes nothing. The chain runs when it is used as a table, and `rows` and `paths` run it too.
+Every verb returns a new chain and computes its rows as it is written. A wrong block, relation or column name raises on the line that names it.
 
 ### Start at a block
 
-`cell["cre"]` and `cell.cre` both start a chain that holds every row of the block. Printing a chain shows its plan, then the rows it selects.
+`cell["cre"]` and `cell.cre` both start a chain that holds every row of the block. Printing a chain shows its route, then the rows it selects.
 
 ```python
 cell.snps.to("cre")
@@ -235,13 +235,6 @@ e2 = cell.cre.where(name="e2")
 (e2 >> "promoters @ loops").rows()               # -> array([0, 1])   the name and the relation in one string
 (e2 >> ("promoters", "loops")).rows()            # -> array([0, 1])   a (block, via) tuple
 e2.to("promoters", via="loops").rows()           # -> array([0, 1])
-```
-
-`cell.path` writes a route as a list of blocks.
-
-```python
-cell.path("snps", "cre", "promoters @ loops", "genes").where(gene_name="KLK2").rows("snps")
-# -> array([1])
 ```
 
 ### Test for a link with `having` and `lacking`
@@ -390,23 +383,29 @@ What to know about a table that is not a block.
 - `|` and `^` make the union of the two tables, as they do for two cells.
 - Nothing is added to the cell.
 
-Declaring is the encouraged way. A declared relation is built once and every chain reuses it, while a table that is passed in is matched again each time the expression is written. A declared block also has a name, which `paths`, `to_pandas(at=)` and `sum("block.column")` use. Declare what several questions share, and pass in a table for a single test or a last hop.
+Declaring is the encouraged way. A declared relation is built once and every chain reuses it, while a table that is passed in is matched again each time the expression is written. A declared block also has a name, which `collect`, `to_pandas(at=)` and `sum("block.column")` use. Declare what several questions share, and pass in a table for a single test or a last hop.
 
 ---
 
-## Running a chain
+## The table of a chain
 {: .sec-navy }
 
 | Call | Returns |
 |---|---|
-| `chain`, `print(chain)` | the plan, the number of rows and the rows |
+| `chain`, `print(chain)` | the route, the number of rows and the rows |
 | `chain.to_pandas(at=None)` | the selected rows of one block of the route as a DataFrame with `row`, the block's columns and the aggregate columns |
 | `len(chain)`, `chain.shape`, `chain.columns`, `chain.head(n)`, `chain.tail(n)` | what a DataFrame of those rows gives |
 | `chain.to_polars()`, `chain.to_arrow()`, `pl.DataFrame(chain)`, `pa.table(chain)` | the same table in polars or Arrow |
 | `chain.rows(at=None)` | the selected row numbers at one block of the route |
-| `chain.paths(cols=None)` | every complete route, one row per route |
+| `chain.collect()` | every complete route, one row per route, with every block walked |
+| `chain.collect("snps", "genes")` | each combination of rows of the named blocks, once |
+| `chain.collect(snps="id", cre=["chrom", "start", "end"])` | the same, with the columns of each block chosen |
 
-A chain runs once and keeps its result. A chain is not a sequence of rows, so `iter(chain)` raises `TypeError`. `chain[value]` looks a value up in the key column.
+A chain is the rows of the block it stands on, each once. `collect` is the one call that returns more than one block.
+
+A chain is a value. It holds the rows it had when it was written. When the cell gains or replaces a column later, a chain written before keeps its rows, and a chain written after sees the new column. The values that a table shows are the cell's own, read when the table is made.
+
+A chain is not a sequence of rows, so `iter(chain)` raises `TypeError`. `chain[value]` looks a value up in the key column.
 
 A row is selected when it lies on a complete route. Filtering at the end of a chain therefore narrows every earlier block.
 
@@ -421,10 +420,30 @@ q.rows("cre")                              # -> array([0, 1])   regions on a com
 q.to_pandas(at="cre")["name"].tolist()     # -> ['e1', 'e2']
 ```
 
-`paths` lists the routes. Each block of the route gives a column of row numbers, a block with a key gives `block.key`, a hop through pairs gives its edge columns, and `cols=` asks for more.
+`collect` lists the routes. Each block of the route gives a column of row numbers, a block with a key gives `block.key`, and a hop through pairs gives its edge columns after the block it leaves.
 
 ```python
-q.paths(cols={"snps": ["id"], "cre": ["name"]})
+q.collect()
+# ->    snps  cre  loops.score  loops.n  loops.d  promoters  genes genes.gene_name
+# -> 0     0    0          8.0        1  40700.0          0      0            KLK3
+# -> 1     1    1          5.0        1  20700.0          0      0            KLK3
+# -> 2     1    1          3.0        1  40700.0          1      1            KLK2
+```
+
+Naming blocks keeps those blocks, and each combination of their rows comes once. Blocks that are not next to each other on the route are joined through the rows between them. The edge columns of a hop come only when both of its blocks are in the table.
+
+```python
+q.collect("snps", "genes")
+# ->    snps  genes genes.gene_name
+# -> 0     0      0            KLK3
+# -> 1     1      0            KLK3
+# -> 2     1      1            KLK2
+```
+
+A keyword names a block and chooses its columns. The two forms mix, and the table reads along the route whatever the order the blocks are named in.
+
+```python
+q.collect("promoters", "genes", snps="id", cre="name")
 # ->    snps snps.id  cre cre.name  loops.score  loops.n  loops.d  promoters  genes genes.gene_name
 # -> 0     0     rs1    0       e1          8.0        1  40700.0          0      0            KLK3
 # -> 1     1     rs2    1       e2          5.0        1  20700.0          0      0            KLK3
@@ -434,7 +453,7 @@ q.paths(cols={"snps": ["id"], "cre": ["name"]})
 A block met twice on a route is named `name_2` the second time.
 
 ```python
-(cell.cre.having("snps") >> cell.cre.where("h3k27ac > 15")).paths(cols={"cre": ["name"], "cre_2": ["name"]})
+(cell.cre.having("snps") >> cell.cre.where("h3k27ac > 15")).collect(cre="name", cre_2="name")
 # ->    cre cre.name  loops.score  loops.n  loops.d  cre_2 cre_2.name
 # -> 0    0       e1          8.0        1  40750.0      2     p_klk3
 # -> 1    1       e2          5.0        1  20750.0      2     p_klk3
@@ -444,11 +463,11 @@ A block met twice on a route is named `name_2` the second time.
 Routes are a DataFrame, so a condition between two ends of a route is one more line of pandas. This keeps the eQTL records whose variant sits in a region that loops to a promoter of the same gene.
 
 ```python
-t = cell.path("eqtl", "snps", "cre", ("promoters", "loops"), "genes").paths(cols={"eqtl": ["id", "gene_name"]})
-t[t["eqtl.gene_name"] == t["genes.gene_name"]][["eqtl.id", "eqtl.gene_name", "loops.score"]]
-# ->   eqtl.id eqtl.gene_name  loops.score
-# -> 0     rs1           KLK3          8.0
-# -> 2     rs2           KLK2          3.0
+t = (cell.eqtl >> "snps" >> "cre" >> "promoters @ loops" >> "genes").collect("genes", eqtl=["id", "gene_name"])
+t[t["eqtl.gene_name"] == t["genes.gene_name"]]
+# ->    eqtl eqtl.id eqtl.gene_name  genes genes.gene_name
+# -> 0     0     rs1           KLK3      0            KLK3
+# -> 2     1     rs2           KLK2      1            KLK2
 ```
 
 ---

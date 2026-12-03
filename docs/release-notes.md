@@ -32,9 +32,11 @@ pip install "genomeblocks<3"       # stay on 2.0.1
 ### New
 
 - **`gb.Cell`** holds the datasets of one cell type as named blocks of six kinds (intervals, points, records, pairs, signal, contacts). `cell.relate` declares a relation between the rows of two blocks, by overlap, through a pairs block, on a shared column or by a column of row numbers. See the [Cell guide]({{ '/guide/cell/' | relative_url }}).
-- **`gb.Chain`** is a lazy question over a cell. Its verbs are `where`, `to` (also `>>`), `having` and `lacking`, `count` and `sum` (with `top`), and `both`, `either` and `minus` (also `&`, `|` and `-`). `chain @ "loops"` names the relation of a hop, as in `cell.cre >> cell.promoters @ "loops"`, and of a link test, as in `cell.promoters - cell.cre @ "loops"`.
+- **`gb.Chain`** is a question over a cell. Its verbs are `where`, `to` (also `>>`), `having` and `lacking`, `count` and `sum` (with `top`), and `both`, `either` and `minus` (also `&`, `|` and `-`). `chain @ "loops"` names the relation of a hop, as in `cell.cre >> cell.promoters @ "loops"`, and of a link test, as in `cell.promoters - cell.cre @ "loops"`.
 - **Relations are also written as strings.** `cell.relate("snps & cre", "cre > promoters @ loops", "genes ~ promoters @ tss")` declares several in one call. `&` is overlap, `>` goes through a pairs block and `~` is a column.
-- **A chain is its table.** Printing a chain shows its plan and its rows. `len`, `columns`, `head`, `to_pandas`, `to_polars`, `to_arrow` and the dataframe protocols run it. `rows` gives the row numbers and `paths` gives one row per route.
+- **A chain is its table.** It is the rows of the block it stands on, each once. Printing a chain shows its route and its rows, and `len`, `columns`, `head`, `to_pandas`, `to_polars`, `to_arrow` and the dataframe protocols work on it. `rows` gives the row numbers.
+- **Chains compute as they are written.** Every verb works out its rows on its own line, so a wrong block, relation or column name raises there. A chain is a value. It holds the rows it had when it was written, and a column the cell gains or replaces later shows in a chain written after that.
+- **`collect` gives the routes.** `chain.collect()` has one row per route with every block walked. `chain.collect("snps", "genes")` gives each combination of rows of the named blocks once, and `chain.collect(snps="id", cre=["chrom", "start", "end"])` also chooses the columns.
 - **Signal and contacts are measured.** `cell.measure(block, signal)` reads a bigWig into a column of an interval block. `cell.measure((a, b), contacts, resolution=)` reads a `.cool` or `.mcool` file into an edge column of a relation. The value is the stored count of the pixel that holds the midpoints of the two rows.
 - **Relations carry edge columns, and a hop filters on them.** A relation through a pairs block holds the pairs' numeric columns, the number of pairs `n` and the distance `d` between the two rows. `chain.to("cre", via="loops", where="d < 1e6 and hic >= 10")` keeps the edges for which the expression holds. `relate(..., by="loops", r=2500)` meets rows within 2,500 bases of the midpoints of the ends.
 - **A table that is not a block can be passed in.** `cell.cre & peaks`, `cell.cre.having(peaks)` and `cell.cre >> peaks` take a `Loci` directly, by overlap, and `peaks @ "loops"` goes through a pairs block. Declaring stays the encouraged way, since a declared relation is built once.
@@ -101,9 +103,9 @@ The rows marked *same numbers* were compared with the last `Architecture` on one
 | `edges_frame()`, `to_scipy(weight)` | `cell.edges("cre", "cre")`, `cell.matrix("cre", "cre", weight=)` | no |
 | `vertices_frame()` | `cell.cre.having("cre")` | no |
 | `components()`, `pagerank()`, `graph()` | none in the package. `cell.matrix` feeds `scipy.sparse.csgraph` or networkx | no |
-| `gene_anchors(genes, r=, mode="overlap")` | `cell.genes.to("promoters").to("cre", via="overlap").paths()` with `genes.promoters(r)` as the promoters block | no |
+| `gene_anchors(genes, r=, mode="overlap")` | `cell.genes.to("promoters").to("cre", via="overlap").collect()` with `genes.promoters(r)` as the promoters block | no |
 | `gene_anchors(..., mode="center")` | none as one chain. It needs a block of region midpoints | |
-| `gene_links(genes, r=, activity=)` | the routes of `cell.genes.to("promoters").to("cre", via="overlap").to("cre", via="loops").paths()` and a pandas group-by for `contact`, `share` and `abc` | no |
+| `gene_links(genes, r=, activity=)` | the routes of `cell.genes.to("promoters").to("cre", via="overlap").to("cre", via="loops").collect()` and a pandas group-by for `contact`, `share` and `abc` | no |
 | `group_contact(groups, split=)` | `cell.edges` and a pandas group-by. A chain aggregates per row of a block and has no group-by on a column | |
 | `annotate(genes)` | `genes.labels(cre)` and `genes.nearest(cre)` give the label and the nearest gene. The gene of the strongest promoter neighbour is a pandas step on `cell.edges`, since a chain has `count` and `sum` and no `max` | |
 | `A \| B`, `A & B` on two graphs | none | |
