@@ -798,7 +798,8 @@ class Chain(FrameTable):
     ``chain >> "block"`` is ``chain.to("block")``, ``chain >> other`` hops to the block of another
     chain and keeps its rows, and ``chain[value]`` keeps the rows whose key column holds ``value``.
     ``a & b`` is ``a.both(b)``, ``a | b`` is ``a.either(b)``, ``a - b`` is ``a.minus(b)`` and
-    ``a ^ b`` is the rows of either that the other does not match."""
+    ``a ^ b`` is the rows of either that the other does not match. ``b @ "loops"`` on the right
+    of ``&`` or ``-`` tests for a link through that relation in place of overlap."""
 
     __slots__ = ("_cell", "_src", "_pos", "_hops", "_res", "_via")
     __iter__ = None                                         # a chain is a table, not a sequence of rows
@@ -852,7 +853,7 @@ class Chain(FrameTable):
         if not isinstance(block, Chain):
             return hop
         whole = block._cell is self._cell and block._src is None and not block._hops and not block._pos[0].filters
-        return hop if whole else hop.both(block)                # a chain that holds its whole block keeps every row
+        return hop if whole else hop._set(block, False)         # a chain that holds its whole block keeps every row
 
     def __rshift__(self, step) -> "Chain":
         if isinstance(step, tuple) and len(step) in (2, 3):
@@ -894,6 +895,9 @@ class Chain(FrameTable):
         return other, via, where
 
     def _link(self, other, via, where, negate: bool) -> "Chain":
+        if isinstance(other, Chain) and other._cell is not self._cell:
+            raise ValueError(f"a relation joins blocks of one cell; the chain given is on cell {other._cell.name!r}, "
+                             f"this one on {self._cell.name!r} (two cells are compared by overlap or key: a & b, a - b)")
         target, via, where = self._target(other, via, where)
         r, reverse = self._cell._hop(self.block, target, via)
         return self._filtered(("link", r, reverse, other if isinstance(other, Chain) else None, negate,
@@ -908,19 +912,38 @@ class Chain(FrameTable):
         """Keep the rows with no link to a related block (or to the rows of a chain), without moving."""
         return self._link(other, via, where, True)
 
+    def _set(self, other: "Chain", negate: bool) -> "Chain":
+        """Keep (or drop) the rows ``other`` selects too, whatever relation it is marked with."""
+        return self._filtered(("set", self._other(other), negate))
+
     def both(self, other: "Chain") -> "Chain":
         """Rows also selected by ``other``. On another table: rows that overlap its rows (interval
-        blocks) or share its key (records)."""
-        return self._filtered(("set", self._other(other), False))
+        blocks) or share its key (records). When ``other`` names a relation (``b @ "loops"``) the
+        test is that relation: ``a & b @ "loops"`` is ``a.having(b @ "loops")``."""
+        if self._other(other)._via[0] is not None:
+            return self._link(other, None, None, False)
+        return self._set(other, False)
 
     def minus(self, other: "Chain") -> "Chain":
-        """Rows not selected by ``other`` (on another table: not overlapping, or not sharing a key)."""
-        return self._filtered(("set", self._other(other), True))
+        """Rows not selected by ``other`` (on another table: not overlapping, or not sharing a key).
+        When ``other`` names a relation the test is that relation: ``a - b @ "loops"`` is
+        ``a.lacking(b @ "loops")``."""
+        if self._other(other)._via[0] is not None:
+            return self._link(other, None, None, True)
+        return self._set(other, True)
+
+    def _untagged(self, other, symbol: str) -> "Chain":
+        other = self._other(other)
+        if other._via[0] is not None:
+            raise ValueError(f"{symbol} joins the rows of two chains and a relation (@ {other._via[0]!r}) only tests "
+                             f"for a link: a & b @ {other._via[0]!r} keeps the rows of a linked to b, "
+                             f"a - b @ {other._via[0]!r} the rows that are not")
+        return other
 
     def either(self, other: "Chain") -> "Chain":
         """Rows selected by this chain or by ``other``. On another table the result is a new
         table: this chain's rows, then the rows of ``other`` that ``both`` would not match."""
-        other = self._other(other)
+        other = self._untagged(other, "|")
         cell, name = self._cell, self.block
         if other._cell is cell and other.block == name:
             def src():
@@ -929,7 +952,7 @@ class Chain(FrameTable):
                 mask[other.rows()] = True
                 return mask, {}, None
             return Chain(cell, _once(src, f"({self._steps()} | {other._steps()})"), (_Pos(name, ()),), ())
-        mine, theirs = self._data(), other.minus(self)._data()
+        mine, theirs = self._data(), other._set(self, True)._data()
         if isinstance(mine, Loci):
             union = mine + theirs
         else:
@@ -951,7 +974,8 @@ class Chain(FrameTable):
         return self.minus(other)
 
     def __xor__(self, other) -> "Chain":
-        return self.minus(other).either(self._other(other).minus(self))
+        other = self._untagged(other, "^")
+        return self._set(other, True).either(other._set(self, True))
 
     def _other(self, other) -> "Chain":
         if not isinstance(other, Chain):

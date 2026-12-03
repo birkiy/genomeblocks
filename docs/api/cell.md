@@ -165,6 +165,7 @@ A chain is a plan. Every verb below returns a new chain and computes nothing. A 
 | `.top(n, col=None)` | The `n` rows with the highest `col` (default: the column of the last `count` / `sum`). |
 | `.both(other)`, `a & b` | Rows also selected by another chain. On another table (another block of the cell, or another cell) rows are compared by overlap (interval blocks) or by key (records), with no relation declared. |
 | `.minus(other)`, `a - b` | Rows not selected by another chain, compared the same way. |
+| `a & b @ "relation"`, `a - b @ "relation"` | The rows of `a` that do, or do not, have a link to the rows of `b` through that relation. They are `a.having(b @ "relation")` and `a.lacking(b @ "relation")`, and `@ ("relation", "d < 1e6")` filters the edges. `a | b @ ...` and `a ^ b @ ...` raise `ValueError`. |
 | `.either(other)`, `a | b` | Rows selected by either chain. On another table the result is a new table: this chain's rows, then the rows of `other` that match none of them. |
 | `a ^ b` | The rows of either chain that the other does not match. |
 | `chain >> step` | `chain.to(step)` for a block name, `"block @ relation"` or another chain. For a chain, hop to its block and keep its rows. A `(block, via)` or `(block, via, where)` tuple gives those arguments to `to`. |

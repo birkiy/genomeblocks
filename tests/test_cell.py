@@ -413,3 +413,47 @@ def test_the_plan_line_states_the_whole_question(cell):
     files = gb.Cell("files")
     files["a"], files["b"] = "x/y/m.cool", "m.mcool::resolutions/5000"
     assert "contacts   m.cool\n" in repr(files) + "\n" and "contacts   m.mcool::resolutions/5000" in repr(files)
+
+
+def test_and_and_minus_test_the_relation_named_by_at(cell):
+    # promoters and cre are related by overlap and by loops, and the two tests differ
+    by_overlap = cell.promoters.having("cre", via="overlap").rows().tolist()
+    by_loops = cell.promoters.having("cre", via="loops").rows().tolist()
+    assert by_overlap == [0, 1] and by_loops == [0, 1, 2]
+    assert (cell.promoters & cell.cre).rows().tolist() == by_overlap                     # no @: overlap, as before
+    assert (cell.promoters & cell.cre @ "loops").rows().tolist() == by_loops
+    assert (cell.promoters & cell.cre @ "overlap").rows().tolist() == by_overlap
+    assert (cell.promoters - cell.cre @ "loops").rows().tolist() == cell.promoters.lacking(cell.cre @ "loops").rows().tolist() == []
+    assert (cell.promoters - cell.cre @ "overlap").rows().tolist() == [2]
+    assert cell.promoters.minus(cell.cre @ "overlap").rows().tolist() == [2]
+    assert cell.promoters.both(cell.cre @ "loops").rows().tolist() == by_loops
+    # the chain after @ keeps its rows, and an edge filter rides along
+    strong = cell.cre.where("h3k27ac > 10")
+    assert (cell.promoters & strong @ "loops").rows().tolist() == cell.promoters.having(strong, via="loops").rows().tolist()
+    assert (cell.promoters - strong @ "loops").rows().tolist() == cell.promoters.lacking(strong, via="loops").rows().tolist()
+    assert (cell.cre & cell.promoters @ ("loops", "score >= 6")).rows().tolist() == \
+        cell.cre.having("promoters", via="loops", where="score >= 6").rows().tolist()
+    # regions off every promoter that loop to one: - and & read left to right, @ binds first
+    assert (cell.cre - cell.promoters & cell.promoters @ "loops").rows().tolist() == \
+        cell.cre.lacking("promoters", via="overlap").having("promoters", via="loops").rows().tolist() == [0, 2, 4]
+    # a block with itself: the rows a loop joins to another row
+    assert (cell.cre & cell.cre @ "loops").rows().tolist() == cell.cre.having("cre").rows().tolist()
+    assert (cell.cre - cell.cre @ "loops").rows().tolist() == cell.cre.lacking("cre").rows().tolist()
+    # a relation the route also uses: >> keeps the rows of the chain it lands on
+    assert (cell.cre >> strong @ "loops").rows().tolist() == cell.cre.to("cre", via="loops").both(strong).rows().tolist()
+    assert repr(cell.promoters - cell.cre @ "loops").splitlines()[0] == "Chain(toy: promoters [lacking cre @ loops])"
+    # | and ^ join rows and do not take a relation; a relation stays in its cell
+    for op in (lambda: cell.promoters | cell.cre @ "loops", lambda: cell.promoters ^ cell.cre @ "loops",
+               lambda: cell.promoters.either(cell.cre @ "loops")):
+        with pytest.raises(ValueError, match="only tests for a link"):
+            op()
+    with pytest.raises(ValueError, match="not related by 'tss'"):
+        cell.cre & cell.promoters @ "tss"
+    other = gb.Cell("other", genome="hg19")
+    other["cre"], other["loops"] = cell.data("cre"), cell.data("loops")
+    other.relate("cre > cre @ loops")
+    with pytest.raises(ValueError, match="a relation joins blocks of one cell"):
+        cell.cre & other.cre @ "loops"
+    with pytest.raises(ValueError, match="a relation joins blocks of one cell"):
+        cell.cre.having(other.cre)
+    assert len((cell.cre @ "loops") ^ cell.cre.where("start > 100")) == 1               # a mark on the left changes nothing

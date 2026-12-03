@@ -328,7 +328,7 @@ per_gene.sum("loops.score").top(2).to_pandas()[["gene_name", "loops_score"]]
 # -> 1      KLK2          3.0
 ```
 
-**Combine sets** with `-`, `&`, `|` and `^`. The first three are `minus`, `both` and `either`, and `^` keeps the rows of either chain that the other does not match.
+**Combine sets** with `-`, `&`, `|` and `^`. The first three are `minus`, `both` and `either`, and `^` keeps the rows of either chain that the other does not match. Between two blocks `&` and `-` test overlap, or the relation named with `@`, so `cell.cre - cell.promoters & cell.promoters @ "loops"` is the distal regions that loop to a promoter.
 
 ```python
 cell.cre.having("snps") - cell.cre.where("h3k27ac > 15")

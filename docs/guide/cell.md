@@ -331,6 +331,16 @@ with_snp = cell.cre.having("snps")
 
 Two chains on different tables compare by overlap when both are interval blocks, and by key when both are records. No relation has to be declared for it. That holds for two blocks of one cell and for two cells.
 
+`&` and `-` also test a relation. A chain marked with `@` on the right names it, so the same two operators cover overlap and loops. `a & b @ "loops"` is `a.having(b @ "loops")` and `a - b @ "loops"` is `a.lacking(b @ "loops")`.
+
+```python
+(cell.promoters & cell.cre @ "loops").rows()                         # -> array([0, 1])   promoters that loop to a region
+(cell.promoters - cell.cre @ "loops").rows()                         # -> array([2])
+(cell.cre - cell.promoters & cell.promoters @ "loops").rows()        # -> array([0, 1])   off every promoter, looped to one
+```
+
+`|` and `^` join rows and raise on a chain marked with `@`.
+
 ```python
 (cell.cre & cell.promoters).to_pandas()["name"].tolist()     # -> ['p_klk3', 'p_klk2']   regions in a promoter window
 
