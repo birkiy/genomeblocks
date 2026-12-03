@@ -150,3 +150,15 @@ def test_bedgraph_values_filter_a_chain(tmp_path):
     cell = gb.Cell("t")
     cell["cpgs"] = gb.Loci.make(str(p), keep=True)
     assert cell.cpgs.where("value > 0.8").collect()["start"].tolist() == [100]
+
+
+# ── gzip by any of its names ─────────────────────────────────────────────────
+
+@pytest.mark.parametrize("name", ["p.bed.gz", "p.bed.bgz", "p.BED.GZ", "p.bedGraph.bgz", "p.narrowPeak.gz"])
+def test_gzip_is_read_whatever_the_suffix_spelling(tmp_path, name):
+    p = tmp_path / name
+    with gzip.open(p, "wt") as f:
+        f.write("chr1\t0\t5\t0.5\nchr1\t9\t12\t2\n")
+    L = gb.Loci.make(str(p), keep=True)
+    assert L.to_records() == [("chr1", 0, 5, "."), ("chr1", 9, 12, ".")]
+    assert len(L.cols) == 1

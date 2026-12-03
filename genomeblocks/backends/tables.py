@@ -17,7 +17,7 @@ import numpy as np
 _HEADER = ("#", "track", "browser")
 
 
-def _open_text(path, mode: str = "rt", *, suffixes=(".gz",), any_case: bool = False):
+def _open_text(path, mode: str = "rt", *, suffixes=(".gz", ".bgz"), any_case: bool = True):
     """A text file, plain or gzip: gzip when the name ends with one of ``suffixes`` (compared in
     lower case with ``any_case``)."""
     name = str(path).lower() if any_case else str(path)
