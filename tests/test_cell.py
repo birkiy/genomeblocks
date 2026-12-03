@@ -289,3 +289,105 @@ def test_printing_a_chain_shows_its_plan_and_its_rows(cell):
     lines = repr(big.x).splitlines()
     assert lines[1] == "30 rows of x" and lines[8] == "..." and len(lines) == 14
     assert lines[3].split()[0] == "0" and lines[-1].split()[0] == "29"
+
+
+def test_at_names_the_relation_of_a_hop(cell):
+    # cre and promoters are related by loops and by overlap: a hop has to say which
+    with pytest.raises(ValueError, match="pick one with via="):
+        cell.cre >> cell.promoters
+    by_loops = cell.cre.to("promoters", via="loops").rows().tolist()
+    by_overlap = cell.cre.to("promoters", via="overlap").rows().tolist()
+    assert by_loops != by_overlap
+    assert (cell.cre >> cell.promoters @ "loops").rows().tolist() == by_loops          # @ binds tighter than >>
+    assert (cell.cre >> cell.promoters @ "overlap").rows().tolist() == by_overlap
+    assert (cell.cre >> "promoters @ loops").rows().tolist() == by_loops
+    assert (cell.cre >> "promoters@overlap").rows().tolist() == by_overlap
+    assert cell.cre.to(cell.promoters @ "loops").rows().tolist() == by_loops
+    assert cell.cre.to("promoters @ loops").rows().tolist() == by_loops
+    assert cell.path("snps", "cre", "promoters @ loops", "genes").rows().tolist() == \
+        cell.path("snps", "cre", ("promoters", "loops"), "genes").rows().tolist()
+    # the chain after @ keeps its own rows: the hop lands on them only
+    p1 = cell.promoters.where("start == 5000")
+    assert (cell.cre >> p1 @ "loops").rows().tolist() == [1]
+    assert (cell.cre >> p1 @ "loops").rows("cre").tolist() == cell.cre.to("promoters", via="loops").both(p1).rows("cre").tolist()
+    assert (cell.cre >> (cell.promoters @ "loops").where("start == 5000")).rows().tolist() == [1]
+    # having and lacking read the same tag
+    assert cell.promoters.lacking(cell.cre @ "loops").rows().tolist() == cell.promoters.lacking("cre", via="loops").rows().tolist()
+    assert cell.promoters.having(cell.cre @ "overlap").rows().tolist() == cell.promoters.having("cre", via="overlap").rows().tolist()
+    assert cell.promoters.having("cre @ loops").rows().tolist() == cell.promoters.having("cre", via="loops").rows().tolist()
+    strong = cell.cre.where("h3k27ac > 10")
+    assert cell.promoters.having(strong @ "loops").rows().tolist() == cell.promoters.having(strong, via="loops").rows().tolist()
+    # an edge filter rides along as (relation, expression)
+    kept = cell.cre.to("promoters", via="loops", where="score >= 6").rows().tolist()
+    assert (cell.cre >> cell.promoters @ ("loops", "score >= 6")).rows().tolist() == kept and kept != by_loops
+    assert cell.cre.having(cell.promoters @ ("loops", "score >= 6")).rows().tolist() == \
+        cell.cre.having("promoters", via="loops", where="score >= 6").rows().tolist()
+    assert "@ loops[score >= 6]" in repr(cell.promoters @ ("loops", "score >= 6")).splitlines()[0]
+    # what @ refuses
+    with pytest.raises(ValueError, match="'promoters' has no relation named 'tss2'; its relations are 'loops', 'overlap', 'tss'"):
+        cell.promoters @ "tss2"
+    with pytest.raises(TypeError, match="takes the name of a relation"):
+        cell.promoters @ 3
+    with pytest.raises(ValueError, match="name two different things"):
+        cell.cre.to(cell.promoters @ "loops", via="overlap")
+    with pytest.raises(ValueError, match="name two different relations"):
+        cell.cre.to("promoters @ loops", via="overlap")
+    with pytest.raises(ValueError, match="not related by 'tss'"):
+        cell.cre >> cell.promoters @ "tss"
+
+
+def _fresh(cell):
+    c = gb.Cell("again", genome="hg19")
+    for name in ("cre", "promoters", "snps", "loops"):
+        c[name] = cell.data(name)
+    c.add("genes", cell.data("genes"), key="name")
+    c["assoc"] = {"id": np.array(["rs1", "rs1", "rs3", "rs9"], object), "study": np.array([1, 2, 3, 4])}
+    return c
+
+
+def test_relations_written_as_strings_in_one_call(cell):
+    c = _fresh(cell)
+    assert c.relate("snps & cre", "cre > promoters @ loops", "cre & promoters", "cre>cre@loops",
+                    "genes ~ promoters @ tss", "assoc ~ snps @ id") is c
+    assert c.relations == [("snps", "cre", "overlap"), ("cre", "promoters", "loops"), ("cre", "promoters", "overlap"),
+                           ("cre", "cre", "loops"), ("genes", "promoters", "tss"), ("assoc", "snps", "id")]
+    # the same cell as the keyword form builds
+    for a, b, name in cell.relations:
+        assert c.edges(a, b, via=name).equals(cell.edges(a, b, via=name))
+    assert c.snps.to("assoc").count().to_pandas()["count"].tolist() == [2, 0, 1, 0]          # on= : both hold id
+    assert c.genes["B"].to("promoters").rows().tolist() == [1]                               # rows= : genes holds tss
+    # r= reaches the > relations of the call
+    w = _fresh(cell).relate("snps & cre", "cre > cre @ loops", r=150)
+    k = _fresh(cell).relate("cre", "cre", by="loops", r=150)
+    assert w.edges("cre", "cre").equals(k.edges("cre", "cre")) and w.relations[0] == ("snps", "cre", "overlap")
+
+
+def test_a_call_declares_all_its_relations_or_none(cell):
+    c = _fresh(cell)
+    for bad, match in ((("snps & cre", "cre > promoters"), "name the pairs block after '@' \\('loops'\\)"),
+                       (("snps & cre", "genes ~ promoters"), "name the column after '@'"),
+                       (("snps & cre", "genes ~ promoters @ nope"), "neither 'genes' nor 'promoters' has a column 'nope'"),
+                       (("snps & cre", "cre > promoters @ overlap"), "overlap is written 'cre & promoters'"),
+                       (("snps & cre", "cre & promoters @ loops"), "takes no '@ loops'"),
+                       (("snps & cre", "cre >> promoters @ loops"), "write 'a & b'"),
+                       (("snps & cre", "cre > promoters @ loops", "cre > promoters @ loops"), "already related by 'loops'"),
+                       (("snps & cre", "cre > promoters @ genes"), "'genes' is records")):
+        with pytest.raises((ValueError, TypeError), match=match):
+            c.relate(*bad)
+        assert c.relations == []
+    with pytest.raises(KeyError, match="no block 'nope'"):
+        c.relate("snps & nope")
+    with pytest.raises(ValueError, match="either two block names with by="):
+        c.relate("snps & cre", by="overlap")
+    with pytest.raises(ValueError, match="either two block names with by="):
+        c.relate("snps & cre", "cre")
+    with pytest.raises(TypeError, match="two block names and one of by=, on=, rows="):
+        c.relate("snps")
+    with pytest.raises(ValueError, match="give one of by=, on=, rows="):
+        c.relate("snps", "cre")
+    with pytest.raises(ValueError, match="no 'a > b @ pairs' relation in this call"):
+        c.relate("snps & cre", r=100)
+    assert c.relations == []
+    for name in ("a b", "a@b", "a>b", "a~b", "a&b", "a|b"):
+        with pytest.raises(ValueError, match="symbols that write a relation"):
+            c[name] = cell.data("cre")

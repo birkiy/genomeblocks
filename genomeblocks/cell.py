@@ -10,6 +10,8 @@
     cell["h3k27ac"]   = "h3k27ac.bw"                   # a bigWig path: signal
     cell["hic"]       = "hic.mcool"                    # a .cool / .mcool path: contacts
 
+    cell.relate("snps & cre", "cre > promoters @ loops", "genes ~ promoters @ tss")   # the same, as strings
+
     cell.relate("snps", "cre", by="overlap")           # computed from coordinates
     cell.relate("cre", "promoters", by="loops")        # through a Pairs block; edges carry loops.score
     cell.relate("genes", "promoters", rows="tss")      # a column of row numbers of the other block
@@ -26,13 +28,15 @@
 ``lacking``, ``count``, ``sum``, ``top``, ``minus``, ``both`` and ``either`` each return a new chain
 and compute nothing. A chain is also its table: printing it, ``len``, ``to_pandas`` and every
 dataframe protocol run it, as do ``rows`` and ``paths``. ``a & b``, ``a | b`` and ``a - b`` are
-``both``, ``either`` and ``minus``. A relation is the distinct pairs of rows of two blocks and is
-walked in either direction.
+``both``, ``either`` and ``minus``. ``chain @ "loops"`` names the relation a hop to that chain
+goes through: ``cell.cre >> cell.promoters @ "loops"``. A relation is the distinct pairs of rows of
+two blocks and is walked in either direction.
 """
 from __future__ import annotations
 
 import ast
 import os
+import re
 import warnings
 from collections.abc import Mapping
 from typing import Optional
@@ -49,6 +53,8 @@ from .loci import STRANDS, Loci
 
 _INTERVALS = ("intervals", "points")
 _DENSE = ("signal", "contacts")                             # kinds without rows: they are measured
+_SYMBOLS = "@>~&|"                                          # the symbols of relate("a > b @ loops") and of "b @ loops"
+_COMPACT = re.compile(r"^\s*([^\s@>~&|]+)\s*([>~&])\s*([^\s@>~&|]+)\s*(?:@\s*([^\s@>~&|]+)\s*)?$")
 _CORE = ("chrom", "start", "end", "strand", "length")
 
 
@@ -377,9 +383,11 @@ class Cell:
     # ── blocks ───────────────────────────────────────────────────────────
     def add(self, name: str, data, *, key: Optional[str] = None) -> "Cell":
         """Add a block. ``key`` names the column that ``cell[name][value]`` looks values up in."""
-        if not isinstance(name, str) or not name or "." in name or name == "overlap":
-            raise ValueError(f"block name {name!r}: a non-empty string without '.', and not 'overlap' "
-                             f"(the name of the relation by coordinates)")
+        if (not isinstance(name, str) or not name or "." in name or name == "overlap"
+                or any(c.isspace() or c in _SYMBOLS for c in name)):
+            raise ValueError(f"block name {name!r}: a non-empty string without '.', spaces or any of {_SYMBOLS} "
+                             f"(the symbols that write a relation), and not 'overlap' (the name of the relation "
+                             f"by coordinates)")
         if name in ("name", "genome") or name.startswith("_") or hasattr(type(self), name):
             raise ValueError(f"block name {name!r} is an attribute of Cell; choose another")
         if name in self._blocks:
@@ -548,9 +556,21 @@ class Cell:
         return self.column(block, name, values)
 
     # ── relations ────────────────────────────────────────────────────────
-    def relate(self, a: str, b: str, *, by: Optional[str] = None, on: Optional[str] = None,
+    def relate(self, *blocks, by: Optional[str] = None, on: Optional[str] = None,
                rows: Optional[str] = None, r: Optional[int] = None) -> "Cell":
         """Declare how the rows of two blocks are related; chains hop along it in both directions.
+
+        Two block names and one keyword declare one relation: ``relate("cre", "promoters", by="loops")``.
+        Strings declare several in one call::
+
+            cell.relate("snps & cre",                  # by="overlap"
+                        "cre > promoters @ loops",     # by="loops", a pairs block
+                        "eqtl ~ snps @ id",            # on="id": a column both blocks hold
+                        "genes ~ promoters @ tss")     # rows="tss": a column only one of them holds
+
+        ``a ~ b @ column`` is ``on=`` when both blocks hold the column and ``rows=`` when one does.
+        ``r=`` applies to every ``>`` relation of the call. Either all the relations of a call are
+        declared or none is.
 
         ``by="overlap"``: rows that share a base (two interval blocks).
         ``by=<pairs block>``: rows joined by a pair of that block, one end on each. A row meets an
@@ -561,7 +581,66 @@ class Cell:
         ``on=<column>``: rows with the same value in a column both blocks hold.
         ``rows=<column>``: a column of one block holding row numbers of the other (-1: none).
 
-        The relation is named ``"overlap"``, the pairs block, or the column: ``.to(b, via=name)``."""
+        The relation is named ``"overlap"``, the pairs block, or the column: ``.to(b, via=name)``
+        or ``chain >> cell[b] @ name``."""
+        if not blocks or not all(isinstance(x, str) for x in blocks):
+            raise TypeError("relate() takes two block names and one of by=, on=, rows=, or strings such as "
+                            "'cre > promoters @ loops'")
+        compact = [any(c in x for c in ">~&") for x in blocks]
+        if not any(compact):
+            if len(blocks) != 2:
+                raise TypeError(f"relate() takes two block names and one of by=, on=, rows= (got {len(blocks)} "
+                                f"names), or strings such as 'cre > promoters @ loops'")
+            new = [self._declare(blocks[0], blocks[1], by, on, rows, r)]
+        elif not all(compact) or by is not None or on is not None or rows is not None:
+            raise ValueError(f"relate({', '.join(map(repr, blocks))}): either two block names with by=, on= or "
+                             f"rows=, or strings that each hold a relation ('a & b', 'a > b @ pairs', "
+                             f"'a ~ b @ column')")
+        else:
+            specs = [self._compact(x) for x in blocks]
+            if r is not None and not any(k.get("by") not in (None, "overlap") for _, _, k in specs):
+                raise ValueError("r= is the window around the ends of a pairs block: no 'a > b @ pairs' relation "
+                                 "in this call")
+            new = [self._declare(a, b, **k, r=r if k.get("by") not in (None, "overlap") else None)
+                   for a, b, k in specs]
+        seen = set()
+        for key, rel in new:
+            if rel.name in self._relations.get(key, {}) or (key, rel.name) in seen:
+                raise ValueError(f"{rel.a!r} and {rel.b!r} are already related by {rel.name!r}")
+            seen.add((key, rel.name))
+        for key, rel in new:
+            self._relations.setdefault(key, {})[rel.name] = rel
+        return self
+
+    def _compact(self, text: str):
+        """``(a, b, {keyword: value})`` of one relation written as a string."""
+        m = _COMPACT.match(text)
+        if m is None:
+            raise ValueError(f"relate({text!r}): write 'a & b' (overlap), 'a > b @ pairs' (through a pairs block) "
+                             f"or 'a ~ b @ column' (a column), with block names")
+        a, op, b, name = m.groups()
+        A, B = self._block(a), self._block(b)
+        if op == "&":
+            if name not in (None, "overlap"):
+                raise ValueError(f"relate({text!r}): '&' is the relation by overlap and takes no '@ {name}'")
+            return a, b, {"by": "overlap"}
+        if name is None:
+            names = [k for k, x in self._blocks.items() if x.kind == "pairs"] if op == ">" else \
+                [c for c in A.columns() if c in B.columns() and c not in _CORE]
+            raise ValueError(f"relate({text!r}): name the {'pairs block' if op == '>' else 'column'} after '@' "
+                             f"({_names(names)})")
+        if op == ">":
+            if name == "overlap":
+                raise ValueError(f"relate({text!r}): overlap is written {a + ' & ' + b!r}")
+            return a, b, {"by": name}
+        holders = sum(name in x.columns() for x in (A, B))
+        if not holders:
+            raise ValueError(f"relate({text!r}): neither {a!r} nor {b!r} has a column {name!r} "
+                             f"({a!r} has {_names(A.columns())}; {b!r} has {_names(B.columns())})")
+        return a, b, ({"on": name} if holders == 2 else {"rows": name})
+
+    def _declare(self, a: str, b: str, by=None, on=None, rows=None, r=None):
+        """``((a, b) sorted, relation)`` of one relation, checked and not yet added to the cell."""
         given = [k for k, v in (("by", by), ("on", on), ("rows", rows)) if v is not None]
         if len(given) != 1:
             raise ValueError(f"relate({a!r}, {b!r}): give one of by=, on=, rows= (got {_names(given)})")
@@ -612,11 +691,7 @@ class Cell:
                                  f"(0 to {len(target) - 1}, or -1 for none)")
             name, how = rows, "rows"
             build = lambda: _by_rows(p, holder is B)                         # noqa: E731
-        slot = self._relations.setdefault(tuple(sorted((a, b))), {})
-        if name in slot:
-            raise ValueError(f"{a!r} and {b!r} are already related by {name!r}")
-        slot[name] = _Relation(a, b, name, how, build, shape)
-        return self
+        return tuple(sorted((a, b))), _Relation(a, b, name, how, build, shape)
 
     @property
     def relations(self) -> list:
@@ -667,8 +742,8 @@ class Cell:
 
     # ── chains ───────────────────────────────────────────────────────────
     def path(self, *blocks) -> "Chain":
-        """``cell.path("snps", "cre", "genes")`` is ``cell["snps"].to("cre").to("genes")``; a
-        ``(block, via)`` tuple picks the relation of a hop."""
+        """``cell.path("snps", "cre", "genes")`` is ``cell["snps"].to("cre").to("genes")``.
+        ``"block @ relation"`` or a ``(block, via)`` tuple picks the relation of a hop."""
         if not blocks:
             raise ValueError("path() needs at least one block")
         first, rest = blocks[0], blocks[1:]
@@ -722,17 +797,18 @@ class Chain(FrameTable):
     ``a & b`` is ``a.both(b)``, ``a | b`` is ``a.either(b)``, ``a - b`` is ``a.minus(b)`` and
     ``a ^ b`` is the rows of either that the other does not match."""
 
-    __slots__ = ("_cell", "_src", "_pos", "_hops", "_res")
+    __slots__ = ("_cell", "_src", "_pos", "_hops", "_res", "_via")
     __iter__ = None                                         # a chain is a table, not a sequence of rows
 
-    def __init__(self, cell: Cell, src, pos: tuple, hops: tuple):
-        self._cell, self._src, self._pos, self._hops = cell, src, pos, hops
+    def __init__(self, cell: Cell, src, pos: tuple, hops: tuple, via: tuple = (None, None)):
+        self._cell, self._src, self._pos, self._hops, self._via = cell, src, pos, hops, via
         self._res = None
 
     # ── building ─────────────────────────────────────────────────────────
     def _filtered(self, f: tuple) -> "Chain":
         last = self._pos[-1]
-        return Chain(self._cell, self._src, self._pos[:-1] + (_Pos(last.block, last.filters + (f,)),), self._hops)
+        return Chain(self._cell, self._src, self._pos[:-1] + (_Pos(last.block, last.filters + (f,)),), self._hops,
+                     self._via)
 
     @property
     def block(self) -> str:
@@ -759,27 +835,60 @@ class Chain(FrameTable):
                              f"cell.add({b.name!r}, data, key=...) or filter with where()")
         return self._filtered(("eq", {b.key: value}))
 
-    def to(self, block: str, via: Optional[str] = None, where: Optional[str] = None) -> "Chain":
+    def to(self, block, via: Optional[str] = None, where: Optional[str] = None) -> "Chain":
         """Hop to a related block: the rows linked to the current rows.
 
-        ``via`` picks the relation when the two blocks have several. ``where`` keeps the edges for
-        which an expression over the relation's edge columns holds (``"d < 1e6 and hic >= 10"``)."""
-        r, reverse = self._cell._hop(self.block, block, via)
-        return Chain(self._cell, self._src, self._pos + (_Pos(block, ()),),
-                     self._hops + ((r, reverse, _edge_filter(where)),))
+        ``block`` is a block name, ``"block @ relation"``, or a chain standing on the block, whose
+        rows the hop keeps. ``via`` picks the relation when the two blocks have several, as does
+        ``chain @ "relation"``. ``where`` keeps the edges for which an expression over the
+        relation's edge columns holds (``"d < 1e6 and hic >= 10"``)."""
+        target, via, where = self._target(block, via, where)
+        r, reverse = self._cell._hop(self.block, target, via)
+        hop = Chain(self._cell, self._src, self._pos + (_Pos(target, ()),),
+                    self._hops + ((r, reverse, _edge_filter(where)),))
+        return hop.both(block) if isinstance(block, Chain) else hop
 
     def __rshift__(self, step) -> "Chain":
-        if isinstance(step, Chain):
-            return self.to(step.block).both(step)
         if isinstance(step, tuple) and len(step) in (2, 3):
             return self.to(*step)
-        if isinstance(step, str):
+        if isinstance(step, (str, Chain)):
             return self.to(step)
-        raise TypeError(f">> takes a block name, a (block, via) or (block, via, where) tuple or a chain, "
-                        f"not {type(step).__name__}")
+        raise TypeError(f">> takes a block name, 'block @ relation', a (block, via) or (block, via, where) tuple "
+                        f"or a chain, not {type(step).__name__}")
+
+    def __matmul__(self, relation) -> "Chain":
+        """``chain @ "loops"`` names the relation a hop to this chain goes through, and
+        ``chain @ ("loops", "d < 1e6")`` adds a filter on its edge columns. It reads after ``>>``
+        and inside ``having`` / ``lacking``: ``cell.cre >> cell.promoters @ "loops"``."""
+        name, where = relation if isinstance(relation, tuple) and len(relation) == 2 else (relation, None)
+        if not isinstance(name, str):
+            raise TypeError(f"chain @ relation takes the name of a relation, or (name, edge filter), "
+                            f"not {type(relation).__name__}")
+        known = sorted({n for pair, slot in self._cell._relations.items() if self.block in pair for n in slot})
+        if name not in known:
+            raise ValueError(f"{self.block!r} has no relation named {name!r}; its relations are {_names(known)}")
+        return Chain(self._cell, self._src, self._pos, self._hops, (name, _edge_filter(where)))
+
+    def _target(self, other, via, where):
+        """(block name, via, where) of a hop or a link test: ``other`` is a block name,
+        ``"block @ relation"`` or a chain that may carry ``@ relation``."""
+        if isinstance(other, Chain):
+            tag, edge = other._via
+            for mine, theirs, what in ((via, tag, "via"), (where, edge, "where")):
+                if mine is not None and theirs is not None and mine != theirs:
+                    raise ValueError(f"{what}={mine!r} and the chain's @ {theirs!r} name two different things")
+            return other.block, (tag if via is None else via), (edge if where is None else where)
+        if not isinstance(other, str):
+            raise TypeError(f"a block name, 'block @ relation' or a chain, not {type(other).__name__}")
+        if "@" in other:
+            name, _, tag = (x.strip() for x in other.partition("@"))
+            if via is not None and via != tag:
+                raise ValueError(f"via={via!r} and {other!r} name two different relations")
+            return name, tag, where
+        return other, via, where
 
     def _link(self, other, via, where, negate: bool) -> "Chain":
-        target = other.block if isinstance(other, Chain) else other
+        target, via, where = self._target(other, via, where)
         r, reverse = self._cell._hop(self.block, target, via)
         return self._filtered(("link", r, reverse, other if isinstance(other, Chain) else None, negate,
                                _edge_filter(where)))
@@ -1138,7 +1247,8 @@ class Chain(FrameTable):
                 r, _, where = self._hops[p - 1]
                 via = f" -{r.name}{f'[{where}]' if where else ''}-> "
             steps.append(via + pos.block + "".join(f" [{show(f)}]" for f in pos.filters))
-        return f"Chain({self._cell.name}: {'(computed) ' if self._src is not None else ''}{''.join(steps)})"
+        tag = f" @ {self._via[0]}" + (f"[{self._via[1]}]" if self._via[1] else "") if self._via[0] else ""
+        return f"Chain({self._cell.name}: {'(computed) ' if self._src is not None else ''}{''.join(steps)}{tag})"
 
     def __repr__(self) -> str:
         plan = self._plan()
