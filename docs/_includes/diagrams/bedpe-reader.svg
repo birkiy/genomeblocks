@@ -1,4 +1,4 @@
-<svg class="gbd" viewBox="0 0 940 284" role="img" aria-label="Pairs.make reads a BEDPE with polars, keeps each distinct anchor interval once in P.anchors (a Loci) and stores, per loop, the rows of its two anchors in P.a and P.b, with name and score in P.cols; Architecture.make, the browser and Pairs.overlaps take that table." xmlns="http://www.w3.org/2000/svg">
+<svg class="gbd" viewBox="0 0 940 284" role="img" aria-label="Pairs.make reads a BEDPE with polars, keeps each distinct anchor interval once in P.anchors (a Loci) and stores, per loop, the rows of its two anchors in P.a and P.b, with name and score in P.cols; a Cell relation, P.anchors_overlap and P.overlaps take that table." xmlns="http://www.w3.org/2000/svg">
 <rect class="bx dark" x="20" y="30" width="262" height="224" rx="8"></rect>
 <text class="cap" x="34" y="50">LOOPS.BEDPE</text>
 <text class="ms w" x="34" y="80">chr1</text>
@@ -126,13 +126,13 @@
 <text class="s" x="560" y="218">two read-only pointers</text>
 <text class="s" x="352" y="240">is_cis, distance: once per anchor, indexed by P.a / P.b</text>
 <rect class="bx" x="762" y="30" width="170" height="54" rx="8"></rect>
-<text class="tm" x="847" y="54" text-anchor="middle">Architecture.make</text>
-<text class="s" x="847" y="70" text-anchor="middle">CREs per anchor window</text>
+<text class="tm" x="847" y="54" text-anchor="middle">cell.relate(by=…)</text>
+<text class="s" x="847" y="70" text-anchor="middle">rows joined by a loop</text>
 <polyline class="ln" points="744,140 752,140 752,57 756,57"/>
 <polygon class="hd" points="760.0,57.0 753.8,60.3 753.8,53.7"/>
 <rect class="bx" x="762" y="115" width="170" height="54" rx="8"></rect>
-<text class="tm" x="847" y="139" text-anchor="middle">browser(…)</text>
-<text class="s" x="847" y="155" text-anchor="middle">arcs from mids1 to mids2</text>
+<text class="tm" x="847" y="139" text-anchor="middle">P.anchors_overlap</text>
+<text class="s" x="847" y="155" text-anchor="middle">both ends against a Loci</text>
 <polyline class="ln" points="744,140 752,140 752,142 756,142"/>
 <polygon class="hd" points="760.0,142.0 753.8,145.3 753.8,138.7"/>
 <rect class="bx" x="762" y="200" width="170" height="54" rx="8"></rect>

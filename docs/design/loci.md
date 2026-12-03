@@ -46,15 +46,15 @@ L.shape, L.columns
 # -> ((7, 6), ['chrom', 'start', 'end', 'strand', 'name', 'score'])
 ```
 
-**The row number is the join key.** A signal cube, a motif matrix, an
-annotation vector or an `Architecture` vertex column computed from a `Loci`
-has one row per interval, in this order. Joining a result back to its
-intervals is array indexing; there is no dictionary in between.
+**The row number is the join key.** A label vector, a column a `Cell` adds
+and a `Cell` relation all name an interval of a `Loci` by its row. Joining a
+result back to its intervals is array indexing, with no dictionary in
+between.
 
 <figure class="gb-fig"><div class="gb-fig-body">
 {% include diagrams/columnar-rows.svg %}
 </div><figcaption>
-<strong>Row <em>i</em> everywhere.</strong> Row <em>i</em> of the CREs is row <em>i</em> of every label, signal and graph column, and an Architecture's edge table stores row numbers, not uids: the highlighted edge <code>(1, 4)</code> joins CRE rows 1 and 4. A <code>Genes</code> is linked the same way: its record tables <code>genes</code>, <code>transcripts</code> and <code>links</code> point by row into the interval tables <code>spans</code>, <code>tss</code> and <code>features</code>.
+<strong>Row <em>i</em> everywhere.</strong> Row <em>i</em> of the CREs is row <em>i</em> of every label, nearest-gene and signal column, and a <code>Cell</code> relation stores row numbers, not uids. The highlighted pair <code>(1, 4)</code> joins CRE rows 1 and 4 through loop l2. A <code>Genes</code> is linked the same way. Its record tables <code>genes</code>, <code>transcripts</code> and <code>links</code> point by row into the interval tables <code>spans</code>, <code>tss</code> and <code>features</code>.
 </figcaption></figure>
 
 **Chromosomes are codes.** Each table holds a `Genome`, a `names ↔ codes`
@@ -147,8 +147,8 @@ extra columns one attribute away. Setting any attribute of a view raises
 
 | Attribute | Value | Used for |
 |---|---|---|
-| `uid` | `"chr1:100-200(+)"` | equality, hashing, `L[uid]`, the index of motif matrices |
-| `center` | `(start + end) // 2` | signal windows, motif windows, loop distances |
+| `uid` | `"chr1:100-200(+)"` | equality, hashing, `L[uid]`, lookups and exports |
+| `center` | `(start + end) // 2` | `resize` windows, `sequences(fasta, r=)` windows, loop distances |
 | `row` | position in the table (`LocusView` only) | going back to the columns |
 | ordering | the `sort` key: natural chromosome order, start, end, strand | `sorted()` on `Locus` objects |
 
@@ -171,6 +171,11 @@ frame, a path, a tuple, a list) raises `TypeError` naming the reader to use:
 `Loci.make`, `Loci.from_frame` or `Loci.from_records` for a table,
 `Locus(chrom, start, end)` for one region. Conversion happens once, where a
 table is built, and it is visible in the code that builds it.
+
+`Loci.make` reads BED, narrowPeak, broadPeak, bedGraph and VCF files. The
+fourth column of a bedGraph becomes the float column `value`. A VCF record
+becomes the one base at `POS`, and `keep=` names the fixed columns and INFO
+keys to keep, with INFO keys typed by the header.
 
 The readers are lenient. `Loci.from_frame` takes pandas, polars (eager or
 lazy), pyarrow, bioframe, PyRanges, DuckDB and other frames through narwhals
@@ -209,10 +214,11 @@ check**, then re-codes the other table onto `self.genome` through a lookup
 table with one entry per chromosome (O(n)), adding the names `self.genome`
 has not seen.
 
-The naming check is one rule wherever two sets of chromosome names meet: two
-tables, a table and a region, a reader given a `genome=`, a FASTA, a bigWig, a
-`chrom_sizes`. A naming-style mismatch (`chr1` against `1`, `chrM` against
-`MT`) raises `ValueError` naming both styles and the fix,
+The naming check is one rule wherever two sets of chromosome names meet.
+That covers two tables, a table and a region, a reader given a `genome=`, a
+FASTA, a `chrom_sizes` and the bigWig reads of `Genes`. A naming-style
+mismatch (`chr1` against `1`, `chrM` against `MT`) raises `ValueError` naming
+both styles and the fix,
 `rename_chroms(mapping)`, before any name is added. Under one style, rows on
 chromosomes outside a known chromosome list (a file's names, a `chrom_sizes`,
 or the sizes `self.genome` holds) give one `UserWarning` with their count, and
@@ -336,9 +342,9 @@ row whose running maximum of ends passes `s`, with a filter.
 ## Single-region lookups
 {: .sec-green }
 
-Browsers, `Architecture.near`, `Genes.overlaps`, `Pairs.overlaps` and
-`L.overlaps(region)` ask for one window at a time. That goes through the same
-kept layers as `overlap_pairs`: per layer two bisects, stopping at the first
+`Genes.overlaps`, `Pairs.overlaps` and `L.overlaps(region)` ask for one
+window at a time. That goes through the same kept layers as
+`overlap_pairs`: per layer two bisects, stopping at the first
 layer without a hit, so a lookup costs O(log n + k) for k hits and the layers
 are built once per table. A region's chromosome is looked up by name and is
 not added to the table's `Genome`.
@@ -376,7 +382,7 @@ object as it is.
 | `to_polars()` | polars DataFrame, through Arrow | numeric columns not copied |
 | `to_pandas(uid=False)` | DataFrame with categorical `chrom` / `strand` (bioframe's column names) | yes |
 | `to_numpy()`, `to_records()` | a structured array, a list of tuples | yes |
-| `to_bed(path)`, `to_fasta(path, fasta)`, `to_bigwig(path, values)` | BED6, FASTA, bigWig files | file |
+| `to_bed(path)`, `to_fasta(path, fasta)` | BED6, FASTA files | file |
 | `save(path)` / `Loci.load(path)` | parquet via Arrow, read back on any `Genome` | file |
 
 ```python
@@ -394,9 +400,8 @@ L.save("peaks.parquet"); gb.Loci.load("peaks.parquet").equals(L, cols=True)
 
 `_table.TableMixin` derives `__arrow_c_stream__`, `__dataframe__`,
 `__narwhals_dataframe__`, `to_polars` and `shape` from `to_arrow()` alone, so
-`Genes`, `Pairs`, `Architecture`, `Atlas`, `Expression` and the motif
-`Library` get the same protocols by implementing one method. Each call builds
-a new Arrow table; nothing is cached. `__narwhals_dataframe__` is what makes
+`Genes` and `Pairs` get the same protocols by implementing one method. Each
+call builds a new Arrow table; nothing is cached. `__narwhals_dataframe__` is what makes
 altair accept the object, since altair cannot consume interchange-only
 objects.
 

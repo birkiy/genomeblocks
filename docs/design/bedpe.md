@@ -9,9 +9,8 @@ nav_order: 5
 {: .no_toc }
 
 `Pairs` is the BEDPE table: one `Loci` of distinct anchor intervals, and per
-loop the rows of its two anchors in it, plus loop columns. `bedpe` is also the
-module that streams Hi-C read-pair files into window counts without loading
-them into memory.
+loop the rows of its two anchors in it, plus loop columns. `genomeblocks.bedpe`
+holds this class only, and it is the one BEDPE reader of the package.
 {: .fs-5 .fw-300 }
 
 1. TOC
@@ -23,7 +22,7 @@ them into memory.
 <figure class="gb-fig"><div class="gb-fig-body">
 {% include diagrams/bedpe-reader.svg %}
 </div><figcaption>
-<strong>Every loop file goes through <code>Pairs.make</code>.</strong> The anchor columns are parsed with polars; the <code>2n</code> anchor ends of <code>n</code> loops are reduced to the distinct intervals with one lexsort, stored once in <code>P.anchors</code>, and each loop keeps the rows of its two anchors in <code>P.a</code> and <code>P.b</code>. Name, score and any further columns sit in <code>P.cols</code>. <code>Architecture.make</code>, the browser's arc track and <code>Pairs.overlaps</code> all take that table and never parse BEDPE themselves.
+<strong>Every loop file goes through <code>Pairs.make</code>.</strong> The anchor columns are parsed with polars; the <code>2n</code> anchor ends of <code>n</code> loops are reduced to the distinct intervals with one lexsort, stored once in <code>P.anchors</code>, and each loop keeps the rows of its two anchors in <code>P.a</code> and <code>P.b</code>. Name, score and any further columns sit in <code>P.cols</code>. A <code>Cell</code> relation takes that table and never parses BEDPE itself, and <code>P.anchors_overlap</code> and <code>P.overlaps</code> select loops through its anchors.
 </figcaption></figure>
 
 | Attribute | What it holds |
@@ -118,87 +117,36 @@ P.take([0, 3]).anchors is P.anchors
 ## Who consumes a Pairs
 {: .sec-purple }
 
-- **`Architecture.make(loci, bedpe)`** takes a `Pairs` (or reads a BEDPE or
-  Parquet path into one), re-codes the anchors onto the CREs' `Genome`, puts
-  one window of `±r` around each distinct anchor midpoint, lists the CREs in
-  every window with one pair-listing pass, and crosses the CREs of the two
-  windows of each loop; see [Architecture]({{ '/design/architecture/' | relative_url }}).
-- **The loop callers** (`fithichip`, `maps`, `mustache`, `hiccups`) build
-  their tables the other way round: one `Loci` of the matrix bins their pixels
-  use, and the bin rows as `a` / `b`.
-- **`browser`, `View`, `igv_html`** draw cis loops of the shown chromosome as
-  arcs between `mids1` and `mids2`, line width following `score`.
+- **A `Cell` relation.** `cell.relate(a, b, by="loops")` joins a row of `a`
+  to a row of `b` when one end of a loop overlaps each. The overlaps run once
+  against `P.anchors`, and the loops are crossed through `P.a` and `P.b` in
+  both orientations. A loop joins two rows once, and each pair of rows
+  carries the sum of every numeric loop column and the loop count `n`. See
+  the [Cell guide]({{ '/guide/cell/' | relative_url }}).
+- **`P.bin_size()`** reads the bin size of the matrix the loops were called
+  on from the anchors. It is the most common anchor width, or, for anchors of
+  1 or 2 bp, the most common gap between anchor centres.
 
 ```python
-A = gb.Architecture.make(cre, P, r=100, verbose=False)
-A2 = gb.Architecture.make(cre, "loops.bedpe", r=100, verbose=False)
-list(A) == list(A2)
-# -> True
-```
-
-## Counting read pairs in windows
-{: .sec-purple }
-
-<figure class="gb-fig"><div class="gb-fig-body">
-{% include diagrams/bedpe-count.svg %}
-</div><figcaption>
-<strong>One sorted key, one binary search per read end.</strong> Every window is placed on a single genome-wide key, <code>chromosome rank · 2⁴⁰ + start</code>, and the keys are sorted once. The pairs file is read in polars batches; the chromosome names of a batch are mapped to codes with one dictionary lookup over the column, and the naming check runs only when a batch brings a name not seen before. Each read end is then found with one <code>searchsorted</code>, and the hits are summed per window and partner chromosome.
-</figcaption></figure>
-
-- **Formats.** HiC-Pro `allValidPairs`, 4DN `.pairs` and Juicer medium are
-  recognised from the first data line (`format="auto"`), and `columns=(c1,
-  p1, c2, p2)` reads any other layout. `read_pairs_chunks` yields polars
-  frames of `chrom1, pos1, chrom2, pos2` with string chromosomes, `chunksize`
-  rows at a time, so memory stays flat whatever the file size.
-- **`count_pairs(windows, pairs)`** returns one row per window (aligned to the
-  input rows: `chrom, start, end, uid`) and one column per partner
-  chromosome with at least one contact, or a single `count` column with
-  `target_chrom=`. Each read end is counted once for its window under the
-  other end's chromosome, so a cis pair with both ends in windows adds two
-  counts.
-- **`count_pairs_2d(windows, pairs, loci_b=None)`** returns a sparse CSR matrix
-  of window × window counts, symmetric when `loci_b` is omitted. Both
-  orientations of every pair are counted, so a pair inside one window adds 2
-  to its diagonal cell. `pair_2d_block` slices one chromosome pair as a dense
-  block with its windows, `pair_2d_to_frame` flattens the non-zero cells.
-- **Windows** must not overlap within a chromosome: overlapping windows raise
-  a `ValueError` before the file is read (tiles from `Loci.tile_genome` never
-  overlap). Gaps are fine; a read end in a gap is not counted.
-- **Names.** The windows meet the file's chromosome names through the naming
-  check, batch by batch: another naming style raises, and windows on
-  chromosomes the file never names give one warning once the file is read.
-
-```python
-W = gb.Loci.from_records([("chr1", s, s + 1000) for s in range(0, 10_000, 2000)] + [("chr2", 0, 5000)])
-df = W.count_pairs("contacts.allValidPairs", verbose=False)
-df
-# ->   chrom  start   end                uid  chr1  chr2
-# -> 0  chr1      0  1000     chr1:0-1000(.)    35     9
-# -> 1  chr1   2000  3000  chr1:2000-3000(.)    31    12
-# -> 2  chr1   4000  5000  chr1:4000-5000(.)    17     7
-# -> 3  chr1   6000  7000  chr1:6000-7000(.)    25     9
-# -> 4  chr1   8000  9000  chr1:8000-9000(.)    38    15
-# -> 5  chr2      0  5000     chr2:0-5000(.)    76   161
-
-from genomeblocks import bedpe
-M = bedpe.count_pairs_2d(W, "contacts.allValidPairs", verbose=False)
-type(M).__name__, M.shape, M.nnz, bool((M.toarray() == M.toarray().T).all())
-# -> ('csr_matrix', (6, 6), 31, True)
+cell = gb.Cell("demo")
+cell["cre"] = cre
+cell["loops"] = P
+cell.relate("cre", "cre", by="loops")
+cell["cre"].having("cre").rows(), cell["cre"].lacking("cre").rows()
+# -> (array([0, 1, 2, 4, 5, 6]), array([3]))
+cell["cre"].to("cre").count(by="cre").collect()["count"].tolist()
+# -> [2, 1, 1, 0, 1, 2, 1]
+P.bin_size()
+# -> 200
 ```
 
 ## Costs
 {: .sec-purple }
 
-- **`Pairs.make`:** one pass of the polars reader, two `encode` calls, one
-  filter, one lexsort over the `2n` anchor ends.
+- **`Pairs.make`:** one pass of the polars reader, one `encode` call over
+  both chromosome columns, one filter, one lexsort over the `2n` anchor ends.
 - **Selections:** one `overlap_any` call on the distinct anchors per
   selection, then two index operations; `P.overlaps` reads the anchors'
   cached lookup layers like any `Loci`.
-- **`count_pairs`:** per batch, one dictionary lookup per chromosome column,
-  two `searchsorted` over the window keys (one per end) and one scatter-add
-  into a windows × partner-chromosome table (a `bincount` with
-  `target_chrom`); the pairs file is streamed once. `count_pairs_2d` replaces
-  the table by a `unique` on `(row, col)` keys per batch and sums the
-  batches' COO triplets at the end.
 
 Measured numbers are on the [Benchmarks]({{ '/benchmarks/' | relative_url }}) page.

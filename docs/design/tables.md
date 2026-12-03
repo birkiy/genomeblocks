@@ -9,8 +9,8 @@ permalink: /design/tables/
 # Tables
 {: .no_toc }
 
-genomeblocks stores CREs, genes, loops, the contact graph and the enrichment
-index as numpy tables that share one `Genome` and line up by row. Every table
+genomeblocks stores intervals, genes and loops as numpy tables that share one
+`Genome` and line up by row. Every table
 holds each interval once, and every array it holds is read-only. A single row
 appears as a `Locus` when you look at it; whole-set work runs on the columns,
 on what each table keeps for it.
@@ -26,11 +26,9 @@ g     = gb.Genome.from_sizes("genome.chrom.sizes")      # one Genome for every t
 cre   = gb.Loci.make("peaks.bed", keep=True, genome=g)  # sorted, one interval per row
 genes = gb.Genes.make("genes.gtf", genome=g)            # records pointing to interval tables
 P     = gb.Pairs.make("loops.bedpe", genome=g)          # loops pointing to one anchor table
-A     = gb.Architecture.make(cre, P, r=100, verbose=False)
-A.components();                                         # a vertex column, A.vp["component"]
-cre.genome is genes.spans.genome is P.genome is A.loci.genome
+cre.genome is genes.spans.genome is P.genome
 # -> True
-cre.save("cre.parquet"); A.save("arch/")                # parquet, readable from polars or R
+cre.save("cre.parquet"); genes.save("genes/")           # parquet, readable from polars or R
 ```
 
 ## Tables that line up by row
@@ -39,7 +37,7 @@ cre.save("cre.parquet"); A.save("arch/")                # parquet, readable from
 <figure class="gb-fig"><div class="gb-fig-body">
 {% include diagrams/columnar-rows.svg %}
 </div><figcaption>
-<strong>The row number is the join key.</strong> Row <em>i</em> of the CREs is row <em>i</em> of every label, signal and graph column, and the Architecture's edge table stores row numbers, not uids. Joining a result back to its CREs is array indexing, with no dictionary in between. A <code>Genes</code> is six tables linked the same way: the record tables <code>genes</code>, <code>transcripts</code> and <code>links</code> point by row to each other and into the interval tables <code>spans</code>, <code>tss</code> and <code>features</code>.
+<strong>The row number is the join key.</strong> Row <em>i</em> of the CREs is row <em>i</em> of every label, nearest-gene and signal column, and a <code>Cell</code> relation stores pairs of row numbers, not uids. Joining a result back to its CREs is array indexing, with no dictionary in between. A <code>Genes</code> is six tables linked the same way. The record tables <code>genes</code>, <code>transcripts</code> and <code>links</code> point by row to each other and into the interval tables <code>spans</code>, <code>tss</code> and <code>features</code>.
 </figcaption></figure>
 
 ### Columns and codes
@@ -83,9 +81,10 @@ number, the shape described in [Tables of tables](#tables-of-tables).
 
 ### Read-only arrays, replaced columns
 
-Every array a table holds is a numpy array with `writeable=False`: the four
-coordinate columns, every extra column, and the pointer and property columns
-of `Genes`, `Pairs` and `Architecture`. Writing into one raises numpy's
+Every array a table holds is a numpy array with `writeable=False`. That is
+the four coordinate columns, every extra column, the pointer and record
+columns of `Genes`, and the anchor rows and loop columns of `Pairs`. Writing
+into one raises numpy's
 `ValueError: assignment destination is read-only`. Columns are replaced,
 never edited: `L["x"] = arr` adds or replaces a column of that table only;
 an input that is already read-only is shared, any other is copied once and
@@ -121,8 +120,8 @@ first. `Loci.make` sorts into genome order; the rows of one chromosome are
 A `Genome` maps chromosome names to integer codes and holds sizes when it
 knows them. Codes are append-only: a new name gets the next free code and
 existing codes never change. Tables made from one another (`take`, `slop`,
-`merge`, an Architecture's vertices, a `Genes`' interval tables, a `Pairs`'
-anchors) hold the same `Genome` object, so their codes are directly
+`merge`, a `Genes`' interval tables, a `Pairs`' anchors) hold the same
+`Genome` object, so their codes are directly
 comparable. A table's `genome` has no setter: its codes point into that
 object's names for the table's life.
 
@@ -172,11 +171,11 @@ Each `Loci` keeps, built on first use: its start order (when it is not sorted
 already), its starts and ends on that axis, whether it is nested (some row
 lies inside an earlier one), and its layers (rows split so that starts and
 ends both ascend within a layer). Pair listing reads one table as runs of its
-layers or by the two-case rank kernel, with no dependence on the longest row;
-single-region lookups (`overlap_rows`, `Genes.overlaps`, `Pairs.overlaps`,
-`Architecture.near`, the viewer windows) read the layers with two bisects
-per layer. The arrays are read-only, so none of it goes stale. The kernels
-are described on [Design: Loci & Locus]({{ '/design/loci/' | relative_url }}#the-numpy-kernels).
+layers or by the two-case rank kernel, with no dependence on the longest row.
+Single-region lookups (`overlap_rows`, `Genes.overlaps`, `Pairs.overlaps`)
+read the layers with two bisects per layer. The arrays are read-only, so none
+of it goes stale. The kernels are described on
+[Design: Loci & Locus]({{ '/design/loci/' | relative_url }}#the-numpy-kernels).
 
 ## Tables of tables
 {: .sec-green }
@@ -212,51 +211,43 @@ P.a, P.b                       # -> (array([0, 2, 1, 5]), array([3, 4, 5, 6]))
 m = P.anchors.overlap_any(cre); m[P.a] & m[P.b]      # -> array([ True,  True,  True,  True])
 ```
 
-**`Architecture`** is the CRE `Loci` (vertex *i* = row *i*, vertex columns in
-`A.vp`) plus an edge table: `src`, `tgt` (int32, `src < tgt`) and float edge
-columns in `A.ep` (`w`, `d`, ...). Edges are stored in canonical order: cis
-edges in one block per chromosome, in natural chromosome order, then every
-trans edge in a final block, sorted by `(src, tgt)` within a block.
-`A.chrom(c)`, `A.cis` and `A.trans` slice those blocks and share memory with
-the full graph; the arrays are read-only, so a view cannot change it. A new
-edge column is assigned whole (`A.ep["x"] = values`).
+**A `Cell` relation** joins the rows of two blocks the same way. It holds
+the distinct pairs `(row of a, row of b)`, and a relation through a `Pairs`
+block also holds the loop columns summed per pair and the loop count `n`. It
+is built on first use and walked in either direction as a sparse matrix.
 
 ```python
-A                              # -> Architecture(name='Skeleton', loci=6, links=4 [3 cis · 1 trans], edge_props=[w, d], vertex_props=[component])
-A.src, A.tgt                   # -> (array([0, 1, 5, 0], dtype=int32), array([2, 4, 6, 5], dtype=int32))
-c1 = A.chrom("chr1")
-np.shares_memory(A.src, c1.src), A.cis.n_links, A.trans.n_links      # -> (True, 3, 1)
-c1.ep["w"][0] = 50.0           # -> ValueError: assignment destination is read-only
+cell = gb.Cell("demo")
+cell["cre"] = cre
+cell["loops"] = P
+cell.relate("cre", "cre", by="loops")
+cell["cre"].where("name == 'p1'").to("cre").paths()
+# ->    cre  loops.score  loops.n  cre_2
+#    0    0          5.0        1      2
+#    1    0          1.0        1      5
 ```
 
-<figure class="gb-fig"><div class="gb-fig-body">
-{% include diagrams/columnar-edges.svg %}
-</div><figcaption>
-<strong>Views are slices, not copies.</strong> Edges are kept sorted so each chromosome's cis edges form one contiguous block, in natural chromosome order, and every trans edge sits in a final block. <code>A.chrom("chr2")</code>, <code>A.cis</code> and <code>A.trans</code> are slices of the same read-only arrays, so writing into an edge column through a view raises <code>ValueError</code> and no view can change the graph. <code>A.neighbors</code> reads one adjacency over every edge, trans partners included; <code>A.graph()</code> builds the graph-tool graph once and keeps it; <code>A.save</code> writes the vertex and edge tables as parquet.
-</figcaption></figure>
-
-See [Design: genes]({{ '/design/genes/' | relative_url }}),
-[Design: BEDPE]({{ '/design/bedpe/' | relative_url }}) and
-[Design: architecture]({{ '/design/architecture/' | relative_url }}) for each.
+See [Design: genes]({{ '/design/genes/' | relative_url }}) and
+[Design: BEDPE]({{ '/design/bedpe/' | relative_url }}) for each table.
 
 ## Save and load as parquet
 {: .sec-purple }
 
-`Loci.save`, `Pairs.save` and `Atlas.save` write single parquet files.
-`A.save(path)` writes a directory: `vertices.parquet` (the `Loci` columns plus
-`vp:<name>` for each vertex column), `edges.parquet` (`src`, `tgt`,
-`ep:<name>` for each edge column) and `meta.json`. `Genes.save` writes one
-parquet file per table and `meta.json`. Everything is plain parquet:
+`Loci.save` and `Pairs.save` write single parquet files. `Genes.save(path)`
+writes a directory with one parquet file per table and `meta.json`.
+Everything is plain parquet.
 
 ```python
 import os
 import pyarrow.parquet as pq, polars as pl
-sorted(os.listdir("arch/"))   # -> ['edges.parquet', 'meta.json', 'vertices.parquet']
-pq.read_table("arch/edges.parquet").schema.names      # -> ['src', 'tgt', 'ep:w', 'ep:d']
-pq.read_table("arch/vertices.parquet").schema.names   # -> ['chrom', 'start', 'end', 'strand', 'name', 'score', 'vp:component']
+sorted(os.listdir("genes/"))
+# -> ['features.parquet', 'genes.parquet', 'links.parquet', 'meta.json', 'spans.parquet', 'transcripts.parquet', 'tss.parquet']
+pq.read_table("genes/transcripts.parquet").schema.names
+# -> ['transcript_id', 'gene', 'span', 'tss']
 dict(pl.read_parquet("cre.parquet").schema)
 # -> {'chrom': Categorical, 'start': Int64, 'end': Int64, 'strand': Categorical, 'name': String, 'score': Float64}
-B = gb.Architecture.load("arch/")                     # same edges, vp['component'] back
+gb.Genes.load("genes/", genome=g).spans.genome is g
+# -> True
 ```
 
 `load(path, genome=g)` reads a table back onto a `Genome` of your choice;
@@ -267,9 +258,9 @@ with none, it gets its own. A `Loci` file holds no repeated interval, so
 {: .sec-navy }
 
 A `Loci` of a million rows is about 21 MB (four columns), plus 16–24 MB for
-what it keeps for interval work once used; an edge table is 8 bytes per edge
-plus 8 per edge column. Views cost two integers. Everything that touches a
-whole table is a numpy pass, a sort or a `searchsorted`; the only
-Python-level loops are the writers of text formats. The
-[Benchmarks]({{ '/benchmarks/' | relative_url }}) page measures each piece
-against the tools people would otherwise use.
+what it keeps for interval work once used. A loop of a `Pairs` costs 16 bytes
+for its two anchor rows, plus its columns. Everything that touches a whole
+table is a numpy pass, a sort or a `searchsorted`. The Python-level loops are
+the writers of text formats and the bigWig reads, which make one call per
+interval and file. The [Benchmarks]({{ '/benchmarks/' | relative_url }}) page
+measures each piece against the tools people would otherwise use.

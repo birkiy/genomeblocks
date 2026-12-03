@@ -148,9 +148,10 @@ P.take(np.unique(G.tss)).to_records()           # the gene starts' windows
 ```
 
 `promoter_signal(bigwigs, r=, agg=, pick=)` reads each distinct start window it
-needs once, through one `Loci.signal(..., n_bins=1, span=True)` call, and
-indexes per gene from the per-window values. `pick="max"` takes, per track,
-the transcript whose window is highest; `pick="gene"` the gene's own start.
+needs once per bigWig through pybigtools, and indexes per gene from the
+per-window values. A window without data reads 0. `pick="max"` takes, per
+track, the transcript whose window is highest. `pick="gene"` takes the gene's
+own start.
 
 ## Finding genes
 {: .sec-navy }
@@ -238,9 +239,9 @@ their count.
 1. the start windows of all transcripts are rows of `promoters(r)`, and one
    `overlap_any` against the peaks (a `Loci`, or a list of `Loci` merged)
    gives the candidates;
-2. with `bw`, the distinct candidate windows are scored by one `Loci.signal`
-   call (the highest value over the bigWigs), and the support rule is applied
-   with a `maximum.at` per gene;
+2. with `bw`, each distinct candidate window is read once per bigWig and
+   scored by its highest value over the bigWigs. The support rule is then
+   applied with a `maximum.at` per gene.
 3. the winner per gene is the first row of a `lexsort` on (gene, −length,
    −score, transcript id), or (gene, −score, −length, ...) for
    `rank="signal"`; genes with no supported isoform fall back to all of
@@ -267,8 +268,7 @@ S.representative(), S.representative(canonical=False)
 ```
 
 `representative()` (canonical when selected, else the longest, `-1` for a
-gene without transcripts) is what `to_bed12`, the browser's collapsed gene
-track, `View` and `igv_html` draw.
+gene without transcripts) is what `to_bed12` writes.
 
 ## Exports and persistence
 {: .sec-navy }
@@ -306,8 +306,8 @@ pl.DataFrame(S).shape
 - **Gene windows** (`overlaps` with a region) read the kept layers of `spans`:
   a few bisects per layer, so one long gene body does not widen every lookup.
 - **Isoform selection** is one `overlap_any` over the distinct transcript
-  starts plus one bigWig summary per distinct candidate window when `bw` is
-  given.
+  starts plus one bigWig summary per distinct candidate window and bigWig
+  when `bw` is given.
 - **Memory:** intervals shared by records are stored once; a record costs its
   pointer columns (8 bytes each) and its id columns (object arrays).
 

@@ -1,31 +1,26 @@
-<svg class="gbd" viewBox="0 0 900 432" role="img" aria-label="Every table describing the CREs is aligned by row, and the Architecture&#x27;s edges store row numbers, so joins are array indexing; a Genes is three record tables that point by row into three interval tables." xmlns="http://www.w3.org/2000/svg">
-<text class="cap" x="20" y="24">ARCHITECTURE EDGES</text>
-<text class="s" x="28" y="48">src</text>
-<text class="s" x="62" y="48">tgt</text>
-<text class="s" x="96" y="48">w</text>
-<text class="s" x="126" y="48">d</text>
+<svg class="gbd" viewBox="0 0 900 432" role="img" aria-label="Every column describing the CREs is aligned by row, and a Cell relation stores pairs of row numbers, so joins are array indexing; a Genes is three record tables that point by row into three interval tables." xmlns="http://www.w3.org/2000/svg">
+<text class="cap" x="20" y="24">CELL RELATION · cre BY loops</text>
+<text class="s" x="28" y="48">i</text>
+<text class="s" x="62" y="48">j</text>
+<text class="s" x="96" y="48">score</text>
 <rect class="bx" x="20" y="62" width="160" height="20" rx="3"></rect>
 <text class="m" x="28" y="76">0</text>
 <text class="m" x="62" y="76">2</text>
 <text class="m" x="96" y="76">5</text>
-<text class="m" x="126" y="76">4,000</text>
-<rect class="bx hl" x="20" y="86" width="160" height="20" rx="3"></rect>
-<text class="m" x="28" y="100">1</text>
-<text class="m" x="62" y="100">4</text>
-<text class="m" x="96" y="100">3</text>
-<text class="m" x="126" y="100">9,000</text>
-<rect class="bx" x="20" y="110" width="160" height="20" rx="3"></rect>
-<text class="m" x="28" y="124">5</text>
-<text class="m" x="62" y="124">6</text>
-<text class="m" x="96" y="124">4</text>
-<text class="m" x="126" y="124">4,500</text>
+<rect class="bx" x="20" y="86" width="160" height="20" rx="3"></rect>
+<text class="m" x="28" y="100">0</text>
+<text class="m" x="62" y="100">5</text>
+<text class="m" x="96" y="100">1</text>
+<rect class="bx hl" x="20" y="110" width="160" height="20" rx="3"></rect>
+<text class="m" x="28" y="124">1</text>
+<text class="m" x="62" y="124">4</text>
+<text class="m" x="96" y="124">3</text>
 <rect class="bx" x="20" y="134" width="160" height="20" rx="3"></rect>
-<text class="m" x="28" y="148">0</text>
-<text class="m" x="62" y="148">5</text>
+<text class="m" x="28" y="148">5</text>
+<text class="m" x="62" y="148">6</text>
 <text class="m" x="96" y="148">2</text>
-<text class="m" x="126" y="148">inf</text>
-<text class="s" x="20" y="172">src and tgt are row numbers:</text>
-<text class="s" x="20" y="186">no uid → vertex lookup</text>
+<text class="s" x="20" y="172">i and j are row numbers:</text>
+<text class="s" x="20" y="186">no uid → row lookup</text>
 <text class="cap" x="262" y="24">LOCI (CREs)</text>
 <text class="s" x="268" y="48">row</text>
 <text class="s" x="302" y="48">code</text>
@@ -78,92 +73,43 @@
 <text class="ms" x="502" y="124">chr1</text>
 <polyline class="ln faint" points="490,184 496,184 496,224 490,224"/>
 <text class="ms" x="502" y="208">chr2</text>
-<path class="ln navy" d="M182,96 C222,96 222,96 256,96"/>
+<path class="ln navy" d="M182,120 C222,120 222,96 256,96"/>
 <polygon class="hd navy" points="260.0,96.0 254.7,98.8 254.7,93.2"/>
-<path class="ln navy" d="M182,96 C222,96 222,168 256,168"/>
+<path class="ln navy" d="M182,120 C222,120 222,168 256,168"/>
 <polygon class="hd navy" points="260.0,168.0 254.7,170.8 254.7,165.2"/>
-<text class="cap" x="566" y="24">SAME ROWS: VERTEX COLUMNS · SIGNAL</text>
-<text class="s" x="570" y="48">annot</text>
-<text class="s" x="666" y="48">gene</text>
-<text class="s" x="720" y="48">strength</text>
-<rect class="bx" x="566" y="62" width="206" height="20" rx="3"></rect>
+<text class="cap" x="566" y="24">SAME ROWS: COLUMNS OF THE CREs</text>
+<text class="s" x="570" y="48">label</text>
+<text class="s" x="674" y="48">gene</text>
+<text class="s" x="742" y="48">h3k27ac</text>
+<rect class="bx" x="566" y="62" width="236" height="20" rx="3"></rect>
 <text class="m" x="570" y="76">Promoter-TSS</text>
-<text class="m" x="666" y="76">GENE_A</text>
-<text class="m" x="738" y="76">7</text>
-<rect class="iv fl" x="780" y="65" width="8" height="14" rx="1"></rect>
-<rect class="iv fl" x="790" y="65" width="8" height="14" rx="1"></rect>
-<rect class="iv fn" x="800" y="65" width="8" height="14" rx="1"></rect>
-<rect class="iv fn" x="810" y="65" width="8" height="14" rx="1"></rect>
-<rect class="iv fn" x="820" y="65" width="8" height="14" rx="1"></rect>
-<rect class="iv fl" x="830" y="65" width="8" height="14" rx="1"></rect>
-<rect class="iv fl" x="840" y="65" width="8" height="14" rx="1"></rect>
-<rect class="bx hl" x="566" y="86" width="206" height="20" rx="3"></rect>
+<text class="m" x="674" y="76">GENE_A</text>
+<text class="m" x="742" y="76">8.88</text>
+<rect class="bx hl" x="566" y="86" width="236" height="20" rx="3"></rect>
 <text class="m" x="570" y="100">Promoter-TSS</text>
-<text class="m" x="666" y="100">GENE_A</text>
-<text class="m" x="738" y="100">3</text>
-<rect class="iv fl" x="780" y="89" width="8" height="14" rx="1"></rect>
-<rect class="iv fl" x="790" y="89" width="8" height="14" rx="1"></rect>
-<rect class="iv fn" x="800" y="89" width="8" height="14" rx="1"></rect>
-<rect class="iv fn" x="810" y="89" width="8" height="14" rx="1"></rect>
-<rect class="iv fn" x="820" y="89" width="8" height="14" rx="1"></rect>
-<rect class="iv fl" x="830" y="89" width="8" height="14" rx="1"></rect>
-<rect class="iv fl" x="840" y="89" width="8" height="14" rx="1"></rect>
-<rect class="bx" x="566" y="110" width="206" height="20" rx="3"></rect>
+<text class="m" x="674" y="100">GENE_A</text>
+<text class="m" x="742" y="100">3.03</text>
+<rect class="bx" x="566" y="110" width="236" height="20" rx="3"></rect>
 <text class="m" x="570" y="124">3UTR</text>
-<text class="m" x="666" y="124">GENE_A</text>
-<text class="m" x="738" y="124">5</text>
-<rect class="iv fl" x="780" y="113" width="8" height="14" rx="1"></rect>
-<rect class="iv fl" x="790" y="113" width="8" height="14" rx="1"></rect>
-<rect class="iv fn" x="800" y="113" width="8" height="14" rx="1"></rect>
-<rect class="iv fn" x="810" y="113" width="8" height="14" rx="1"></rect>
-<rect class="iv fn" x="820" y="113" width="8" height="14" rx="1"></rect>
-<rect class="iv fl" x="830" y="113" width="8" height="14" rx="1"></rect>
-<rect class="iv fl" x="840" y="113" width="8" height="14" rx="1"></rect>
-<rect class="bx" x="566" y="134" width="206" height="20" rx="3"></rect>
+<text class="m" x="674" y="124">GENE_A</text>
+<text class="m" x="742" y="124">8.29</text>
+<rect class="bx" x="566" y="134" width="236" height="20" rx="3"></rect>
 <text class="m" x="570" y="148">Promoter-TSS</text>
-<text class="m" x="666" y="148">GENE_B</text>
-<text class="m" x="738" y="148">0</text>
-<rect class="iv fl" x="780" y="137" width="8" height="14" rx="1"></rect>
-<rect class="iv fl" x="790" y="137" width="8" height="14" rx="1"></rect>
-<rect class="iv fn" x="800" y="137" width="8" height="14" rx="1"></rect>
-<rect class="iv fn" x="810" y="137" width="8" height="14" rx="1"></rect>
-<rect class="iv fn" x="820" y="137" width="8" height="14" rx="1"></rect>
-<rect class="iv fl" x="830" y="137" width="8" height="14" rx="1"></rect>
-<rect class="iv fl" x="840" y="137" width="8" height="14" rx="1"></rect>
-<rect class="bx hl" x="566" y="158" width="206" height="20" rx="3"></rect>
+<text class="m" x="674" y="148">GENE_B</text>
+<text class="m" x="742" y="148">5.32</text>
+<rect class="bx hl" x="566" y="158" width="236" height="20" rx="3"></rect>
 <text class="m" x="570" y="172">Promoter-TSS</text>
-<text class="m" x="666" y="172">GENE_B</text>
-<text class="m" x="738" y="172">3</text>
-<rect class="iv fl" x="780" y="161" width="8" height="14" rx="1"></rect>
-<rect class="iv fl" x="790" y="161" width="8" height="14" rx="1"></rect>
-<rect class="iv fn" x="800" y="161" width="8" height="14" rx="1"></rect>
-<rect class="iv fn" x="810" y="161" width="8" height="14" rx="1"></rect>
-<rect class="iv fn" x="820" y="161" width="8" height="14" rx="1"></rect>
-<rect class="iv fl" x="830" y="161" width="8" height="14" rx="1"></rect>
-<rect class="iv fl" x="840" y="161" width="8" height="14" rx="1"></rect>
-<rect class="bx" x="566" y="182" width="206" height="20" rx="3"></rect>
+<text class="m" x="674" y="172">GENE_B</text>
+<text class="m" x="742" y="172">7.06</text>
+<rect class="bx" x="566" y="182" width="236" height="20" rx="3"></rect>
 <text class="m" x="570" y="196">Intergenic</text>
-<text class="m" x="666" y="196">GENE_A</text>
-<text class="m" x="738" y="196">6</text>
-<rect class="iv fl" x="780" y="185" width="8" height="14" rx="1"></rect>
-<rect class="iv fl" x="790" y="185" width="8" height="14" rx="1"></rect>
-<rect class="iv fl" x="800" y="185" width="8" height="14" rx="1"></rect>
-<rect class="iv fl" x="810" y="185" width="8" height="14" rx="1"></rect>
-<rect class="iv fl" x="820" y="185" width="8" height="14" rx="1"></rect>
-<rect class="iv fl" x="830" y="185" width="8" height="14" rx="1"></rect>
-<rect class="iv fl" x="840" y="185" width="8" height="14" rx="1"></rect>
-<rect class="bx" x="566" y="206" width="206" height="20" rx="3"></rect>
+<text class="m" x="674" y="196">GENE_C</text>
+<text class="m" x="742" y="196">NaN</text>
+<rect class="bx" x="566" y="206" width="236" height="20" rx="3"></rect>
 <text class="m" x="570" y="220">Intergenic</text>
-<text class="m" x="666" y="220">—</text>
-<text class="m" x="738" y="220">4</text>
-<rect class="iv fl" x="780" y="209" width="8" height="14" rx="1"></rect>
-<rect class="iv fl" x="790" y="209" width="8" height="14" rx="1"></rect>
-<rect class="iv fl" x="800" y="209" width="8" height="14" rx="1"></rect>
-<rect class="iv fl" x="810" y="209" width="8" height="14" rx="1"></rect>
-<rect class="iv fl" x="820" y="209" width="8" height="14" rx="1"></rect>
-<rect class="iv fl" x="830" y="209" width="8" height="14" rx="1"></rect>
-<rect class="iv fl" x="840" y="209" width="8" height="14" rx="1"></rect>
-<text class="ms" x="814" y="48" text-anchor="middle">cube[i]</text>
+<text class="m" x="674" y="220">GENE_C</text>
+<text class="m" x="742" y="220">NaN</text>
+<text class="s" x="566" y="242">genes.labels · genes.nearest · cell.measure</text>
 <text class="cap" x="20" y="268">GENES · RECORD TABLES POINT BY ROW INTO INTERVAL TABLES</text>
 <rect class="bx navy" x="20" y="280" width="240" height="44" rx="8"></rect>
 <text class="tm" x="140" y="299" text-anchor="middle">genes</text>
