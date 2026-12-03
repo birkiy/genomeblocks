@@ -45,6 +45,7 @@ because a test skips when its library is missing. The repository's
 | `test_bedpe.py` | `Pairs` from BEDPE files: columns, header lines, frame round trips, filters and overlaps |
 | `test_bigwig_handle.py` | `PyBigToolsHandle` and `open_bigwig`: values and binned statistics under the bin rule, against the fixture records |
 | `test_fasta_sources.py` | `open_fasta`, `IndexedSource`, `MemorySource` and `read_fasta` against a plain-string parse of the fixture FASTA |
-| `test_cell.py` | `Cell`: blocks, relations and chains, checked against joins written out by hand |
+| `test_cell.py` | `Cell`: blocks, relations and chains, checked against joins written out by hand. A chain as a table, and the set operators |
+| `test_contacts.py` | contact matrices in a `Cell`: the cooler reader and writer against a dense numpy matrix and against the cooler library, `measure` on relations and on pairs, edge columns and edge filters, the anchor window `r=`, `edges` / `matrix`, and the functions of `genomeblocks.contacts` |
 | `test_functional.py` | end to end: files become blocks, blocks are related once, questions are chains |
 | `test_docs.py` | the code blocks of the README, the landing page, the quickstart, the concepts page and the Cell guide run, and the concept reads the same in the README, the landing page and the package docstring |
