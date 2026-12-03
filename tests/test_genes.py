@@ -1104,14 +1104,6 @@ def test_promoter_signal_mean_default(G, bw_a):
     assert tr[:, 0].tolist() == [1, 3, 5, 6, -1, -1]                # BETA: TB1 (4.0) beats TB2 (2.0)
 
 
-def test_promoter_signal_progress_and_workers(G, bw_a, bw_b):
-    calls = []
-    v1, t1 = G.promoter_signal([bw_a, bw_b], r=R, agg="max", workers=1, progress=lambda d, t: calls.append((d, t)))
-    assert calls and calls[-1][0] == calls[-1][1] > 0
-    v2, t2 = G.promoter_signal([bw_a, bw_b], r=R, agg="max", workers=2)
-    assert v1.tolist() == v2.tolist() and t1.tolist() == t2.tolist()
-
-
 def test_promoter_signal_errors_and_missing_chromosome(G, bw_a, tmp_path):
     with pytest.raises(ValueError):
         G.promoter_signal(bw_a, r=R, pick="best")

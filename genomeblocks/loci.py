@@ -6,9 +6,8 @@
     strands  int8    0 '.', 1 '+', 2 '-'
     cols     Props   any other columns (name, score, gene_name, ...), aligned to the rows
 
-The row number is the join key: a signal cube, a motif matrix, an annotation
-vector or an Architecture vertex column computed from these loci has one row
-per locus, in this order. A table holds each interval ``(chrom, start, end,
+The row number is the key: a column, a relation of a Cell or a pointer held
+by a record names an interval by its row. A table holds each interval ``(chrom, start, end,
 strand)`` once, so a ``uid`` names exactly one row, and every array it holds is
 read-only: coordinates and columns are replaced by building a new table or a
 new column, never edited, so tables share arrays freely. ``L[i]`` hands out a
@@ -974,13 +973,6 @@ class Loci(TableMixin):
         return list(zip(self.chroms.tolist(), self._starts.tolist(), self._ends.tolist(),
                         STRANDS[self._strands].tolist()))
 
-    def to_bigwig(self, path: str, values, *, chrom_sizes=None) -> str:
-        """Write one value per row as a bigWig: ``values`` is a column name or an array aligned to the
-        rows (NaN rows are left out; overlapping rows raise). ``chrom_sizes`` defaults to the sizes this
-        table's Genome knows. See :func:`genomeblocks.signal.write_bigwig`."""
-        from .signal import write_bigwig
-        return write_bigwig(self, path, values, chrom_sizes=chrom_sizes)
-
     def to_bed(self, path: Optional[str] = None, *, name: Optional[str] = None,
                score: Optional[str] = None):
         """BED6 text (written to ``path`` when given): name = ``cols[name]`` or the uid."""
@@ -999,50 +991,6 @@ class Loci(TableMixin):
         """Parquet (needs pyarrow); :meth:`load` reads it back on any Genome."""
         import pyarrow.parquet as pq
         pq.write_table(self.to_arrow(), path)
-
-    # ── signal, motifs, enrichment, contacts (in their own modules) ─────
-    def signal(self, bigwigs, **kw):
-        """bigWig signal cube (rows x tracks x bins); see :func:`genomeblocks.signal.signal`."""
-        from .signal import signal
-        return signal(self, bigwigs, **kw)
-
-    def scan_motifs_matrix(self, fasta, motifs, **kw):
-        """(rows x motifs) hit counts; see :func:`genomeblocks.motifs.scan_motifs_matrix`."""
-        from .motifs import scan_motifs_matrix
-        return scan_motifs_matrix(self, fasta, motifs, **kw)
-
-    def giggle(self, atlas, **kw):
-        """Exact GIGGLE scores of these loci against an atlas; see :meth:`genomeblocks.Atlas.giggle`."""
-        return atlas.giggle(self, **kw)
-
-    def enrich(self, atlas, *, n: int = 10, **kw):
-        """Monte-Carlo enrichment of these loci in an atlas; see :meth:`genomeblocks.Atlas.enrich`."""
-        return atlas.enrich(self, n=n, **kw)
-
-    def count_pairs(self, pairs_file: str, **kw):
-        """Contacts per window by partner chromosome; see :func:`genomeblocks.bedpe.count_pairs`."""
-        from .bedpe import count_pairs
-        return count_pairs(self, pairs_file, **kw)
-
-    def count_pairs_2d(self, pairs_file: str, **kw):
-        """Window x window contact counts; see :func:`genomeblocks.bedpe.count_pairs_2d`."""
-        from .bedpe import count_pairs_2d
-        return count_pairs_2d(self, pairs_file, **kw)
-
-    def call_se(self, bigwigs, **kw):
-        """ROSE-style super-enhancers from these peaks; see :func:`genomeblocks.se.call_se`."""
-        from .se import call_se
-        return call_se(self, bigwigs, **kw)
-
-    def plot_heatmap(self, S, **kw):
-        """Heatmap of a signal cube of these rows; see :func:`genomeblocks.signal_draw.plot_heatmap`."""
-        from .signal_draw import plot_heatmap
-        return plot_heatmap(self, S, **kw)
-
-    def plot_profiles(self, S, **kw):
-        """Mean profiles of a signal cube of these rows; see :func:`genomeblocks.signal_draw.plot_profiles`."""
-        from .signal_draw import plot_profiles
-        return plot_profiles(self, S, **kw)
 
     # ── display ───────────────────────────────────────────────────────────
     def __repr__(self):

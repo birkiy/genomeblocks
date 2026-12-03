@@ -489,25 +489,6 @@ class Cell:
             c = c >> step
         return c
 
-    def view(self, region, tracks: dict, **kw):
-        """:func:`genomeblocks.browser` with tracks named by block or given as chains.
-
-        A block name draws that block (intervals as boxes, pairs as arcs, signal as a profile); a
-        chain standing on an interval block draws its rows; a chain that starts and ends on one
-        interval block draws its routes as arcs. Anything else goes to the browser as it is."""
-        from .browserview import browser
-        drawn = {}
-        for label, t in tracks.items():
-            if isinstance(t, str) and t in self._blocks:
-                b = self._blocks[t]
-                if b.kind == "records":
-                    raise TypeError(f"track {label!r}: block {t!r} is records and has no positions to draw")
-                t = (b.data[0] if len(b.data) == 1 else list(b.data)) if b.kind == "signal" else b.data
-            elif isinstance(t, Chain):
-                t = t._drawable(label)
-            drawn[label] = t
-        return browser(region, drawn, **kw)
-
     def __repr__(self) -> str:
         head = f"Cell {self.name!r}" + (f" ({self.genome})" if self.genome else "")
         lines = [f"{head}: {len(self._blocks)} blocks, {len(self.relations)} relations"]
@@ -895,21 +876,6 @@ class Chain:
         if b.kind == "records":
             return Props({c: b.column(c)[rows] for c in b.columns()})
         raise TypeError(f"either() across two tables works on interval and record blocks, not {b.kind}")
-
-    def _drawable(self, label: str):
-        first, last = (self._cell._block(self._pos[k].block) for k in (0, -1))
-        if last.kind not in _INTERVALS:
-            raise TypeError(f"track {label!r}: the chain stands on {last.name!r} ({last.kind}), which has no positions")
-        if len(self._pos) == 1:
-            return last.data.take(np.sort(self.rows()))
-        if first is not last:
-            raise TypeError(f"track {label!r}: routes are drawn as arcs when the chain starts and ends on one "
-                            f"interval block; this one runs from {first.name!r} to {last.name!r}")
-        labels = self._labels()
-        t = self.paths()
-        (u, v), _ = _distinct(np.minimum(t[labels[0]], t[labels[-1]]).to_numpy(),
-                              np.maximum(t[labels[0]], t[labels[-1]]).to_numpy())
-        return Pairs(last.data, u[u < v], v[u < v])
 
     def __repr__(self) -> str:
         def show(f):

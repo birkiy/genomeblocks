@@ -1,11 +1,10 @@
-"""Pairs (BEDPE) and pairs-file counting."""
+"""Pairs: BEDPE as a table."""
 import numpy as np
 import pandas as pd
 import polars as pl
 import pytest
 
 from genomeblocks import Loci, Pairs
-from genomeblocks.bedpe import _detect_pairs_format, count_pairs, count_pairs_2d, read_pairs_chunks
 
 
 def test_make_and_columns(pairs):
@@ -52,47 +51,3 @@ def test_filters_and_overlaps(pairs, cre):
     assert isinstance(d["pairs"], int) and isinstance(d["cis distance median"], float)    # no float upcast
     assert "<table" in pairs._repr_html_()
     assert pl.DataFrame(pairs).shape == (4, 10)
-
-
-def test_pairs_file_formats(tmp_path):
-    (tmp_path / "t.pairs").write_text("## pairs format v1.0\n#columns: readID chrom1 pos1 chrom2 pos2 strand1 strand2\n"
-                                      "r1\tchr1\t100\tchr2\t200\t+\t-\n")
-    (tmp_path / "t.avp").write_text("r1\tchr1\t100\t+\tchr2\t200\t-\t300\tHIC_1\tHIC_2\t42\t42\n")
-    (tmp_path / "t.juicer").write_text("r0\t0\tchr1\t123\t1\t16\tchr2\t456\t2\t60\t60\n")
-    assert _detect_pairs_format(str(tmp_path / "t.pairs")) == "pairs"
-    assert _detect_pairs_format(str(tmp_path / "t.avp")) == "allvalidpairs"
-    assert _detect_pairs_format(str(tmp_path / "t.juicer")) == "juicer"
-    for f in ("t.pairs", "t.avp", "t.juicer"):
-        ch = next(read_pairs_chunks(str(tmp_path / f)))
-        assert list(ch.columns) == ["chrom1", "pos1", "chrom2", "pos2"] and ch["chrom2"].to_list() == ["chr2"]
-    with pytest.raises(ValueError, match="Unknown pairs format"):
-        next(read_pairs_chunks(str(tmp_path / "t.pairs"), format="nope"))
-
-
-def test_count_pairs_matches_brute_force(tmp_path):
-    rng = np.random.default_rng(0)
-    chroms = rng.choice(["chr1", "chr2"], 400)
-    p1, p2 = rng.integers(0, 10_000, 400), rng.integers(0, 10_000, 400)
-    c2 = np.where(rng.random(400) < 0.3, np.where(chroms == "chr1", "chr2", "chr1"), chroms)
-    lines = "".join(f"r{i}\t{a}\t{x}\t+\t{b}\t{y}\t-\t100\n" for i, (a, x, b, y) in enumerate(zip(chroms, p1, c2, p2)))
-    (tmp_path / "x.avp").write_text(lines)
-    L = Loci.from_records([("chr1", s, s + 1000) for s in range(0, 10_000, 2000)] + [("chr2", 0, 5000)])
-    df = count_pairs(L, str(tmp_path / "x.avp"), verbose=False)
-    want = np.zeros((len(L), 2), int)
-    for a, x, b, y in zip(chroms, p1, c2, p2):
-        for (ca, pa, cb) in ((a, x, b), (b, y, a)):
-            for i in range(len(L)):
-                if L.chroms[i] == ca and L.starts[i] <= pa < L.ends[i]:
-                    want[i, 0 if cb == "chr1" else 1] += 1
-    assert df[["chr1", "chr2"]].to_numpy().tolist() == want.tolist()
-    M = count_pairs_2d(L, str(tmp_path / "x.avp"), verbose=False).toarray()
-    want2 = np.zeros((len(L), len(L)), int)
-    for a, x, b, y in zip(chroms, p1, c2, p2):
-        i = next((k for k in range(len(L)) if L.chroms[k] == a and L.starts[k] <= x < L.ends[k]), None)
-        j = next((k for k in range(len(L)) if L.chroms[k] == b and L.starts[k] <= y < L.ends[k]), None)
-        if i is not None and j is not None:
-            want2[i, j] += 1
-            want2[j, i] += 1                                        # both orientations counted
-    assert M.tolist() == want2.tolist()
-    only = L.count_pairs(str(tmp_path / "x.avp"), target_chrom="chr2", verbose=False)
-    assert len(only) == len(L) and "count" in only.columns and only["count"].tolist() == want[:, 1].tolist()

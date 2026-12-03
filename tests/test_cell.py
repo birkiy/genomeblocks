@@ -190,13 +190,3 @@ def test_measure_turns_signal_into_a_column(cell, bw_path):
     np.testing.assert_array_equal(cell["cre"].collect().track.to_numpy(), np.asarray(want))
     with pytest.raises(TypeError, match="no rows"):
         cell["signal"]
-
-
-def test_view_draws_blocks_and_chains(cell):
-    import matplotlib
-    matplotlib.use("Agg")
-    fig, axes = cell.view("chr1:0-6000", {"cre": "cre", "bound": cell["cre"].having("snps"),
-                                          "loops from c0": cell["cre"].where("start == 100").to("cre")})
-    assert set(axes) >= {"cre", "bound", "loops from c0"}
-    with pytest.raises(TypeError, match="starts and ends on one"):
-        cell.view("chr1:0-6000", {"x": cell["snps"].to("cre")})

@@ -7,6 +7,7 @@ tables every library reads:
     library / format     in                                     out
     ===================  =====================================  ===================================
     BED / narrowPeak     ``Loci.make(path)``                    ``L.to_bed(path)``
+    bedGraph, VCF        ``Loci.make(path)``                    —
     parquet              ``Loci.load(path)``                    ``L.save(path)``
     pandas               ``Loci.from_frame(df)``                ``L.to_pandas()``
     polars               ``Loci.from_frame(df)``                ``L.to_polars()``
@@ -14,8 +15,7 @@ tables every library reads:
     bioframe             ``Loci.from_frame(df)``                ``L.to_pandas()``
     pyranges             ``Loci.from_pyranges(gr)``             ``L.to_pandas()``
     pybedtools           ``Loci.from_bedtool(bt)``              ``L.to_bed(path)``
-    AnnData (scATAC)     ``Loci.from_anndata(adata)``           ``cube_to_anndata(S, L)``
-    xarray               —                                      ``cube_to_xarray(S, L)``
+    AnnData (scATAC)     ``Loci.from_anndata(adata)``           —
     ===================  =====================================  ===================================
 
 Other libraries also take the table itself through the Arrow C stream and the
@@ -335,58 +335,6 @@ def loci_to_arrow(L):
         else:
             arrs[k] = pa.array(v)
     return pa.table(arrs)
-
-
-# ── signal cubes ───────────────────────────────────────────────────────────
-
-def cube_to_xarray(S, L, tracks=None, *, flank: Optional[int] = None, name: str = "signal"):
-    """A (rows x tracks x bins) cube as an ``xarray.DataArray`` with the loci as
-    coordinates (region names plus chrom / start / end) and, when ``flank`` is
-    given, the bin centres in bp relative to the locus centre."""
-    import xarray as xr
-    S = np.asarray(S)
-    n, t, b = S.shape
-    tracks = [f"track_{i}" for i in range(t)] if tracks is None else [str(x) for x in tracks]
-    coords = {"region": L.names, "chrom": ("region", L.chroms.astype(str)),
-              "start": ("region", L.starts), "end": ("region", L.ends), "track": tracks}
-    if flank is not None:
-        edges = np.linspace(-flank, flank, b + 1)
-        coords["bin"] = (edges[:-1] + edges[1:]) / 2
-    else:
-        coords["bin"] = np.arange(b)
-    return xr.DataArray(S, dims=("region", "track", "bin"), coords=coords, name=name)
-
-
-def cube_to_anndata(S, L, tracks=None, *, agg: str = "mean"):
-    """A (rows x tracks x bins) cube as AnnData: tracks are ``obs``, loci are ``var``
-    (index ``chrom:start-end``), ``X`` is the per-locus ``agg`` over bins; with more than
-    one bin, each track's profile is kept in ``varm['bins:<track>']`` (loci x bins)."""
-    import anndata as ad
-    import pandas as pd
-    S = np.asarray(S)
-    n, t, b = S.shape
-    tracks = [f"track_{i}" for i in range(t)] if tracks is None else [str(x) for x in tracks]
-    red = {"mean": np.nanmean, "sum": np.nansum, "max": np.nanmax}[agg]
-    var = loci_to_pandas(L)
-    var.index = pd.Index(L.names, dtype=str)
-    a = ad.AnnData(X=red(S, axis=2).T, obs=pd.DataFrame(index=pd.Index(tracks, dtype=str)), var=var)
-    if b > 1:
-        for i, tr in enumerate(tracks):
-            a.varm[f"bins:{tr}"] = S[:, i, :]
-    return a
-
-
-def cube_to_pandas(S, L, tracks=None):
-    """A cube as a DataFrame indexed by region name: one column per track for a
-    single bin, else (track, bin) columns."""
-    import pandas as pd
-    S = np.asarray(S)
-    n, t, b = S.shape
-    tracks = [f"track_{i}" for i in range(t)] if tracks is None else [str(x) for x in tracks]
-    if b == 1:
-        return pd.DataFrame(S[:, :, 0], index=pd.Index(L.names, name="region"), columns=tracks)
-    cols = pd.MultiIndex.from_product([tracks, range(b)], names=["track", "bin"])
-    return pd.DataFrame(S.reshape(n, t * b), index=pd.Index(L.names, name="region"), columns=cols)
 
 
 # ── sequences ──────────────────────────────────────────────────────────────

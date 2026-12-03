@@ -1,50 +1,77 @@
-"""End to end: peaks → genes → architecture → signal → motifs → enrichment → views."""
+"""End to end: files become blocks, blocks are related once, questions are chains.
+
+The cell below is the one of the README, built from the files of ``conftest``:
+
+    peaks.bed      p1 chr1:850-1150   p2 chr1:1850-2150   p3 chr1:4850-5150   p4 chr1:9900-10100
+                   p5 chr1:10850-11150   p6 chr2:450-650   p7 chr2:4950-5150      (after slop(50))
+    genes.gtf      GENE_A + (starts: chr1:1000 gene and T1, chr1:2000 T1b)   GENE_B - (chr1:10999)   GENE_C + (chr2:20000)
+    loops.bedpe    l1 p1 - p3 (5)   l2 p2 - p5 (3)   l3 p1 - p6 (1)   l4 p6 - p7 (2)
+"""
 import numpy as np
+import pytest
 
 import genomeblocks as gb
-from genomeblocks import Architecture, Genes, Loci
-from genomeblocks.signal import tmm
 
 
-def test_pipeline(bed_path, gtf_path, bedpe_path, bw_path, bw2_path, fasta_path, jaspar_path, tmp_path):
-    cre = Loci.make(bed_path).slop(50).sort().merge()
-    assert len(cre) == 7
-    genes = Genes.make(gtf_path).select_isoforms(cre, bw_path, r=500, verbose=False)
-    labels = genes.annotations(cre)
-    assert "Promoter-TSS" in set(labels["annotation"])
+@pytest.fixture
+def cell(bed_path, gtf_path, bedpe_path, bw_path):
+    cre = gb.Loci.make(bed_path, keep=["name"]).slop(50)
+    genes = gb.Genes.make(gtf_path)
+    sites = gb.Loci.from_records([("chr1", 950, 951), ("chr1", 2000, 2001), ("chr1", 5000, 5001), ("chr2", 550, 551)])
+    sites["id"] = np.array(["rs1", "rs2", "rs3", "rs4"], object)
+    loops = gb.Pairs.make(bedpe_path)
 
-    A = (Architecture.make(cre, bedpe_path, r=200, verbose=False))
-    A.ep["w"] = np.arange(1, A.n_links + 1, dtype=float)
-    A.normalize(verbose=False).annotate(genes, verbose=False).strength(verbose=False)
-    A.prime_hubs(verbose=False)
-    assert A.vp.primehub.any() and A.components().max() >= 0
-    assert "GENE_A" in set(A.gene_anchors(genes)["gene_name"])
+    cell = gb.Cell("LNCaP", genome="hg19")
+    cell["cre"] = cre
+    cell["promoters"] = genes.promoters(500)
+    cell["snps"] = sites
+    cell.add("genes", genes.genes, key="gene_name")
+    cell["loops"] = loops
+    cell["h3k27ac"] = bw_path
+    cell.relate("snps", "cre", by="overlap")
+    cell.relate("cre", "promoters", by="loops")
+    cell.relate("cre", "cre", by="loops")
+    cell.relate("genes", "promoters", rows="tss")
+    cell.measure("cre", "h3k27ac", stat="mean")
+    return cell
 
-    S = cre.signal([bw_path, bw2_path], n_bins=20, flank=500, verbose=False, progress=False)
-    assert S.shape == (7, 2, 20) and S.max() > 0
-    norm = tmm(S)
-    assert norm.shape == S.shape
-    axes = cre.plot_heatmap(S, groups={"promoter": labels["annotation"].to_numpy() == "Promoter-TSS"})
-    assert axes.ndim == 2 and axes[0, 0].figure is not None
 
-    M = cre.scan_motifs_matrix(fasta_path, jaspar_path, r=100, threshold=7.0, workers=1)
-    assert M.shape == (7, 2)
+def test_the_blocks_have_the_five_kinds(cell):
+    assert cell.blocks == {"cre": "intervals", "promoters": "intervals", "snps": "points", "genes": "records",
+                           "loops": "pairs", "h3k27ac": "signal"}
+    assert cell.relations == [("snps", "cre", "overlap"), ("cre", "promoters", "loops"), ("cre", "cre", "loops"),
+                              ("genes", "promoters", "tss")]
+    h = cell.cre.collect()["h3k27ac"].to_numpy()
+    assert (h[:5] > 0).all() and np.isnan(h[5:]).all()            # the bigWig has data on chr1 only
 
-    atlas = gb.Atlas.make(bed_path, chrom_sizes={"chr1": 20_000, "chr2": 8_000}, workers=1)
-    assert len(atlas.giggle(cre)) == 1
 
-    se_regions = cre.call_se(bw_path, stitch=2000)
-    assert "rank" in se_regions.cols
+def test_one_question_three_spellings(cell):
+    # GENE_A's start window chr1:500-1501 lies on the p1 anchor of l1 and l3: p3 and p6 loop to it
+    path = cell.path("snps", "cre", ("promoters", "loops"), "genes").where(gene_name="GENE_A")
+    shift = cell.snps >> "cre" >> ("promoters", "loops") >> cell.genes["GENE_A"]
+    back = cell.genes["GENE_A"].to("promoters").to("cre", via="loops").to("snps")
+    assert back.collect()["id"].tolist() == ["rs3", "rs4"]
+    assert path.rows("snps").tolist() == shift.rows("snps").tolist() == back.rows().tolist()
+    assert path.collect()["gene_name"].tolist() == ["GENE_A"]
+    assert back.collect("cre")["name"].tolist() == ["p3", "p6"]
 
-    fig, axes = gb.browser("chr1:0-12 kb", {"ATAC": bw_path, "CRE": cre, "loops": gb.Pairs.make(bedpe_path), "genes": genes})
-    assert "genes" in axes
-    gb.igv_html(str(tmp_path / "igv.html"), regions=["chr1:0-12 kb"], loci={"CRE": cre}, genes=genes,
-                signal={"ATAC": bw_path}, architecture=A)
-    v = gb.View(A, genes=genes).signal("ATAC", bw_path).cres().loops().genes()
-    assert v.save(str(tmp_path / "view.html"))["total"] > 0
 
-    # everything hands itself to pandas / polars and back
-    assert Loci.from_frame(cre.to_polars()).equals(cre)
-    assert Architecture.from_frame(cre, A.to_polars()).n_links == A.n_links
-    A.save(str(tmp_path / "A"))
-    assert Architecture.load(str(tmp_path / "A")).n_links == A.n_links
+def test_routes_carry_rows_keys_and_edge_columns(cell):
+    t = cell.path("snps", "cre", ("promoters", "loops"), "genes").paths(cols={"snps": ["id"], "cre": ["name"]})
+    got = sorted(zip(t["snps.id"], t["cre.name"], t["genes.gene_name"], t["loops.score"]))
+    # GENE_B's window chr1:10499-11500 lies on the p5 anchor of l2, so p2 (with rs2) loops to it
+    assert got == [("rs2", "p2", "GENE_B", 3.0), ("rs3", "p3", "GENE_A", 5.0), ("rs4", "p6", "GENE_A", 1.0)]
+
+
+def test_aggregates_filters_and_set_verbs(cell):
+    per_gene = cell.genes.to("promoters").to("cre", via="loops")
+    n = per_gene.count().collect()
+    assert dict(zip(n["gene_name"], n["count"])) == {"GENE_A": 2, "GENE_B": 1, "GENE_C": 0}
+    w = per_gene.sum("loops.score").top(1).collect()
+    assert w["gene_name"].tolist() == ["GENE_A"] and w["loops_score"].tolist() == [6.0]
+    assert cell.cre.having("snps").collect()["name"].tolist() == ["p1", "p2", "p3", "p6"]
+    assert cell.cre.lacking("snps").collect()["name"].tolist() == ["p4", "p5", "p7"]
+    looped = cell.cre.having("cre")
+    assert looped.minus(cell.cre.having("snps")).collect()["name"].tolist() == ["p5", "p7"]
+    assert looped.both(cell.cre.where("chrom == 'chr2'")).collect()["name"].tolist() == ["p6", "p7"]
+    assert cell.cre.where(name="p4").either(cell.cre.where(name="p1")).collect()["name"].tolist() == ["p1", "p4"]
