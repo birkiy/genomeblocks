@@ -18,6 +18,7 @@ dependencies:
   - scipy
   - polars>=1.44
   - pybigtools>=0.3.0   # bigWig signal
+  - h5py>=3             # contact matrices (.cool / .mcool)
   # optional converter targets
   - anndata
   - pyliftover

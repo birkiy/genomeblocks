@@ -44,7 +44,7 @@ the same chain works whatever assay sits behind a block.
     cell.relate("genes", "promoters", rows="tss")
     cell.measure("cre", "h3k27ac", stat="mean")
 
-    cell.genes["KLK3"].to("promoters").to("cre").to("snps").collect()
+    cell.genes["KLK3"].to("promoters").to("cre").to("snps")       # a chain is its table
 
 The objects are :class:`Loci` (intervals, each once, the row number is the key),
 :class:`Pairs` (pairs of rows of one ``Loci``), :class:`Genes` (records that

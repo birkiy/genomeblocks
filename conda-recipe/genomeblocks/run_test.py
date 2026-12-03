@@ -26,7 +26,7 @@ cell.relate("cre", "promoters", by="loops")
 cell.relate("genes", "promoters", rows="tss")
 
 assert cell.genes["A"].to("promoters").to("cre").rows().tolist() == [0, 1]
-per_gene = cell.genes.to("promoters").to("cre").sum("loops.score").collect()
+per_gene = cell.genes.to("promoters").to("cre").sum("loops.score").to_pandas()
 assert per_gene["loops_score"].tolist() == [7.0, 0.0], per_gene
 assert cell.cre.lacking("promoters").rows().tolist() == [2]
 print("genomeblocks", gb.__version__, "ok")

@@ -115,7 +115,7 @@ def test_vcf_is_a_points_block_with_typed_columns(vcf):
     cell = gb.Cell("t")
     cell["snps"] = gb.Loci.make(vcf, keep=["id", "P"])
     assert cell.blocks == {"snps": "points"}
-    assert cell.snps.where("P < 1e-7").collect()["id"].tolist() == ["rs1", "rs9"]
+    assert cell.snps.where("P < 1e-7").to_pandas()["id"].tolist() == ["rs1", "rs9"]
 
 
 # ── bedGraph ─────────────────────────────────────────────────────────────────
@@ -149,7 +149,7 @@ def test_bedgraph_values_filter_a_chain(tmp_path):
     p.write_text("chr1\t100\t101\t0.9\nchr1\t300\t301\t0.2\n")
     cell = gb.Cell("t")
     cell["cpgs"] = gb.Loci.make(str(p), keep=True)
-    assert cell.cpgs.where("value > 0.8").collect()["start"].tolist() == [100]
+    assert cell.cpgs.where("value > 0.8").to_pandas()["start"].tolist() == [100]
 
 
 # ── gzip by any of its names ─────────────────────────────────────────────────

@@ -42,7 +42,7 @@ def test_the_blocks_have_the_five_kinds(cell):
                            "loops": "pairs", "h3k27ac": "signal"}
     assert cell.relations == [("snps", "cre", "overlap"), ("cre", "promoters", "loops"), ("cre", "cre", "loops"),
                               ("genes", "promoters", "tss")]
-    h = cell.cre.collect()["h3k27ac"].to_numpy()
+    h = cell.cre.to_pandas()["h3k27ac"].to_numpy()
     assert (h[:5] > 0).all() and np.isnan(h[5:]).all()            # the bigWig has data on chr1 only
 
 
@@ -51,10 +51,10 @@ def test_one_question_three_spellings(cell):
     path = cell.path("snps", "cre", ("promoters", "loops"), "genes").where(gene_name="GENE_A")
     shift = cell.snps >> "cre" >> ("promoters", "loops") >> cell.genes["GENE_A"]
     back = cell.genes["GENE_A"].to("promoters").to("cre", via="loops").to("snps")
-    assert back.collect()["id"].tolist() == ["rs3", "rs4"]
+    assert back.to_pandas()["id"].tolist() == ["rs3", "rs4"]
     assert path.rows("snps").tolist() == shift.rows("snps").tolist() == back.rows().tolist()
-    assert path.collect()["gene_name"].tolist() == ["GENE_A"]
-    assert back.collect("cre")["name"].tolist() == ["p3", "p6"]
+    assert path.to_pandas()["gene_name"].tolist() == ["GENE_A"]
+    assert back.to_pandas("cre")["name"].tolist() == ["p3", "p6"]
 
 
 def test_routes_carry_rows_keys_and_edge_columns(cell):
@@ -66,13 +66,13 @@ def test_routes_carry_rows_keys_and_edge_columns(cell):
 
 def test_aggregates_filters_and_set_verbs(cell):
     per_gene = cell.genes.to("promoters").to("cre", via="loops")
-    n = per_gene.count().collect()
+    n = per_gene.count().to_pandas()
     assert dict(zip(n["gene_name"], n["count"])) == {"GENE_A": 2, "GENE_B": 1, "GENE_C": 0}
-    w = per_gene.sum("loops.score").top(1).collect()
+    w = per_gene.sum("loops.score").top(1).to_pandas()
     assert w["gene_name"].tolist() == ["GENE_A"] and w["loops_score"].tolist() == [6.0]
-    assert cell.cre.having("snps").collect()["name"].tolist() == ["p1", "p2", "p3", "p6"]
-    assert cell.cre.lacking("snps").collect()["name"].tolist() == ["p4", "p5", "p7"]
+    assert cell.cre.having("snps").to_pandas()["name"].tolist() == ["p1", "p2", "p3", "p6"]
+    assert cell.cre.lacking("snps").to_pandas()["name"].tolist() == ["p4", "p5", "p7"]
     looped = cell.cre.having("cre")
-    assert looped.minus(cell.cre.having("snps")).collect()["name"].tolist() == ["p5", "p7"]
-    assert looped.both(cell.cre.where("chrom == 'chr2'")).collect()["name"].tolist() == ["p6", "p7"]
-    assert cell.cre.where(name="p4").either(cell.cre.where(name="p1")).collect()["name"].tolist() == ["p1", "p4"]
+    assert looped.minus(cell.cre.having("snps")).to_pandas()["name"].tolist() == ["p5", "p7"]
+    assert looped.both(cell.cre.where("chrom == 'chr2'")).to_pandas()["name"].tolist() == ["p6", "p7"]
+    assert cell.cre.where(name="p4").either(cell.cre.where(name="p1")).to_pandas()["name"].tolist() == ["p1", "p4"]

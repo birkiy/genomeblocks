@@ -2,19 +2,20 @@
 
 `genomeblocks/meta.yaml` is the Bioconda recipe of version 3 (`noarch: python`), and
 `genomeblocks/run_test.py` is its smoke test. Bioconda is the right channel:
-the bioinformatics dependencies (`cooler`, `pybigtools`) live there, everything
-else on conda-forge.
+the bioinformatics dependency `pybigtools` lives there, everything else on
+conda-forge.
 
 ## Dependencies
 
 | run dependency | channel |
 | --- | --- |
-| numpy, pandas >=2, pyarrow, narwhals, scipy, polars | conda-forge |
+| numpy, pandas >=2, pyarrow, narwhals, scipy, polars, h5py >=3 | conda-forge |
 | pybigtools >=0.3.0 | bioconda |
 
 Every run dependency has a conda package, so nothing blocks the submission.
 Version 3 dropped lightmotif, which is on PyPI only and blocked the earlier
-recipe, along with graph-tool, cooler, matplotlib and tqdm.
+recipe, along with graph-tool, cooler, matplotlib and tqdm. Contact matrices
+are read with h5py.
 
 Optional libraries users can add from conda are `anndata` and `pyliftover`.
 

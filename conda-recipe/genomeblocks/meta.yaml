@@ -32,6 +32,7 @@ requirements:
     - scipy
     - polars >=1.44
     - pybigtools >=0.3.0
+    - h5py >=3.0
 
 test:
   requires:

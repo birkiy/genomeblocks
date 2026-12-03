@@ -35,7 +35,7 @@ jobs:
           cache-environment: false
       - name: Versions
         run: |
-          python -c "import importlib.metadata as m; print(*(k + ' ' + m.version(k) for k in ('numpy', 'pandas', 'polars', 'pyarrow', 'scipy', 'narwhals', 'pybigtools')), sep=', ')"
+          python -c "import importlib.metadata as m; print(*(k + ' ' + m.version(k) for k in ('numpy', 'pandas', 'polars', 'pyarrow', 'scipy', 'narwhals', 'pybigtools', 'h5py')), sep=', ')"
       - name: Test
         run: pytest -q
 

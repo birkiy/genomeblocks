@@ -84,7 +84,7 @@ def test_a_path_walks_both_ways_and_collects_at_any_block(cell):
     assert back.rows().tolist() == [0, 1]
     short = cell.snps >> "cre" >> ("promoters", "loops") >> cell.genes["A"]
     assert short.rows("snps").tolist() == [0, 1]
-    assert list(fwd.collect("snps").id) == ["rs1", "rs2", "rs3"]
+    assert list(fwd.to_pandas("snps").id) == ["rs1", "rs2", "rs3"]
 
 
 def test_having_and_lacking_keep_the_block(cell):
@@ -107,15 +107,15 @@ def test_loop_edges_sum_each_loop_once(cell):
 
 def test_count_and_sum_aggregate_distinct_rows_and_edges(cell):
     per_gene = cell["genes"].to("promoters").to("cre", via="loops").count()
-    assert per_gene.collect()[["name", "count"]].values.tolist() == [["A", 1], ["B", 2], ["C", 1]]
+    assert per_gene.to_pandas()[["name", "count"]].values.tolist() == [["A", 1], ["B", 2], ["C", 1]]
     total = cell["genes"].to("promoters").to("cre", via="loops").sum("loops.score", by="genes")
-    assert total.collect().loops_score.tolist() == [6.0, 6.0, 3.0]                # A: c0-p0; B: c0-p1 + c2-p1; C: c4-p2
-    assert total.top(1).collect().name.tolist() == ["A"]
+    assert total.to_pandas().loops_score.tolist() == [6.0, 6.0, 3.0]                # A: c0-p0; B: c0-p1 + c2-p1; C: c4-p2
+    assert total.top(1).to_pandas().name.tolist() == ["A"]
     assert total.where("loops_score > 5").top(2).rows().tolist() == [0, 1]
     strength = cell["cre"].to("cre").sum("loops.score")
-    assert strength.collect().loops_score.tolist() == [11.0, 6.0, 1.0, 6.0, 0.0]
+    assert strength.to_pandas().loops_score.tolist() == [11.0, 6.0, 1.0, 6.0, 0.0]
     acetyl = cell["genes"].to("promoters").to("cre", via="loops").sum("h3k27ac")
-    assert acetyl.collect().h3k27ac.tolist() == [12.0, 32.0, 1.0]
+    assert acetyl.to_pandas().h3k27ac.tolist() == [12.0, 32.0, 1.0]
     with pytest.raises(ValueError, match="hop first"):
         cell["genes"].count()
 
@@ -126,7 +126,7 @@ def test_an_edge_inside_a_group_counts_once(cell):
     cell.relate("group", "cre", by="overlap")
     contacts = cell["group"].to("cre").to("cre").sum("loops.score", by="group")
     # group 0: c0-c1 (6, inside, once) + c0-c3 (5); group 1: c2-c3 (1, inside) + c3-c0 (5)
-    assert contacts.collect().loops_score.tolist() == [11.0, 6.0]
+    assert contacts.to_pandas().loops_score.tolist() == [11.0, 6.0]
 
 
 def test_set_operations_on_one_block_and_across_cells(cell):
@@ -139,7 +139,7 @@ def test_set_operations_on_one_block_and_across_cells(cell):
     other["cre"] = gb.Loci.from_records([("chr1", 150, 300), ("chr1", 7000, 7100)])
     assert cell["cre"].minus(other["cre"]).rows().tolist() == [1, 2, 3, 4]
     assert cell["cre"].both(other["cre"]).rows().tolist() == [0]
-    union = cell["cre"].either(other["cre"]).collect()
+    union = cell["cre"].either(other["cre"]).to_pandas()
     assert sorted(union.start.tolist()) == [100, 1000, 2000, 5000, 7000, 9000]
     hg38 = gb.Cell("lifted", genome="hg38")
     hg38["cre"] = other.data("cre")
@@ -158,8 +158,8 @@ def test_paths_list_every_route_with_keys_and_edge_columns(cell):
 def test_relation_on_a_shared_column(cell):
     cell["assoc"] = {"id": np.array(["rs1", "rs1", "rs3", "rs9"], object), "study": np.array([1, 2, 3, 4])}
     cell.relate("assoc", "snps", on="id")
-    assert cell["snps"].to("assoc").count().collect()["count"].tolist() == [2, 0, 1, 0]
-    assert cell["assoc"].lacking("snps").collect().study.tolist() == [4]
+    assert cell["snps"].to("assoc").count().to_pandas()["count"].tolist() == [2, 0, 1, 0]
+    assert cell["assoc"].lacking("snps").to_pandas().study.tolist() == [4]
     with pytest.raises(ValueError, match="exactly one"):
         cell.relate("genes", "cre", rows="tss2")
     bad = gb.Cell("bad")
@@ -174,8 +174,8 @@ def test_chains_are_lazy_and_accept_frames(cell):
     plan = cell["snps"].where("no_such_column > 1").to("calls")                  # nothing runs yet
     assert "no_such_column" in repr(plan)
     with pytest.raises(ValueError, match="no column"):
-        plan.collect()
-    assert cell["snps"].to("calls").count().collect()["count"].tolist() == [2, 0, 0, 1]
+        plan.to_pandas()
+    assert cell["snps"].to("calls").count().to_pandas()["count"].tolist() == [2, 0, 0, 1]
 
 
 def test_measure_turns_signal_into_a_column(cell, bw_path):
@@ -187,7 +187,7 @@ def test_measure_turns_signal_into_a_column(cell, bw_path):
     L = cell.data("cre")
     want = [h.stats_array(c, s, e, n_bins=1, stat="mean", missing=np.nan)[0]
             for c, s, e in zip(L.chroms, L.starts, L.ends)]
-    np.testing.assert_array_equal(cell["cre"].collect().track.to_numpy(), np.asarray(want))
+    np.testing.assert_array_equal(cell["cre"].to_pandas().track.to_numpy(), np.asarray(want))
     with pytest.raises(TypeError, match="no rows"):
         cell["signal"]
 
@@ -199,7 +199,7 @@ def test_measure_runs_the_naming_check_against_the_bigwig(bw_path):
     c["signal"] = str(bw_path)
     with pytest.warns(UserWarning, match=r"2 rows of 'cre' lie on chromosomes .* lacks \(chr2\): they get NaN"):
         c.measure("cre", "signal")
-    v = c.cre.collect()["signal"].to_numpy()
+    v = c.cre.to_pandas()["signal"].to_numpy()
     assert v[0] > 0 and np.isnan(v[1:]).all()
     with pytest.raises(ValueError, match="another naming style.*rename_chroms"):
         c.measure("ens", "signal")
