@@ -198,6 +198,40 @@ def test_rows_off_the_file_and_other_naming_styles(cool):
         bare.measure(("cre", "cre"), "hic")
 
 
+def test_measuring_twice_under_one_name_is_explicit(cell, pixels):
+    dense = pixels[4]
+    cell["promoters"] = gb.Loci.from_records([(c, int(s) + 20, int(s) + 90) for c, s in
+                                              zip(cell.data("cre").chroms[::3], cell.data("cre").starts[::3])])
+    cell.relate("cre", "promoters", by="loops")
+    # the same name on two relations is two columns
+    cell.measure(("cre", "cre"), "hic", resolution=RES)
+    cell.measure(("cre", "promoters", "loops"), "hic", resolution=RES)
+    e, _, b1, b2 = _edges(cell)
+    assert np.array_equal(e["hic"].to_numpy(), dense[b1, b2]) and "hic" in cell.edges("cre", "promoters").columns
+    old = cell.cre.to("cre", where="hic >= 20")
+    rows = old.rows().tolist()
+    # the same relation again is a replacement: refused without the flag, before the file is opened
+    for again in (dict(resolution=2 * RES), dict(resolution=RES, share=True), dict(resolution=RES, name="d")):
+        with pytest.raises(ValueError, match=r"column '(hic|d)' of the relation 'loops' of 'cre' and 'cre' exists; "
+                                             r"pass overwrite=True"):
+            cell.measure(("cre", "cre"), "hic", **again)
+    with pytest.raises(ValueError, match="column 'hic' of the relation"):
+        cell.measure(("cre", "cre"), "hic")                                  # not "several resolutions"
+    assert np.array_equal(cell.edges("cre", "cre")["hic"].to_numpy(), dense[b1, b2])
+    cell.measure(("cre", "cre"), "hic", resolution=2 * RES, overwrite=True)
+    assert not np.array_equal(cell.edges("cre", "cre")["hic"].to_numpy(), dense[b1, b2])
+    assert old.rows().tolist() == rows                                       # the old chain keeps its rows
+    # a pairs block
+    cell.measure("loops", "hic", resolution=RES)
+    with pytest.raises(ValueError, match="column 'hic' of block 'loops' exists; pass overwrite=True"):
+        cell.measure("loops", "hic", resolution=2 * RES)
+    with pytest.raises(ValueError, match="column 'score' of block 'loops' exists"):
+        cell.measure("loops", "hic", resolution=RES, name="score")
+    first = cell.loops.to_pandas()["hic"].to_numpy()
+    cell.measure("loops", "hic", resolution=2 * RES, overwrite=True)
+    assert not np.array_equal(cell.loops.to_pandas()["hic"].to_numpy(), first)
+
+
 def test_measure_names_what_it_cannot_do(cell, bw_path):
     cell["k27"] = bw_path
     with pytest.raises(TypeError, match="stat= is an option of a signal block"):
@@ -319,7 +353,7 @@ def test_a_relation_is_an_edge_table_and_a_matrix(cell):
     assert cell.column(("cre", "cre"), "half", e["score"] / 2) is cell
     assert np.array_equal(cell.edges("cre", "cre", via="loops")["half"], e["score"] / 2)
     assert len(cell.cre.to("cre", where="half > 20").collect()) == 2 * int((e["score"] / 2 > 20).sum())
-    cell.column(("cre", "cre"), "half", np.zeros(len(e)))                    # replacing it refreshes the filter
+    cell.column(("cre", "cre"), "half", np.zeros(len(e)), overwrite=True)    # replacing it refreshes the filter
     assert len(cell.cre.to("cre", where="half > 20").collect()) == 0
     with pytest.raises(ValueError, match="one value per edge"):
         cell.column(("cre", "cre"), "half", [1.0])

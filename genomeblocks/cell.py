@@ -108,6 +108,12 @@ def _names(values) -> str:
     return ", ".join(repr(v) for v in values) or "none"
 
 
+def _taken(name: str, where: str) -> str:
+    """The message for a column that exists and was not asked to be replaced."""
+    return (f"column {name!r} of {where} exists; pass overwrite=True to replace it. Chains written before "
+            f"keep their rows, which were chosen on the old values")
+
+
 # ── blocks ───────────────────────────────────────────────────────────────
 
 def _is_bigwig(x) -> bool:
@@ -196,6 +202,11 @@ class _Block:
             return d[name]
         raise ValueError(f"block {self.name!r} has no column {name!r}; it has {_names(self.columns())}")
 
+    def new(self, name: str, overwrite: bool) -> None:
+        """Refuse a column name that is taken, unless ``overwrite``."""
+        if not overwrite and name in self.columns():
+            raise ValueError(_taken(name, f"block {self.name!r}"))
+
     def frame(self, rows: np.ndarray, more: Optional[dict] = None):
         """The given rows as a DataFrame: ``row``, the block's columns, then ``more``."""
         import pandas as pd
@@ -252,13 +263,19 @@ class _Relation:
             self._ends = (freeze(self.i[keep][o]), freeze(self.j[keep][o]))
         return self._ends
 
-    def set(self, name: str, values):
-        """Add (or replace) an edge column: one value per edge."""
+    def new(self, name: str, overwrite: bool) -> None:
+        """Refuse an edge column name that is taken, unless ``overwrite``."""
+        if not overwrite and name in self._edges().cols:
+            raise ValueError(_taken(name, f"the {self}"))
+
+    def set(self, name: str, values, overwrite: bool = False):
+        """Add an edge column, one value per edge. A name that is taken needs ``overwrite``."""
         v = freeze(np.asarray(values))
         if v.shape != (self.n_edges,):
             raise ValueError(f"column {name!r} of the {self}: one value per edge ({self.n_edges}), got shape {v.shape}")
         if not isinstance(name, str) or not name.isidentifier():
             raise ValueError(f"column name {name!r} must be an identifier, so that where= can name it")
+        self.new(name, overwrite)
         self.cols[name] = v
         self._mats = {k: m for k, m in self._mats.items() if isinstance(k, bool)}     # filtered matrices are stale
 
@@ -466,13 +483,17 @@ class Cell:
         """The object stored as block ``name`` (a Loci, a Pairs, a Props, or bigWig paths)."""
         return self._block(name).data
 
-    def column(self, block, name: str, values) -> "Cell":
-        """Add (or replace) a column of a block: one value per row, kept in the cell.
+    def column(self, block, name: str, values, *, overwrite: bool = False) -> "Cell":
+        """Add a column of a block: one value per row, kept in the cell.
 
         ``block`` may be a relation, ``(a, b)`` or ``(a, b, via)``: the column is then one value
-        per edge, in the order of :meth:`edges`."""
+        per edge, in the order of :meth:`edges`.
+
+        A name the block (or the relation) already has raises. ``overwrite=True`` replaces the
+        column: a chain written before keeps its rows, which were chosen on the old values, and
+        its table shows the new ones."""
         if isinstance(block, tuple):
-            self._relation(block).set(name, values)
+            self._relation(block).set(name, values, overwrite)
             return self
         b = self._block(block)
         v = freeze(np.asarray(values))
@@ -480,11 +501,13 @@ class Cell:
             raise ValueError(f"column {name!r} of {block!r}: one value per row ({len(b)}), got shape {v.shape}")
         if not isinstance(name, str) or not name.isidentifier():
             raise ValueError(f"column name {name!r} must be an identifier, so that where() can name it")
+        b.new(name, overwrite)
         b.extra[name] = v
         return self
 
     def measure(self, block, signal: str, *, stat: Optional[str] = None, name: Optional[str] = None,
-                resolution: Optional[int] = None, balance=False, share: bool = False) -> "Cell":
+                resolution: Optional[int] = None, balance=False, share: bool = False,
+                overwrite: bool = False) -> "Cell":
         """Turn a block without rows into a column: signal on rows, contacts on pairs of rows.
 
         **Signal** on an interval block gives a column of that block. ``stat`` is a statistic of
@@ -499,15 +522,16 @@ class Cell:
         each pixel out once: its value is divided equally among the edges that fall in it, and an
         edge whose two rows fall in one bin gets 0.
 
-        The column is named after the measured block unless ``name`` is given. A file whose
-        chromosomes are named in another style raises; rows on chromosomes a file lacks get NaN,
-        with one warning."""
+        The column is named after the measured block unless ``name`` is given. A name the block
+        (or the relation) already has raises before any file is read; ``overwrite=True`` replaces
+        the column, as in :meth:`column`. A file whose chromosomes are named in another style
+        raises; rows on chromosomes a file lacks get NaN, with one warning."""
         s = self._block(signal)
         if s.kind == "contacts":
             if stat is not None:
                 raise TypeError(f"stat= is an option of a signal block; {signal!r} is contacts "
                                 f"(its options are resolution=, balance= and share=)")
-            return self._measure_contacts(block, s, name or signal, resolution, balance, share)
+            return self._measure_contacts(block, s, name or signal, resolution, balance, share, overwrite)
         if resolution is not None or balance is not False or share:
             raise TypeError(f"resolution=, balance= and share= are options of a contacts block; "
                             f"{signal!r} is {s.kind}")
@@ -520,6 +544,7 @@ class Cell:
         if b.kind not in _INTERVALS or s.kind != "signal":
             raise TypeError(f"measure(block, signal): an interval block and a signal block, "
                             f"got {block!r} ({b.kind}) and {signal!r} ({s.kind})")
+        b.new(name or signal, overwrite)
         loci = b.data
         chroms, starts, ends = loci.chroms.tolist(), loci.starts.tolist(), loci.ends.tolist()
         per_file = np.empty((len(s.data), len(loci)))
@@ -545,9 +570,9 @@ class Cell:
                 h.close()
         with np.errstate(invalid="ignore"):
             values = per_file[0] if len(per_file) == 1 else np.nanmean(per_file, axis=0)
-        return self.column(block, name or signal, values)
+        return self.column(block, name or signal, values, overwrite=overwrite)
 
-    def _measure_contacts(self, block, s: _Block, name: str, resolution, balance, share) -> "Cell":
+    def _measure_contacts(self, block, s: _Block, name: str, resolution, balance, share, overwrite) -> "Cell":
         from .backends.cooler import open_cooler
         if isinstance(block, tuple):
             r = self._relation(block)
@@ -556,6 +581,7 @@ class Cell:
                 if x.kind not in _INTERVALS:
                     raise TypeError(f"contacts are measured between rows with positions; {x.name!r} of the {r} "
                                     f"is {x.kind}")
+            r.new(name, overwrite)
             (i, j), la, lb, what = r.ends(), A.data, B.data, f"edges of the {r}"
         else:
             P = self._block(block)
@@ -564,6 +590,7 @@ class Cell:
                     if P.kind in _INTERVALS else ""
                 raise TypeError(f"measure(block, contacts): a relation (a, b) or a pairs block, "
                                 f"got {block!r} ({P.kind}){fix}")
+            P.new(name, overwrite)
             la = lb = P.data.anchors
             i, j, what = np.asarray(P.data.a), np.asarray(P.data.b), f"rows of {block!r}"
         with open_cooler(s.data, resolution) as h:
@@ -587,9 +614,9 @@ class Cell:
             values[apart] /= sharing[inverse]
             values[~off & (b1 == b2)] = 0.0
         if isinstance(block, tuple):
-            r.set(name, values)
+            r.set(name, values, overwrite)
             return self
-        return self.column(block, name, values)
+        return self.column(block, name, values, overwrite=overwrite)
 
     # ── relations ────────────────────────────────────────────────────────
     def relate(self, *blocks, by: Optional[str] = None, on: Optional[str] = None,

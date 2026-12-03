@@ -254,8 +254,8 @@ def test_a_chain_is_a_value(cell):
             edge.rows().tolist(), edge.collect()[["cre", "cre_2"]].values.tolist())
     assert len(old) == 3 and repr(old).splitlines()[1] == "3 rows of cre"       # looked at, as in the report
     # the cell changes under them: a block column and an edge column are replaced
-    cell.column("cre", "h3k27ac", np.zeros(5))
-    cell.column(("cre", "cre"), "score", np.zeros(len(cell.edges("cre", "cre"))))
+    cell.column("cre", "h3k27ac", np.zeros(5), overwrite=True)
+    cell.column(("cre", "cre"), "score", np.zeros(len(cell.edges("cre", "cre"))), overwrite=True)
     assert (old.rows().tolist(), hop.rows().tolist(), agg.to_pandas()["h3k27ac"].tolist(),
             edge.rows().tolist(), edge.collect()[["cre", "cre_2"]].values.tolist()) == seen
     assert len(old) == 3 and old.rows("cre").tolist() == seen[0]
@@ -267,6 +267,52 @@ def test_a_chain_is_a_value(cell):
     assert old.where("h3k27ac == 0").rows().tolist() == seen[0]
     # the values a table shows are the cell's own, read when the table is made
     assert old.to_pandas()["h3k27ac"].tolist() == [0, 0, 0]
+
+
+def test_replacing_a_column_is_explicit(cell, bw_path):
+    strong = cell.cre.where("h3k27ac > 10")
+    n = len(cell.edges("cre", "cre"))
+    # a column added through the cell, a column of the table, a coordinate, a records column
+    for block, name, size in (("cre", "h3k27ac", 5), ("snps", "p", 4), ("cre", "start", 5), ("genes", "tpm", 3),
+                              ("loops", "score", 5)):
+        with pytest.raises(ValueError, match=rf"column '{name}' of block '{block}' exists; pass overwrite=True "
+                                             rf"to replace it\. Chains written before keep their rows"):
+            cell.column(block, name, np.zeros(size))
+    # an edge column: one the relation came with, and one added
+    cell.column(("cre", "cre"), "w", np.ones(n))
+    for name in ("score", "d", "w"):
+        with pytest.raises(ValueError, match=rf"column '{name}' of the relation 'loops' of 'cre' and 'cre' exists; "
+                                             rf"pass overwrite=True"):
+            cell.column(("cre", "cre"), name, np.zeros(n))
+    # a refused call changes nothing
+    assert cell.cre.to_pandas()["h3k27ac"].tolist() == [12.0, 3.0, 20.0, 15.0, 1.0]
+    assert cell.edges("cre", "cre")["w"].tolist() == [1.0] * n and len(strong) == 3
+    # a new name needs no flag, and the same name on another block or another relation is new
+    cell.column("cre", "tpm", np.arange(5.0)).column("promoters", "h3k27ac", np.zeros(3))
+    cell.column(("cre", "promoters", "loops"), "w", np.zeros(len(cell.edges("cre", "promoters", "loops"))))
+    cell.column(("cre", "promoters", "overlap"), "w", np.zeros(len(cell.edges("cre", "promoters", "overlap"))))
+    assert cell.edges("cre", "cre")["w"].tolist() == [1.0] * n
+    # overwrite=True replaces: an old chain keeps its rows and shows the new values
+    assert cell.column("cre", "h3k27ac", np.zeros(5), overwrite=True) is cell
+    cell.column(("cre", "cre"), "w", np.full(n, 7.0), overwrite=True)
+    assert strong.rows().tolist() == [0, 2, 3] and strong.to_pandas()["h3k27ac"].tolist() == [0, 0, 0]
+    assert len(cell.cre.where("h3k27ac > 10")) == 0 and cell.edges("cre", "cre")["w"].tolist() == [7.0] * n
+    # measure follows the same rule, and refuses before it opens a file
+    cell["signal"] = str(bw_path)
+    cell.measure("cre", "signal")
+    first = cell.cre.to_pandas()["signal"].to_numpy()
+    with pytest.raises(ValueError, match="column 'signal' of block 'cre' exists; pass overwrite=True"):
+        cell.measure("cre", "signal", stat="max")
+    with pytest.raises(ValueError, match="column 'h3k27ac' of block 'cre' exists"):
+        cell.measure("cre", "signal", name="h3k27ac")
+    np.testing.assert_array_equal(cell.cre.to_pandas()["signal"].to_numpy(), first)
+    cell.measure("cre", "signal", stat="max", name="top").measure("promoters", "signal")
+    cell.measure("cre", "signal", stat="max", overwrite=True)
+    np.testing.assert_array_equal(cell.cre.to_pandas()["signal"].to_numpy(), cell.cre.to_pandas()["top"].to_numpy())
+    cell["gone"] = str(bw_path) + ".missing.bw"
+    cell.column("cre", "gone", np.zeros(5))
+    with pytest.raises(ValueError, match="column 'gone' of block 'cre' exists"):
+        cell.measure("cre", "gone")
 
 
 def test_measure_turns_signal_into_a_column(cell, bw_path):
