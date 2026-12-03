@@ -28,25 +28,21 @@ the rules each one is held to, and how the objects you hand in are used.
 
 | Family | What it does | Library | Where you meet it |
 |---|---|---|---|
-| intervals | overlap, count, nearest, merge, subtract, complement, coverage, single-region lookups | genomeblocks' own numpy kernels | every `Loci` method that takes another `Loci` or a region; `Genes`, `Pairs`, `Architecture`, `Atlas` |
-| bigWig | reading signal | pybigtools (`>=0.3.0`), through `PyBigToolsHandle` | `Loci.signal`, `signal.signal`, `call_se`, `View.signal`, `browser`, `igv_html` |
-| motifs | scoring motif matrices along sequences | lightmotif (`>=0.10.1`), through `Block` | `scan_motifs_matrix` |
-| FASTA | fetching sequence | genomeblocks' `.fai` + mmap reader (`IndexedSource`); in memory (`MemorySource`) for dicts and gzip files | `Genome.from_fasta`, `Locus.sequence`, `Loci.sequences`, `Loci.gc`, `scan_motifs_matrix`, `browser(reference=)` |
-| text tables | parsing BED, BEDPE, GTF / GFF3, pairs files, quantification tables | polars | `Loci.make`, `Pairs.make`, `Genes.make`, `Expression.make`, `Atlas.make`, pair counting |
-| contact matrices | reading `.cool` / `.mcool` files | cooler, through `Contacts` | `Contacts`, `Architecture.add_mcool`, the loop callers |
-| graphs | components, PageRank, spring layouts | graph-tool | `Architecture.components`, `pagerank`, `graph`, `draw` |
-| BAM | per-base pileups | pysam (optional, `genomeblocks[bam]`) | BAM tracks of `browser`, `bam.coverage`, `bam.bam_to_bigwig` |
+| intervals | overlap, count, nearest, merge, subtract, complement, coverage, single-region lookups | genomeblocks' own numpy kernels | every `Loci` method that takes another `Loci` or a region; `Genes`, `Pairs`, `Cell` relations by overlap and through pairs |
+| bigWig | reading signal | pybigtools (`>=0.3.0`), through `PyBigToolsHandle` | `Cell.measure`, `Genes.promoter_signal`, `Genes.select_isoforms` |
+| FASTA | fetching sequence | genomeblocks' `.fai` + mmap reader (`IndexedSource`); in memory (`MemorySource`) for dicts and gzip files | `Genome.from_fasta`, `Locus.sequence`, `Loci.sequences`, `Loci.gc`, `Loci.to_fasta` |
+| text tables | parsing BED, narrowPeak, bedGraph, VCF, BEDPE, GTF / GFF3, UCSC genePred | polars | `Loci.make`, `Pairs.make`, `Genes.make`, `Genes.make_ucsc` |
+| relations | walking the relations of a `Cell` | scipy.sparse | `Chain.to`, `having`, `count`, `sum`, `paths` |
 
-Every library above but pysam is a requirement. graph-tool has no pip
-distribution, so genomeblocks installs through conda (`conda-forge` and
-`bioconda`); see [Installation]({{ '/installation/' | relative_url }}).
-Each library is imported inside the function that uses it, so
-`import genomeblocks` stays light and a script pays only for what it calls.
+Every library above is a requirement and installs with genomeblocks (see
+[Installation]({{ '/installation/' | relative_url }})). Each library is
+imported on first use, so `import genomeblocks` stays light and a script
+pays only for what it calls.
 
 The [Benchmarks]({{ '/benchmarks/' | relative_url }}) page shows what each
 family costs; [API → backends]({{ '/api/backends/' | relative_url }})
-documents the objects you can hold: the bigWig handle, the FASTA sources,
-the motif `Library` and `Block`.
+documents the objects you can hold. They are the bigWig handle, the FASTA
+sources and the VCF reader.
 
 ---
 
@@ -54,9 +50,9 @@ the motif `Library` and `Block`.
 {: .sec-purple }
 
 The examples use the small files of the test suite: `peaks.bed` (seven
-intervals), `signal.bw`, `genome.fa` (chr1 holds `ACGT` three times from
-base 1,000 and `GGAA` three times from base 5,000), `motifs.jaspar` (`M1` =
-ACGT, `M2` = GGAA) and `loops.bedpe`.
+intervals), `genes.gtf` (three genes), `signal.bw` and `genome.fa` (chr1
+holds `ACGT` three times from base 1,000 and `GGAA` three times from base
+5,000).
 
 ### Intervals
 
@@ -148,27 +144,6 @@ open_fasta({"chr1": "acgtACGT"}).fetch("chr1", 2, 6)
 # -> 'gtAC'
 ```
 
-### Motifs
-
-Every motif is scored with one log-odds matrix,
-`log2((count + 0.1) / (total + 0.4) / 0.25)`, computed in float32 in
-lightmotif's summation order, so genomeblocks' matrix and lightmotif's
-agree bit for bit. A `pvalue=` cutoff comes from genomeblocks'
-`threshold_from_pvalue` (the matrix's exact score distribution on a
-0.001-bit grid), and is `inf` (no hit) for a motif too short to reach that
-p-value. A hit is a window position whose score reaches the cutoff;
-placements that cover an `N` never hit; a hit that would straddle two
-windows is dropped. A cutoff at or below the lowest score a motif can reach
-raises `ValueError`, because every position would be a hit.
-
-```python
-from genomeblocks import motifs
-cre = gb.Loci.make("peaks.bed")
-M = motifs.scan_motifs_matrix(cre, "genome.fa", "motifs.jaspar", r=50, threshold=7.0, norm=False, workers=1)
-M.sum().to_dict()
-# -> {'M1': 4, 'M2': 4}
-```
-
 ### Text tables
 
 polars parses every text table into numpy columns: positions as int64,
@@ -178,30 +153,18 @@ header line in a BED file is not skipped: it raises `ValueError` naming the
 file and the column. A file with a header row is read with
 `Loci.from_frame(polars.read_csv(path, separator="\t"))`.
 
-### Contact matrices
-
-A `.cool` or `.mcool` file is opened once as a `Contacts` (cooler under
-it); every caller takes a `Contacts` or a path it opens that way. `balance`
-selects raw counts (`False`) or a weight column (`True` for `weight`, or a
-column name). See [API → bedpe]({{ '/api/bedpe/' | relative_url }}).
-
-### Graphs
-
-An `Architecture` is two tables (vertices = `Loci` rows, edges = `src` /
-`tgt` and edge columns); `A.graph()` builds the graph-tool `Graph` once
-(vertex `i` = row `i`) and keeps it. Components are numbered by their first
-row, rows without links get `-1`; PageRank runs to `epsilon = 1e-10`;
-spring layouts are seeded from `np.random.default_rng(seed)`, so the same
-seed gives the same drawing in every process.
+A bedGraph's fourth column becomes the float column `value`. A VCF goes
+through `read_vcf`, which reads the `##INFO` header for the types of the INFO
+keys and gives every record the one base at POS. FORMAT and the sample
+columns are not read.
 
 ```python
-A = gb.Architecture.make(cre, gb.Pairs.make("loops.bedpe"), r=100, verbose=False)
-A.components().tolist()
-# -> [0, 1, 0, -1, 1, 0, 0]
-A.pagerank().round(3).tolist()
-# -> [0.211, 0.163, 0.114, 0.024, 0.163, 0.211, 0.114]
-type(A.graph()).__module__
-# -> 'graph_tool'
+from pathlib import Path
+Path("calls.vcf").write_text("#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+                             "chr1\t1001\trs1\tACT\tA\t30\tPASS\tDP=12\n")
+calls = gb.Loci.make("calls.vcf", keep=["ref", "DP"])
+calls.to_records(), calls["ref"], calls["DP"]    # a 3-base REF, one row on its first base
+# -> ([('chr1', 1000, 1001, '.')], array(['ACT'], dtype=object), array([12.]))
 ```
 
 ---
@@ -218,12 +181,16 @@ long session can open a file once and pass it to many calls.
 |---|---|---|
 | bigWig | a path (`str` or `os.PathLike`), a `PyBigToolsHandle`, an open pybigtools reader | `TypeError` |
 | FASTA | a path, a `{chrom: str}` dict, a FASTA source (`IndexedSource`, `MemorySource`) | `TypeError` (pysam, pyfaidx and Biopython objects included; a dict holding bytes or `SeqRecord` values names the key) |
-| contact matrix | a path, a `Contacts` | `TypeError` |
+
+A signal block of a `Cell` is narrower. It is a path that ends in `.bw` or
+`.bigWig`, or a list of such paths, and `cell.measure` opens and closes each
+file.
 
 ```python
+genes = gb.Genes.make("genes.gtf")
 h = open_bigwig("signal.bw")
-S = cre.signal([h], n_bins=4, flank=100)       # the handle stays open
-# -> UserWarning: rows on chromosomes a bigWig lacks stay 0: 2 on track 0 (chr2)
+values, transcript = genes.promoter_signal(h, r=200)   # the handle stays open
+# -> UserWarning: rows on chromosomes a bigWig lacks stay 0: 1 on track 0 (chr2)
 h.stats_array("chr1", 0, 100)
 # -> array([6.73265505])
 h.close()
@@ -245,6 +212,7 @@ another style than the file (`1` against `chr1`) raise `ValueError` naming
 `UserWarning` with their count and read as empty (0, NaN or `''`).
 
 ```python
+cre = gb.Loci.make("peaks.bed")
 cre.sequences("genome.fa", r=2)[:2]
 # -> ['GCAC', 'TGTT']
 cre.rename_chroms({"chr1": "1", "chr2": "2"}).sequences("genome.fa", r=2)

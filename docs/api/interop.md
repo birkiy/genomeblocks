@@ -29,17 +29,17 @@ from genomeblocks import interop
 | Library / format | In | Out |
 |---|---|---|
 | BED / narrowPeak / broadPeak | `Loci.make(path)` | `L.to_bed(path)` |
+| bedGraph, VCF | `Loci.make(path)` | — |
 | parquet | `Loci.load(path)` | `L.save(path)` |
 | pandas, polars, pyarrow, bioframe, narwhals frames | `Loci.from_frame(df)` | `L.to_pandas()`, `L.to_polars()`, `L.to_arrow()`, the Arrow / interchange protocols |
 | pyranges | `Loci.from_pyranges(gr)` | `pr.PyRanges(df)` on a pandas frame with pyranges' column names |
 | pybedtools | `Loci.from_bedtool(bt)` | `pybedtools.BedTool(L.to_bed(path))` |
-| AnnData (scATAC) | `Loci.from_anndata(adata)` | `AnnData(var=L.to_pandas())`, `cube_to_anndata(S, L)` |
-| xarray | — | `cube_to_xarray(S, L)` |
+| AnnData (scATAC) | `Loci.from_anndata(adata)` | `AnnData(var=L.to_pandas())` |
 | FASTA | `Genome.from_fasta`, `L.sequences(fasta)` | `L.to_fasta(path, fasta)` |
 | UCSC chain files | — | `L.liftover(chain)` |
 
 The examples use the seven-row `peaks.bed` (`cre`, columns `name` and
-`score`), a synthetic `genome.fa` and two bigWigs.
+`score`) and a synthetic `genome.fa`.
 
 ## Table of contents
 {: .no_toc .text-delta }
@@ -187,47 +187,6 @@ a, a.var.index[:2].tolist()
 # -> (AnnData object with n_obs × n_vars = 2 × 7
 #         var: 'chrom', 'start', 'end', 'strand', 'name', 'score'
 #         layers: None, ['chr1:900-1100', 'chr1:1900-2100'])
-```
-
----
-
-## Signal cubes
-{: .sec-purple }
-
-[`Loci.signal`]({{ '/api/signal/' | relative_url }}) returns a `(rows,
-tracks, bins)` cube aligned to the loci. These three functions attach the
-loci (and the track names) to it for the tools that want labelled arrays.
-
-| Function | Signature | Returns |
-|---|---|---|
-| `cube_to_xarray` | `cube_to_xarray(S, L, tracks=None, *, flank=None, name="signal")` | `xarray.DataArray` with dims `(region, track, bin)`; coordinates `region` (names), `chrom` / `start` / `end` along `region`, `track`, and `bin` as bin centres in bp relative to the locus centre when `flank` is given, else bin indices. |
-| `cube_to_anndata` | `cube_to_anndata(S, L, tracks=None, *, agg="mean")` | `AnnData` with tracks as `obs`, loci as `var`, `X` the per-locus `agg` (`mean`, `sum`, `max`) over bins; with more than one bin each track's profile is kept in `varm['bins:<track>']` (loci × bins). |
-| `cube_to_pandas` | `cube_to_pandas(S, L, tracks=None)` | `DataFrame` indexed by region name: one column per track for a single bin, else `(track, bin)` MultiIndex columns. |
-
-`tracks` defaults to `track_0, track_1, ...`.
-
-```python
-S = cre.signal(["signal2.bw", "signal.bw"], n_bins=5, flank=250, verbose=False)
-# -> UserWarning: rows on chromosomes a bigWig lacks stay 0: 2 on track 1 (chr2)
-da = interop.cube_to_xarray(S, cre, ["ATAC", "H3K27ac"], flank=250)
-da.dims, da.shape, da.coords["bin"].values, da.name
-# -> (('region', 'track', 'bin'), (7, 2, 5), array([-200., -100.,    0.,  100.,  200.]), 'signal')
-interop.cube_to_xarray(S, cre).coords["bin"].values, interop.cube_to_xarray(S, cre).coords["track"].values
-# -> (array([0, 1, 2, 3, 4]), array(['track_0', 'track_1'], dtype='<U7'))
-```
-
-```python
-A3 = interop.cube_to_anndata(S, cre, ["ATAC", "H3K27ac"])
-A3
-# -> AnnData object with n_obs × n_vars = 2 × 7
-#        var: 'chrom', 'start', 'end', 'strand', 'name', 'score'
-#        varm: 'bins:ATAC', 'bins:H3K27ac'
-#        layers: None
-A3.obs_names.tolist(), A3.X.shape
-# -> (['ATAC', 'H3K27ac'], (2, 7))
-d = interop.cube_to_pandas(S, cre, ["ATAC", "H3K27ac"])
-d.shape, d.columns[:3].tolist(), d.index.name
-# -> ((7, 10), [('ATAC', 0), ('ATAC', 1), ('ATAC', 2)], 'region')
 ```
 
 ---

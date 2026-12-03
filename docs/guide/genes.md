@@ -361,6 +361,31 @@ n_peaks[genes.genes.tss]                                 # one count per gene
 # -> array([2, 2, 0])
 ```
 
+### Genes in a `Cell`
+
+A [`Cell`]({{ '/guide/cell/' | relative_url }}) takes the gene records and the
+start windows as two blocks. `genes.genes` is a records block and
+`genes.promoters(r)` an intervals block. The pointer column `tss` relates
+them with `rows="tss"`, so a chain walks from a gene to its window and on to
+the peaks. The same count per gene comes back by name.
+
+```python
+cell = gb.Cell("demo")
+cell["cre"] = gb.Loci.make("peaks.bed")
+cell["promoters"] = genes.promoters(1000)
+cell.add("genes", genes.genes, key="gene_name")
+cell.relate("genes", "promoters", rows="tss")
+cell.relate("cre", "promoters", by="overlap")
+cell["genes"].to("promoters").to("cre").count().collect()[["gene_name", "count"]]
+# ->   gene_name  count
+#    0    GENE_A      2
+#    1    GENE_B      2
+#    2    GENE_C      0
+```
+
+A `Genes` itself is not a block. `cell["genes"] = genes` raises a
+`TypeError` that names its two tables.
+
 ### Signal at promoters: `promoter_signal`
 
 `promoter_signal(bigwigs, r=1000, agg="mean", pick="max")` reads one start
@@ -499,11 +524,6 @@ The starts searched are the gene starts (`genes.genes.tss`); after
 share the nearest start, the lowest gene row is reported. A row that fits
 none can be dropped with `.query("gene >= 0")`.
 
-{: .note }
-> [`Architecture.annotate`]({{ '/guide/architecture/' | relative_url }})
-> writes `labels()` into `vp.annot` and the gene `nearest()` finds for each
-> promoter CRE into `vp.gene`.
-
 ---
 
 ## Picking the isoform your cells use: `select_isoforms`
@@ -512,8 +532,7 @@ none can be dropped with `.query("gene >= 0")`.
 A gene record in a GTF spans the **union** of its isoforms, so it starts at
 the most upstream *annotated* isoform. For a gene with a long, rarely used
 isoform that start can sit tens of kilobases from the promoter that is open in
-your cell type, which skews promoter labels, nearest-gene calls and the
-browser view.
+your cell type, which skews promoter labels and nearest-gene calls.
 
 `select_isoforms` keeps the isoforms whose start window (TSS ± `r`) overlaps a
 peak in `cre` and, with `bw`, carries signal; it then points each gene at one
@@ -552,7 +571,6 @@ selected.to_pandas("genes")[["gene_name", "start", "end", "tss_start", "canonica
 | `rank` | `'longest'` | the winner among supported isoforms: the longest, or `'signal'` for the strongest (the other breaks ties, then the transcript id) |
 | `collapse` | `True` | also point the gene body at the winner |
 | `verbose` | `True` | the `[INFO]` line |
-| `progress`, `workers` | `None`, `1` | progress report and processes for the bigWig reads |
 
 Either evidence argument works alone: peaks gate first, then the signal cut.
 The readers run it for you when given `cre` or `bw`:
@@ -587,7 +605,7 @@ When no isoform of any gene is supported, `select_isoforms` gives a
 
 `representative()` returns one transcript row per gene — the canonical one
 when selected, else the longest, `-1` for a gene without transcripts — and is
-what `to_bed12` and the browser draw:
+what `to_bed12` writes:
 
 ```python
 genes.representative(), selected.representative(), selected.representative(canonical=False)
@@ -655,8 +673,8 @@ cre.to_pandas(uid=True).to_csv("cre_annotated.csv", index=False)
 cre.save("cre_annotated.parquet")                     # columns included
 ```
 
-Three columns, one per row of the catalogue, ready to group a signal cube or
-a motif matrix by region class or by gene.
+Three columns, one per row of the catalogue. Filter or group the rows by
+region class or by gene, here or as columns of a `Cell` block.
 
 ---
 
@@ -666,5 +684,4 @@ a motif matrix by region class or by gene.
 - [Genes API]({{ '/api/genes/' | relative_url }}) — every method and argument.
 - [Design: Genes]({{ '/design/genes/' | relative_url }}) — the six-table model and the parsers.
 - [Loci]({{ '/guide/loci/' | relative_url }}) — the tables underneath.
-- [Architecture]({{ '/guide/architecture/' | relative_url }}) — `annotate` and hub genes.
-- [Browser]({{ '/guide/browser/' | relative_url }}) — drawing genes and transcripts.
+- [Cell]({{ '/guide/cell/' | relative_url }}) — gene records and promoter windows as blocks, related by row.

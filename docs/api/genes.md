@@ -327,7 +327,7 @@ G.overlaps(gb.Loci.make("peaks.bed")).genes.gene_name
 | Method | Signature | Returns |
 |---|---|---|
 | `promoters` | `promoters(r=1000) -> Loci` | `G.tss.slop(r)`: one window `[t - r, t + r + 1)` per `tss` row, in `tss` row order, strand kept, end clipped at the chromosome size when the `Genome` has sizes. |
-| `promoter_signal` | `promoter_signal(bigwigs, *, r=1000, agg="mean", pick="max", progress=None, workers=1) -> (values, transcript)` | Per gene and track the value of one start window, and the transcript row that window belongs to. |
+| `promoter_signal` | `promoter_signal(bigwigs, *, r=1000, agg="mean", pick="max") -> (values, transcript)` | Per gene and track the value of one start window, and the transcript row that window belongs to. |
 
 No promoter window is stored on a `Genes`: every call that uses one takes `r`
 (default 1,000 bp). A gene's window is row `G.genes.tss[g]` of
@@ -337,10 +337,15 @@ from per-window values as `values[G.genes.tss]`. Two windows of distinct
 starts can collide only on a chromosome shorter than `2r + 1` bp; `promoters`
 then raises the `ValueError` of `Loci.slop`.
 
+The same pointer relates the two tables in a [`Cell`]({{ '/api/cell/' | relative_url }}).
+Add `G.genes` as a records block and `G.promoters(r)` as an intervals block,
+then `cell.relate("genes", "promoters", rows="tss")`. A `Genes` itself is not
+a block.
+
 `promoter_signal` takes one bigWig or several: a path, an open pybigtools
 handle, a list of them, or a `{name: path}` dict (tracks in its order). Both
 returned arrays have shape `(len(G), n_tracks)` and are aligned to the gene
-records. `values` (float64) is the window value. `transcript` (int64) is the
+records. `values` (float64) is the window value, kept at float32 precision. `transcript` (int64) is the
 transcript row whose start window gave it, `-1` where the window is the gene
 record's own start.
 
@@ -354,9 +359,8 @@ record's own start.
 data: bases without data and bases outside the chromosome are left out, so
 `mean` is the sum over the covered bases divided by their number, and a
 window with no data at all reads 0. Each distinct start the call needs is
-read once per track. `progress` (`True` or a `callable(done, total)`) and
-`workers` are passed to `Loci.signal`; the result does not depend on
-`workers`. A `pick` other than `"max"` or `"gene"` raises `ValueError`. The
+read once per track, one base-exact read of the bigWig handle per window. A
+`pick` other than `"max"` or `"gene"` raises `ValueError`. The
 bigWig's chromosome names meet the annotation's through the naming check: a
 naming-style mismatch (`chr1` against `1`) raises `ValueError`, and windows on
 chromosomes the bigWig lacks give a `UserWarning` with the count and read 0.
@@ -461,7 +465,7 @@ G.labels(cre.to_pandas())
 
 ```python
 G.select_isoforms(cre=None, bw=None, *, r=1000, agg="max", min_signal=0.0, min_frac=0.5,
-                  rank="longest", collapse=True, verbose=True, progress=None, workers=1) -> Genes
+                  rank="longest", collapse=True, verbose=True) -> Genes
 ```
 
 Returns a new `Genes` whose genes point at the isoform the cells use; `G`
@@ -487,7 +491,6 @@ one.
 | `rank` | `"longest"` | `"longest"` or `"signal"`; anything else raises `ValueError`. |
 | `collapse` | `True` | Also point each gene's `span` at its winner's body. |
 | `verbose` | `True` | Print one `[INFO]` summary line. |
-| `progress`, `workers` | `None`, `1` | Passed to `Loci.signal` for the bigWig reads. |
 
 The result shares `spans`, `tss`, `features` and `links` with `G` and has new
 record tables. `transcripts` gains `tss_score` (NaN = not scored) and

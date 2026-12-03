@@ -70,6 +70,7 @@ L.to_polars().shape  # -> (3, 6)   the same rows, chrom and strand as categorica
 | Input | Reader |
 |---|---|
 | a BED / narrowPeak / broadPeak file (`.gz` too) | `Loci.make(path)`, sorted into genome order; `sort=False` keeps file order |
+| a bedGraph or VCF file (`.gz` too; `.vcf.bgz`) | `Loci.make(path)`: a bedGraph's 4th column is `value`; a VCF record is the one base at POS |
 | a parquet file written by `save` | `Loci.load(path)` |
 | pandas DataFrame, polars DataFrame or LazyFrame, pyarrow Table | `Loci.from_frame(df)` (also `from_pandas`, `from_polars`, `from_arrow`) |
 | a bioframe frame | `Loci.from_bioframe(df)` |
@@ -153,7 +154,7 @@ converts.
 ### Chromosome naming styles
 
 Wherever two sets of chromosome names meet (two tables, a table and a FASTA, a
-bigWig, a cooler or a `chrom_sizes`), a naming-style mismatch (`chr1` against
+bigWig or a `chrom_sizes`), a naming-style mismatch (`chr1` against
 `1`, `chrM` against `MT`) raises `ValueError` naming both styles and the fix.
 Rename a table once with `rename_chroms`; `Genome.match_names` gives the
 mapping:
@@ -170,19 +171,17 @@ mapping, (L & ens.rename_chroms(mapping)).uid.tolist()
 | Format | Read with | Notes |
 |---|---|---|
 | BED, narrowPeak, broadPeak (`.gz`) | `Loci.make(path)` | blank, `#`, `track`, `browser` lines skipped; `keep=True` names the standard columns (`name`, `score`, `signalValue`, `pValue`, `qValue`, `peak`) |
+| bedGraph (`.bedGraph`, `.bdg`, `.gz`) | `Loci.make(path)` | column 4 is the float column `value` |
+| VCF (`.vcf`, `.vcf.gz`, `.vcf.bgz`) | `Loci.make(path)` | one row per record on the base at POS; `keep=` names `id`, `ref`, `alt`, `qual`, `filter` and INFO keys, typed by the `##INFO` header; FORMAT and samples not read |
 | CSV / TSV with a header row | `Loci.from_frame(pl.read_csv(path, separator=...))` | any column names `from_frame` recognises |
 | parquet (`Loci.save`) | `Loci.load(path)` | chrom / strand are dictionary columns |
 | BEDPE (`.gz`) | `Pairs.make(path)` | six anchor columns, then name, score, strand1, strand2 |
 | GTF / GFF3 (`.gz`), GENCODE / Ensembl / RefSeq | `Genes.make(path)` | 1-based starts become 0-based |
 | UCSC genePred (refGene, refFlat, knownGene) | `Genes.make_ucsc(path)` | already 0-based |
-| 4DN `.pairs`, HiC-Pro allValidPairs, Juicer medium | `Loci.count_pairs`, `count_pairs_2d`, `bedpe.read_pairs_chunks` | format detected from the first data line |
 | FASTA (`.fai` built when missing; `.gz` / `.bgz` read into memory) | `Loci.sequences`, `Loci.gc`, `gb.read_fasta`, `Genome.from_fasta` | a path or a `{chrom: str}` dict |
-| bigWig | `Loci.signal`, `genomeblocks.browser` | paths, a `{name: path}` dict, or open pybigtools handles |
-| `.chrom.sizes` | `Genome.from_sizes`, `Loci.tile_genome` | also a dict, a Series or a cooler |
-| `.mcool` / `.cool` | `Contacts.open`, `Architecture.add_mcool` | through cooler |
-| BAM | `genomeblocks.bam`, `genomeblocks.browser` | through pysam |
+| bigWig | a `Cell` signal block (`cell.measure`), `Genes.promoter_signal`, `Genes.select_isoforms` | a path for a `Cell`; paths, a `{name: path}` dict or open pybigtools handles for `Genes` |
+| `.chrom.sizes` | `Genome.from_sizes`, `Loci.tile_genome` | also a dict, a Series or a `Genome` |
 | UCSC chain | `Loci.liftover` | needs pyliftover |
-| JASPAR, jaspar16, TRANSFAC, uniprobe, MEME | `gb.load_motifs(path, format=...)` | a `Library` |
 
 ```python
 cre = gb.Loci.make("peaks.bed", keep=True)                              # genome order, name and score kept
@@ -199,16 +198,14 @@ gb.Loci.load("peaks.parquet")                                           # what L
 
 | Container | Table it exposes | Converters |
 |---|---|---|
-| `Loci` | chrom, start, end, strand + extra columns | `to_pandas(uid=False)`, `to_polars`, `to_arrow`, `to_numpy`, `to_records`, `to_bed(path, name=, score=)`, `to_fasta(path, fasta)`, `to_bigwig(path, values)`, `save(path)` (parquet) |
-| `Genes` | one of its tables (`"genes"` by default; `"transcripts"`, `"links"`, `"spans"`, `"tss"`, `"features"`) | `to_pandas(table)`, `to_polars(table)`, `to_arrow(table)`, `to_gtf(path)`, `to_bed12(path)`, `save(dir)` |
+| `Loci` | chrom, start, end, strand + extra columns | `to_pandas(uid=False)`, `to_polars`, `to_arrow`, `to_numpy`, `to_records`, `to_bed(path, name=, score=)`, `to_fasta(path, fasta)`, `save(path)` (parquet) |
+| `Genes` | one of its record tables (`"genes"` by default; `"transcripts"`, `"links"`); the interval tables `spans`, `tss`, `features` are `Loci` | `to_pandas(table)`, `to_polars(table)`, `to_arrow(table)`, `to_gtf(path)`, `to_bed12(path)`, `save(dir)` |
 | `Pairs` | the BEDPE table | `to_pandas`, `to_polars`, `to_arrow`, `to_numpy`, `to_bedpe(path)`, `save(path)`; `P.anchors` is a `Loci` |
-| `Architecture` | the edge table (src, tgt, uid1, uid2, chrom1, chrom2, cis + edge columns) | `to_pandas` / `edges_frame`, `to_polars`, `to_arrow`, `vertices_frame`, `to_scipy(weight)`, `graph()` (graph-tool), `save(dir)` |
-| `Atlas` | one row per track | `to_pandas`, `to_polars`, `to_arrow`, `save(path)` |
-| `Expression` | the expression matrix | `to_pandas(layer, long=)`, `to_polars`, `to_arrow`, `save(path)` |
-| `Library` (motifs) | name, description, width, consensus | `to_pandas`, `to_polars`, `to_arrow`, `to_meme(path)`, `to_jaspar(path)` |
 
 Every container also has `shape`, `columns`, `head()`, `tail()`,
-`describe()`, a short `repr` and an HTML table in notebooks.
+`describe()`, a short `repr` and an HTML table in notebooks. A `Cell` is not
+a table. It hands its answers out as pandas frames, `chain.collect()` and
+`chain.paths()`.
 
 ```python
 L.to_pandas().dtypes.to_dict()
@@ -248,10 +245,9 @@ px.scatter(L, x="start", y="score", color="chrom")
 alt.Chart(L).mark_point().encode(x="start:Q", y="score:Q")
 ```
 
-The same holds for `Genes` (its genes table), `Pairs`, `Architecture` (its
-edge table), `Atlas` (its track table), `Expression` and `Library`:
-`duckdb.sql("select count(*) from A where cis")` counts the cis edges of an
-Architecture.
+The same holds for `Genes` (its genes table) and `Pairs` (one BEDPE row per
+loop). `duckdb.sql("select count(*) from P where chrom1 = chrom2")` counts the
+cis loops of a `Pairs`.
 
 {: .note }
 > altair 6 reads frames through narwhals and cannot consume
@@ -265,23 +261,16 @@ Architecture.
 
 | Library / object | In | Out |
 |---|---|---|
-| **pandas** DataFrame | `Loci.from_frame(df)`, `Genes.from_frame(gtf_df)`, `Pairs.from_frame(bedpe_df)`, `Architecture.from_frame(loci, edges_df)` | `to_pandas()` on every container; `Loci.to_pandas(uid=True)` adds the uid |
+| **pandas** DataFrame | `Loci.from_frame(df)`, `Genes.from_frame(gtf_df)`, `Pairs.from_frame(bedpe_df)`, a records block of a `Cell` | `to_pandas()` on every container; `Loci.to_pandas(uid=True)` adds the uid; `chain.collect()`, `chain.paths()` |
 | **polars** DataFrame / LazyFrame | the same readers (a LazyFrame is collected once) | `to_polars()` (through Arrow; numeric columns are not copied) |
 | **pyarrow** Table | the same readers, `Loci.from_arrow` | `to_arrow()`, `save()` (parquet) |
 | **bioframe** | `Loci.from_bioframe(df)` | `L.to_pandas()`: bioframe's column names (`chrom`, `start`, `end`), read by every `bioframe` function |
 | **pyranges** 0.x / 1.x | `Loci.from_pyranges(gr)`, `Genes.from_frame(pr.read_gtf(path))` | `pr.PyRanges(df)` on `L.to_pandas()` renamed to `Chromosome / Start / End / Strand` |
 | **pybedtools** `BedTool` | `Loci.from_bedtool(bt)`: a BedTool on a BED-like file is read from the file (header lines skipped, file order kept, extra columns kept); others through their frame | `pybedtools.BedTool(L.to_bed(path))` |
-| **AnnData** (scATAC) | `Loci.from_anndata(adata, axis='var')`: chrom / start / end columns, else names `chr1:100-200`, `chr1-100-200`, `chr1_100_200`; `Expression.from_anndata` | `AnnData(X, var=L.to_pandas().set_index(L.names))`; `interop.cube_to_anndata(S, L, tracks)` |
-| **Biopython** | `Bio.motifs` objects in `load_motifs` | — |
-| **lightmotif** | the motif scanning engine; lightmotif motif objects in `load_motifs` | — |
-| **xarray** | — | `interop.cube_to_xarray(S, L, tracks, flank=)`: `(region, track, bin)` with chrom / start / end coordinates and bin centres in bp |
-| **pybigtools** | open handles anywhere a bigWig path goes (`Loci.signal`, `browser`, `call_se`) | `Loci.to_bigwig`, `signal.write_bigwig` write with pybigtools |
-| **pysam** | BAM files in `genomeblocks.bam` | — |
-| **cooler** | `.cool` / `.mcool` files through `Contacts` | — |
-| **scipy.sparse** | `Architecture.from_scipy(loci, M)` | `A.to_scipy(weight)`: a symmetric matrix over the rows |
-| **graph-tool** | — | `A.graph()`: the graph-tool graph (vertex *i* = row *i*), built on demand |
+| **AnnData** (scATAC) | `Loci.from_anndata(adata, axis='var')`: chrom / start / end columns, else names `chr1:100-200`, `chr1-100-200`, `chr1_100_200` | `AnnData(X, var=L.to_pandas().set_index(L.names))` |
+| **pybigtools** | the bigWig reader; open handles in `Genes.promoter_signal` and `Genes.select_isoforms` | — |
 | **duckdb, seaborn, plotly, altair, marimo** | — | take any container as is through the protocols |
-| **R / anything that reads parquet** | — | `save()` on `Loci`, `Genes`, `Pairs`, `Architecture`, `Atlas`, `Expression` |
+| **R / anything that reads parquet** | — | `save()` on `Loci`, `Genes`, `Pairs` |
 
 ### pandas, polars, pyarrow
 
@@ -291,11 +280,7 @@ G.to_pandas("transcripts").columns.tolist()
 # -> ['chrom', 'start', 'end', 'strand', 'tss_start', 'transcript_id', 'gene', 'gene_id', 'gene_name', 'span', 'tss']
 P = gb.Pairs.make("loops.bedpe")
 pl.DataFrame(P).shape                 # -> (4, 10)
-A = gb.Architecture.make(cre, P, r=100, verbose=False)
-A.to_pandas().columns.tolist()
-# -> ['src', 'tgt', 'uid1', 'uid2', 'chrom1', 'chrom2', 'cis', 'w', 'd']
-B = gb.Architecture.from_frame(A.loci, A.edges_frame())      # src/tgt rows, or uid1/uid2
-B.src.tolist() == A.src.tolist() and B.tgt.tolist() == A.tgt.tolist()   # -> True
+duckdb.sql("select count(*) from P where chrom1 = chrom2").fetchall()     # -> [(3,)]
 ```
 
 ### bioframe and pyranges
@@ -341,44 +326,13 @@ gb.Loci.from_anndata(peaks).to_records()
 # -> [('chr1', 100, 200, '.'), ('chr3', 5, 9, '.')]
 ```
 
-### Biopython and motifs
-
-```python
-from Bio import motifs as bm
-lib = gb.load_motifs("motifs.jaspar")                # Library(2 motifs: M1, M2)
-with open("motifs.jaspar") as fh:
-    bio = list(bm.parse(fh, "jaspar"))               # Biopython's own parser
-gb.load_motifs(bio).names                            # -> ['M1', 'M2']
-M = cre.scan_motifs_matrix("genome.fa", bio, r=50, threshold=7.0, norm=False)
-M.shape, M.index.name                                # -> ((7, 2), 'uid')
-```
-
-`load_motifs` also takes lightmotif motifs, a `{name: matrix}` dict (4 x W or
-W x 4, counts or probabilities) or bare arrays (`motif1`, `motif2`, ...).
-
-### xarray and signal cubes
-
-`Loci.signal` returns a `(rows, tracks, bins)` numpy cube aligned to the
-rows. Three converters give it coordinates:
-
-```python
-from genomeblocks import interop
-S = cre.signal("signal2.bw", n_bins=10, flank=250, verbose=False)   # (7, 1, 10) float32
-da = interop.cube_to_xarray(S, cre, ["ATAC"], flank=250)
-da.dims                                # -> ('region', 'track', 'bin')
-da.coords["bin"].values[:3]            # -> array([-225., -175., -125.])   bin centres in bp
-da.mean("bin").to_pandas().shape       # -> (7, 1)   per-region means, indexed by region name
-
-interop.cube_to_pandas(S, cre, ["ATAC"]).shape     # -> (7, 10)   (track, bin) columns
-interop.cube_to_anndata(S, cre, ["ATAC"]).shape    # -> (1, 7)    tracks as obs, loci as var
-```
-
 ### bigWig and FASTA sources
 
 ```python
 import pybigtools
-S1 = cre.signal({"ATAC": pybigtools.open("signal2.bw", "r")}, n_bins=10, flank=250, verbose=False)
-np.allclose(S, S1)                                # -> True
+v, _ = G.promoter_signal({"ATAC": "signal2.bw"}, r=200)
+v_open, _ = G.promoter_signal({"ATAC": pybigtools.open("signal2.bw", "r")}, r=200)
+np.array_equal(v, v_open)                         # -> True
 
 cre.sequences(gb.read_fasta("genome.fa")) == cre.sequences("genome.fa")    # a {chrom: str} dict
 # -> True
@@ -386,19 +340,8 @@ cre.sequences(gb.read_fasta("genome.fa")) == cre.sequences("genome.fa")    # a {
 
 A bigWig is a path, a `{name: path}` dict or an open pybigtools handle; a
 FASTA is a path or a `{chrom: str}` dict. A source that genomeblocks opens from
-a path is closed before the call returns; one you pass in is left open.
-
-### Graph libraries
-
-```python
-import scipy.sparse.csgraph as csg
-A.ep["w"] = [5.0, 3.0, 2.0, 1.0]      # replace the edge column (add_mcool fills it from a .cool)
-M = A.to_scipy("w")                   # symmetric CSR over the rows; to_scipy(None) is 1 per edge
-csg.connected_components(M, directed=False)[1]          # -> array([0, 1, 0, 2, 1, 0, 0], dtype=int32)
-gb.Architecture.from_scipy(A.loci, M).ep["w"].tolist()  # -> [5.0, 3.0, 2.0, 1.0]
-g = A.graph()                         # a graph-tool Graph: vertex i = row i, edge columns as edge properties
-g.num_vertices(), g.num_edges()       # -> (7, 4)   every row of A.loci is a vertex
-```
+a path is closed before the call returns; one you pass in is left open. A
+signal block of a `Cell` is a path, which `cell.measure` opens and closes.
 
 ---
 
@@ -420,8 +363,6 @@ keeps) are safe to share because nothing can write into them; see
 | `__arrow_c_stream__`, `__dataframe__`, `__narwhals_dataframe__` | as `to_arrow()` | |
 | `to_pandas()` | yes | pandas copies into its blocks; chrom and strand are categoricals |
 | `to_numpy()`, `to_records()` | yes | a structured array / a list of tuples |
-| `cube_to_xarray` | **no** | the DataArray wraps the cube |
-| `cube_to_pandas`, `cube_to_anndata` | yes / reduced | reshaped or aggregated over bins |
 | `save()` / `load()` | to and from disk | parquet |
 
 ```python
@@ -452,7 +393,6 @@ keeps:
 | records / uids | all | none | kept |
 | `Genes.to_gtf` → `Genes.make` | 0-based ↔ 1-based handled | gene_id, transcript_id, gene_name, gene_type, exon_number | — |
 | `Pairs.to_bedpe` → `Pairs.make` | both anchors and strands | name, score | kept |
-| `Architecture.edges_frame` → `from_frame` | vertex rows (or uids) | numeric edge columns | canonical (sorted into cis blocks) |
 
 Chromosome names round-trip as given (`chr1` stays `chr1`, `1` stays `1`); a
 `Genome` only maps names to codes.
@@ -472,9 +412,9 @@ gb.Loci.from_frame(U.to_pandas()).equals(U)                          # -> True
 ```
 
 {: .tip }
-> Everything computed from a `Loci` (a signal cube, a motif matrix, labels, an
-> Architecture's vertex columns) is aligned to its rows. Convert the `Loci`
-> last, or carry the uid (`to_pandas(uid=True)`) when you must reorder.
+> Everything computed from a `Loci` (labels, nearest genes, a column a `Cell`
+> measures) is aligned to its rows. Convert the `Loci` last, or carry the uid
+> (`to_pandas(uid=True)`) when you must reorder.
 
 ---
 
@@ -487,12 +427,21 @@ gb.Loci.from_frame(U.to_pandas()).equals(U)                          # -> True
 import anndata, numpy as np
 adata = anndata.read_h5ad("atac.h5ad")             # var names like chr1:100-200
 peaks = gb.Loci.from_anndata(adata)                # var order kept
-S = peaks.signal({"H3K27ac": "k27ac.bw"}, n_bins=1, span=True, verbose=False)
-adata.var["H3K27ac"] = S[:, 0, 0]                  # row i of S is var i
-adata.varm["H3K27ac_profile"] = peaks.signal("k27ac.bw", n_bins=50, flank=1000, verbose=False)[:, 0, :]
-adata.varm["H3K27ac_profile"].shape
-# -> (4, 50)
+cell = gb.Cell("scATAC")
+cell["peaks"] = peaks
+cell["h3k27ac"] = "k27ac.bw"
+cell.measure("peaks", "h3k27ac")                   # the mean signal over each peak
+adata.var["H3K27ac"] = cell["peaks"].collect()["h3k27ac"].to_numpy()   # row i is var i
+adata.var
+# ->                  H3K27ac
+#    chr1:900-1100   6.598316
+#    chr1:4900-5100  5.051164
+#    chr2:500-600    2.000000
+#    chr1:1900-2100  8.553426
 ```
+
+`from_anndata` keeps the order of `var`, so the column goes back without a
+join.
 
 ### polars and bioframe in one pipeline
 
@@ -507,18 +456,7 @@ tidy.select("name", "tss_distance").rows()
 # -> [('p3', 2899), ('p4', 949), ('p5', 0), ('p6', 19400), ('p7', 14900)]
 ```
 
-### An Architecture as a sparse matrix, and back
-
-```python
-import scipy.sparse.csgraph as csg
-A = gb.Architecture.make(gb.Loci.make("peaks.bed", keep=True), gb.Pairs.make("loops.bedpe"), r=100, verbose=False)
-M = A.to_scipy(None)                               # 1 per edge, symmetric, row i = vertex i
-hops = csg.shortest_path(M, unweighted=True, directed=False)
-A.vp["hops_from_0"] = hops[0]                      # back as a vertex column
-A.vertices_frame()[["chrom", "start", "end", "hops_from_0"]].values.tolist()
-# -> [['chr1', 900, 1100, 0.0], ['chr1', 1900, 2100, inf], ['chr1', 4900, 5100, 1.0], ['chr1', 10900, 11100, inf], ['chr2', 500, 600, 1.0], ['chr2', 5000, 5100, 2.0]]
-```
-
 Related pages: [Loci guide]({{ '/guide/loci/' | relative_url }}),
+[Cell guide]({{ '/guide/cell/' | relative_url }}),
 [API → interop]({{ '/api/interop/' | relative_url }}),
 [Design → Tables]({{ '/design/tables/' | relative_url }}).

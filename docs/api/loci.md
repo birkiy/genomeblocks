@@ -13,11 +13,12 @@ Genomic intervals as a table of numpy columns on a shared
 0-based), `ends` (int64, exclusive), `strands` (int8: 0 `.`, 1 `+`, 2 `-`) and
 `cols`, the extra columns aligned to the rows. A `Loci` holds each interval
 `(chrom, start, end, strand)` once, and every array it holds is read-only. The
-row number is the join key: a signal cube, a motif matrix, an annotation
-vector or an `Architecture` vertex column computed from a `Loci` has one row
-per interval, in this order. See the [Loci guide]({{ '/guide/loci/' | relative_url }})
-for the workflow and [Design: loci]({{ '/design/loci/' | relative_url }}) for
-the kernels behind the interval operations.
+row number is the join key. An annotation vector, a column a
+[`Cell`]({{ '/api/cell/' | relative_url }}) measures, or any other array
+computed from a `Loci` has one row per interval, in this order. See the
+[Loci guide]({{ '/guide/loci/' | relative_url }}) for the workflow and
+[Design: loci]({{ '/design/loci/' | relative_url }}) for the kernels behind
+the interval operations.
 {: .fs-5 .fw-300 }
 
 ```python
@@ -104,7 +105,7 @@ Every reader takes `genome=` (names are added to that `Genome`) and, except
 
 | Method | Signature | One line |
 |---|---|---|
-| `Loci.make` | `make(filename, *, genome=None, sort=True, keep=False, on_duplicate="raise")` | Read a BED / narrowPeak / broadPeak file (`.gz` too); rows sorted into genome order unless `sort=False`. |
+| `Loci.make` | `make(filename, *, genome=None, sort=True, keep=False, on_duplicate="raise")` | Read a BED / narrowPeak / broadPeak, bedGraph or VCF file (`.gz` too); rows sorted into genome order unless `sort=False`. |
 | `Loci.from_frame` | `from_frame(df, chrom=None, start=None, end=None, strand=None, *, keep=True, genome=None, on_duplicate="raise")` | From a table (pandas, polars eager or lazy, pyarrow, bioframe or PyRanges frame, dict of columns, narwhals frame); columns found by name; row order kept. |
 | `Loci.from_pandas`, `from_polars`, `from_arrow`, `from_bioframe` | `from_polars(df, **kw)`, ... | The same as `from_frame`. |
 | `Loci.from_pyranges` | `from_pyranges(gr, **kw)` | From a PyRanges. |
@@ -116,7 +117,7 @@ Every reader takes `genome=` (names are added to that `Genome`) and, except
 | `Loci.tile_genome` | `tile_genome(chrom_sizes, size, chroms=None, *, genome=None)` | Tiles over every chromosome of `chrom_sizes`, or over `chroms` in that order. |
 | `Loci.load` | `load(path, *, genome=None, on_duplicate="raise")` | Read back a parquet file written by [`save`](#persistence). |
 
-`make` always reads coordinates and strand (column 6 when present).
+For a BED-like file, `make` always reads coordinates and strand (column 6 when present).
 `keep=True` also keeps the other columns under their BED / narrowPeak / BED12
 names (`name`, `score`, `signalValue`, `pValue`, `qValue`, `peak`, ...); a
 list keeps the named columns. `score`, `signalValue`, `pValue` and `qValue`
@@ -142,6 +143,71 @@ Loci.make("twice.bed")
 # -> ValueError: twice.bed: 1 row repeats an earlier interval; the first is chr1:5-9(.) (row 2). A Loci holds each interval once: pass on_duplicate='first' to keep the first row of each interval
 Loci.make("twice.bed", on_duplicate="first")
 # -> Loci(n=2, chroms=1, sorted)
+```
+
+The extension picks the format.
+
+**bedGraph** (`.bedGraph`, `.bdg`, `.gz` too). Column 4 is the float column
+`value`. No column is read as a strand, so every row is `.`. `keep=True`
+keeps `value` and any further columns as `col5`, `col6`, ...
+
+**VCF** (`.vcf`, `.vcf.gz`, `.vcf.bgz`). One row per record. The row is the
+one base at POS, `start = POS - 1` and `end = POS`, whatever the length of
+REF. A deletion sits at its first base, and a multi-allelic record is one row
+whose `alt` reads `"T,G"`. The strand is `.`. `keep` takes these names.
+
+| Name | Column | dtype |
+|---|---|---|
+| `id`, `ref`, `alt`, `filter` | ID, REF, ALT, FILTER | object; `.` is `None` |
+| `qual` | QUAL | float64; `.` is NaN |
+| an INFO key, spelled as in the file | the value of `KEY=value` in INFO | from the `##INFO` header, below |
+
+| `##INFO` declaration | dtype | Missing value |
+|---|---|---|
+| `Number=1,Type=Integer` | int64, or float64 when a record lacks the key or holds a non-integer | NaN |
+| `Number=1,Type=Float` | float64 | NaN |
+| `Type=Flag` | bool | `False` |
+| any other `Number` or `Type` | object, as written (`"0.1,0.05"`) | `None` |
+| no declaration | float64 when every value is a number, bool when the key only occurs as a flag, object otherwise | NaN, `False`, `None` |
+
+`keep=True` keeps `id`, `ref`, `alt`, `qual`, `filter` and every INFO key the
+header declares (the keys the records use when it declares none). A key that
+the header does not declare and no record holds raises `ValueError` listing
+the declared keys. Two records at one position repeat an interval. They
+raise `ValueError` unless `on_duplicate="first"` keeps the first. FORMAT and
+the sample columns are not read.
+[`read_vcf`]({{ '/api/backends/' | relative_url }}#read_vcf) is the reader
+underneath.
+
+```python
+Path("cpgs.bedGraph").write_text("chr1\t1000\t1001\t0.85\nchr2\t540\t541\t1.0\nchr1\t1060\t1061\t0.10\n")
+Loci.make("cpgs.bedGraph", keep=True).to_pandas()
+# ->   chrom  start   end strand  value
+#    0  chr1   1000  1001      .   0.85
+#    1  chr1   1060  1061      .   0.10
+#    2  chr2    540   541      .   1.00
+Path("gwas.vcf").write_text(
+    "##fileformat=VCFv4.2\n"
+    '##INFO=<ID=P,Number=1,Type=Float,Description="p-value">\n'
+    '##INFO=<ID=N,Number=1,Type=Integer,Description="samples">\n'
+    '##INFO=<ID=AF,Number=A,Type=Float,Description="allele frequency">\n'
+    '##INFO=<ID=SOMATIC,Number=0,Type=Flag,Description="somatic">\n'
+    "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS1\n"
+    "chr1\t1001\trs1\tA\tG\t50\tPASS\tP=3e-9;N=120;AF=0.3\tGT\t0/1\n"
+    "chr1\t2051\trs2\tACT\tA\t.\tPASS\tP=0.2;N=118\tGT\t0/0\n"
+    "chr1\t10501\trs3\tC\tT,G\t99\tq10\tP=1e-12;N=130;AF=0.1,0.05;SOMATIC\tGT\t1/2\n")
+v = Loci.make("gwas.vcf", keep=True)
+v.columns
+# -> ['chrom', 'start', 'end', 'strand', 'id', 'ref', 'alt', 'qual', 'filter', 'P', 'N', 'AF', 'SOMATIC']
+{k: a.dtype for k, a in v.cols.items()}
+# -> {'id': dtype('O'), 'ref': dtype('O'), 'alt': dtype('O'), 'qual': dtype('float64'), 'filter': dtype('O'), 'P': dtype('float64'), 'N': dtype('int64'), 'AF': dtype('O'), 'SOMATIC': dtype('bool')}
+v.to_pandas()[["start", "end", "ref", "alt", "qual", "AF", "SOMATIC"]]
+# ->    start    end  ref  alt  qual        AF  SOMATIC
+#    0   1000   1001    A    G  50.0       0.3    False
+#    1   2050   2051  ACT    A   NaN      None    False
+#    2  10500  10501    C  T,G  99.0  0.1,0.05     True
+Loci.make("gwas.vcf", keep=["id", "rsid"])
+# -> ValueError: gwas.vcf: no record has the INFO key 'rsid'; the header declares: P, N, AF, SOMATIC
 ```
 
 `from_frame` finds the coordinate columns case-insensitively among
@@ -177,7 +243,8 @@ Loci.tile_genome("genome.chrom.sizes", 5000, chroms=["chr2"]).to_records()
 ```
 
 `chrom_sizes` is a length (for `tile`), a `{chrom: length}` dict, a
-`.chrom.sizes` path, a pandas Series, a `Genome` with sizes, or a cooler.
+`.chrom.sizes` path, a pandas Series, a `Genome` with sizes, or anything with a
+`chromsizes` mapping.
 
 ### Copies and selections
 
@@ -359,7 +426,7 @@ cre.take(cre.codes == cre.genome["chr2"]).uid.tolist()
 
 ```python
 Genome(names=(), sizes=None, name=None)
-Genome.from_sizes(sizes, name=None)      # {chrom: length}, a .chrom.sizes path, a Series, a Genome, a cooler
+Genome.from_sizes(sizes, name=None)      # {chrom: length}, a .chrom.sizes path, a Series, a Genome
 Genome.from_fasta(fasta, name=None)      # names and lengths from a FASTA path or a {chrom: str} dict
 ```
 
@@ -594,7 +661,7 @@ pandas frame is a copy. `Loci.from_*` are the reverse directions (above).
 Other libraries take one of these. bioframe and seaborn read the pandas frame;
 pyranges reads a pandas frame with its own column names; AnnData takes
 `var=L.to_pandas()`; DuckDB, polars and pyarrow read the Arrow stream
-directly. For BED, FASTA and bigWig files see [Persistence](#persistence) and
+directly. For BED and FASTA files see [Persistence](#persistence) and
 [Sequences](#sequences-and-liftover).
 
 ```python
@@ -631,7 +698,6 @@ Loci.from_anndata(A).equals(cre)
 | `Loci.load` | `load(path, *, genome=None, on_duplicate="raise")` | Reads it back in file order onto any `Genome`; sets `filename`. |
 | `to_bed` | `to_bed(path=None, *, name=None, score=None)` | BED6 text (returned, or written to `path`): name = `cols[name]` or the uid, score = `cols[score]` or 0. |
 | `to_fasta` | `to_fasta(path, fasta, r=None, *, strand=False, **kw)` | The rows' sequences as FASTA, headers = uids (see [Sequences](#sequences-and-liftover)). |
-| `to_bigwig` | `to_bigwig(path, values, *, chrom_sizes=None)` | One value per row as a bigWig: `values` is a column name or an array; NaN rows left out, overlapping rows raise (see [`write_bigwig`]({{ '/api/signal/#write_bigwig' | relative_url }})). |
 
 ```python
 cre.save("cre.parquet")
@@ -645,8 +711,6 @@ cre.to_bed("cre.bed", name="name")
 # -> 'cre.bed'
 Loci.make("cre.bed", keep=True).columns
 # -> ['chrom', 'start', 'end', 'strand', 'name', 'score']
-cre.to_bigwig("score.bw", "score", chrom_sizes="genome.chrom.sizes")
-# -> 'score.bw'
 ```
 
 Pickling works and drops the cached uids and what the table keeps for
@@ -687,8 +751,8 @@ cre.gc("genome.fa").round(3)
 cre.to_fasta("cre.fa", "genome.fa", r=10)
 # -> 'cre.fa'
 Loci.from_records([("chr1", 0, 10), ("chr3", 0, 10)]).sequences("genome.fa")
-# -> ['TCTCTACTTA', '']
-#    UserWarning: 1 row on chromosomes the FASTA lacks (chr3): their sequence is ''
+# -> UserWarning: 1 row on chromosomes the FASTA lacks (chr3): their sequence is ''
+#    ['TCTCTACTTA', '']
 ```
 
 `liftover` walks each end inward by up to `1 - min_match` of the length when
@@ -704,61 +768,3 @@ out = cre.liftover("t.chain")
 out, out.to_records()[:2], out["source_row"]
 # -> (Loci(n=5, chroms=1, cols=[source_row]), [('chrA', 10900, 11100, '+'), ('chrA', 11900, 12100, '-')], array([0, 1, 2, 3, 4]))
 ```
-
----
-
-## Analysis delegations
-{: .sec-purple }
-
-These methods call the module function of the same name with `self` as the
-first argument, so the full signatures live on the module pages. Results line
-up with the rows.
-
-| Method | Calls | Returns |
-|---|---|---|
-| `signal(bigwigs, **kw)` | [`signal.signal`]({{ '/api/signal/' | relative_url }}) | `float32` cube `(rows, tracks, bins)`; `-` rows are read 5′→3′. |
-| `plot_heatmap(S, **kw)`, `plot_profiles(S, **kw)` | [`signal_draw`]({{ '/api/signal/' | relative_url }}) | The array of matplotlib `Axes` drawn on. |
-| `scan_motifs_matrix(fasta, motifs, **kw)` | [`motifs.scan_motifs_matrix`]({{ '/api/motifs/' | relative_url }}) | `DataFrame` (rows × motifs), index = uid; per-motif totals are `M.sum()`. |
-| `giggle(atlas, **kw)` | [`Atlas.giggle`]({{ '/api/atlas/' | relative_url }}) | Exact GIGGLE score per atlas track, as a `DataFrame`. |
-| `enrich(atlas, *, n=10, **kw)` | `Atlas.enrich` | Monte-Carlo enrichment per track, as a `DataFrame`. |
-| `count_pairs(pairs_file, **kw)` | [`bedpe.count_pairs`]({{ '/api/bedpe/' | relative_url }}) | Contacts per row by partner chromosome. |
-| `count_pairs_2d(pairs_file, **kw)` | `bedpe.count_pairs_2d` | Sparse `(rows, rows)` contact matrix (`loci_b=` a `Loci` for another table). |
-| `call_se(bigwigs, **kw)` | [`se.call_se`]({{ '/api/atlas/' | relative_url }}) | ROSE-style super-enhancers as a `Loci` with `n_peaks`, `score`, `rank`. |
-
-```python
-S = cre.signal(["signal.bw", "signal2.bw"], n_bins=20, flank=500, verbose=False)
-# -> UserWarning: rows on chromosomes a bigWig lacks stay 0: 2 on track 0 (chr2)
-S.shape, S.dtype
-# -> ((7, 2, 20), dtype('float32'))
-M = cre.scan_motifs_matrix("genome.fa", "motifs.jaspar", r=50, threshold=7.0, norm=False)
-M
-# ->                      M1  M2
-#    uid
-#    chr1:900-1100(+)      3   1
-#    chr1:1900-2100(-)     0   0
-#    chr1:4900-5100(+)     0   3
-#    chr1:9950-10050(.)    0   0
-#    chr1:10900-11100(-)   0   0
-#    chr2:500-600(+)       1   0
-#    chr2:5000-5100(+)     0   0
-M.sum()
-# -> M1    4
-#    M2    4
-#    dtype: int64
-cre.count_pairs("contacts.allValidPairs", verbose=False).head(3)
-# ->   chrom  start   end                uid  chr1  chr2
-#    0  chr1    900  1100   chr1:900-1100(+)    16    10
-#    1  chr1   1900  2100  chr1:1900-2100(-)     9     2
-#    2  chr1   4900  5100  chr1:4900-5100(+)    11     2
-se = cre.call_se("signal2.bw", stitch=2000)
-se, se.to_records(), se["rank"]
-# -> (Loci(n=3, chroms=1, cols=[n_peaks, score, rank]), [('chr1', 900, 2100, '.'), ('chr1', 4900, 5100, '.'), ('chr1', 9950, 11100, '.')], array([2, 3, 1]))
-type(cre.plot_heatmap(S, samples=["ATAC", "H3K27ac"])).__name__
-# -> 'ndarray'
-```
-
-{: .warning }
-The motif functions default to `threshold=13.0` log2-odds, a sensible cutoff
-for real 10–20 bp motifs; the 4 bp toy motifs here never reach it (their best
-score is 7.83), so the examples pass `threshold=7.0`. Use `pvalue=` for a
-per-motif cutoff.

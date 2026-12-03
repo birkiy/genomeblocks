@@ -8,10 +8,9 @@ nav_order: 7
 # BEDPE
 {: .no_toc }
 
-Paired intervals as one table: read loop files into `Pairs`, filter them,
-intersect their anchors with `Loci` (bedtools `pairtobed`), read contact
-matrices through `Contacts`, and count raw Hi-C / HiChIP contacts from
-`.pairs`, `allValidPairs` and Juicer files into windows.
+Paired intervals as one table. Read loop files into `Pairs`, filter them,
+intersect their anchors with `Loci` (bedtools `pairtobed`), and hand them to
+a `Cell` to relate the rows of two interval blocks.
 {: .fs-5 .fw-300 }
 
 ## Table of contents
@@ -39,7 +38,7 @@ An anchor that several loops share is stored once. Loop *i* joins anchor
 <figure class="gb-fig"><div class="gb-fig-body">
 {% include diagrams/bedpe-reader.svg %}
 </div><figcaption>
-<strong>One BEDPE reader, anchors held once.</strong> <code>Pairs.make</code> reads the file with polars, keeps each distinct anchor interval once in <code>P.anchors</code> and records, per loop, the rows of its two anchors in <code>P.a</code> and <code>P.b</code>; the name and score columns go to <code>P.cols</code>. <code>is_cis</code>, <code>distance</code> and the anchor overlaps are computed once per anchor and indexed by those rows. <code>Architecture.make</code>, the browser and <code>Pairs.overlaps</code> take the <code>Pairs</code>; a frame becomes one through <code>Pairs.from_frame</code>.
+<strong>One BEDPE reader, anchors held once.</strong> <code>Pairs.make</code> reads the file with polars, keeps each distinct anchor interval once in <code>P.anchors</code> and records, per loop, the rows of its two anchors in <code>P.a</code> and <code>P.b</code>; the name and score columns go to <code>P.cols</code>. <code>is_cis</code>, <code>distance</code> and the anchor overlaps are computed once per anchor and indexed by those rows. <code>cell.relate(by=…)</code>, <code>P.anchors_overlap</code> and <code>P.overlaps</code> take the <code>Pairs</code>. A frame becomes one through <code>Pairs.from_frame</code>.
 </figcaption></figure>
 
 ```python
@@ -133,9 +132,8 @@ gb.Loci.make("loops.bedpe")
 
 `Pairs.load` reads the Parquet file `P.save` writes. There is one constructor
 per input kind: `Pairs.make` for a BEDPE path, `Pairs.from_frame` for a frame,
-`Pairs.load` for Parquet. Calls that take loops (`Architecture.make`, the
-browser) take a `Pairs`; `Architecture.make` also takes a BEDPE or Parquet
-path.
+`Pairs.load` for Parquet. A [`Cell`]({{ '/guide/cell/' | relative_url }})
+takes the `Pairs`, not a path. Read the file first.
 
 ---
 
@@ -291,239 +289,38 @@ BEDPE row per loop, with each anchor taken from `P.anchors` by row.
 
 ---
 
-## Contact matrices: `Contacts`
+## Hand-off to Cell
 {: .sec-purple }
 
-`gb.Contacts.open(path, resolution=)` opens one `.cool` / `.mcool` at one
-resolution, once, and hands it to everything that reads contacts:
-`Architecture.add_mcool`, the [loop callers]({{ '/api/loops/' | relative_url }})
-and your own matrix reads. An `.mcool` with several resolutions needs
-`resolution=`; `C.with_resolution(res)` gives another resolution of the same
-file. The examples use `hic.mcool`, 1-kb and 2-kb bins on chr1 (20 kb) and
-chr2 (8 kb).
+A `Pairs` is a pairs block of a [`Cell`]({{ '/guide/cell/' | relative_url }}).
+`cell.relate(a, b, by="loops")` relates a row of block `a` to a row of block
+`b` when a loop joins them, with one end of the loop overlapping each row.
+The edge carries the numeric loop columns, summed over the loops that join
+the two rows, and their number in `n`. Filter the loops before you set the
+block.
 
 ```python
-C = gb.Contacts.open("hic.mcool", resolution=1000)
-C
-# -> Contacts('hic.mcool', resolution=1000, 2 chroms)
-C.matrix("chr1:0-6,000")                       # raw counts of the bins in a window
-# -> array([[20.,  8.,  5.,  3.,  2.,  2.],
-# ->        [ 8., 20.,  8.,  5.,  3.,  6.],
-# ->        [ 5.,  8., 20.,  8.,  5.,  3.],
-# ->        [ 3.,  5.,  8., 20.,  8.,  5.],
-# ->        [ 2.,  3.,  5.,  8., 20.,  8.],
-# ->        [ 2.,  6.,  3.,  5.,  8., 20.]])
-C.matrix("chr1:0-6,000", obs_exp=True).round(2)   # observed / expected per diagonal
-# -> array([[1.  , 1.  , 1.  , 1.  , 0.89, 1.  ],
-# ->        [1.  , 1.  , 1.  , 1.  , 1.  , 2.67],
-# ->        [1.  , 1.  , 1.  , 1.  , 1.  , 1.  ],
-# ->        [1.  , 1.  , 1.  , 1.  , 1.  , 1.  ],
-# ->        [0.89, 1.  , 1.  , 1.  , 1.  , 1.  ],
-# ->        [1.  , 2.67, 1.  , 1.  , 1.  , 1.  ]])
-C.matrix("chr1:0-4,000", balance=True)        # balanced by the weight column; bin 3 is masked
-# -> array([[5.  , 2.  , 1.25,  nan],
-# ->        [2.  , 5.  , 2.  ,  nan],
-# ->        [1.25, 2.  , 5.  ,  nan],
-# ->        [ nan,  nan,  nan,  nan]])
-C.lookup(cre, cre, pairs=([0, 1, 5], [2, 4, 6]))   # the pixel of each pair of rows
-# -> array([6., 3., 4.])
-C.virtual4c("chr1:1,000-1,001", "chr1:0-6,000", flank_bins=0)
-# ->    start   end   raw  smoothed  in_viewpoint
-# -> 0      0  1000   8.0  7.647493         False
-# -> 1   1000  2000  20.0  7.096184          True
-# -> 2   2000  3000   8.0  6.285738         False
-# -> 3   3000  4000   5.0  5.513944         False
-# -> 4   4000  5000   3.0  5.039383         False
-# -> 5   5000  6000   6.0  4.921792         False
-C.decay().head(3)                              # the contact-decay curve
-# ->   chrom  distance  mean
-# -> 0  chr1         0  20.0
-# -> 1  chr1      1000   8.0
-# -> 2  chr1      2000   5.0
-C.cooler.info["nnz"]                           # everything else: the cooler itself
-# -> np.int64(156)
+genes = gb.Genes.make("genes.gtf")
+cell = gb.Cell("demo")
+cell["cre"] = gb.Loci.make("peaks.bed", keep=["name"])
+cell["promoters"] = genes.promoters(1000)
+cell.add("genes", genes.genes, key="gene_name")
+cell["loops"] = gb.Pairs.make("loops.bedpe").filter(min_score=2)
+cell.relate("cre", "promoters", by="loops")
+cell.relate("genes", "promoters", rows="tss")
+cell["cre"].to("promoters").to("genes").paths(cols={"cre": ["name"]})
+# ->    cre cre.name  loops.score  loops.n  promoters  genes genes.gene_name
+# -> 0    1       p2          3.0        1          1      1          GENE_B
+# -> 1    2       p3          5.0        1          0      0          GENE_A
+# -> 2    4       p5          3.0        1          0      0          GENE_A
 ```
 
-Counts are raw unless you ask for balancing: `balance=True` reads the
-cooler's `weight` column and `balance="KR"` another column. On HiChIP the raw
-count is the signal, because balancing pulls the acetylated bins down. A row
-of a `Loci` falls in the bin of its centre. Chromosome names are checked as
-everywhere: another naming style raises, and rows on chromosomes the file
-lacks give one warning and read NaN.
+Each route is one row. `p3` reaches `GENE_A` through loop `l1`, whose other
+end overlaps the `GENE_A` window. The trans loop `l3` (score 1) was filtered
+out, so `p6` reaches no gene.
 
----
-
-## Pairs files: streaming raw contacts
-{: .sec-purple }
-
-The functions below work on **contact files**, one read pair per line, as
-written by HiC-Pro, pairtools / 4DN and Juicer, not on BEDPE loops. They
-stream the file once in batches and never build a full matrix. The examples
-use a 400-pair HiC-Pro file on chr1 (10 kb) and chr2 (8 kb).
-
-`read_pairs_chunks(path, format='auto', columns=None, chunksize=2_000_000)`
-yields polars frames of `chrom1, pos1, chrom2, pos2` (chromosomes as strings).
-The format is detected from the first data line:
-
-| `format` | Layout | Columns used (0-based) |
-|---|---|---|
-| `'pairs'` | pairtools / 4DN `.pairs`: `readID chrom1 pos1 chrom2 pos2 strand1 strand2 ...` | 1, 2, 3, 4 |
-| `'allvalidpairs'` | HiC-Pro: `readID chr1 pos1 strand1 chr2 pos2 strand2 ...` | 1, 2, 4, 5 |
-| `'juicer'` | Juicer medium: `readname str1 chr1 pos1 frag1 str2 chr2 pos2 frag2 ...`, strands as `+` / `-` or as SAM flags `0` / `16` | 2, 3, 6, 7 |
-
-Lines that start with `#` are skipped, `.gz` is read. For any other layout
-pass `columns=(chrom1, pos1, chrom2, pos2)`; an unknown `format` name raises
-an error listing the known ones.
-
-```python
-from genomeblocks import bedpe
-chunk = next(bedpe.read_pairs_chunks("contacts.allValidPairs"))
-chunk.head(2)
-# -> shape: (2, 4)
-# -> ┌────────┬──────┬────────┬──────┐
-# -> │ chrom1 ┆ pos1 ┆ chrom2 ┆ pos2 │
-# -> │ ---    ┆ ---  ┆ ---    ┆ ---  │
-# -> │ str    ┆ i64  ┆ str    ┆ i64  │
-# -> ╞════════╪══════╪════════╪══════╡
-# -> │ chr1   ┆ 4028 ┆ chr1   ┆ 5651 │
-# -> │ chr2   ┆ 1893 ┆ chr2   ┆ 79   │
-# -> └────────┴──────┴────────┴──────┘
-bedpe.PAIRS_FORMAT_COLUMNS
-# -> {'allvalidpairs': (1, 2, 4, 5), 'pairs': (1, 2, 3, 4), 'juicer': (2, 3, 6, 7)}
-```
-
-### Contacts per window: `count_pairs`
-
-`count_pairs(loci, pairs_file)` counts, for every window of `loci`, the
-contacts landing in it, split by the chromosome of the partner end. **Both
-ends of every pair are counted**: each end inside a window adds one to that
-window under the other end's chromosome, so a cis pair with both ends in
-windows counts once per end. The result is a DataFrame aligned to the rows of
-`loci`: `chrom, start, end, uid`, then one column per partner chromosome
-that has at least one contact.
-
-<figure class="gb-fig"><div class="gb-fig-body">
-{% include diagrams/bedpe-count.svg %}
-</div><figcaption>
-<strong>Each read end lands in at most one window.</strong> Windows are keyed by (chromosome, start) once; every end of every pair is placed with one <code>searchsorted</code> and dropped when it falls past its window's end, then the hits are summed per window and partner chromosome. That is why windows on one chromosome must not overlap, why both ends of a cis pair add to the table, and why the file streams in batches without a matrix.
-</figcaption></figure>
-
-```python
-W = gb.Loci.tile_genome({"chr1": 10_000, "chr2": 8_000}, 2500)
-df = bedpe.count_pairs(W, "contacts.allValidPairs")
-# -> [INFO] count_pairs: 400 pairs read from contacts.allValidPairs
-df
-# ->   chrom  start    end                 uid  chr1  chr2
-# -> 0  chr1      0   2500      chr1:0-2500(.)    82    21
-# -> 1  chr1   2500   5000   chr1:2500-5000(.)    54    24
-# -> 2  chr1   5000   7500   chr1:5000-7500(.)    70    25
-# -> 3  chr1   7500  10000  chr1:7500-10000(.)    82    45
-# -> 4  chr2      0   2500      chr2:0-2500(.)    36    82
-# -> 5  chr2   2500   5000   chr2:2500-5000(.)    40    79
-# -> 6  chr2   5000   7500   chr2:5000-7500(.)    29   101
-# -> 7  chr2   7500   8000   chr2:7500-8000(.)    10    20
-df[["chr1", "chr2"]].to_numpy().sum()          # 400 pairs, both ends in a window: 800
-# -> np.int64(800)
-```
-
-`target_chrom="chr2"` keeps only the contacts whose partner is on that
-chromosome and returns a single `count` column:
-
-```python
-W.count_pairs("contacts.allValidPairs", target_chrom="chr2", verbose=False)
-# ->   chrom  start    end                 uid  count
-# -> 0  chr1      0   2500      chr1:0-2500(.)     21
-# -> 1  chr1   2500   5000   chr1:2500-5000(.)     24
-# -> 2  chr1   5000   7500   chr1:5000-7500(.)     25
-# -> 3  chr1   7500  10000  chr1:7500-10000(.)     45
-# -> 4  chr2      0   2500      chr2:0-2500(.)     82
-# -> 5  chr2   2500   5000   chr2:2500-5000(.)     79
-# -> 6  chr2   5000   7500   chr2:5000-7500(.)    101
-# -> 7  chr2   7500   8000   chr2:7500-8000(.)     20
-```
-
-`Loci.count_pairs(file, **kw)` is the method form. `format`, `columns` and
-`chunksize` are passed to the reader; `verbose=False` silences the summary
-line and `progress=True` shows the pairs read so far.
-
-{: .warning }
-> Windows on one chromosome must not overlap: each position is placed in at
-> most one window by binary search, and overlapping windows raise a
-> `ValueError` naming the first two. Tiles from `Loci.tile_genome` or merged
-> peaks (`L.merge()`) qualify; raw overlapping peaks do not.
-
-### Window-to-window matrix: `count_pairs_2d`
-
-`count_pairs_2d(loci_a, pairs_file, loci_b=None)` returns a
-`scipy.sparse.csr_matrix` of shape (rows of `loci_a`) x (rows of `loci_b`).
-With `loci_b=None` the matrix is over `loci_a` on both axes and **symmetric**:
-both orientations of every pair are counted, so a pair with both ends in
-window *i* adds 2 to cell `(i, i)`, and a pair between *i* and *j* adds 1 to
-`(i, j)` and 1 to `(j, i)`.
-
-<figure class="gb-fig"><div class="gb-fig-body">
-{% include diagrams/bedpe-count-2d.svg %}
-</div><figcaption>
-<strong><code>count_pairs_2d</code> counts both orientations of every pair.</strong> Three read pairs over four windows: p0 joins w0 and w2 and adds 1 to <code>(0, 2)</code> and 1 to <code>(2, 0)</code>; p1 has both ends inside w1 and adds 1 per end, so <code>(1, 1) = 2</code>; p2 joins w3 and w0. The matrix over one set is symmetric and sums to twice the number of pairs. With <code>loci_b</code> given, rows are windows of <code>loci_a</code> and columns windows of <code>loci_b</code>, and nothing is symmetric: the same three pairs give w0 → b1 = 2, w1 → b0 = 2, w2 → b0 = 1 and w3 → b0 = 1.
-</figcaption></figure>
-
-```python
-M = bedpe.count_pairs_2d(W, "contacts.allValidPairs", verbose=False)
-M.shape, M.nnz, int(M.sum()), (M != M.T).nnz
-# -> ((8, 8), 63, 800, 0)
-M.toarray()[:4, :4]                                    # the chr1 x chr1 block
-# -> array([[22, 12, 20, 28],
-# ->        [12, 14, 16, 12],
-# ->        [20, 16, 16, 18],
-# ->        [28, 12, 18, 24]])
-```
-
-Two helpers read the matrix back through the windows:
-
-```python
-bedpe.pair_2d_to_frame(M, W, W).head(3)                # non-zero cells as a long frame
-# ->   chrom1  start1  end1 chrom2  start2  end2  count
-# -> 0   chr1       0  2500   chr1       0  2500     22
-# -> 1   chr1       0  2500   chr1    2500  5000     12
-# -> 2   chr1       0  2500   chr1    5000  7500     20
-block, wa, wb = bedpe.pair_2d_block(M, W, W, "chr1", "chr2")   # one dense chromosome pair
-block.shape, wa, wb
-# -> ((4, 4), Loci(n=4, chroms=1), Loci(n=4, chroms=1))
-```
-
-With a second set, the matrix is `loci_a` x `loci_b` and no longer symmetric:
-
-```python
-W.count_pairs_2d("contacts.allValidPairs", loci_b=W[W.chroms == "chr2"], verbose=False).shape
-# -> (8, 4)
-```
-
----
-
-## Hand-off to Architecture
-{: .sec-purple }
-
-A `Pairs` is what [`Architecture.make`]({{ '/guide/architecture/' | relative_url }})
-builds its edges from: every distinct anchor is matched once to the CREs
-within `r` bp of its midpoint, and each (CRE, CRE) combination of a loop
-becomes an edge. Pass the `Pairs` or a BEDPE path, so you can filter first:
-
-```python
-cre = gb.Loci.make("peaks.bed")
-loops = gb.Pairs.make("loops.bedpe").filter(min_score=2)
-A = gb.Architecture.make(cre, loops, r=100)
-# -> [INFO] 3 loops | 3 with CREs at both anchors (100.0%) | loci=6, links=3 (0 trans)
-A
-# -> Architecture(name='Skeleton', loci=6, links=3 [3 cis · 0 trans], edge_props=[w, d], vertex_props=[])
-```
-
-The loop callers return their loops as a `Pairs` too: `R.loops` from
-[`gb.fithichip`, `gb.maps`, `gb.mustache` or `gb.hiccups`]({{ '/api/loops/' | relative_url }})
-goes into `Architecture.make` as it is.
-
-The browser draws a `Pairs` as loop arcs
-(`gb.browser(region, tracks={"loops": loops})`); see
-[Browser]({{ '/guide/browser/' | relative_url }}).
+`a` and `b` may be the same block. `cell.relate("cre", "cre", by="loops")`
+joins the CREs at the two ends of each loop.
 
 ---
 
@@ -565,8 +362,7 @@ a column; `P.cols["name"] = arr` writes one).
 ## See also
 {: .sec-purple }
 
-- [BEDPE API]({{ '/api/bedpe/' | relative_url }}): every function and argument, `Contacts` included.
-- [Loop calling]({{ '/api/loops/' | relative_url }}): FitHiChIP, MAPS, Mustache and HiCCUPS, with `Pairs` results.
-- [Design: BEDPE]({{ '/design/bedpe/' | relative_url }}): the streaming reader and the window index.
-- [Architecture]({{ '/guide/architecture/' | relative_url }}): loops to a contact graph.
-- [Loci]({{ '/guide/loci/' | relative_url }}): the anchor table.
+- [BEDPE API]({{ '/api/bedpe/' | relative_url }}) — every method and argument of `Pairs`.
+- [Design: BEDPE]({{ '/design/bedpe/' | relative_url }}) — anchors held once, loops by row.
+- [Cell]({{ '/guide/cell/' | relative_url }}) — loops as a pairs block that relates the rows of two interval blocks.
+- [Loci]({{ '/guide/loci/' | relative_url }}) — the anchor table.

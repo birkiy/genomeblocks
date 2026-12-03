@@ -8,12 +8,11 @@ nav_order: 11
 # `genomeblocks.backends`
 {: .no_toc }
 
-The objects of the engine layer that a user can hold: the bigWig handle
-(pybigtools), the FASTA sources, and the motif `Library` and `Block`
-(lightmotif). Each family has one engine and no call takes an engine
-argument. The library opens these objects itself when you pass a path;
-you open them yourself to read a file directly, or to pass one open
-object to many calls. See [Backends]({{ '/backends/' | relative_url }}) for
+The parts of the engine layer that a user can hold or call. They are the
+bigWig handle (pybigtools), the FASTA sources and the VCF reader (polars).
+Each family has one engine and no call takes an engine argument. The library
+opens these objects itself when you pass a path; you open them yourself to
+read a file directly, or to pass one open object to many calls. See [Backends]({{ '/backends/' | relative_url }}) for
 which library does what and the rules each one follows.
 {: .fs-5 .fw-300 }
 
@@ -22,23 +21,21 @@ import numpy as np
 import genomeblocks as gb
 from genomeblocks.backends.bigwig import open_bigwig, PyBigToolsHandle
 from genomeblocks.backends.fasta import open_fasta, read_fasta, IndexedSource, MemorySource
-from genomeblocks.backends.motifs import Library, Block, load_motifs, threshold_from_pvalue, write_meme
+from genomeblocks.backends.tables import read_vcf
 ```
 
 | Module | Names | Top-level |
 |---|---|---|
 | `backends.bigwig` | `open_bigwig`, `PyBigToolsHandle` | |
 | `backends.fasta` | `open_fasta`, `read_fasta`, `IndexedSource`, `MemorySource` | `gb.read_fasta` |
-| `backends.motifs` | `Library`, `load_motifs`, `threshold_from_pvalue`, `write_meme`, `Block` | `gb.load_motifs` |
+| `backends.tables` | `read_vcf` | |
 
-`Library`, `Block` and `load_motifs` are also importable from
-`genomeblocks.motifs`. None of these objects is a context manager: call
-`close()` on what you opened.
+None of these objects is a context manager. Call `close()` on what you
+opened.
 
 The examples use the small files of the test suite: `peaks.bed` (seven
 intervals on chr1 and chr2), `signal.bw` (50-bp records every 100 bp on
-chr1, nothing on chr2), `genome.fa` (chr1, 20 kb; chr2, 8 kb) and
-`motifs.jaspar` (`M1` = ACGT, `M2` = GGAA).
+chr1, nothing on chr2) and `genome.fa` (chr1 of 20 kb, chr2 of 8 kb).
 
 ## Table of contents
 {: .no_toc .text-delta }
@@ -67,9 +64,9 @@ open_bigwig(src) -> PyBigToolsHandle
 `PyBigToolsHandle(src)` takes a path or an open pybigtools reader and does
 the same. Only a handle built from a path owns its file, and `close()`
 closes owned files only, so a reader you wrapped stays open. Chromosome
-names are taken as stored in the file: the naming check runs in the calls
-that read through the handle (`signal`, `View.signal`, `browser`,
-`igv_html`), not in its methods.
+names are taken as stored in the file, and the methods run no naming check.
+The calls that read through a handle run it (`Cell.measure`,
+`Genes.promoter_signal`, `Genes.select_isoforms`).
 
 ### `PyBigToolsHandle`
 
@@ -151,9 +148,8 @@ open_fasta(src) -> IndexedSource | MemorySource
 | any other path | an `IndexedSource`, which owns the file |
 | anything else | `TypeError` (pysam, pyfaidx and Biopython objects included) |
 
-`Genome.from_fasta`, `Locus.sequence`, `Loci.sequences`, `Loci.gc`,
-`Loci.to_fasta`, `scan_motifs_matrix` and `browser(reference=)` read
-through `open_fasta`. A source they open from a path is closed before they
+`Genome.from_fasta`, `Locus.sequence`, `Loci.sequences`, `Loci.gc` and
+`Loci.to_fasta` read through `open_fasta`. A source they open from a path is closed before they
 return; a source or dict you pass is left open.
 
 ### The source interface
@@ -205,167 +201,6 @@ gb.Genome.from_fasta("genome.fa")
 
 ---
 
-## `backends.motifs`
-{: .sec-green }
-
-Motifs are held as `(W × 4)` count matrices with columns A C G T, whatever
-they were read from, and scanned with lightmotif. Each motif is scored with
-one log-odds matrix, `log2((count + p) / (total + 4p) / 0.25)` with
-`p = pseudocount`, computed in float32 in lightmotif's summation order.
-
-### `load_motifs(src, format="jaspar")`
-
-```python
-gb.load_motifs(src, format: str = "jaspar") -> Library
-```
-
-| `src` | Result |
-|---|---|
-| a `Library` | returned itself |
-| a path (`.gz` too) | parsed by `format`: `jaspar` (raw or bracketed counts), `jaspar16` (bracketed), `transfac`, `uniprobe` or `meme` |
-| a `{name: matrix}` dict | counts or probabilities, `(W, 4)` or `(4, W)`; rows summing to 1 are scaled to 100 sites |
-| one array, or a list of arrays | as the dict, named `motif1`, `motif2`, … |
-| Biopython `Bio.motifs.Motif` objects, lightmotif motifs | their counts |
-
-It returns a new `Library` unless `src` is one. `ValueError` for an
-unknown `format`, for a file in which the format finds no motif, and for a
-malformed matrix; `FileNotFoundError` for a missing path.
-
-### `Library`
-
-```python
-Library(names, counts, descriptions=None, *, pseudocount=0.1)
-```
-
-A table of motifs with the columns `name`, `description`, `width` and
-`consensus`. The three lists must have one length and every matrix the
-shape `(W, 4)`, or the constructor raises `ValueError`. Count matrices are
-read-only: an array you pass is copied once unless it already is a
-read-only float64 array.
-
-| Member | Returns |
-|---|---|
-| `len(lib)`, `lib.shape`, `lib.columns` | the number of motifs; `(n, 4)`; `['name', 'description', 'width', 'consensus']` |
-| `lib.names`, `lib.descriptions`, `lib.counts`, `lib.pseudocount` | the lists and the pseudocount (settable) |
-| `lib.widths` | an int64 array of motif widths |
-| `lib[i]`, `lib["CTCF"]` | the count matrix itself (read-only). A name matches exactly first, else as the one case-insensitive substring of the names and descriptions; several or no matches raise `KeyError`. |
-| `for name in lib` | the names |
-| `consensus(i)` | the most frequent base per position (ties to the first of A C G T) |
-| `logodds(i)` | the `(W × 4)` log2-odds matrix, computed once and cached, read-only |
-| `pfm(i, pseudo=0.01)` | a new `(4 × W)` probability matrix, rows A C G T |
-| `indices(motifs=None, match="substring")` | positions of the motifs named, in library order; `"substring"` is case-insensitive over names and descriptions, `"exact"` compares names. Queries that match nothing give one `UserWarning`. |
-| `select(motifs=None, match="substring")`, `take(idx)` | a new `Library` sharing the count and cached log-odds arrays |
-| `factors(annotation=None)` | a frame `row`, `name`, `factor`: the transcription factors the motif file names (JASPAR headers, split on `::`), or the HOCOMOCO v11 annotation table given as `annotation` |
-| `to_pandas()`, `to_arrow()`, `head()`, `tail()`, `describe()` | the motif table, and the Arrow / dataframe protocols |
-| `to_meme(path, pseudo=0.01)`, `to_jaspar(path)` | write the library as MEME probabilities or bracketed JASPAR counts |
-
-```python
-lib = gb.load_motifs("motifs.jaspar")
-lib, lib.shape
-# -> (Library(2 motifs: M1, M2), (2, 4))
-lib.to_pandas()
-# ->   name description  width consensus
-#    0   M1         TFA      4      ACGT
-#    1   M2         TFB      4      GGAA
-lib["M1"]
-# -> array([[10.,  0.,  0.,  0.],
-#           [ 0., 10.,  0.,  0.],
-#           [ 0.,  0., 10.,  0.],
-#           [ 0.,  0.,  0., 10.]])
-lib.widths, lib.consensus(1), lib.pfm(0).shape
-# -> (array([4, 4]), 'GGAA', (4, 4))
-lib.logodds(0).round(2)
-# -> array([[ 1.96, -4.7 , -4.7 , -4.7 ],
-#           [-4.7 ,  1.96, -4.7 , -4.7 ],
-#           [-4.7 , -4.7 ,  1.96, -4.7 ],
-#           [-4.7 , -4.7 , -4.7 ,  1.96]])
-lib.select("TF"), lib.select("M1", match="exact"), lib.indices("tfb"), lib.take([1])
-# -> (Library(2 motifs: M1, M2), Library(1 motifs: M1), [1], Library(1 motifs: M2))
-lib.factors()
-# ->    row name factor
-#    0    0   M1    TFA
-#    1    1   M2    TFB
-lib["M1"][0, 0] = 5
-# -> ValueError: assignment destination is read-only
-lib.to_meme("lib.meme"); lib.to_jaspar("lib.jaspar")
-gb.load_motifs("lib.meme", format="meme"), gb.load_motifs("lib.jaspar", format="jaspar16")
-# -> (Library(2 motifs: M1, M2), Library(2 motifs: M1, M2))
-gb.load_motifs({"X": np.array([[10, 0, 0, 0], [0, 10, 0, 0]])}), gb.load_motifs([np.eye(4)])
-# -> (Library(1 motifs: X), Library(1 motifs: motif1))
-gb.load_motifs("motifs.jaspar", format="nope")
-# -> ValueError: unknown motif format 'nope'; use one of jaspar, jaspar16, transfac, uniprobe, meme
-```
-
-### `threshold_from_pvalue` and `write_meme`
-
-```python
-threshold_from_pvalue(lo_matrix, pvalue: float, *, resolution: float = 1e-3) -> float
-write_meme(pfms: dict, path: str, *, alphabet="ACGT", bg=(0.25, 0.25, 0.25, 0.25))
-```
-
-`threshold_from_pvalue` returns the smallest score `s` on a
-`resolution`-bit grid with `P(score ≥ s) ≤ pvalue` under a uniform
-background, from the exact score distribution of the log-odds matrix. When
-no score is that rare (a 4-mer at `p < 4⁻⁴`) it returns `inf`, so the motif
-has no hit. `scan_motifs_matrix(pvalue=)` computes each motif's cutoff once
-per library and p-value. `write_meme` writes `{name: (4 × W) probability
-matrix}` in MEME minimal format.
-
-```python
-for p in (0.1, 0.01, 1e-3):
-    print(p, threshold_from_pvalue(lib.logodds(0), p))
-# -> 0.1 -5.4830000000000005
-#    0.01 1.175
-#    0.001 inf                  # a 4-mer: no window is that rare
-```
-
-### `Block`
-
-```python
-Block(seqs: Sequence[str])
-```
-
-The scanning unit behind `scan_motifs_matrix`. The windows are upper-cased;
-empty windows and windows holding letters other than A C G T N are dropped
-(the second kind with one `UserWarning` giving their count), and the rest
-are laid end to end in `text`. Each motif is scanned once over the whole
-text and the hits are split back per window; a hit that would straddle two
-windows is dropped, so per-window results equal scanning each window alone.
-A placement that covers an `N` never hits.
-
-| Member | Returns |
-|---|---|
-| `n` | the number of input windows, dropped ones included |
-| `rows`, `offsets` | read-only int64 arrays: input row of each kept window, and the start of each kept window in `text` (one more entry than `rows`) |
-| `text` | the upper-cased kept windows, joined |
-| `hits(mat, threshold, both=False)` | `(rows, pos, strand)`: input row, 0-based position in the window and strand (0 `+`, 1 `−`) of every hit of a `(W × 4)` log-odds matrix; `both` also scans its reverse complement. All `+` hits come first; within a strand the order is lightmotif's, so sort when order matters. |
-| `counts(mat, threshold, both=False)` | an int64 array of hits per input window (0 for dropped windows) |
-
-`hits` and `counts` raise `ValueError` for a `threshold` at or below the
-lowest score the motif can reach (every position would be a hit), and
-return no hit for `threshold = inf`.
-
-```python
-cre = gb.Loci.make("peaks.bed")
-seqs = cre.sequences("genome.fa", r=50)                   # seven 100-bp windows
-blk = Block(seqs)
-blk.n, len(blk.text), blk.offsets
-# -> (7, 700, array([  0, 100, 200, 300, 400, 500, 600, 700]))
-r, p, s = blk.hits(lib.logodds(0), 7.0, both=True)        # ACGT is its own reverse complement
-o = np.lexsort((p, r, s))
-r[o], p[o], s[o]
-# -> (array([0, 0, 0, 5, 0, 0, 0, 5]), array([50, 54, 58, 44, 50, 54, 58, 44]), array([0, 0, 0, 0, 1, 1, 1, 1], dtype=int8))
-blk.counts(lib.logodds(0), 7.0, both=True)
-# -> array([6, 0, 0, 0, 0, 2, 0])
-blk.counts(lib.logodds(0), -100.0)
-# -> ValueError: threshold -100 is at or below -18.8018, the lowest score this motif can reach: every position would be a hit
-Block(["ACGTNACGT", "", "ACRT"]).rows                      # an empty window and an IUPAC window are dropped
-# -> UserWarning: 1 window(s) hold characters other than A C G T N; they count 0
-#    array([0])
-```
-
----
-
 ## `backends.tables`
 {: .sec-green }
 
@@ -374,3 +209,45 @@ readers: it parses the requested columns of a tab-separated file into numpy
 arrays (positions int64, the rest strings), after the leading `#`, `track`
 and `browser` lines. It is internal to those readers; read a table with a
 header row through `Loci.from_frame(polars.read_csv(path, separator="\t"))`.
+BED, narrowPeak, broadPeak and bedGraph files go through it, and so do BEDPE
+files.
+
+### `read_vcf`
+
+```python
+read_vcf(path, keep=False) -> (chrom, pos, cols)
+```
+
+The records of a VCF (`.gz` and `.bgz` too) as three things. `chrom` is an
+object array of chromosome names, `pos` the 1-based POS as int64, and `cols`
+a dict of the kept columns as numpy arrays. `Loci.make` calls it for a VCF
+path and builds the one-base rows `start = pos - 1`, `end = pos`. The `#`
+header lines are skipped, and the `##INFO` lines give the INFO keys their
+types.
+
+`keep=False` reads positions only. A list names the columns to keep. They are
+`id`, `ref`, `alt`, `qual` and `filter` in lower case, and INFO keys spelled
+as in the file. `keep=True` keeps the five fixed columns and every INFO key
+the header declares, or every key the records use when it declares none. The
+types are those of the [`Loci.make` table]({{ '/api/loci/' | relative_url }}#construction).
+An undeclared key is float64 when every value it has is a number, bool when
+it only occurs as a flag, and text otherwise. FORMAT and the sample columns
+are not read.
+
+A key that the header does not declare and no record holds raises
+`ValueError` listing the declared keys. So does a POS that is not an
+integer, and a record too short to hold a kept column.
+
+```python
+from pathlib import Path
+Path("calls.vcf").write_text("#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+                             "chr1\t1001\trs1\tA\tG\t30\tPASS\tDP=12;DB\n"
+                             "chr2\t521\t.\tG\tA\t.\tPASS\tDP=7\n")
+chrom, pos, cols = read_vcf("calls.vcf", keep=["id", "qual", "DP", "DB"])
+chrom, pos                                       # file order; Loci.make sorts
+# -> (array(['chr1', 'chr2'], dtype=object), array([1001,  521]))
+cols                                             # DP undeclared, all numbers: float64; DB a flag: bool
+# -> {'id': array(['rs1', None], dtype=object), 'qual': array([30., nan]), 'DP': array([12.,  7.]), 'DB': array([ True, False])}
+read_vcf("calls.vcf", keep=["AF"])
+# -> ValueError: calls.vcf: no record has the INFO key 'AF'; the header declares: none
+```

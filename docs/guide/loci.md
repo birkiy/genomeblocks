@@ -54,16 +54,16 @@ Three rules hold for every `Loci`:
 - **Read-only arrays.** Coordinates and columns are never edited in place.
   You add or replace a column (`L["x"] = values`) or build a new table
   (`slop`, `resize`, a new `Loci` from new arrays).
-- **The row number is the join key.** A signal cube, a motif matrix, an
-  annotation vector or an Architecture vertex column computed from a `Loci`
-  has one row per interval, in this order. Selecting rows (`L[mask]`,
-  `L.take(rows)`) gives a new table whose rows line up with `mask` / `rows`,
-  so you subset the other arrays the same way.
+- **The row number is the join key.** An annotation vector, a column a
+  [`Cell`]({{ '/guide/cell/' | relative_url }}) measures, or any other array
+  computed from a `Loci` has one row per interval, in this order. Selecting
+  rows (`L[mask]`, `L.take(rows)`) gives a new table whose rows line up with
+  `mask` / `rows`, so you subset the other arrays the same way.
 
 <figure class="gb-fig"><div class="gb-fig-body">
 {% include diagrams/columnar-rows.svg %}
 </div><figcaption>
-<strong>The row number is the join key.</strong> Every array you build from a <code>Loci</code> — annotation labels, a signal cube, the vertex columns of an Architecture — has one entry per row, in this order, and an Architecture's edges store row numbers rather than uids. Subset them together: <code>L[mask]</code> and <code>cube[mask]</code> keep lining up, and <code>cube[i]</code> is always locus <code>L[i]</code>. A <code>Genes</code> works the same way: its record tables (<code>genes</code>, <code>transcripts</code>, <code>links</code>) hold row numbers into its interval tables (<code>spans</code>, <code>tss</code>, <code>features</code>).
+<strong>The row number is the join key.</strong> Every array you build from a <code>Loci</code> has one entry per row, in this order. That holds for the labels of <code>genes.labels</code>, the genes of <code>genes.nearest</code> and the signal <code>cell.measure</code> adds. A relation of a <code>Cell</code> stores pairs of row numbers, not uids. Subset the arrays together, so <code>L[mask]</code> and <code>values[mask]</code> keep lining up and <code>values[i]</code> is always locus <code>L[i]</code>. A <code>Genes</code> works the same way. Its record tables (<code>genes</code>, <code>transcripts</code>, <code>links</code>) hold row numbers into its interval tables (<code>spans</code>, <code>tss</code>, <code>features</code>).
 </figcaption></figure>
 
 Each `Loci` has a [`Genome`]({{ '/concepts/' | relative_url }}) mapping
@@ -110,7 +110,7 @@ atac.columns
 
 | arg | default | meaning |
 |---|---|---|
-| `keep` | `False` | `True` keeps every standard column under its usual name (`name`, `score`, `signalValue`, `pValue`, `qValue`, `peak` for narrowPeak; `thickStart` ... `blockStarts` for BED12; `col11` ... beyond); a list keeps those |
+| `keep` | `False` | `True` keeps every standard column under its usual name (`name`, `score`, `signalValue`, `pValue`, `qValue`, `peak` for narrowPeak; `thickStart` ... `blockStarts` for BED12; `value` for bedGraph; `col11` ... beyond); a list keeps those. For a VCF see [below](#bedgraph-and-vcf). |
 | `sort` | `True` | sort into genome order (natural chromosome order, then start, end, strand) |
 | `genome` | `None` | a `Genome` to code chromosomes on (shared with other tables) |
 | `on_duplicate` | `"raise"` | a repeated interval raises `ValueError`; `"first"` keeps the first row of each interval |
@@ -132,6 +132,74 @@ summits.to_records()[:2]
 > `Loci.make` is for intervals. A `.gtf` / `.gff3` raises *"use Genes.make()"*
 > and a `.bedpe` raises *"use Pairs.make()"* — see
 > [Genes]({{ '/guide/genes/' | relative_url }}) and [BEDPE]({{ '/guide/bedpe/' | relative_url }}).
+
+### bedGraph and VCF
+
+`Loci.make` also reads bedGraph and VCF files, plain or gzipped. The
+extension decides the format.
+
+A bedGraph (`.bedGraph` or `.bdg`) holds one value per interval in column 4.
+`keep=True` keeps it as the float column `value`.
+
+```python
+from pathlib import Path
+Path("cpgs.bedGraph").write_text("track type=bedGraph name=cpg\n"
+                                 "chr1\t1000\t1001\t0.85\n"
+                                 "chr1\t1060\t1061\t0.10\n"
+                                 "chr2\t540\t541\t1.0\n")
+cpgs = gb.Loci.make("cpgs.bedGraph", keep=True)
+cpgs, cpgs["value"]
+# -> (Loci(n=3, chroms=2, sorted, cols=[value]), array([0.85, 0.1 , 1.  ]))
+```
+
+A VCF (`.vcf`, `.vcf.gz` or `.vcf.bgz`) gives one row per record. The row is
+the one base at POS, so `start = POS - 1` and `end = POS` whatever the length
+of REF. A deletion sits at its first base. A multi-allelic record stays one
+row, and its `alt` reads `"T,G"`.
+
+`keep=` names the columns to keep. They are `id`, `ref`, `alt`, `qual` and
+`filter`, and the INFO keys as the file spells them. `keep=True` keeps the
+five fixed columns and every INFO key the header declares. The `##INFO`
+header types each key. A key declared `Number=1` reads as int or float when
+its `Type` says so, a `Flag` reads as bool, and any other declared key reads
+as text. A `.` and a key that a record lacks are missing values. FORMAT and
+the sample columns are not read. The
+[Loci API]({{ '/api/loci/' | relative_url }}#construction) lists every rule,
+undeclared keys included.
+
+```python
+Path("gwas.vcf").write_text(
+    "##fileformat=VCFv4.2\n"
+    '##INFO=<ID=P,Number=1,Type=Float,Description="p-value">\n'
+    '##INFO=<ID=GENE,Number=1,Type=String,Description="nearest gene">\n'
+    "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+    "chr1\t1001\trs1\tA\tG\t50\tPASS\tP=3e-9;GENE=GENE_A\n"
+    "chr1\t2051\trs2\tACT\tA\t.\tPASS\tP=0.2\n"
+    "chr1\t10501\trs3\tC\tT,G\t99\tq10\tP=1e-12\n"
+    "chr2\t521\t.\tG\tA\t20\tPASS\tP=4e-8;GENE=GENE_C\n")
+gwas = gb.Loci.make("gwas.vcf", keep=["id", "alt", "P", "GENE"])
+gwas.to_pandas()
+# ->   chrom  start    end strand    id  alt             P    GENE
+# -> 0  chr1   1000   1001      .   rs1    G  3.000000e-09  GENE_A
+# -> 1  chr1   2050   2051      .   rs2    A  2.000000e-01    None
+# -> 2  chr1  10500  10501      .   rs3  T,G  1.000000e-12    None
+# -> 3  chr2    520    521      .  None    A  4.000000e-08  GENE_C
+gwas.lengths, gwas["P"].dtype                    # one base per record, P typed by the header
+# -> (array([1, 1, 1, 1]), dtype('float64'))
+```
+
+Two records at one position repeat an interval. They raise unless you pass
+`on_duplicate="first"`, which keeps the first record.
+
+```python
+Path("twice.vcf").write_text("#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+                             "chr1\t1001\trs1\tA\tG\t.\t.\t.\n"
+                             "chr1\t1001\trs9\tA\tT\t.\t.\t.\n")
+gb.Loci.make("twice.vcf")
+# -> ValueError: twice.vcf: 1 row repeats an earlier interval; the first is chr1:1000-1001(.) (row 1). A Loci holds each interval once: pass on_duplicate='first' to keep the first row of each interval
+gb.Loci.make("twice.vcf", keep=["id"], on_duplicate="first")["id"]
+# -> array(['rs1'], dtype=object)
+```
 
 ### From a frame: `Loci.from_frame`
 
@@ -530,9 +598,9 @@ verdict, mapping
 {: .sec-green }
 
 Uniform windows over a chromosome or a genome, for binning signal or counting
-contacts. The last tile of each chromosome is clipped to its length. Sizes come
+overlaps. The last tile of each chromosome is clipped to its length. Sizes come
 from a `{chrom: length}` dict, a `.chrom.sizes` path, a pandas Series, a
-`Genome`, or a cooler.
+`Genome`, or anything with a `chromsizes` mapping.
 
 ```python
 gb.Loci.tile_genome({"chr1": 1000, "chr2": 250}, 400).to_records()
@@ -635,7 +703,7 @@ and what copies):
 | numpy | `Loci(codes, starts, ends, strands, genome=g)` | `L.to_numpy()` — a structured array; `np.asarray(L)` |
 | records | `Loci.from_records`, `from_uids` | `L.to_records()` — `(chrom, start, end, strand)` tuples |
 | BED | `Loci.make(path)` | `L.to_bed(path)` |
-| bigWig | — | `L.to_bigwig(path, values)` — one value per row |
+| bedGraph, VCF | `Loci.make(path)` | — |
 | parquet | `Loci.load(path)` | `L.save(path)` |
 
 ```python
@@ -691,11 +759,11 @@ cre.to_bed("cre.bed", name="tier")
 cre.save("cre.parquet")
 ```
 
-The label column lines up with the rows, so a signal cube pulled with
-`cre.signal([...])` or a motif matrix from `cre.scan_motifs_matrix(...)` can be
-grouped by `cre["tier"]` straight away — see
-[Signal]({{ '/guide/signal/' | relative_url }}) and
-[Motifs]({{ '/guide/motifs/' | relative_url }}).
+The label column lines up with the rows. A
+[`Cell`]({{ '/guide/cell/' | relative_url }}) takes `cre` as an intervals
+block with `tier` among its columns. A chain can then filter on it
+(`cell["cre"].where("tier == 'active'")`), and `cell.measure` adds the
+signal of a bigWig to the same rows.
 
 ---
 
@@ -706,4 +774,5 @@ grouped by `cre["tier"]` straight away — see
 - [Locus API]({{ '/api/locus/' | relative_url }}) — the one-interval class and region parsing.
 - [Design: Loci]({{ '/design/loci/' | relative_url }}) — how the kernels and the kept layers work.
 - [Concepts]({{ '/concepts/' | relative_url }}) — tables, the `Genome`, rows as the join key, coordinates.
+- [Cell]({{ '/guide/cell/' | relative_url }}) — a `Loci` as an intervals or points block, related to other blocks by row.
 - [Interoperability]({{ '/interoperability/' | relative_url }}).

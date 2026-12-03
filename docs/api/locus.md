@@ -81,7 +81,7 @@ Numbers are taken as written, with no 1-based conversion.
 | `end < start` or `start < 0` | `ValueError` naming the region |
 
 Every argument that takes one region (`Loci.overlaps`, `Loci.overlap_rows`,
-`gb.browser`, `View.region`, ...) reads it with `Locus.parse`.
+`Genes.overlaps`, `Pairs.overlaps`, ...) reads it with `Locus.parse`.
 
 ```python
 a = Locus("chr1", 100, 200, "+")
@@ -165,7 +165,7 @@ a == Locus("chr1", 100, 200, "+"), a != Locus("chr1", 100, 200), hash(a) == hash
 
 {: .note }
 A `Locus` is a region, not a table. Calls that take one region
-(`L.overlaps(locus)`, `L.overlap_rows(locus)`, `gb.browser(...)`) take it
+(`L.overlaps(locus)`, `L.overlap_rows(locus)`, `P.overlaps(locus)`) take it
 as is; calls that take a set of intervals take a `Loci`:
 `gb.Loci.from_records([locus])` is a one-row table.
 
