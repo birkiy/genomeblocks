@@ -7,7 +7,7 @@ nav_order: 4
 # Concepts
 {: .no_toc }
 
-The model behind `genomeblocks`. Read this before the module guides: it explains why the API looks the way it does.
+The model behind `genomeblocks`. Read this before the guides. It explains why the API looks the way it does.
 {: .fs-5 .fw-300 }
 
 ## Table of contents
@@ -16,357 +16,272 @@ The model behind `genomeblocks`. Read this before the module guides: it explains
 1. TOC
 {:toc}
 
-The examples on this page use the small files of the test suite:
-`peaks.bed` (seven intervals on chr1 and chr2), `genes.gtf` (three genes),
-`loops.bedpe` (four loops), `signal.bw` and `genome.chrom.sizes`.
+The examples run on the small files that the [Quickstart]({{ '/quickstart/' | relative_url }}#0-the-example-files) writes. Outputs follow `# ->`.
 
 ---
 
-## Everything is a table; the row is the join key
+## A relational model for regulatory genomic data
+{: .sec-green }
 
-A `Loci` is four numpy columns on a `Genome`, plus named extra columns:
+Almost every regulatory genomics dataset is a projection onto the genome. Peaks, signals, motifs, and variants land on the linear sequence in 1D. Loops and contact maps land on pairs of positions in 3D. Gene records and expression have no position of their own and reach the genome through a start site. A real question crosses several of these projections, and underneath the formats it always has the same shape. It selects some elements, follows how they relate to elements of another dataset, and counts what it finds. Yet each dataset arrives in its own format with its own tool, package, and table. As a result, this shared genomic shape is buried in hand-written joins on names and coordinate strings, rewritten for every analysis.
 
-```
-codes    int32   chromosome code into the table's Genome
-starts   int64   0-based start
-ends     int64   end, exclusive
-strands  int8    0 '.', 1 '+', 2 '-'
-cols     dict    name, score, signalValue, ... — one array per column, aligned to the rows
-```
+Genomeblocks makes that shape the interface. It first abstracts the data into one row-based model. Each distinct interval is a row in a table along the linear genome, and its row number is its key. A 1D dataset is a set of rows or a matrix on those rows. A 3D dataset is a set of row pairs. Anything without a position is a record that points to a row. Every object in the library follows this rule, so a join is array indexing, and a new analysis is a few array operations instead of a pipeline of files. It then abstracts the analysis. Datasets become blocks, and the user relates them once, by overlap, through loops, or by a row pointer. Any question is then a path across related blocks, written as a chain of six verbs that start at a block, filter, hop, test for a link, aggregate, and combine sets. The verbs see only rows and relations, so the same chain works whatever assay sits behind a block.
 
-Everything computed from a `Loci` has one row per row of the table, in the
-same order: the signal cube `S[i]`, the motif matrix `M.iloc[i]`, the
-annotation label `labels[i]`, the vertex `i` of an `Architecture`. There is
-no uid → position dictionary to keep in sync; a boolean mask or an array of
-row numbers selects the same rows everywhere:
+The rest of this page takes the two abstractions in turn. First the row rule that every table follows, then blocks, relations and chains.
+
+---
+
+## The row rule
+{: .sec-green }
+
+| A dataset that is | Becomes | In the library |
+|---|---|---|
+| a set of intervals on the genome | rows of a table, each distinct interval once | `Loci` |
+| a measurement on those intervals | a column, or a matrix with one row per row | a column of a `Loci` or of a block |
+| pairs of positions | pairs of row numbers of one table | `Pairs` |
+| something without a position | a record with a column of row numbers | the tables of a `Genes`, a records block |
+
+### An interval is a row
+
+A `Loci` is four numpy columns on a `Genome`, plus named columns.
 
 ```python
 import genomeblocks as gb
 
-L = gb.Loci.make("peaks.bed", keep=True)
-S = L.signal(["signal.bw"], n_bins=10, flank=500)       # rows × tracks × bins
-# -> UserWarning: rows on chromosomes a bigWig lacks stay 0: 2 on track 0 (chr2)
-S.shape
-# -> (7, 1, 10)
-open_rows = S[:, 0, :].mean(axis=1) > 5                 # a mask over the rows
-L[open_rows]
-# -> Loci(n=4, chroms=1, sorted, cols=[name, score])
-L["mean_atac"] = S[:, 0, :].mean(axis=1)                # a new column, one value per row
-L[0].uid, round(float(L["mean_atac"][0]), 3)
-# -> ('chr1:900-1100(+)', 6.55)
+cre = gb.Loci.make("atac.narrowPeak", keep=["name", "signalValue"])
+cre.codes        # -> array([0, 0, 0, 0, 0, 0], dtype=int32)                    chromosome codes of the Genome
+cre.starts       # -> array([ 11000,  31000,  51700,  71800, 121000, 151000])   0-based
+cre.ends         # -> array([ 11600,  31600,  52400,  72300, 121500, 151600])   exclusive
+cre.strands      # -> array([0, 0, 0, 0, 0, 0], dtype=int8)                     0 '.', 1 '+', 2 '-'
+list(cre.cols)   # -> ['name', 'signalValue']
 ```
 
-The other tables are built from `Loci`, and their records point to rows:
+The row number is the key. Nothing is looked up by name or by a coordinate string.
 
-| Table | Holds | Linked by |
-|---|---|---|
-| `Genes` | three interval tables (`spans`, `tss`, `features`) and three record tables (`genes`, `transcripts`, `links`) | a gene or transcript record holds the row of its span and of its TSS; a `links` record joins a transcript to a feature row |
-| `Expression` | features × samples layers (`counts`, `tpm`, …) | row `i` is gene record `i`, transcript record `i`, or row `i` of a `Loci` |
-| `Pairs` | the distinct anchors `P.anchors` (a `Loci`) and one record per loop | loop `k` is `P.anchors[P.a[k]]` and `P.anchors[P.b[k]]` |
-| `Architecture` | vertices = the rows of a `Loci`; edges = `src`, `tgt` and the `ep` columns | `vp` columns are aligned to the `Loci` rows, `ep` columns to the edges |
-| `Atlas` | the intervals of many tracks, as one interval index | each interval holds the row of its track |
+### A join is array indexing
 
-<figure class="gb-fig"><div class="gb-fig-body">
-{% include diagrams/columnar-rows.svg %}
-</div><figcaption>
-<strong>The row number is the join key.</strong> An Architecture's edges store row numbers of the CRE table, not uids; the annotation labels, the signal cube's first axis and every vertex column have one entry per row, in the table's order. One mask or row array selects the same rows everywhere. The records of a <code>Genes</code> point the same way: <code>genes</code> and <code>transcripts</code> hold the rows of their span and TSS, a transcript the row of its gene, and a <code>links</code> record a transcript row and a feature row.
-</figcaption></figure>
+Relating two tables gives two arrays of row numbers. Any column of either table is then one indexing step away.
 
-`L[i]` hands out a read-only `LocusView` of row `i`; `genes["GENE_A"]` a
-`GeneView` with `.tss`, `.transcripts` and `.exons`. Whole-set work never
-iterates over views.
+```python
+sites = gb.Loci.make("gwas.vcf", keep=["id", "P"])
+
+rows, hits = sites.overlap_pairs(cre)      # row of sites, row of cre, for every overlap
+rows, hits                                 # -> (array([0, 1, 3]), array([0, 1, 4]))
+cre["name"][hits]                          # -> array(['e1', 'e2', 'e3'], dtype=object)
+sites["P"][rows]                           # -> array([3.e-12, 4.e-09, 2.e-03])
+```
+
+A filter is a boolean mask over the rows.
+
+```python
+mask = cre["signalValue"] > 10             # -> array([ True,  True,  True,  True, False, False])
+cre.take(mask)                             # -> Loci(n=4, chroms=1, sorted, cols=[name, signalValue])
+```
+
+### Each interval once
+
+A `Loci` never holds two rows with the same chromosome, start, end and strand. That is what makes a row number a key. A repeat raises, or keeps the first row when asked.
+
+```python
+try:
+    gb.Loci.from_records([("chr19", 100, 200), ("chr19", 100, 200)])
+except ValueError as error:
+    print(error)
+# -> 1 row repeats an earlier interval; the first is chr19:100-200(.) (row 1). A Loci holds each
+# -> interval once: pass on_duplicate='first' to keep the first row of each interval
+
+gb.Loci.from_records([("chr19", 100, 200), ("chr19", 100, 200)], on_duplicate="first")
+# -> Loci(n=1, chroms=1)
+```
+
+A dataset with several records at one interval is a set of records that point to rows, which is the next case.
+
+### A record points to a row
+
+A gene has no single position. A `Genes` holds gene and transcript records, and each record holds row numbers of interval tables.
 
 ```python
 genes = gb.Genes.make("genes.gtf")
-genes.transcripts["gene"], genes.transcripts["tss"]     # gene record row; row of genes.tss
-# -> (array([0, 0, 1, 2]), array([0, 3, 1, 2]))
-genes["GENE_A"].tss
-# -> Locus(chrom='chr1', start=1000, end=1001, strand='+')
+
+genes.genes["gene_name"]     # -> array(['KLK3', 'KLK2', 'KLK4'], dtype=object)
+genes.genes["tss"]           # -> array([0, 1, 2])   rows of genes.tss
+genes.tss.starts[genes.genes["tss"]]
+# -> array([52000, 72000, 95999])
+genes.transcripts["gene"]    # -> array([0, 1, 2])   rows of genes.genes
+```
+
+Two transcripts that start at the same base share one row of `genes.tss`. Expression is the same case. It is a column on the gene records, and it reaches the genome through the `tss` pointer.
+
+### A loop is a pair of rows
+
+A `Pairs` holds each anchor once in one `Loci`, and a loop is two row numbers of it.
+
+```python
+loops = gb.Pairs.make("loops.bedpe")
+
+loops.a, loops.b                          # -> (array([0, 1, 1, 4]), array([2, 2, 3, 5]))
+loops.anchors.starts[loops.a]             # -> array([ 10000,  30000,  30000, 120000])
+loops.anchors.starts[loops.b]             # -> array([ 50000,  50000,  70000, 150000])
 ```
 
 ---
 
-## Each interval once
+## Blocks, relations and chains
+{: .sec-purple }
 
-A `Loci` never holds the same `(chrom, start, end, strand)` twice, so a uid
-(`chr1:900-1100(+)`) names exactly one row. A file or a frame with a
-repeated interval raises, unless the caller keeps the first of each with
-`on_duplicate="first"`. Data that repeat an interval are records that point
-to it: two transcripts that start at one base share one row of `genes.tss`,
-and two loops that share an anchor share one row of `P.anchors`.
+The row rule makes every dataset look the same. A `Cell` then makes every question look the same.
 
 ```python
-gb.Loci.from_records([("chr1", 10, 20), ("chr1", 10, 20)])
-# -> ValueError: 1 row repeats an earlier interval; the first is chr1:10-20(.) (row 1). A Loci holds each interval once: pass on_duplicate='first' to keep the first row of each interval
-gb.Loci.from_records([("chr1", 10, 20), ("chr1", 10, 20)], on_duplicate="first")
-# -> Loci(n=1, chroms=1)
-pairs = gb.Pairs.make("loops.bedpe")
-len(pairs), len(pairs.anchors), pairs.a.tolist(), pairs.b.tolist()
-# -> (4, 7, [0, 2, 1, 5], [3, 4, 5, 6])
+cell = gb.Cell("LNCaP", genome="hg38")
+cell["cre"]       = cre                             # a block is a table under a name
+cell["promoters"] = genes.promoters(1000)
+cell["snps"]      = sites
+cell.add("genes", genes.genes, key="gene_name")
+cell["loops"]     = loops
+
+cell.relate("snps", "cre", by="overlap")            # a relation is declared once
+cell.relate("cre", "promoters", by="loops")
+cell.relate("genes", "promoters", rows="tss")
+
+cell.genes["KLK3"].to("promoters").to("cre").to("snps").collect()["id"].tolist()
+# -> ['rs1', 'rs2']
 ```
+
+- A **block** is one of five kinds. Intervals, points, records, pairs and signal.
+- A **relation** is the set of row pairs of two blocks. It comes from overlap, from a pairs block, from a shared column, or from a column of row numbers.
+- A **chain** starts at a block and applies six verbs. It filters with `where`, hops with `to`, tests for a link with `having` and `lacking`, aggregates with `count` and `sum`, and combines sets with `minus`, `both` and `either`.
+
+The verbs see rows and relations only. The chain above does not know that `cre` came from ATAC-seq or that `loops` came from HiChIP. The [Cell guide]({{ '/guide/cell/' | relative_url }}) covers every verb.
 
 ---
 
-## One `Genome` per family of tables, re-coded on contact
+## The rules every call follows
+{: .sec-navy }
 
-Chromosomes are stored as small integer codes into the table's `Genome`
-(names ↔ codes, plus sizes when known). Tables made from one another —
-`take`, `slop`, `merge`, an `Architecture`'s vertices, the tables of a
-`Genes` — share one `Genome`. Tables read separately each get their own,
-and an operation between two of them re-codes the other table onto
-`self.genome` through a small lookup, adding the names it lacks:
+### One `Genome` per table, checked on contact
+
+Each table carries a `Genome` that maps chromosome names to integer codes. Two tables read from two files have two `Genome` objects. When they meet, one is re-coded onto the other, so there is no session-wide genome to set up.
 
 ```python
-a = gb.Loci.from_records([("chr2", 10, 20), ("chr1", 5, 9)])
-b = gb.Loci.from_records([("chr1", 1, 6), ("chrX", 1, 6)])
-a.genome.names, b.genome.names
-# -> (['chr2', 'chr1'], ['chr1', 'chrX'])
-a & b                                 # rows of a that overlap b
-# -> Loci(n=1, chroms=1)
-a.genome.names                        # b was re-coded onto a's Genome
-# -> ['chr2', 'chr1', 'chrX']
+cre.genome                      # -> Genome(1 chroms: chr19)
+cre.genome is sites.genome      # -> False
+len(cre & sites)                # -> 3
 ```
 
-<figure class="gb-fig"><div class="gb-fig-body">
-{% include diagrams/genome-recode.svg %}
-</div><figcaption>
-<strong>One <code>Genome</code> per family of tables, re-coded on contact.</strong> <code>a</code> and <code>b</code> were read separately, so chr1 is code 1 in <code>a</code> and code 0 in <code>b</code>. <code>Loci._check</code> first runs the naming check (names in another style, <code>1</code> against <code>chr1</code>, would raise here), then builds a lookup from <code>b</code>'s names to <code>a</code>'s codes — appending chrX to <code>a</code>'s Genome — and makes <code>b′</code>, a twin of <code>b</code> with re-coded codes that shares <code>b</code>'s other arrays and is kept for the next call; <code>b</code> itself does not change. The overlap then runs on integer codes of one Genome.
-</figcaption></figure>
-
-Pass one `Genome` to several constructors to skip even that:
+Where two sets of chromosome names meet, they are checked. Another naming style raises and names the fix. Rows on chromosomes the other side lacks give one warning with their count.
 
 ```python
-g = gb.Genome.from_sizes("genome.chrom.sizes")
-x = gb.Loci.make("peaks.bed", genome=g)
-y = gb.Loci.from_records(["chr1:0-100"], genome=g)
-x.genome is y.genome
-# -> True
+ensembl = gb.Loci.from_records([("19", 11_100, 11_200)])
+try:
+    cre & ensembl
+except ValueError as error:
+    print(error)
+# -> chromosome names in another naming style: Ensembl style (19) against UCSC style (chr19);
+# -> rename them first with Loci.rename_chroms({'19': 'chr19'})
+
+cre & ensembl.rename_chroms({"19": "chr19"})
+# -> Loci(n=1, chroms=1, sorted, cols=[name, signalValue])
 ```
 
-Codes are append-only and never change. Sorting uses a separate natural
-order (chr1, chr2, …, chr10, …, chrX), so `sort()` gives the same order
-whatever the order in which names were first seen.
+### Coordinates are 0-based and half-open
 
-{: .note }
-> There is no session-wide `Genome`. Nothing has to be set up before the first call, and two analyses in one process cannot interfere.
+Every table stores `[start, end)` as BED does, `Genes` included. A GTF start becomes `start - 1` while parsing. A VCF record at POS becomes `[POS - 1, POS)`. A gene and a peak therefore compare directly.
 
----
-
-## The naming check
-
-Wherever two sets of chromosome names meet — two tables, a table and a
-region, a table and a bigWig, BAM, FASTA, cooler or pairs file — the names
-are checked:
-
-1. **Another naming style raises.** `chr1` against `1`, or `chrM` against
-   `MT`, raises `ValueError` naming both styles and the fix,
-   `Loci.rename_chroms(mapping)`. A mismatch never turns silently into an
-   empty overlap, a row of zeros or an empty sequence.
-2. **Missing names warn.** Rows on chromosomes the other side lacks (a
-   bigWig without chrY, a FASTA without a contig) give one `UserWarning`
-   with their count; the call goes on and those rows get what an absent
-   chromosome gives (no overlap, 0, NaN or `""`).
+A start site is the one base `[t, t + 1)` on the strand, with `t = start` on `+` and `t = end - 1` on `-`.
 
 ```python
-ens = gb.Loci.from_records([("1", 950, 1050)])
-L & ens
-# -> ValueError: chromosome names in another naming style: Ensembl style (1) against UCSC style (chr1); rename them first with Loci.rename_chroms({'1': 'chr1'})
-L & ens.rename_chroms({"1": "chr1"})
-# -> Loci(n=1, chroms=1, sorted, cols=[name, score, mean_atac])
-```
-
----
-
-## Coordinates: 0-based, half-open, everywhere
-
-Every table stores `[start, end)` in BED convention, `Genes` included. A
-GTF or GFF3 1-based start becomes `start - 1` while parsing; UCSC genePred
-tables are already 0-based. So a gene and a peak compare directly, and the
-first base of a chromosome is `[0, 1)`.
-
-**The TSS rule.** A TSS is the 1-bp interval `[t, t+1)` on the strand, with
-`t = start` on `+` and `t = end - 1` on `-`:
-
-```python
-genes["GENE_A"].tss, genes["GENE_B"].tss
-# -> (Locus(chrom='chr1', start=1000, end=1001, strand='+'), Locus(chrom='chr1', start=10999, end=11000, strand='-'))
-genes.promoters(1000)[:2].to_records()      # TSS ± 1 kb, clipped at the chromosome start
-# -> [('chr1', 0, 2001, '+'), ('chr1', 9999, 12000, '-')]
+genes["KLK3"].tss, genes["KLK4"].tss
+# -> (Locus(chrom='chr19', start=52000, end=52001, strand='+'),
+# ->  Locus(chrom='chr19', start=95999, end=96000, strand='-'))
+genes.promoters(1000).to_records()
+# -> [('chr19', 51000, 53001, '+'), ('chr19', 71000, 73001, '+'), ('chr19', 94999, 97000, '-')]
 ```
 
 <figure class="gb-fig"><div class="gb-fig-body">
 {% include diagrams/coords-tss.svg %}
 </div><figcaption>
-<strong>0-based, half-open, and the TSS rule on one axis.</strong> <code>[2, 6)</code> covers bases 2, 3, 4, 5 and has 6 − 2 = 4 of them; <code>[4, 4)</code> has no bases — it is the point between bases 3 and 4 — and lies inside <code>[2, 6)</code>. A gene's TSS is one base: <code>[8, 9)</code> at the start of a '+' gene, <code>[22, 23)</code> at <code>end − 1</code> of a '−' gene.
+<strong>0-based, half-open, and the start site rule on one axis.</strong> <code>[2, 6)</code> covers bases 2, 3, 4, 5 and has 6 − 2 = 4 of them. A gene's start site is one base, <code>[8, 9)</code> at the start of a '+' gene and <code>[22, 23)</code> at <code>end − 1</code> of a '−' gene.
 </figcaption></figure>
 
-Two intervals overlap when `s1 < e2 and s2 < e1`; a zero-length interval
-`[p, p)` is a point between two bases and overlaps `[s, e)` when
-`s < p < e`.
+Two intervals overlap when `s1 < e2 and s2 < e1`.
 
----
+### Inputs are objects
 
-## Inputs are objects
-
-An argument that takes intervals takes a `Loci`; loops a `Pairs`; genes a
-`Genes`; a contact matrix a `Contacts` or a path. A single region is a
-region string (`"chr1:1,000-2,000"`, `"chr8:127.7-128.1 Mb"`) or a `Locus`.
-A table is built once, at the edge of an analysis, and every later call
-receives that object:
+An argument that takes intervals takes a `Loci`. Loops are a `Pairs`, genes are a `Genes`, and one region is a string such as `"chr19:10,000-40,000"` or a `Locus`. A table is built once at the edge of an analysis.
 
 | Build a `Loci` from | With |
 |---|---|
-| a BED / narrowPeak / broadPeak file (`.gz` too) | `Loci.make(path)` |
-| a pandas, polars or pyarrow frame | `Loci.from_frame(df)` (also `from_polars`, `from_arrow`, `from_bioframe`, `from_pyranges`, `from_bedtool`, `from_anndata`) |
-| Locus objects, `(chrom, start, end[, strand])` items, region strings | `Loci.from_records(items)` |
-| uids (`chr1:100-200(+)`) | `Loci.from_uids(uids)` |
+| a BED, narrowPeak, broadPeak, bedGraph or VCF file, gzip too | `Loci.make(path)` |
+| a pandas, polars or pyarrow frame | `Loci.from_frame(df)` |
+| a bioframe frame, a PyRanges, a BedTool, an AnnData | `from_bioframe`, `from_pyranges`, `from_bedtool`, `from_anndata` |
+| `(chrom, start, end)` items, region strings, `Locus` objects | `Loci.from_records(items)` |
 
-Anything else raises `TypeError` naming these constructors, and a string is
-read as a region, so no function guesses what a path, a frame or a tuple
-was meant to be:
+Anything else raises `TypeError` naming these constructors, so no call guesses what a path, a frame or a tuple was meant to be.
 
 ```python
-L & "peaks.bed"
-# -> ValueError: cannot parse region 'peaks.bed'; use 'chr1:1,000-2,000', 'chr1:1.2-1.5 Mb' or a Locus
-L.overlap_rows(("chr1", 0, 2000))
-# -> TypeError: expected a Loci, a region string ('chr1:1,000-2,000') or a Locus, not tuple: build Locus(chrom, start, end) for one region, or a table with Loci.make / Loci.from_frame / Loci.from_records
-L.overlap_rows("chr1:0-2,000")
-# -> array([0, 1])
+cre.overlap_rows("chr19:10,000-40,000")     # -> array([0, 1])
+cre.overlap_rows("chr19:0.01-0.04 Mb")      # -> array([0, 1])
+try:
+    cre.overlap_rows(("chr19", 0, 2000))
+except TypeError as error:
+    print(error)
+# -> expected a Loci, a region string ('chr1:1,000-2,000') or a Locus, not tuple: build
+# -> Locus(chrom, start, end) for one region, or a table with Loci.make / Loci.from_frame / Loci.from_records
 ```
 
----
+### Arrays are read-only
 
-## The exits: `to_*`
+Every array a table holds is read-only. A column is replaced, never edited in place. Slices and copies can then share memory, and the indexes a table builds on first use never go stale. Arrays that a call returns are new and yours to write.
 
-Every table has explicit converters:
+```python
+try:
+    cre["signalValue"][0] = 0
+except ValueError as error:
+    print(error)
+# -> assignment destination is read-only
+
+cre["signalValue"] = cre["signalValue"] * 2      # replace the column
+cre["signalValue"]                               # -> array([24., 50., 80., 36., 12., 18.])
+```
+
+### Tables leave as frames
+
+Every table has explicit converters, and other libraries take a table as it is through the Arrow and dataframe protocols.
+
+```python
+import polars as pl
+
+cre.to_pandas().shape                                   # -> (6, 6)
+pl.DataFrame(cre).shape                                 # -> (6, 6)
+gb.Loci.from_frame(cre.to_polars()).equals(cre)         # -> True
+```
 
 | Method | Returns |
 |---|---|
-| `to_pandas()` | a DataFrame: `chrom`, `start`, `end`, `strand`, then the extra columns |
-| `to_polars()` / `to_arrow()` | a polars DataFrame / a pyarrow Table |
-| `to_numpy()` | a structured array `(chrom, start, end, strand, ...)` |
-| `to_records()` | `(chrom, start, end, strand)` tuples |
-| `to_bed(path)`, `save(path)` (parquet), `to_fasta(path, fasta)`, `to_bigwig(path, values)` | a file |
+| `to_pandas()`, `to_polars()`, `to_arrow()` | a DataFrame or a pyarrow Table |
+| `to_records()`, `to_numpy()` | tuples, or a structured array |
+| `to_bed(path)`, `save(path)` | a BED file, or parquet |
 
-`Genes` adds `to_pandas(table)`, `to_gtf` and `to_bed12`; `Pairs` adds
-`to_bedpe`; `Architecture` adds `to_scipy` and `to_frame`; a signal cube
-leaves through `interop.cube_to_xarray` / `cube_to_pandas` /
-`cube_to_anndata`. Round trips are exact:
-`Loci.from_frame(L.to_polars()).equals(L)` is `True`.
+`Pairs` adds `to_bedpe`. `Genes` adds `to_pandas(table)`, `to_gtf` and `to_bed12`. See [Interoperability]({{ '/interoperability/' | relative_url }}).
 
----
+### Set algebra on intervals
 
-## Read-only arrays
+Operators on two `Loci` are set operations by overlap, and each returns a table.
 
-Every array a table holds is read-only: coordinates, columns, row pointers,
-`Architecture.ep` and `vp`, `Expression` layers, a `Library`'s count
-matrices. A column is replaced, never edited in place. Because nothing can
-change an array under a table, slices, views and copies share memory
-safely, and the indexes a table builds on first use never go stale. Arrays
-a call returns are new and yours to write.
-
-```python
-L["score"][0] = 0
-# -> ValueError: assignment destination is read-only
-L["score"] = L["score"] * 2                    # replace the column
-w = L["mean_atac"].copy(); w[0] = 0            # or edit a copy and assign it back
-L["mean_atac"] = w
-```
-
----
-
-## Protocols: other libraries take the tables as they are
-
-Every table (`Loci`, `Genes`, `Pairs`, `Architecture`, `Atlas`,
-`Expression`, `Library`) implements, on top of its `to_arrow()`:
-
-| Protocol | Who reads it |
+| Operator | Result |
 |---|---|
-| `__arrow_c_stream__` (Arrow PyCapsule) | polars, pyarrow, DuckDB, pandas ≥ 2.2 |
-| `__dataframe__` (dataframe interchange) | seaborn, pandas |
-| `__narwhals_dataframe__` | altair, plotly, marimo and other narwhals-based tools |
-| `__len__`, `__iter__`, `__getitem__`, `shape`, `columns` (and `__array__` on `Loci`) | Python, numpy |
+| `a & b` | rows of `a` that overlap `b` |
+| `a - b` | rows of `a` that overlap nothing in `b` |
+| `a | b` | the union, each interval once |
+| `a ^ b` | rows of either that overlap nothing in the other |
 
 ```python
-import polars as pl, duckdb
-pl.DataFrame(L).shape
-# -> (7, 7)
-duckdb.sql("select count(*) from L").fetchall()
-# -> [(7,)]
+(cre & sites)["name"]                           # -> array(['e1', 'e2', 'e3'], dtype=object)
+(cre - genes.promoters(1000))["name"]           # -> array(['e1', 'e2', 'e3', 'e4'], dtype=object)
 ```
 
-For notebooks: a short `repr`, an HTML summary, `head()`, `tail()`,
-`describe()`.
+### One engine per family, and no global state
 
----
+Intervals run on the numpy kernels of genomeblocks, text files on polars and bigWig on pybigtools. No call takes an engine argument, and no result depends on what else is installed. Nothing has to be configured before the first call. See [Backends]({{ '/backends/' | relative_url }}).
 
-## One engine per family
-
-The heavy work runs on one library per family: genomeblocks' numpy kernels
-for intervals, pybigtools for bigWigs, lightmotif for motif scans, polars
-for text files, cooler for contact matrices and graph-tool for graphs. No
-call takes an engine argument, and nothing about a result depends on what
-else is installed. See [Backends]({{ '/backends/' | relative_url }}) for
-which library does what and the rules each follows, and
-[Benchmarks]({{ '/benchmarks/' | relative_url }}) for what they cost.
-
----
-
-## No hidden global state
-
-Nothing in `genomeblocks` has to be configured before the first call, and
-nothing a call does changes a later call elsewhere:
-
-- no session-wide `Genome`: each family of tables carries its own;
-- no engine switch;
-- indexes (the interval layers, the uid → row lookup, a graph's
-  adjacency) are built on first use and kept on the object. The arrays they
-  are built from are read-only, so they never go stale.
-
----
-
-## Lazy imports
-
-`import genomeblocks` takes a few milliseconds. Public names are loaded
-through `__getattr__` on first use, and heavy dependencies are imported
-inside the functions that need them:
-
-```python
-import sys, genomeblocks                       # in a fresh interpreter
-from genomeblocks import Loci
-"pandas" in sys.modules, "matplotlib" in sys.modules, "cooler" in sys.modules
-# -> (False, False, False)
-```
-
-So a script that only does interval algebra never pays for matplotlib or
-cooler.
-
----
-
-## Chainable pipelines and set algebra
-
-Operations return a table (the same type, or the natural next one), so
-stages chain and intermediate state stays out of your namespace:
-
-```python
-cre = gb.Loci.make("peaks.bed").slop(100).merge()
-A = (gb.Architecture.make(cre, pairs, r=100, verbose=False)
-       .annotate(genes, verbose=False)
-       .strength(verbose=False))
-A
-# -> Architecture(name='Skeleton', loci=6, links=4 [3 cis · 1 trans], edge_props=[w, d], vertex_props=[annot, gene, strength])
-```
-
-The in-place methods of `Architecture` (`add_mcool`, `normalize`,
-`annotate`, `strength`, `prune`) add columns to the same graph and return
-it. Python operators map to set operations:
-
-| Operator | `Loci` | `Architecture` |
-|---|---|---|
-| `a & b` | rows of `a` overlapping `b` (`overlaps`) | vertex and edge intersection |
-| `a | b` | set union (`union`, `+`): each interval once | vertex and edge union |
-| `a - b` | rows of `a` not overlapping `b` (`difference`) | — |
-| `a ^ b` | rows of either not overlapping the other | — |
-
-A CRE set composes directly:
-`distal = (atac & h3k27ac) - genes.promoters(1000)`.
+`import genomeblocks` is light. Public names load on first use, and pandas, polars and scipy are imported inside the calls that need them.

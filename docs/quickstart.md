@@ -7,10 +7,10 @@ nav_order: 3
 # Quickstart
 {: .no_toc }
 
-One short path through `genomeblocks` 3: read peaks as a table, annotate them with genes, build a chromatin-contact graph from loops and a contact matrix, read bigWig signal into a cube, scan motifs, and open a view of a region.
+One short path through `genomeblocks`. Read each dataset as a table of rows, name the tables as blocks of a `Cell`, relate the blocks once, and ask questions as chains.
 {: .fs-5 .fw-300 }
 
-The outputs shown (`# ->`) come from the tiny files that the first block writes: 7 peaks, 3 genes, 4 loops, two bigWigs, a FASTA with planted motif sites, two motifs and a contact matrix at 200 bp. Swap in your own files; nothing else changes.
+The outputs after `# ->` come from the small files that the first block writes. Swap in your own files and nothing else changes.
 
 ## Table of contents
 {: .no_toc .text-delta }
@@ -22,293 +22,349 @@ The outputs shown (`# ->`) come from the tiny files that the first block writes:
 
 ## 0. The example files
 
+The files describe a toy locus on chr19 with three genes, six accessible regions, four loops, four GWAS variants, three CpGs, an H3K27ac track and an expression table.
+
 <details markdown="block">
 <summary>A block that writes the example files into the working directory</summary>
 
 ```python
-import numpy as np, pandas as pd, pybigtools, cooler
+from pathlib import Path
+import pybigtools
 
-sizes = {"chr1": 20_000, "chr2": 8_000}
-rng = np.random.default_rng(0)
+def gene(name, gid, start, end, strand):                      # 1-based, inclusive, as a GTF is
+    tag = f'gene_id "{gid}"; gene_name "{name}"; gene_type "protein_coding";'
+    rows = [("gene", tag), ("transcript", f'{tag} transcript_id "{gid}.1";'),
+            ("exon", f'{tag} transcript_id "{gid}.1"; exon_number "1";')]
+    return "".join(f"chr19\tdemo\t{kind}\t{start}\t{end}\t.\t{strand}\t.\t{attrs}\n" for kind, attrs in rows)
 
-peaks = [("chr1", 900, 1100), ("chr1", 1900, 2100), ("chr1", 4900, 5100), ("chr1", 9950, 10050),
-         ("chr1", 10900, 11100), ("chr2", 500, 600), ("chr2", 5000, 5100)]
-with open("atac_peaks.narrowPeak", "w") as f:
-    for i, (c, s, e) in enumerate(peaks):
-        f.write(f"{c}\t{s}\t{e}\tp{i + 1}\t{10 * (i + 1)}\t.\t{i + 1:.1f}\t5.0\t3.0\t100\n")
-
-gtf = [("chr1", "gene", 1001, 5000, "+", 'gene_id "G1"; gene_name "GENE_A"; gene_type "protein_coding";'),
-       ("chr1", "transcript", 1001, 5000, "+", 'gene_id "G1"; transcript_id "T1"; gene_name "GENE_A";'),
-       ("chr1", "exon", 1001, 1200, "+", 'gene_id "G1"; transcript_id "T1"; exon_number "1";'),
-       ("chr1", "exon", 4001, 5000, "+", 'gene_id "G1"; transcript_id "T1"; exon_number "2";'),
-       ("chr1", "transcript", 2001, 5000, "+", 'gene_id "G1"; transcript_id "T1b"; gene_name "GENE_A";'),
-       ("chr1", "exon", 2001, 5000, "+", 'gene_id "G1"; transcript_id "T1b"; exon_number "1";'),
-       ("chr1", "gene", 10001, 11000, "-", 'gene_id "G2"; gene_name "GENE_B"; gene_type "lncRNA";'),
-       ("chr1", "transcript", 10001, 11000, "-", 'gene_id "G2"; transcript_id "T2"; gene_name "GENE_B";'),
-       ("chr1", "exon", 10001, 11000, "-", 'gene_id "G2"; transcript_id "T2"; exon_number "1";'),
-       ("chr2", "gene", 6001, 7800, "+", 'gene_id "G3"; gene_name "GENE_C"; gene_type "protein_coding";'),
-       ("chr2", "transcript", 6001, 7800, "+", 'gene_id "G3"; transcript_id "T3"; gene_name "GENE_C";'),
-       ("chr2", "exon", 6001, 7800, "+", 'gene_id "G3"; transcript_id "T3"; exon_number "1";')]
-with open("genes.gtf", "w") as f:
-    for c, kind, s, e, strand, attrs in gtf:
-        f.write(f"{c}\tdemo\t{kind}\t{s}\t{e}\t.\t{strand}\t.\t{attrs}\n")
-
-with open("loops.bedpe", "w") as f:
-    f.write("chr1\t900\t1100\tchr1\t4900\t5100\tl1\t5\n"
-            "chr1\t1900\t2100\tchr1\t10900\t11100\tl2\t3\n"
-            "chr1\t900\t1100\tchr2\t500\t600\tl3\t1\n"
-            "chr2\t500\t600\tchr2\t5000\t5100\tl4\t2\n")
-
-for name in ("ATAC", "H3K27ac"):
-    recs = [(c, s, s + 50, float(v)) for c, n in sizes.items()
-            for s, v in zip(range(0, n - 100, 100), rng.uniform(1, 10, n // 100))]
-    pybigtools.open(f"{name}.bw", "w").write(sizes, recs)
-
-seq = {c: "".join(rng.choice(list("ACGT"), n)) for c, n in sizes.items()}
-seq["chr1"] = seq["chr1"][:1000] + "ACGT" * 3 + seq["chr1"][1012:5000] + "GGAA" * 3 + seq["chr1"][5012:]
-with open("genome.fa", "w") as f:
-    for c, s in seq.items():
-        f.write(f">{c}\n" + "".join(s[k:k + 60] + "\n" for k in range(0, len(s), 60)))
-with open("motifs.jaspar", "w") as f:
-    f.write(">M1 TFA\n10 0 0 0\n0 10 0 0\n0 0 10 0\n0 0 0 10\n"
-            ">M2 TFB\n0 0 10 10\n0 0 0 0\n10 10 0 0\n0 0 0 0\n")
-
-bins = pd.DataFrame([(c, s, min(s + 200, n)) for c, n in sizes.items() for s in range(0, n, 200)],
-                    columns=["chrom", "start", "end"])
-pixels = pd.DataFrame({"bin1_id": [5, 5, 5, 10, 102], "bin2_id": [5, 25, 102, 55, 125],
-                       "count": [40, 12, 2, 7, 5]})
-cooler.create_cooler("hic.cool", bins, pixels, ordered=True)
+Path("genes.gtf").write_text(gene("KLK3", "G1", 52_001, 58_000, "+") + gene("KLK2", "G2", 72_001, 77_000, "+")
+                             + gene("KLK4", "G3", 90_001, 96_000, "-"))
+Path("atac.narrowPeak").write_text(                           # chrom start end name score strand signalValue p q summit
+    "chr19\t11000\t11600\te1\t0\t.\t12.0\t-1\t-1\t300\n"
+    "chr19\t31000\t31600\te2\t0\t.\t25.0\t-1\t-1\t300\n"
+    "chr19\t51700\t52400\tp_klk3\t0\t.\t40.0\t-1\t-1\t300\n"
+    "chr19\t71800\t72300\tp_klk2\t0\t.\t18.0\t-1\t-1\t250\n"
+    "chr19\t121000\t121500\te3\t0\t.\t6.0\t-1\t-1\t250\n"
+    "chr19\t151000\t151600\te4\t0\t.\t9.0\t-1\t-1\t300\n")
+Path("loops.bedpe").write_text(                               # two 5 kb anchors, a name and a score
+    "chr19\t10000\t15000\tchr19\t50000\t55000\tl1\t8\n"
+    "chr19\t30000\t35000\tchr19\t50000\t55000\tl2\t5\n"
+    "chr19\t30000\t35000\tchr19\t70000\t75000\tl3\t3\n"
+    "chr19\t120000\t125000\tchr19\t150000\t155000\tl4\t2\n")
+Path("gwas.vcf").write_text(
+    '##fileformat=VCFv4.2\n##INFO=<ID=P,Number=1,Type=Float,Description="association p-value">\n'
+    "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+    "chr19\t11301\trs1\tA\tG\t.\tPASS\tP=3e-12\n"
+    "chr19\t31201\trs2\tC\tT\t.\tPASS\tP=4e-09\n"
+    "chr19\t60001\trs3\tG\tA\t.\tPASS\tP=1e-20\n"
+    "chr19\t121101\trs4\tT\tC\t.\tPASS\tP=2e-03\n")
+Path("cpgs.bedGraph").write_text("chr19\t51500\t51501\t0.05\nchr19\t52300\t52301\t0.10\nchr19\t72100\t72101\t0.92\n")
+Path("expression.tsv").write_text("gene_name\ttpm\nKLK3\t850.0\nKLK2\t310.0\nKLK4\t0.4\n")
+pybigtools.open("h3k27ac.bw", "w").write({"chr19": 200_000}, [                  # (chrom, start, end, value)
+    ("chr19", 11_000, 11_600, 14.0), ("chr19", 31_000, 31_600, 22.0), ("chr19", 51_700, 52_400, 35.0),
+    ("chr19", 71_800, 72_300, 16.0), ("chr19", 121_000, 121_500, 1.5), ("chr19", 151_000, 151_600, 3.0)])
 ```
 
 </details>
 
 ---
 
-## 1. Read peaks as a `Loci`
+## 1. Datasets become rows
+{: .sec-green }
+
+Every reader returns a table whose row number is the key.
 
 ```python
 import genomeblocks as gb
-from genomeblocks import Loci, Locus
 
-peaks = Loci.make("atac_peaks.narrowPeak", keep=True)   # keep the narrowPeak columns too
-peaks
-# -> Loci(n=7, chroms=2, sorted, cols=[name, score, signalValue, pValue, qValue, peak])
-peaks.columns
-# -> ['chrom', 'start', 'end', 'strand', 'name', 'score', 'signalValue', 'pValue', 'qValue', 'peak']
+cre = gb.Loci.make("atac.narrowPeak", keep=["name", "signalValue"])
+cre
+# -> Loci(n=6, chroms=1, sorted, cols=[name, signalValue])
 
-peaks[0]                      # -> Locus[0](chr1:900-1100(.))   a read-only view on row 0
-peaks[0].uid                  # -> 'chr1:900-1100(.)'
-peaks[0].signalValue          # -> 1.0                           extra columns are attributes
-peaks["start"][:3]            # -> array([ 900, 1900, 4900])     columns are numpy arrays
+cre.to_pandas()
+# ->    chrom   start     end strand    name  signalValue
+# -> 0  chr19   11000   11600      .      e1         12.0
+# -> 1  chr19   31000   31600      .      e2         25.0
+# -> 2  chr19   51700   52400      .  p_klk3         40.0
+# -> 3  chr19   71800   72300      .  p_klk2         18.0
+# -> 4  chr19  121000  121500      .      e3          6.0
+# -> 5  chr19  151000  151600      .      e4          9.0
 ```
 
-A `Loci` is a table: `codes` / `starts` / `ends` / `strands` columns on a `Genome`, plus `cols` for everything else. Each interval is stored once, and `Loci.make` sorts the rows into genome order. Tables come from files, frames or records through named constructors, and a single region is a string or a `Locus`:
+A `Loci` holds each interval once. Its coordinates and its columns are numpy arrays in row order.
 
 ```python
-df = pd.DataFrame({"chrom": ["chr1", "chr1"], "start": [100, 300], "end": [500, 700]})
-Loci.from_frame(df)                                        # -> Loci(n=2, chroms=1)
-Loci.from_records([("chr1", 100, 200), ("chr2", 50, 80)])  # -> Loci(n=2, chroms=2)
-Locus.parse("chr1:1,000-2,000")
-# -> Locus(chrom='chr1', start=1000, end=2000, strand='.')
+cre[1]                      # -> Locus[1](chr19:31000-31600(.))
+cre.starts[:3]              # -> array([11000, 31000, 51700])
+cre["signalValue"]          # -> array([12., 25., 40., 18.,  6.,  9.])
 ```
 
----
-
-## 2. Interval algebra
+A VCF becomes one-base rows, and a bedGraph becomes rows with a float column named `value`.
 
 ```python
-cre = peaks.slop(200).merge()         # widen each peak by 200 bp, then fuse touching rows
-cre                                   # -> Loci(n=7, chroms=2, sorted)
+sites = gb.Loci.make("gwas.vcf", keep=["id", "P"])
+sites.to_pandas()
+# ->    chrom   start     end strand   id             P
+# -> 0  chr19   11300   11301      .  rs1  3.000000e-12
+# -> 1  chr19   31200   31201      .  rs2  4.000000e-09
+# -> 2  chr19   60000   60001      .  rs3  1.000000e-20
+# -> 3  chr19  121100  121101      .  rs4  2.000000e-03
 
-se = Loci.from_records([("chr1", 0, 2500), ("chr1", 9000, 12000)])
-cre & se                              # -> Loci(n=4, chroms=1, sorted)   rows of cre overlapping se
-cre - se                              # -> Loci(n=3, chroms=2, sorted)   rows of cre overlapping nothing in se
-cre | se                              # -> Loci(n=9, chroms=2)           the set union
-
-cre.overlap_any(se)                   # -> array([ True,  True, False,  True,  True, False, False])
-cre.nearest(se)                       # row of se and gap in bp per row of cre (0 = overlap, -1 = none)
-# -> (array([ 0,  0,  0,  1,  1, -1, -1]), array([   0,    0, 2200,    0,    0,   -1,   -1]))
-cre.overlaps("chr1:900-2,000")        # -> Loci(n=2, chroms=1, sorted)   rows overlapping one region
+cpgs = gb.Loci.make("cpgs.bedGraph", keep=True)
+cpgs["value"]               # -> array([0.05, 0.1 , 0.92])
 ```
 
-`&` keeps whole rows of the left side (bedtools `intersect -u`) and `-` drops them (`-v`); results carry the left side's extra columns. Three rules hold everywhere. Arrays held by a table are read-only. An argument that takes intervals takes a `Loci`. Two sets of chromosome names in different styles do not meet silently:
+Two tables meet by rows. A join is a pair of row arrays, and a filter is a mask.
 
 ```python
-peaks["start"][0] = 0
-# ValueError: assignment destination is read-only
-cre & df
-# TypeError: expected a Loci, a region string ('chr1:1,000-2,000') or a Locus, not DataFrame: build Locus(chrom, start, end)
-#            for one region, or a table with Loci.make / Loci.from_frame / Loci.from_records
-cre & Loci.from_records([("1", 900, 1100)])
-# ValueError: chromosome names in another naming style: Ensembl style (1) against UCSC style (chr1);
-#             rename them first with Loci.rename_chroms({'1': 'chr1'})
+cre.overlap_any(sites)              # -> array([ True,  True, False, False,  True, False])
+sites.overlap_pairs(cre)            # -> (array([0, 1, 3]), array([0, 1, 4]))   rows of sites, rows of cre
+cre.overlap_rows("chr19:30,000-60,000")   # -> array([1, 2])
+(cre & sites)["name"]               # -> array(['e1', 'e2', 'e3'], dtype=object)
 ```
 
 See the [Loci guide]({{ '/guide/loci/' | relative_url }}).
 
 ---
 
-## 3. Annotate with genes
+## 2. Records point to rows
+{: .sec-green }
 
-`Genes.make` reads a GTF or GFF3 file into linked tables in the **same 0-based, half-open coordinates as every other table** (a GTF start becomes `start - 1`).
+A gene has no single position. A `Genes` keeps gene records that point by row number into tables of distinct intervals.
 
 ```python
-from genomeblocks import Genes
+import pandas as pd
 
-genes = Genes.make("genes.gtf")
-genes                               # -> Genes(3 genes, 4 transcripts, 5 exons)
-g = genes["GENE_A"]                 # -> Gene(GENE_A, chr1:1,000-5,000(+), protein_coding)
-g.tss                               # -> Locus(chrom='chr1', start=1000, end=1001, strand='+')
-genes.promoters(1000)               # -> Loci(n=4, chroms=2)   distinct TSS ± 1 kb windows
+genes = gb.Genes.make("genes.gtf")
+genes
+# -> Genes(3 genes, 3 transcripts, 3 exons)
 
-annot = genes.annotations(cre)      # one row per row of cre
-annot
-#                    uid    annotation
-# 0     chr1:700-1300(.)  Promoter-TSS
-# 1    chr1:1700-2300(.)  Promoter-TSS
-# 2    chr1:4700-5300(.)        Exonic
-# 3   chr1:9750-10250(.)  Promoter-TSS
-# 4  chr1:10700-11300(.)  Promoter-TSS
-# 5      chr2:300-800(.)    Intergenic
-# 6    chr2:4800-5300(.)  Promoter-TSS
+pd.DataFrame(genes.genes)
+# ->   gene_id gene_name       gene_type  strand  span  tss
+# -> 0      G1      KLK3  protein_coding       1     0    0
+# -> 1      G2      KLK2  protein_coding       1     1    1
+# -> 2      G3      KLK4  protein_coding       2     2    2
 
-genes.nearest(cre)                  # nearest gene start, distance signed by the gene's strand
-#    gene gene_name  distance
-# 0     0    GENE_A       0.0
-# 1     0    GENE_A     699.0
-# 2     0    GENE_A    3699.0
-# 3     1    GENE_B     749.0
-# 4     1    GENE_B       0.0
-# 5     2    GENE_C   -5200.0
-# 6     2    GENE_C    -700.0
+genes.promoters(1000).to_pandas()        # the start sites, widened by 1 kb, in the row order of genes.tss
+# ->    chrom  start    end strand
+# -> 0  chr19  51000  53001      +
+# -> 1  chr19  71000  73001      +
+# -> 2  chr19  94999  97000      -
+```
+
+The `tss` column of a gene record is a row number of `genes.tss`, so following the pointer is array indexing.
+
+```python
+genes.tss[genes.genes["tss"][0]]         # -> Locus[0](chr19:52000-52001(+))
+genes["KLK3"]                            # -> Gene(KLK3, chr19:52,000-58,000(+), protein_coding)
 ```
 
 See the [Genes guide]({{ '/guide/genes/' | relative_url }}).
 
 ---
 
-## 4. Build an architecture from loops
+## 3. Loops are pairs of rows
+{: .sec-purple }
 
-A BEDPE file is a `Pairs` table. Its anchors are held once, in `loops.anchors`, and each loop points at two of them.
-
-```python
-from genomeblocks import Pairs, Architecture
-
-loops = Pairs.make("loops.bedpe")
-loops                               # -> Pairs(n=4, anchors=6, cis=3, trans=1, cols=[name, score])
-loops.distance                      # -> array([4000., 9000.,   inf, 4500.])   inf = trans
-```
-
-`Architecture.make` links two CREs when they lie within `r` bp of the two anchors of a loop. The vertices are the rows of `cre`; the edges are a table (`src`, `tgt` and the `ep` columns). `add_mcool` reads the contact of each edge from a `.cool` or `.mcool` file into `ep.w`:
+A `Pairs` holds each anchor once in one `Loci`. A loop is two row numbers of that table, plus its own columns.
 
 ```python
-A = Architecture.make(cre, loops, r=200).add_mcool("hic.cool")
-# [INFO] 4 loops | 4 with CREs at both anchors (100.0%) | loci=6, links=4 (1 trans)
-# [INFO] Set distributed weights for 4/4 edges from hic.cool at 200 bp. [w]
-A
-# -> Architecture(name='Skeleton', loci=6, links=4 [3 cis · 1 trans], edge_props=[w, d], vertex_props=[])
-A.to_pandas()                       # the edge table: src, tgt, uid1, uid2, ..., cis, w, d
+loops = gb.Pairs.make("loops.bedpe")
+loops
+# -> Pairs(n=4, anchors=6, cis=4, trans=0, cols=[name, score])
+
+loops.a, loops.b            # -> (array([0, 1, 1, 4]), array([2, 2, 3, 5]))   rows of loops.anchors
+loops["score"]              # -> array([8., 5., 3., 2.])
 ```
 
-Annotation, strength and hub calling work on the raw contacts `w`. The `vp` columns line up with `cre` by row:
-
-```python
-A.annotate(genes).strength().prime_hubs()
-A.vp.gene        # -> array(['GENE_A', 'GENE_A', 'GENE_A', 'GENE_B', 'GENE_B', 'GENE_C', 'GENE_C'], dtype=object)
-A.vp.strength    # -> array([14.,  7., 12.,  0.,  7.,  7.,  5.])
-A.vp.primehub    # -> array([ True,  True,  True, False,  True,  True,  True])
-
-A.normalize()    # an explicit step: observed / expected in ep.n, for key="n" in the calls above
-A.components()   # -> array([ 0,  1,  0, -1,  1,  0,  0])   -1 = no links
-```
-
-See the [Architecture guide]({{ '/guide/architecture/' | relative_url }}).
+See the [Pairs guide]({{ '/guide/bedpe/' | relative_url }}).
 
 ---
 
-## 5. Read signal
+## 4. Tables become blocks
+{: .sec-purple }
 
-`cre.signal(bigwigs)` returns one `(rows, tracks, bins)` array; row `i` is row `i` of the `Loci`. The bins of a `-` strand row are reversed, so every row reads from 5' to 3'.
+A `Cell` gives each table a name. The kind of a block follows from what is set.
 
 ```python
-from genomeblocks import signal
+cell = gb.Cell("LNCaP", genome="hg38")
 
-S = cre.signal(["ATAC.bw", "H3K27ac.bw"], n_bins=50, flank=1000)
-S.shape, S.dtype                    # -> ((7, 2, 50), dtype('float32'))
-N = signal.tmm(S)                   # TMM-normalised cube, same shape
+cell["cre"]       = cre                         # intervals
+cell["promoters"] = genes.promoters(1000)       # intervals
+cell["snps"]      = sites                       # points
+cell["cpgs"]      = cpgs                        # points
+cell["loops"]     = loops                       # pairs
+cell["h3k27ac"]   = "h3k27ac.bw"                # signal
 
-promoter = annot["annotation"].to_numpy() == "Promoter-TSS"
-axes = cre.plot_heatmap(S, groups={"promoters": promoter, "other": ~promoter}, samples=["ATAC", "H3K27ac"])
-axes.shape                          # -> (3, 2)   rows: the profiles, then one per group; one column per track
-axes[0, 0].figure.savefig("heatmap.png")
+expression = pd.read_table("expression.tsv")    # gene_name, tpm
+cell.add("genes", pd.DataFrame(genes.genes).merge(expression), key="gene_name")    # records
 ```
 
-See the [Signal guide]({{ '/guide/signal/' | relative_url }}).
+Expression has no position, so it is a column of the gene records. The `key` names the column that `cell.genes["KLK3"]` looks a value up in.
 
 ---
 
-## 6. Scan motifs
+## 5. Blocks are related once
+{: .sec-purple }
 
-`scan_motifs_matrix` counts the hits of every motif in the window `[centre - r, centre + r)` of every row:
+A relation is the set of row pairs of two blocks. It is declared once and walked in either direction.
 
 ```python
-M = cre.scan_motifs_matrix("genome.fa", "motifs.jaspar", r=100, threshold=7.0, norm=False)
-M
-#                      M1  M2
-# uid
-# chr1:700-1300(.)      3   0
-# chr1:1700-2300(.)     0   0
-# chr1:4700-5300(.)     1   3
-# chr1:9750-10250(.)    0   2
-# chr1:10700-11300(.)   1   2
-# chr2:300-800(.)       0   2
-# chr2:4800-5300(.)     1   0
+cell.relate("snps", "cre", by="overlap")             # rows that share a base
+cell.relate("cpgs", "promoters", by="overlap")
+cell.relate("cre", "promoters", by="overlap")
+cell.relate("cre", "promoters", by="loops")          # one end of a loop on each row
+cell.relate("cre", "cre", by="loops")
+cell.relate("genes", "promoters", rows="tss")        # a column of row numbers
+cell.measure("cre", "h3k27ac", stat="mean")          # the signal becomes a column of cre
+
+cell
+# -> Cell 'LNCaP' (hg38): 7 blocks, 6 relations
+# ->   cre            intervals  6 rows
+# ->   promoters      intervals  3 rows
+# ->   snps           points     4 rows
+# ->   cpgs           points     3 rows
+# ->   genes          records    3 rows  key=gene_name
+# ->   loops          pairs      4 rows
+# ->   h3k27ac        signal     1 file(s)
+# ->   snps -- cre  by overlap
+# ->   cpgs -- promoters  by overlap
+# ->   cre -- promoters  by overlap
+# ->   cre -- promoters  by loops
+# ->   cre -- cre  by loops
+# ->   genes -- promoters  by tss
 ```
 
-The three planted copies of each motif are found in the first and third windows. See the [Motifs guide]({{ '/guide/motifs/' | relative_url }}).
+Two blocks may hold more than one relation. `cre` and `promoters` are related by overlap and by loops here, so a hop between them names one with `via=`.
 
 ---
 
-## 7. Open a view
+## 6. A question is a chain
+{: .sec-navy }
 
-Three ways to look at a region. All of them take the tables as they are:
+A chain starts at a block and applies verbs. It is a plan, and `collect`, `rows` or `paths` run it.
+
+**Filter** with `where`, and **hop** with `to`.
 
 ```python
-# a matplotlib figure: bigWig paths, a Loci, a Pairs, a Genes
-fig, axes = gb.browser("chr1:0-12 kb", {"ATAC": "ATAC.bw", "CREs": cre, "loops": loops, "genes": genes})
-list(axes)                          # -> ['ATAC', 'CREs', 'loops', 'genes', '_axis']
-fig.savefig("browser.png")
+cell.cre.where("h3k27ac > 15").collect()[["row", "name", "h3k27ac"]]
+# ->    row    name  h3k27ac
+# -> 0    1      e2     22.0
+# -> 1    2  p_klk3     35.0
+# -> 2    3  p_klk2     16.0
 
-# one HTML file that opens igv.js on the regions, with the tracks embedded
-gb.igv_html("igv.html", regions=["chr1:0-12 kb"], loci={"CREs": cre}, genes=genes,
-            signal={"ATAC": "ATAC.bw"}, architecture=A)
-
-# one interactive HTML file over an Architecture: signal, CREs, loops and genes
-v = gb.View(A, genes=genes).signal("ATAC", "ATAC.bw").cres().loops().genes()
-v.save("view.html")
+cell.snps.where("P < 5e-8").to("cre").collect()[["row", "name"]]
+# ->    row name
+# -> 0    0   e1
+# -> 1    1   e2
 ```
 
-See the [Browser guide]({{ '/guide/browser/' | relative_url }}).
+**Test for a link** with `having` and `lacking`. The chain stays on its block.
+
+```python
+# distal regions that loop to a promoter
+cell.cre.lacking("promoters", via="overlap").having("promoters", via="loops").collect()[["row", "name"]]
+# ->    row name
+# -> 0    0   e1
+# -> 1    1   e2
+
+# expressed genes with a methylated CpG in a promoter
+methylated = cell.promoters.having(cell.cpgs.where("value > 0.8"))
+cell.genes.where("tpm > 1").having(methylated).collect()[["gene_name", "tpm"]]
+# ->   gene_name    tpm
+# -> 0      KLK2  310.0
+```
+
+**Aggregate** with `count` and `sum`. The result stands on the block the chain started at.
+
+```python
+per_gene = cell.genes.to("promoters").to("cre", via="loops")
+
+per_gene.count().collect()[["gene_name", "count"]]
+# ->   gene_name  count
+# -> 0      KLK3      2
+# -> 1      KLK2      1
+# -> 2      KLK4      0
+
+per_gene.sum("loops.score").top(2).collect()[["gene_name", "loops_score"]]
+# ->   gene_name  loops_score
+# -> 0      KLK3         13.0
+# -> 1      KLK2          3.0
+```
+
+**Combine sets** with `minus`, `both` and `either`.
+
+```python
+cell.cre.having("snps").minus(cell.cre.where("h3k27ac > 15")).collect()[["row", "name"]]
+# ->    row name
+# -> 0    0   e1
+# -> 1    4   e3
+```
+
+A long question is one path. `paths` returns every complete route with the row at each block.
+
+```python
+q = (cell.snps.where("P < 5e-8")
+         .to("cre")
+         .to("promoters", via="loops")
+         .to("genes").where("tpm > 1"))
+q
+# -> Chain(LNCaP: snps [P < 5e-8] -overlap-> cre -loops-> promoters -tss-> genes [tpm > 1])
+
+q.collect()[["row", "gene_name", "tpm"]]
+# ->    row gene_name    tpm
+# -> 0    0      KLK3  850.0
+# -> 1    1      KLK2  310.0
+
+q.paths(cols={"snps": ["id"], "cre": ["name"]})
+# ->    snps snps.id  cre cre.name  loops.score  loops.n  promoters  genes genes.gene_name
+# -> 0     0     rs1    0       e1          8.0        1          0      0            KLK3
+# -> 1     1     rs2    1       e2          5.0        1          0      0            KLK3
+# -> 2     1     rs2    1       e2          3.0        1          1      1            KLK2
+```
+
+The same route reads from the other end, and `>>` is a short spelling of `to`.
+
+```python
+cell.genes["KLK3"].to("promoters").to("cre", via="loops").to("snps").collect()[["row", "id", "P"]]
+# ->    row   id             P
+# -> 0    0  rs1  3.000000e-12
+# -> 1    1  rs2  4.000000e-09
+
+(cell.snps >> "cre" >> ("promoters", "loops") >> cell.genes["KLK3"]).rows("snps")
+# -> array([0, 1])
+```
+
+See the [Cell guide]({{ '/guide/cell/' | relative_url }}).
 
 ---
 
-## 8. Hand off to pandas and polars
+## 7. Results leave as frames
+{: .sec-navy }
 
-Every table converts explicitly, and the Arrow protocol lets other libraries take it as it is:
+`collect` and `paths` return pandas DataFrames. Every table also converts itself.
 
 ```python
-cre.to_pandas()                     # chrom (categorical, genome order), start, end, strand, + cols
-import polars as pl
-pl.DataFrame(cre).shape             # -> (7, 4)
-Loci.from_frame(cre.to_polars()).equals(cre)       # -> True
+cre.to_pandas()
+cre.to_polars()
+cre.to_arrow()
+loops.to_pandas()
+genes.to_pandas()
+
+gb.Loci.from_frame(cre.to_polars()).equals(cre)      # -> True
 ```
 
-See [Interoperability]({{ '/interoperability/' | relative_url }}) for every input and output.
+See [Interoperability]({{ '/interoperability/' | relative_url }}).
 
 ---
 
-## Next steps
+## Where next
 
-- [Concepts →]({{ '/concepts/' | relative_url }}): the tables, the row as join key, and the rules every call follows.
-- [Example: AR & FOXA1 →]({{ '/walkthrough/' | relative_url }}): a complete real-data walkthrough.
-- [User Guide →]({{ '/guide/' | relative_url }}): every class and module in depth.
+| Page | What it covers |
+|---|---|
+| [Concepts]({{ '/concepts/' | relative_url }}) | The row rule, blocks, relations and chains |
+| [Cell guide]({{ '/guide/cell/' | relative_url }}) | Every verb with its rules |
+| [Loci guide]({{ '/guide/loci/' | relative_url }}) | Interval tables and their algebra |
+| [Genes guide]({{ '/guide/genes/' | relative_url }}) | Gene records, promoters and isoform selection |
+| [Pairs guide]({{ '/guide/bedpe/' | relative_url }}) | Loops as pairs of rows |
+| [API Reference]({{ '/api/' | relative_url }}) | Full signatures |

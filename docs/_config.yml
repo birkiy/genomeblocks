@@ -1,5 +1,5 @@
 title: genomeblocks
-description: Fluent building blocks for regulatory genomics in Python.
+description: A relational model for regulatory genomic data.
 remote_theme: just-the-docs/just-the-docs
 
 # Source + build

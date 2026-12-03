@@ -2,17 +2,13 @@
 title: cell
 parent: API Reference
 layout: default
-nav_order: 4.5
+nav_order: 1
 ---
 
 # `genomeblocks.cell`
 {: .no_toc }
 
-A `Cell` holds the tables of one cell type under names (its **blocks**),
-the **relations** between their rows, and answers questions as lazy
-**chains** that walk from block to block. Nothing is joined by name or by
-coordinate string: a relation is the distinct pairs of rows of two blocks,
-and a hop follows it in either direction.
+A `Cell` holds the tables of one cell type under names (its **blocks**), the **relations** between their rows, and answers questions as lazy **chains** that walk from block to block. Nothing is joined by name or by coordinate string. A relation is the distinct pairs of rows of two blocks, and a hop follows it in either direction. The [Cell guide]({{ '/guide/cell/' | relative_url }}) works through every member on an example.
 {: .fs-5 .fw-300 }
 
 ## Table of contents
@@ -46,8 +42,7 @@ cell.relate("genes", "promoters", rows="tss")
 cell.measure("cre", "h3k27ac", stat="mean")
 ```
 
-`genome` is the assembly's name. Set operations between two cells raise
-`ValueError` when both name a genome and the names differ.
+`genome` is the name of the assembly. A block whose `Genome` carries another name raises `ValueError`, and so does a set operation between two cells whose names differ.
 
 ### Blocks
 
@@ -61,7 +56,7 @@ cell.measure("cre", "h3k27ac", stat="mean")
 
 | Member | Does |
 |---|---|
-| `cell[name] = data`, `cell.add(name, data, *, key=None)` | Add a block. A block is set once: setting an existing name raises `ValueError`. `key` names the column that `cell[name][value]` looks values up in. A `Genes` raises `TypeError` naming its tables (`genes.genes`, `genes.promoters(r)`). |
+| `cell[name] = data`, `cell.add(name, data, *, key=None)` | Add a block. A block is set once: setting an existing name raises `ValueError`. `key` names the column that `cell[name][value]` looks values up in. A `Genes` raises `TypeError` naming its tables (`genes.genes`, `genes.promoters(r)`), and a path that is not a bigWig raises `TypeError` naming the reader (`Loci.make`, `Pairs.make`, `Genes.make`). |
 | `cell[name]`, `cell.name` | A [`Chain`](#chain) standing on the block. A signal block raises `TypeError`. |
 | `cell.data(name)` | The stored object. |
 | `cell.blocks` | `{name: kind}` in the order added. |
@@ -87,12 +82,11 @@ A relation is computed on first use and kept. Two blocks may be related in
 several ways (by overlap and through loops); a hop then needs `via=`.
 `cell.relations` lists `(a, b, name)`.
 
-### Paths and drawing
+### Paths
 
 | Member | Does |
 |---|---|
 | `cell.path(*blocks)` | `cell.path("snps", "cre", "genes")` is `cell["snps"].to("cre").to("genes")`; a `(block, via)` tuple picks the relation of a hop. |
-| `cell.view(region, tracks, **kw)` | [`browser`]({{ '/api/browser/' | relative_url }}) with tracks named by block (intervals as boxes, pairs as arcs, signal as a profile) or given as chains: a chain standing on an interval block draws its rows, a chain that starts and ends on one interval block draws its routes as arcs. |
 
 ---
 
@@ -100,7 +94,7 @@ several ways (by overlap and through loops); a hop then needs `via=`.
 {: .sec-navy }
 
 A chain is a plan. Every method below returns a new chain and computes
-nothing; `collect`, `rows` and `paths` run it.
+nothing; `collect`, `rows` and `paths` run it. The class is exported as `gb.Chain`.
 
 | Verb | Does |
 |---|---|
@@ -142,4 +136,6 @@ lncap["cre"].minus(vcap["cre"])                             # two cells, compare
 
 Errors name the fix: an unknown column lists the block's columns, two
 unrelated blocks list what the block is related to, and two blocks related
-in more than one way list the names `via=` takes.
+in more than one way list the names `via=` takes. A record table with
+`chrom`, `start` and `end` columns that is related by overlap names
+`Loci.from_frame`.

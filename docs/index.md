@@ -2,7 +2,7 @@
 title: Home
 layout: default
 nav_order: 1
-description: "Building blocks for regulatory genomics in Python, as columnar tables that work with pandas, polars, Arrow and the rest of the ecosystem."
+description: "A relational model for regulatory genomic data. Datasets are blocks of rows, relations join them, and a question is a chain of six verbs."
 permalink: /
 ---
 
@@ -17,132 +17,139 @@ permalink: /
 # genomeblocks
 {: .fs-9 }
 
-Building blocks for regulatory genomics: peaks, genes, expression, loops, contact networks, signal and motifs as columnar tables that line up by row and hand themselves to pandas, polars, Arrow and friends.
+A relational model for regulatory genomic data
 {: .fs-6 .fw-300 }
 
-<div class="gb-works-with" aria-label="Supported data types">
-  <span class="label">Works with</span>
-  <span class="chip">ChIP-seq · ATAC-seq</span>
-  <span class="chip">Hi-C · HiChIP</span>
-  <span class="chip">RNA-seq quantifications</span>
-  <span class="chip">GTF / GFF3 / genePred</span>
-  <span class="chip">bigWig · BAM · FASTA · cooler</span>
-  <span class="chip">JASPAR · MEME motifs</span>
-  <span class="chip">pandas · polars · Arrow</span>
-</div>
+Almost every regulatory genomics dataset is a projection onto the genome. Peaks, signals, motifs, and variants land on the linear sequence in 1D. Loops and contact maps land on pairs of positions in 3D. Gene records and expression have no position of their own and reach the genome through a start site. A real question crosses several of these projections, and underneath the formats it always has the same shape. It selects some elements, follows how they relate to elements of another dataset, and counts what it finds. Yet each dataset arrives in its own format with its own tool, package, and table. As a result, this shared genomic shape is buried in hand-written joins on names and coordinate strings, rewritten for every analysis.
+
+Genomeblocks makes that shape the interface. It first abstracts the data into one row-based model. Each distinct interval is a row in a table along the linear genome, and its row number is its key. A 1D dataset is a set of rows or a matrix on those rows. A 3D dataset is a set of row pairs. Anything without a position is a record that points to a row. Every object in the library follows this rule, so a join is array indexing, and a new analysis is a few array operations instead of a pipeline of files. It then abstracts the analysis. Datasets become blocks, and the user relates them once, by overlap, through loops, or by a row pointer. Any question is then a path across related blocks, written as a chain of six verbs that start at a block, filter, hop, test for a link, aggregate, and combine sets. The verbs see only rows and relations, so the same chain works whatever assay sits behind a block.
 
 [Quickstart →]({{ '/quickstart/' | relative_url }}){: .btn .btn-primary .fs-5 .mb-4 .mb-md-0 .mr-2 }
 [View on GitHub](https://github.com/birkiy/genomeblocks){: .btn .fs-5 .mb-4 .mb-md-0 }
 
-
-## Why genomeblocks?
-{: .sec-navy }
-
-A regulatory-genomics analysis is usually a cocktail of bedtools, a GTF parser, cooler, a bigWig reader, a motif scanner, a graph library and one-off heatmap code, glued together with DataFrames whose rows no longer line up. `genomeblocks` keeps every object as a **table of numpy columns**. The row number is the join key, so the signal cube, the motif matrix, the annotation labels and the contact graph computed from one set of peaks all share its row order. Tables are built by named constructors (`Loci.make`, `Loci.from_frame`, …) and leave through explicit converters (`to_pandas`, `to_polars`, `to_arrow`, …). Each family of operations runs on one library, chosen as the fastest of those that gave the same answer.
-
-### Tables
-{: .no_toc }
-
-| Table | Rows | What it holds | Guide |
-|---|---|---|---|
-| `Loci` | one interval | `codes` / `starts` / `ends` / `strands` columns plus any extra columns (`name`, `score`, …); each interval once; set algebra, `slop`, `merge`, `nearest`, `signal`, `scan_motifs_matrix`, `giggle`, `enrich` | [Loci]({{ '/guide/loci/' | relative_url }}) |
-| `Locus` | — | one interval; `L[i]` is a read-only `LocusView` on row `i`; the uid `chrom:start-end(strand)` | [Locus API]({{ '/api/locus/' | relative_url }}) |
-| `Genome` | — | chromosome names ↔ integer codes, plus sizes; every table carries one | [Concepts]({{ '/concepts/' | relative_url }}) |
-| `Genes` | one gene | gene, transcript and feature records pointing into three `Loci` of distinct intervals (`spans`, `tss`, `features`), 0-based, from GTF / GFF3 / genePred; `annotations`, `labels`, `nearest`, `promoters`, `select_isoforms` | [Genes]({{ '/guide/genes/' | relative_url }}) |
-| `Expression` | one gene or transcript | an RNA-seq features × samples table (salmon, kallisto, RSEM, featureCounts, STAR, HTSeq, nf-core, any matrix), aligned to the records of a `Genes`; `to_genes`, `tmm`, `cpm`, `size_factors` | [Expression]({{ '/guide/expression/' | relative_url }}) |
-| `Pairs` | one loop | BEDPE loops as two row pointers `a`, `b` into the anchors, which are held once (`anchors`), plus columns; `anchors_overlap`, `overlaps`, `filter`, `distance` | [BEDPE]({{ '/guide/bedpe/' | relative_url }}) |
-| `Architecture` | one edge | vertices = a `Loci`, edge table `src` / `tgt` + `ep` columns (`w`, `d`, …), vertex columns `vp`; `add_mcool`, `annotate`, `strength`, `prime_hubs`, `gene_anchors`, `normalize`, `components`, `draw` | [Architecture]({{ '/guide/architecture/' | relative_url }}) |
-| `Contacts` | — | one `.cool` / `.mcool` matrix at one resolution, raw or balanced; `matrix`, `lookup`, `expected`, `virtual4c`, `decay` | [Contacts API]({{ '/api/bedpe/' | relative_url }}#contacts) |
-| `Atlas` | one track | an interval index over many BED files; exact GIGGLE scores (`giggle`) and a Monte-Carlo test (`enrich`) | [Atlas]({{ '/guide/atlas/' | relative_url }}) |
-| `Library` | one motif | count matrices from JASPAR / TRANSFAC / MEME / uniprobe / Biopython / arrays (`gb.load_motifs`) | [Motifs]({{ '/guide/motifs/' | relative_url }}) |
-
-Every table has `shape`, `columns`, `head()`, `tail()`, `describe()`, a notebook `_repr_html_`, and the Arrow C stream, dataframe-interchange and narwhals protocols, so `pl.DataFrame(cre)`, `duckdb.sql("select * from cre")`, `sns.histplot(data=cre, x="score")` and `alt.Chart(cre)` take a `Loci` as it is. The arrays a table holds are read-only.
-
-### Functions
-{: .no_toc }
-
-| Module | Entry points | Guide |
-|---|---|---|
-| `signal` · `signal_draw` | `loci.signal(bigwigs)` → a `(rows, tracks, bins)` cube; `signal.tmm`, `signal.profiles`, `signal.write_bigwig`; `plot_heatmap`, `plot_profiles`, `compare_heatmap`, which return their `Axes` | [Signal]({{ '/guide/signal/' | relative_url }}) |
-| `motifs` · `motifs_draw` | `scan_motifs_matrix`, `bootstrap_enrichment`, `compare_motifs`, `compare_motifs_to_ref`, `pwm_distance_matrix`, `cluster_motifs`, `build_archetypes`; logos | [Motifs]({{ '/guide/motifs/' | relative_url }}) |
-| `stats` | `bh`, `fisher`, `rate_ratio`, `topk`, `matched_background`, `balance` | [API: signal]({{ '/api/signal/' | relative_url }}) |
-| `browser` · `igv_html` · `View` | a matplotlib region view; a one-file IGV page; a one-file interactive view of an `Architecture` | [Browser]({{ '/guide/browser/' | relative_url }}) |
-| `bedpe` | `count_pairs`, `count_pairs_2d`, `read_pairs_chunks` over HiC-Pro / 4DN / Juicer pairs files | [BEDPE]({{ '/guide/bedpe/' | relative_url }}) |
-| `se` · `hichip` · `bam` | ROSE-style super-enhancers; HiChIP short-range tracks; BAM pileups and coverage bigWigs | [Signal]({{ '/guide/signal/' | relative_url }}) |
-| loop callers | `gb.fithichip`, `gb.maps`, `gb.mustache`, `gb.hiccups`: FitHiChIP, MAPS, Mustache and HiCCUPS loop calling, reproduced in numpy | [API: loops]({{ '/api/loops/' | relative_url }}) |
-
-### Inputs and outputs
-{: .no_toc }
-
-An argument that takes intervals takes a `Loci`; one region is a string such as `'chr1:1,000-2,000'` or a `Locus`; loops are a `Pairs`. Anything else raises `TypeError` naming the constructor to use.
-
-| In | Out |
-|---|---|
-| a path: `Loci.make` (BED / narrowPeak / broadPeak, `.gz` too), `Loci.load` (parquet) | `to_bed(path)`, `save(path)` (parquet) |
-| frames: `Loci.from_frame` (pandas, polars, pyarrow), `from_polars`, `from_arrow`, `from_bioframe`, `from_pyranges`, `from_bedtool` | `to_pandas()`, `to_polars()`, `to_arrow()` |
-| records and uids: `Loci.from_records`, `Loci.from_uids` | `to_records()`, `to_numpy()`, `uid` |
-| an AnnData's `var`: `Loci.from_anndata` | `interop.cube_to_anndata`, `interop.cube_to_xarray` for a signal cube |
-| a FASTA path, a `{chrom: str}` dict or a FASTA source wherever sequence is read | `sequences(fasta)`, `to_fasta(path, fasta)` |
-
-Where two sets of chromosome names meet (two tables, a region, a bigWig, BAM, FASTA, cooler or pairs file), names in another style (`chr1` against `1`) raise `ValueError` naming `Loci.rename_chroms`, and rows on names the other side lacks give one warning. See [Interoperability]({{ '/interoperability/' | relative_url }}).
-
-### One engine per family
-{: .no_toc }
-
-| Family | Engine |
-|---|---|
-| intervals: overlap, nearest, merge, lookups | genomeblocks' numpy kernels |
-| bigWig reading and writing | pybigtools (≥ 0.3.0) |
-| motif scanning | lightmotif (≥ 0.10.1) |
-| FASTA | genomeblocks' indexed (`.fai`) and in-memory readers |
-| text files: BED, BEDPE, GTF / GFF3, pairs, quantification tables | polars |
-| graph algorithms on an `Architecture` | graph-tool |
-| contact matrices | cooler |
-
-Every engine is a requirement. graph-tool comes from conda-forge and the rest from pip; see [Installation]({{ '/installation/' | relative_url }}) and [Backends]({{ '/backends/' | relative_url }}).
-
 ---
 
-## 60-second example
+## Example
 {: .sec-green }
 
-Three stages on the example files of the [Quickstart]({{ '/quickstart/' | relative_url }}); each result is a table the next stage takes as it is:
+Which GWAS variants sit in a regulatory element that loops to the promoter of KLK3? The example runs on the small files that the [Quickstart]({{ '/quickstart/' | relative_url }}) writes.
 
 ```python
 import genomeblocks as gb
 
-# 1. CREs: ATAC peaks, widened by 100 bp, merged: a table of intervals
-cre = gb.Loci.make("atac_peaks.narrowPeak").slop(100).merge()
+# datasets become tables of rows
+cre   = gb.Loci.make("atac.narrowPeak", keep=["name"])     # intervals
+genes = gb.Genes.make("genes.gtf")                         # gene records that point to intervals
+sites = gb.Loci.make("gwas.vcf", keep=["id", "P"])         # one-base rows
+loops = gb.Pairs.make("loops.bedpe")                       # pairs of rows
 
-# 2. Contact graph: loops anchored on the CREs, contacts from a matrix, genes, hubs
-genes = gb.Genes.make("genes.gtf")
-A = (gb.Architecture.make(cre, gb.Pairs.make("loops.bedpe"), r=200)
-       .add_mcool("hic.cool")         # raw contacts in ep.w
-       .annotate(genes)
-       .strength()
-       .prime_hubs())                 # vp.primehub, vp.primehub_rank
+# tables become the blocks of one cell
+cell = gb.Cell("LNCaP", genome="hg38")
+cell["cre"]       = cre
+cell["promoters"] = genes.promoters(1000)
+cell["snps"]      = sites
+cell.add("genes", genes.genes, key="gene_name")
+cell["loops"]     = loops
+cell["h3k27ac"]   = "h3k27ac.bw"
 
-# 3. Signal, motifs, labels and the hand-off: the rows of `cre` are the join key
-S = cre.signal(["ATAC.bw", "H3K27ac.bw"], n_bins=50, flank=1000)      # (rows, tracks, bins)
-M = cre.scan_motifs_matrix("genome.fa", "motifs.jaspar", r=100, threshold=7.0)   # rows × motifs
-labels = genes.annotations(cre)                                        # one row per CRE
-df = cre.to_pandas()                                                   # or to_polars(), to_arrow()
+# blocks are related once
+cell.relate("snps", "cre", by="overlap")
+cell.relate("cre", "promoters", by="loops")
+cell.relate("cre", "cre", by="loops")
+cell.relate("genes", "promoters", rows="tss")
+cell.measure("cre", "h3k27ac", stat="mean")
+
+# a question is a path across related blocks, in three spellings
+cell.path("snps", "cre", ("promoters", "loops"), "genes").where(gene_name="KLK3")
+cell.snps >> "cre" >> ("promoters", "loops") >> cell.genes["KLK3"]
+cell.genes["KLK3"].to("promoters").to("cre", via="loops").to("snps").collect()
+#    row  chrom  start    end strand   id             P
+# 0    0  chr19  11300  11301      .  rs1  3.000000e-12
+# 1    1  chr19  31200  31201      .  rs2  4.000000e-09
 ```
 
 <div class="gb-stage-rail">
   <div class="gb-stage green">
     <span class="gb-stage-num">1</span>
-    <span><strong>Build intervals.</strong> Peaks → CREs as a <code>Loci</code> table.</span>
+    <span><strong>Rows.</strong> Each dataset becomes a table whose row number is the key.</span>
   </div>
   <div class="gb-stage purple">
     <span class="gb-stage-num">2</span>
-    <span><strong>Wire the network.</strong> Loops + contacts as an <code>Architecture</code> over those rows.</span>
+    <span><strong>Blocks and relations.</strong> Tables get names in a <code>Cell</code> and are related once.</span>
   </div>
   <div class="gb-stage navy">
     <span class="gb-stage-num">3</span>
-    <span><strong>Annotate and hand off.</strong> Signal cube, motif counts, gene labels and a DataFrame, all in the same row order.</span>
+    <span><strong>Chains.</strong> A question is a path across related blocks, written with six verbs.</span>
   </div>
 </div>
+
+---
+
+## The model
+{: .sec-navy }
+
+### Rows
+{: .no_toc }
+
+| Object | Rows | What it holds | Guide |
+|---|---|---|---|
+| `Loci` | one distinct interval | chromosome, start, end and strand as numpy columns, plus any named column. The row number is the key | [Loci]({{ '/guide/loci/' | relative_url }}) |
+| `Pairs` | one pair of intervals | two row pointers `a` and `b` into one `Loci` of anchors, plus columns such as `score` | [Pairs]({{ '/guide/bedpe/' | relative_url }}) |
+| `Genes` | one gene record | gene, transcript and feature records that point by row into three `Loci` (`spans`, `tss`, `features`) | [Genes]({{ '/guide/genes/' | relative_url }}) |
+| `Genome` | one chromosome | names, integer codes and sizes that the tables of one analysis share | [Concepts]({{ '/concepts/' | relative_url }}) |
+| `Locus` | none | one interval, written `chr1:1,000-2,000` | [Locus API]({{ '/api/locus/' | relative_url }}) |
+
+### Blocks
+{: .no_toc }
+
+A `Cell` holds named blocks of five kinds.
+
+| Kind | What it is | Set it from |
+|---|---|---|
+| intervals | rows on the genome | a `Loci` |
+| points | one-base rows | a `Loci` whose rows are one base long |
+| records | rows with columns and no position | a dict of columns, a DataFrame or a `Genes` table |
+| pairs | pairs of rows | a `Pairs` |
+| signal | a value along the genome | a bigWig path, read into a column by `cell.measure` |
+
+### Relations
+{: .no_toc }
+
+`cell.relate` declares a relation between the rows of two blocks. A chain walks it in either direction.
+
+| Relation | Spelling | Meaning |
+|---|---|---|
+| overlap | `by="overlap"` | rows that share a base |
+| pairs | `by="loops"` | rows joined by a pair of that pairs block, one end on each |
+| shared column | `on="rsid"` | rows with the same value in a column both blocks hold |
+| row pointer | `rows="tss"` | a column of one block holds row numbers of the other |
+
+### Six verbs
+{: .no_toc }
+
+| Verb | Spelling | What it does |
+|---|---|---|
+| start | `cell["cre"]` or `cell.cre` | stands on a block |
+| filter | `where("h3k27ac > 10")` | keeps the rows a condition holds for |
+| hop | `to("promoters")` or `>>` | moves to the related rows of another block |
+| test for a link | `having(...)`, `lacking(...)` | keeps rows with or without a link, without moving |
+| aggregate | `count()`, `sum("loops.score")` | counts or sums what each starting row reaches |
+| combine sets | `minus`, `both`, `either` | set algebra on the rows of two chains |
+
+A chain is a plan. `collect`, `rows` and `paths` run it. The [Cell guide]({{ '/guide/cell/' | relative_url }}) walks through every verb.
+
+### Files and frames
+{: .no_toc }
+
+| In | Out |
+|---|---|
+| `Loci.make` reads BED, narrowPeak, broadPeak, bedGraph and VCF, gzip too | `to_bed(path)`, `save(path)` as parquet |
+| `Pairs.make` reads BEDPE | `to_bedpe(path)`, `save(path)` |
+| `Genes.make` reads GTF and GFF3, `Genes.make_ucsc` reads genePred tables | `to_gtf(path)`, `to_bed12(path)`, `save(path)` |
+| `Loci.from_frame` and `Pairs.from_frame` take pandas, polars and Arrow tables. `Loci` also reads bioframe, PyRanges, pybedtools and AnnData objects | `to_pandas()`, `to_polars()`, `to_arrow()` |
+| a bigWig path set as a signal block | a column of an interval block, through `cell.measure` |
+
+Where two sets of chromosome names meet, names in another style (`chr1` against `1`) raise `ValueError` naming `Loci.rename_chroms`. See [Interoperability]({{ '/interoperability/' | relative_url }}).
 
 ---
 
@@ -151,40 +158,34 @@ df = cre.to_pandas()                                                   # or to_p
 
 | Section | When to read it |
 |---|---|
-| [Installation]({{ '/installation/' | relative_url }}) | The requirements, graph-tool from conda-forge, the extras. |
+| [Installation]({{ '/installation/' | relative_url }}) | The requirements and the extras. |
 | [Quickstart]({{ '/quickstart/' | relative_url }}) | One short path end to end on small files, with the outputs. |
-| [Concepts]({{ '/concepts/' | relative_url }}) | The mental model: tables, the row as join key, Genome codes, 0-based coordinates, the rules every call follows. |
+| [Concepts]({{ '/concepts/' | relative_url }}) | The row rule, blocks, relations and chains, and the rules every call follows. |
+| [User Guide → Cell]({{ '/guide/cell/' | relative_url }}) | Blocks, relations and the six verbs in depth. |
+| [User Guide → Loci]({{ '/guide/loci/' | relative_url }}) | Interval tables and their algebra. |
+| [User Guide → Genes]({{ '/guide/genes/' | relative_url }}) | Gene records, promoters and isoform selection. |
+| [User Guide → Pairs]({{ '/guide/bedpe/' | relative_url }}) | Loops as pairs of rows. |
 | [Interoperability]({{ '/interoperability/' | relative_url }}) | Every constructor and every `to_*` exit, with round trips. |
-| [Backends]({{ '/backends/' | relative_url }}) | The library each family runs on. |
-| [Example: AR & FOXA1]({{ '/walkthrough/' | relative_url }}) | A complete real-data walkthrough, concept by concept. |
-| [User Guide → Loci]({{ '/guide/loci/' | relative_url }}) | Interval algebra in depth. |
-| [User Guide → Genes]({{ '/guide/genes/' | relative_url }}) | GTF / GFF3 / genePred tables, annotation and isoform selection. |
-| [User Guide → Expression]({{ '/guide/expression/' | relative_url }}) | RNA-seq quantifications as a table on the gene records. |
-| [User Guide → Architecture]({{ '/guide/architecture/' | relative_url }}) | Chromatin-contact networks. |
-| [User Guide → Signal]({{ '/guide/signal/' | relative_url }}) | bigWig extraction, TMM and heatmaps. |
-| [User Guide → Browser]({{ '/guide/browser/' | relative_url }}) | Region plots, IGV pages and the interactive view. |
-| [User Guide → BEDPE]({{ '/guide/bedpe/' | relative_url }}) | `Pairs`, contact matrices and contact counting from pairs files. |
-| [User Guide → Motifs]({{ '/guide/motifs/' | relative_url }}) | Motif libraries, scanning and enrichment. |
-| [User Guide → Atlas]({{ '/guide/atlas/' | relative_url }}) | GIGGLE enrichment against BED collections. |
+| [Backends]({{ '/backends/' | relative_url }}) | The library each family of operations runs on. |
 | [API Reference]({{ '/api/' | relative_url }}) | Full signatures. |
-| [Design]({{ '/design/' | relative_url }}) | How each module works inside, with diagrams. |
-| [Benchmarks]({{ '/benchmarks/' | relative_url }}) | Timings through the genomeblocks API against other tools. |
+| [Design]({{ '/design/' | relative_url }}) | How each module works inside. |
+| [Benchmarks]({{ '/benchmarks/' | relative_url }}) | Timings against other tools. |
 | [Release Notes]({{ '/release-notes/' | relative_url }}) | What changed in 3.0 for a user of 2.0, and the older releases. |
-| [Credits]({{ '/credits/' | relative_url }}) | Upstream libraries and reference tools, and how to cite them. |
+| [Credits]({{ '/credits/' | relative_url }}) | Upstream libraries and how to cite them. |
 
 ---
 
 ## Citing
 {: .sec-navy }
 
-If `genomeblocks` is useful in your work, please cite the GitHub repository:
+If `genomeblocks` is useful in your work, please cite the GitHub repository.
 
 ```
-Altintas, U. B. (2024). genomeblocks: Fluent building blocks for regulatory genomics.
+Altintas, U. B. (2024). genomeblocks: a relational model for regulatory genomic data.
 https://github.com/birkiy/genomeblocks
 ```
 
-`genomeblocks` stands on several upstream libraries and reproduces several published tools. Please also cite the ones that did the work in your analysis. The [Credits]({{ '/credits/' | relative_url }}) page lists them with BibTeX.
+`genomeblocks` stands on several upstream libraries. The [Credits]({{ '/credits/' | relative_url }}) page lists them with BibTeX.
 
 ---
 
