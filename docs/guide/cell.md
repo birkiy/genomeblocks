@@ -354,6 +354,44 @@ len(cell.cre | vcap.cre)                                 # -> 7   every region h
 
 Cells whose `genome` labels differ are not combined.
 
+### Tables that are not blocks
+
+A `Loci` that is not a block of the cell can stand where a chain stands. The cell holds what several questions share, and a table for a single test is passed in directly.
+
+```python
+ar = gb.Loci.from_records([("chr19", 11_100, 11_300), ("chr19", 121_200, 121_400)])    # two sites, read from anywhere
+
+(cell.cre & ar).to_pandas()["name"].tolist()        # -> ['e1', 'e3']   regions that overlap a site
+(cell.cre - ar).to_pandas()["name"].tolist()        # -> ['e2', 'p_klk3', 'p_klk2', 'e4']
+cell.cre.having(ar).rows()                          # -> array([0, 4])   the same test as a method
+```
+
+`&`, `-`, `having` and `lacking` test overlap with the table. `ar @ "loops"` tests the rows that a pair of the pairs block `loops` joins to the table, and `ar @ ("loops", "d < 1e6")` filters those edges.
+
+```python
+(cell.promoters & ar @ "loops").rows()                                                    # -> array([0])
+((cell.promoters & ar @ "loops") >> cell.genes).to_pandas()["gene_name"].tolist()         # -> ['KLK3']
+```
+
+A hop can land on the table. It is called `loci` on the route.
+
+```python
+cell.promoters >> ar @ "loops"
+# -> Chain(LNCaP: promoters -loops-> loci)
+# -> 1 row of loci
+# ->  row chrom  start   end strand
+# ->    0 chr19  11100 11300      .
+```
+
+What to know about a table that is not a block.
+
+- It must be on the genome of the cell. A table whose `Genome` carries another name raises `ValueError`, and so does another naming style of the chromosomes.
+- The result is a chain of the cell. It hops along the declared relations and combines with other chains.
+- `|` and `^` make the union of the two tables, as they do for two cells.
+- Nothing is added to the cell.
+
+Declaring is the encouraged way. A declared relation is built once and every chain reuses it, while a table that is passed in is matched again each time the expression is written. A declared block also has a name, which `paths`, `to_pandas(at=)` and `sum("block.column")` use. Declare what several questions share, and pass in a table for a single test or a last hop.
+
 ---
 
 ## Running a chain

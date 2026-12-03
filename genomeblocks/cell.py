@@ -31,6 +31,11 @@ dataframe protocol run it, as do ``rows`` and ``paths``. ``a & b``, ``a | b`` an
 ``both``, ``either`` and ``minus``. ``chain @ "loops"`` names the relation a hop to that chain
 goes through: ``cell.cre >> cell.promoters @ "loops"``. A relation is the distinct pairs of rows of
 two blocks and is walked in either direction.
+
+A ``Loci`` that is not a block of the cell can stand where a chain stands: ``cell.cre & peaks``,
+``cell.cre.having(peaks)``, ``cell.cre >> peaks``, and ``peaks @ "loops"`` for the rows joined to
+it by a pairs block. Nothing is kept: the test is built each time, so declare what several
+questions share.
 """
 from __future__ import annotations
 
@@ -367,6 +372,22 @@ def _by_rows(pointer, flip: bool):
     return i, j, np.arange(len(i)), {}
 
 
+class _Through:
+    """``loci @ "loops"``: a table that is not a block of a cell, reached through a pairs block."""
+
+    __slots__ = ("loci", "name", "where")
+
+    def __init__(self, loci: Loci, relation):
+        name, where = relation if isinstance(relation, tuple) and len(relation) == 2 else (relation, None)
+        if not isinstance(name, str):
+            raise TypeError(f"loci @ name takes the name of a pairs block of the cell, or (name, edge filter), "
+                            f"not {type(relation).__name__}")
+        self.loci, self.name, self.where = loci, name, _edge_filter(where)
+
+    def __repr__(self) -> str:
+        return f"{self.loci!r} @ {self.name!r}" + (f" [{self.where}]" if self.where else "")
+
+
 # ── the cell ─────────────────────────────────────────────────────────────
 
 class Cell:
@@ -403,6 +424,31 @@ class Cell:
 
     def __setitem__(self, name: str, data):
         self.add(name, data)
+
+    def _name_of(self, loci: Loci) -> Optional[str]:
+        """The block that holds this very table, or None."""
+        return next((name for name, b in self._blocks.items() if b.data is loci), None)
+
+    def _with(self, loci: Loci):
+        """``(cell, block name)`` in which ``loci`` is a block: this cell when it already holds that
+        very table, else a copy of it with the table added under the name ``loci``. The copy
+        shares the blocks and the relations built so far, and what is added to it stays in it."""
+        name = self._name_of(loci)
+        if name is not None:
+            return self, name
+        named = getattr(loci.genome, "name", None)
+        if self.genome is not None and named is not None and str(named) != str(self.genome):
+            raise ValueError(f"the table given is on genome {named!r}; cell {self.name!r} is on {self.genome!r}")
+        view = object.__new__(Cell)
+        view.name, view.genome = self.name, self.genome
+        view._blocks = dict(self._blocks)
+        view._relations = {k: dict(slot) for k, slot in self._relations.items()}
+        name, k = "loci", 1
+        while name in view._blocks:
+            k += 1
+            name = f"loci_{k}"
+        view._blocks[name] = _Block(name, loci, None)
+        return view, name
 
     def __getitem__(self, name: str) -> "Chain":
         b = self._block(name)
@@ -839,26 +885,69 @@ class Chain(FrameTable):
                              f"cell.add({b.name!r}, data, key=...) or filter with where()")
         return self._filtered(("eq", {b.key: value}))
 
+    def _adopt(self, other, via=None, where=None):
+        """``(this chain, other as a chain)`` once a table that is not a block has become one.
+
+        ``other`` is a ``Loci`` or ``loci @ "pairs block"``. The chain moves to a copy of the cell
+        that holds the table as the block ``loci`` and relates it to the current block, by overlap
+        or through the pairs block named. A table that is a block of the cell already is used as
+        that block: ``(this chain, (block name, via, where))``. Anything else gives ``(this chain, None)``."""
+        if isinstance(other, _Through):
+            if via is not None and via != other.name:
+                raise ValueError(f"via={via!r} and @ {other.name!r} name two different pairs blocks")
+            if where is not None and other.where is not None and where != other.where:
+                raise ValueError(f"where={where!r} and the filter after @ ({other.where!r}) are two different filters")
+            loci, by, where = other.loci, other.name, (other.where if where is None else where)
+        elif isinstance(other, Loci):
+            loci, by = other, via
+        else:
+            return self, None
+        cell, name = self._cell._with(loci)
+        if cell is self._cell:                              # a declared block: its own relations apply
+            return self, (name, by, where)
+        if by is None and where is not None:
+            raise ValueError("where= filters the edges of a pairs block: name it, as loci @ ('loops', 'd < 1e6')")
+        if by is not None and by != "overlap" and (by not in cell._blocks or cell._blocks[by].kind != "pairs"):
+            pairs = [k for k, b in cell._blocks.items() if b.kind == "pairs"]
+            raise ValueError(f"a table that is not a block is reached by overlap or through a pairs block of the "
+                             f"cell; {by!r} is not one ({_names(pairs)})")
+        cell.relate(self.block, name, by=by or "overlap")
+        here = Chain(cell, self._src, self._pos, self._hops, self._via)
+        return here, cell[name] @ (by or "overlap", where)
+
+    def _mine(self, other: "Chain") -> bool:
+        """Whether the block ``other`` stands on is a block of this chain's cell."""
+        return other._cell._blocks.get(other.block) is self._cell._blocks.get(other.block)
+
     def to(self, block, via: Optional[str] = None, where: Optional[str] = None) -> "Chain":
         """Hop to a related block: the rows linked to the current rows.
 
         ``block`` is a block name, ``"block @ relation"``, or a chain standing on the block, whose
         rows the hop keeps. ``via`` picks the relation when the two blocks have several, as does
         ``chain @ "relation"``. ``where`` keeps the edges for which an expression over the
-        relation's edge columns holds (``"d < 1e6 and hic >= 10"``)."""
+        relation's edge columns holds (``"d < 1e6 and hic >= 10"``).
+
+        ``block`` may also be a ``Loci`` that is not a block of the cell: the hop goes to the rows
+        of that table that overlap the current rows, or with ``loci @ "loops"`` to the rows a pair
+        of that pairs block joins them to. The table is called ``loci`` on the route."""
+        here, adopted = self._adopt(block, via, where)
+        if isinstance(adopted, Chain):
+            return here.to(adopted)
+        if adopted is not None:
+            block, via, where = adopted
         target, via, where = self._target(block, via, where)
         r, reverse = self._cell._hop(self.block, target, via)
         hop = Chain(self._cell, self._src, self._pos + (_Pos(target, ()),),
                     self._hops + ((r, reverse, _edge_filter(where)),))
         if not isinstance(block, Chain):
             return hop
-        whole = block._cell is self._cell and block._src is None and not block._hops and not block._pos[0].filters
+        whole = self._mine(block) and block._src is None and not block._hops and not block._pos[0].filters
         return hop if whole else hop._set(block, False)         # a chain that holds its whole block keeps every row
 
     def __rshift__(self, step) -> "Chain":
         if isinstance(step, tuple) and len(step) in (2, 3):
             return self.to(*step)
-        if isinstance(step, (str, Chain)):
+        if isinstance(step, (str, Chain, Loci, _Through)):
             return self.to(step)
         raise TypeError(f">> takes a block name, 'block @ relation', a (block, via) or (block, via, where) tuple "
                         f"or a chain, not {type(step).__name__}")
@@ -895,7 +984,12 @@ class Chain(FrameTable):
         return other, via, where
 
     def _link(self, other, via, where, negate: bool) -> "Chain":
-        if isinstance(other, Chain) and other._cell is not self._cell:
+        here, adopted = self._adopt(other, via, where)
+        if isinstance(adopted, Chain):
+            return here._link(adopted, None, None, negate)
+        if adopted is not None:
+            other, via, where = adopted
+        if isinstance(other, Chain) and not self._mine(other):
             raise ValueError(f"a relation joins blocks of one cell; the chain given is on cell {other._cell.name!r}, "
                              f"this one on {self._cell.name!r} (two cells are compared by overlap or key: a & b, a - b)")
         target, via, where = self._target(other, via, where)
@@ -905,7 +999,10 @@ class Chain(FrameTable):
 
     def having(self, other, via: Optional[str] = None, where: Optional[str] = None) -> "Chain":
         """Keep the rows linked to a row of a related block (or to a row of a chain standing on
-        it), without moving. ``where`` counts only the edges for which the expression holds."""
+        it), without moving. ``where`` counts only the edges for which the expression holds.
+
+        ``other`` may be a ``Loci`` that is not a block of the cell: the rows that overlap a row
+        of it, or with ``loci @ "loops"`` the rows a pair of that pairs block joins to it."""
         return self._link(other, via, where, False)
 
     def lacking(self, other, via: Optional[str] = None, where: Optional[str] = None) -> "Chain":
@@ -920,19 +1017,32 @@ class Chain(FrameTable):
         """Rows also selected by ``other``. On another table: rows that overlap its rows (interval
         blocks) or share its key (records). When ``other`` names a relation (``b @ "loops"``) the
         test is that relation: ``a & b @ "loops"`` is ``a.having(b @ "loops")``."""
-        if self._other(other)._via[0] is not None:
-            return self._link(other, None, None, False)
-        return self._set(other, False)
+        return self._test(other, False)
 
     def minus(self, other: "Chain") -> "Chain":
         """Rows not selected by ``other`` (on another table: not overlapping, or not sharing a key).
         When ``other`` names a relation the test is that relation: ``a - b @ "loops"`` is
         ``a.lacking(b @ "loops")``."""
-        if self._other(other)._via[0] is not None:
-            return self._link(other, None, None, True)
-        return self._set(other, True)
+        return self._test(other, True)
+
+    def _test(self, other, negate: bool) -> "Chain":
+        """``&`` and ``-``: a set comparison, or a link test when ``other`` names a relation or is
+        a table that is not a block."""
+        if isinstance(other, Loci):
+            name = self._cell._name_of(other)
+            if name is not None:                            # a block of the cell: compared as cell[name] is
+                return self._set(self._cell[name], negate)
+            return self._link(other, None, None, negate)
+        if isinstance(other, _Through) or self._other(other)._via[0] is not None:
+            return self._link(other, None, None, negate)
+        return self._set(other, negate)
 
     def _untagged(self, other, symbol: str) -> "Chain":
+        if isinstance(other, _Through):
+            raise ValueError(f"{symbol} joins the rows of two tables and a pairs block (@ {other.name!r}) only tests "
+                             f"for a link: use & or -")
+        if isinstance(other, Loci):                         # a table of its own: compared by overlap
+            other = Cell(self._cell.name, self._cell.genome)._with(other)[0]["loci"]
         other = self._other(other)
         if other._via[0] is not None:
             raise ValueError(f"{symbol} joins the rows of two chains and a relation (@ {other._via[0]!r}) only tests "
@@ -945,7 +1055,7 @@ class Chain(FrameTable):
         table: this chain's rows, then the rows of ``other`` that ``both`` would not match."""
         other = self._untagged(other, "|")
         cell, name = self._cell, self.block
-        if other._cell is cell and other.block == name:
+        if other.block == name and self._mine(other):
             def src():
                 mask = np.zeros(len(cell._block(name)), bool)
                 mask[self.rows()] = True
@@ -957,7 +1067,7 @@ class Chain(FrameTable):
             union = mine + theirs
         else:
             union = Props({c: np.concatenate([mine[c], theirs[c]]) for c in mine if c in theirs})
-        out = Cell(cell.name if other._cell is cell else f"{cell.name} | {other._cell.name}", cell.genome)
+        out = Cell(cell.name if other._cell.name == cell.name else f"{cell.name} | {other._cell.name}", cell.genome)
         out.add(name, union)
         key = cell._block(name).key
         if key in out._blocks[name].columns():
@@ -1236,7 +1346,7 @@ class Chain(FrameTable):
     def _shared(self, b: _Block, other: "Chain") -> np.ndarray:
         """Rows of ``b`` that ``other`` selects too: the same rows, overlapping rows, or equal keys."""
         ob = other._cell._block(other.block)
-        if other._cell is self._cell and ob is b:
+        if ob is b:
             keep = np.zeros(len(b), bool)
             keep[other.rows()] = True
             return keep
@@ -1263,7 +1373,7 @@ class Chain(FrameTable):
         """The route and its filters as one line: what the plan line shows after the cell's name."""
         def operand(other):
             text = other._steps()
-            if other._cell is not self._cell:
+            if other._cell.name != self._cell.name:
                 text = f"{other._cell.name}: {text}"
             return text if text == other.block else f"({text})"
 
