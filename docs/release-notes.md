@@ -31,8 +31,12 @@ pip install "genomeblocks<3"       # stay on 2.0.1
 
 ### New
 
-- **`gb.Cell`** holds the datasets of one cell type as named blocks of five kinds (intervals, points, records, pairs, signal). `cell.relate` declares a relation between the rows of two blocks, by overlap, through a pairs block, on a shared column or by a column of row numbers. `cell.measure` reads a bigWig into a column of an interval block. See the [Cell guide]({{ '/guide/cell/' | relative_url }}).
-- **`gb.Chain`** is a lazy question over a cell. Its verbs are `where`, `to` (also `>>`), `having` and `lacking`, `count` and `sum` (with `top`), and `minus`, `both` and `either`. `rows`, `collect` and `paths` run it.
+- **`gb.Cell`** holds the datasets of one cell type as named blocks of six kinds (intervals, points, records, pairs, signal, contacts). `cell.relate` declares a relation between the rows of two blocks, by overlap, through a pairs block, on a shared column or by a column of row numbers. See the [Cell guide]({{ '/guide/cell/' | relative_url }}).
+- **`gb.Chain`** is a lazy question over a cell. Its verbs are `where`, `to` (also `>>`), `having` and `lacking`, `count` and `sum` (with `top`), and `both`, `either` and `minus` (also `&`, `|` and `-`).
+- **A chain is its table.** Printing a chain shows its plan and its rows. `len`, `columns`, `head`, `to_pandas`, `to_polars`, `to_arrow` and the dataframe protocols run it. `rows` gives the row numbers and `paths` gives one row per route.
+- **Signal and contacts are measured.** `cell.measure(block, signal)` reads a bigWig into a column of an interval block. `cell.measure((a, b), contacts, resolution=)` reads a `.cool` or `.mcool` file into an edge column of a relation. The value is the stored count of the pixel that holds the midpoints of the two rows.
+- **Relations carry edge columns, and a hop filters on them.** A relation through a pairs block holds the pairs' numeric columns, the number of pairs `n` and the distance `d` between the two rows. `chain.to("cre", via="loops", where="d < 1e6 and hic >= 10")` keeps the edges for which the expression holds. `relate(..., by="loops", r=2500)` meets rows within 2,500 bases of the midpoints of the ends.
+- **A relation leaves the cell as a table.** `cell.edges(a, b)` is a DataFrame with one row per edge, `cell.matrix(a, b, weight=)` is a scipy matrix, and `cell.column((a, b), name, values)` sets an edge column. `genomeblocks.contacts` has `observed_over_expected` and `knee` as functions on columns.
 - **`Loci.make` reads bedGraph.** For `.bedGraph` and `.bdg` files, gzip too, column 4 is the float column `value`.
 - **`Loci.make` reads VCF.** For `.vcf` files, gzip and bgzip too, each record is the one base at POS, whatever the length of REF. `keep=` names `id`, `ref`, `alt`, `qual`, `filter` and INFO keys as the file spells them, and INFO keys are typed by the header. FORMAT and the sample columns are not read.
 - `Loci.count_overlaps`, `Loci.coverage`, `Loci.subtract`, `Loci.complement` and `Loci.rename_chroms`. Every `Loci` constructor takes `on_duplicate=`.
@@ -46,7 +50,7 @@ Everything in this table is gone from 3.0. Stay on 2.0.1 if you need it.
 
 | 2.0.1 | 3.0.0 |
 |---|---|
-| `gb.Architecture`, the contact graph, hubs, `add_mcool` | Loops are a `Pairs` block. `cell.relate(a, b, by="loops")` joins rows through them, and `chain.sum("loops.score")` sums an edge column. There are no graph algorithms |
+| `gb.Architecture`, the contact graph, hubs, `add_mcool` | Loops are a `Pairs` block and a contact matrix is a contacts block. The class is gone and most of its methods are a chain. See [Architecture as chains](#architecture-as-chains) |
 | `Loci.signal`, `gb.tmm`, signal cubes, `plot_heatmap`, `plot_profiles`, `gb.compare_heatmap` | `cell.measure(block, signal, stat=)` gives one value per row. There are no cubes and no plots |
 | `gb.Atlas`, `Loci.enrich`, `Loci.enrich_mc` | none |
 | `genomeblocks.motifs`, `motifs_draw`, `gb.load_motifs`, `Loci.scan_motifs`, `Loci.scan_motifs_matrix` and its variants, `gb.plot_motif_heatmap` | none |
@@ -58,13 +62,58 @@ Everything in this table is gone from 3.0. Stay on 2.0.1 if you need it.
 | `interop.cube_to_xarray`, `cube_to_anndata`, `cube_to_pandas` | none |
 | `progress=` and `workers=` of `Genes.select_isoforms` | drop the arguments |
 
-Work that sat on the development branch after 2.0.1 and never reached a release is not in 3.0 either. That is `Expression`, the loop callers, `Contacts`, the `stats` module and the bigWig writers. It stays in the git history of the `redesign` branch.
+Work that sat on the development branch after 2.0.1 and never reached a release is not in 3.0 either. That is `Expression`, the loop callers, the `Contacts` class, the `stats` module and the bigWig writers. It stays in the git history of the `redesign` branch.
+
+### Architecture as chains
+
+`Architecture` held one table of regions and a graph of contacts between them. In 3.0 the regions are a block, the loops are a pairs block, the contact matrix is a contacts block, and the graph is a relation of the block with itself.
+
+```python
+cell = gb.Cell("LNCaP", genome="hg38")
+cell["cre"]   = cre                                   # the regions
+cell["loops"] = gb.Pairs.make("loops.bedpe")
+cell["hic"]   = "hic.mcool"
+cell.relate("cre", "cre", by="loops", r=2500)                        # Architecture.make(cre, bedpe, r=2500)
+cell.measure(("cre", "cre"), "hic", resolution=5000, share=True)     # A.add_mcool(mcool, resolution=5000)
+```
+
+The rows marked *same numbers* were compared with the last `Architecture` on one set of synthetic files (9,000 regions, 6,000 loops and a 5 kb matrix) and gave equal results.
+
+| `Architecture` | 3.0 | Checked |
+|---|---|---|
+| `make(loci, bedpe, r=)` | `cell.relate("cre", "cre", by="loops", r=)` | same numbers |
+| `make(..., dmax=, trans=)` | an edge filter such as `where="d <= 1e6"` or `where="d < inf"`. `d` is the distance between the two regions, where `dmax` was the distance between the two loop ends | no |
+| `ep.d` | the edge column `d` | same numbers |
+| `add_mcool(path, resolution=)` | `cell.measure(("cre", "cre"), "hic", resolution=, share=True)` | same numbers |
+| `add_mcool(..., balance=)` | `balance=` of `measure` | no |
+| `add_mcool(..., weights=)`, `diagonal=True` | none | |
+| `normalize()` | `observed_over_expected(e["hic"], e["d"])` on `e = cell.edges("cre", "cre")`, stored with `cell.column(("cre", "cre"), "oe", ...)` | same numbers |
+| `prune()` | the edge filter `where="d > 0"` | same numbers |
+| `strength(key)` | `cell.cre.to("cre").sum("loops.hic")` | same numbers |
+| `degree` | `cell.cre.to("cre").count()` | same numbers |
+| `elbow(key)`, `prime_hubs()` | `knee(values)` on the strength column | same numbers |
+| `neighbors(x)`, `A[uid]` | `cell.cre.where(...).to("cre")` | same numbers |
+| `near(region)` | `cell.cre.where("chrom == 'chr1' and start < 1200000 and end > 1000000").having("cre")` | same numbers |
+| `chrom(c)`, `cis()`, `trans()` | `where("chrom == ...")` on the rows, and `where="d < inf"` or `where="d == inf"` on a hop | no |
+| `subgraph(...)`, `region(...)` | a chain that filters the rows and then hops. There is no sub-cell object | no |
+| `edges_frame()`, `to_scipy(weight)` | `cell.edges("cre", "cre")`, `cell.matrix("cre", "cre", weight=)` | no |
+| `vertices_frame()` | `cell.cre.having("cre")` | no |
+| `components()`, `pagerank()`, `graph()` | none in the package. `cell.matrix` feeds `scipy.sparse.csgraph` or networkx | no |
+| `gene_anchors(genes, r=, mode="overlap")` | `cell.genes.to("promoters").to("cre", via="overlap").paths()` with `genes.promoters(r)` as the promoters block | no |
+| `gene_anchors(..., mode="center")` | none as one chain. It needs a block of region midpoints | |
+| `gene_links(genes, r=, activity=)` | the routes of `cell.genes.to("promoters").to("cre", via="overlap").to("cre", via="loops").paths()` and a pandas group-by for `contact`, `share` and `abc` | no |
+| `group_contact(groups, split=)` | `cell.edges` and a pandas group-by. A chain aggregates per row of a block and has no group-by on a column | |
+| `annotate(genes)` | `genes.labels(cre)` and `genes.nearest(cre)` give the label and the nearest gene. The gene of the strongest promoter neighbour is a pandas step on `cell.edges`, since a chain has `count` and `sum` and no `max` | |
+| `A \| B`, `A & B` on two graphs | none | |
+| `save`, `load` | none. A cell is rebuilt from its files | |
+| `draw`, `draw_tables` | none | |
+| `Contacts.matrix`, `expected`, `virtual4c`, `decay` | none. The reader looks up pixels for pairs of rows and does not return dense matrices | |
 
 ### Install
 
 | 2.0.1 | 3.0.0 |
 |---|---|
-| requirements numpy, pandas, pyarrow, narwhals, scipy, matplotlib, pybigtools, cooler, tqdm | numpy, pandas, pyarrow, narwhals, scipy, polars and pybigtools. matplotlib, cooler and tqdm are no longer used |
+| requirements numpy, pandas, pyarrow, narwhals, scipy, matplotlib, pybigtools, cooler, tqdm | numpy, pandas, pyarrow, narwhals, scipy, polars, pybigtools and h5py. matplotlib, cooler and tqdm are no longer used. Contact matrices are read with h5py |
 | `pip install "genomeblocks[fast]"` for polars | `pip install genomeblocks`. polars (1.44 or newer) is a requirement |
 | `pip install "genomeblocks[motifs]"` or `"genomeblocks[lightmotif]"` | none. There is no motif engine |
 | graph-tool from conda-forge for the graph methods | not needed |
