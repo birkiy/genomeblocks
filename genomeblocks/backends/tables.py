@@ -1,4 +1,4 @@
-"""Parsing tab-separated text (BED, BEDPE, narrowPeak, ...) with polars.
+"""Parsing tab-separated text (BED, BEDPE, narrowPeak, bedGraph, VCF, ...) with polars.
 
 The result is a dict of numpy columns, positions as int64 and everything
 else as strings (object arrays), so callers never touch the frame library.
@@ -8,6 +8,7 @@ are read directly.
 from __future__ import annotations
 
 import gzip
+import re
 from typing import Dict, Sequence
 
 import numpy as np
@@ -106,3 +107,111 @@ def read_columns(path, columns: Sequence[int], *, ints: Sequence[int] = (),
         else:
             out[c] = s.to_numpy().astype(object)
     return out
+
+
+# ── VCF ──────────────────────────────────────────────────────────────────────
+
+VCF_FIXED = {"id": 2, "ref": 3, "alt": 4, "qual": 5, "filter": 6}      # name -> column (0-based)
+_INFO = 7
+_INFO_DECL = re.compile(r"##INFO=<ID=([^,>]+),Number=([^,>]+),Type=([^,>]+)")
+_VCF_GZIP = (".gz", ".bgz")
+
+
+def _vcf_header(path):
+    """(header lines, fields of the first record or [], {INFO key: (Number, Type)} in header order)."""
+    skip, declared = 0, {}
+    with _open_text(path, suffixes=_VCF_GZIP, any_case=True) as f:
+        for line in f:
+            if line.startswith("#") or not line.strip():
+                m = _INFO_DECL.match(line)
+                if m:
+                    declared[m.group(1)] = (m.group(2), m.group(3))
+                skip += 1
+                continue
+            return skip, line.rstrip("\r\n").split("\t"), declared
+    return skip, [], declared
+
+
+def _vcf_error(path, exc) -> ValueError:
+    return ValueError(f"{path}: cannot read as VCF (tab-separated CHROM POS ID REF ALT QUAL FILTER INFO after "
+                      f"the '#' header lines): {exc}")
+
+
+def read_vcf(path, keep=False):
+    """The records of a VCF (``.gz`` / ``.bgz`` too) as ``(chrom, pos, cols)``: chromosome names
+    (object), 1-based POS (int64) and the kept columns as a dict of numpy arrays.
+
+    ``keep=False`` reads positions only; a list names what to keep: ``id``, ``ref``, ``alt``,
+    ``qual``, ``filter`` (the fixed columns, lower case) and INFO keys spelled as in the file;
+    ``keep=True`` keeps the five fixed columns and every INFO key the header declares (the keys of
+    the records when it declares none).
+
+    Types: ``qual`` is float64; an INFO key declared ``Number=1`` is int64 (``Type=Integer``;
+    float64 when a record lacks it), float64 (``Float``) or text; a ``Flag`` is bool; a key with
+    another ``Number`` stays text (``"0.1,0.9"``); an undeclared key is float64 when every value
+    it has is a number, bool when it only occurs as a flag, text otherwise. A ``.`` field and a
+    key a record lacks are missing: NaN in a number column, None in a text column, False for a
+    flag. FORMAT and the sample columns are not read."""
+    import polars as pl
+    skip, first, declared = _vcf_header(path)
+    empty = np.zeros(0, object), np.zeros(0, np.int64)
+    names = list(VCF_FIXED) + list(declared) if keep is True else list(dict.fromkeys(keep or ()))
+    if not first:
+        return *empty, {k: np.zeros(0, np.float64 if k == "qual" else object) for k in names}
+    if len(first) < 2:
+        raise _vcf_error(path, f"the first record has {len(first)} column")
+    info = [k for k in names if k not in VCF_FIXED]
+    want_info = bool(info) or (keep is True and not declared)
+    use = [0, 1] + [VCF_FIXED[k] for k in names if k in VCF_FIXED] + ([_INFO] if want_info else [])
+    short = [c for c in use if c >= len(first)]
+    if short:
+        what = "INFO" if short[0] == _INFO else next(k.upper() for k, c in VCF_FIXED.items() if c == short[0])
+        raise _vcf_error(path, f"the records have {len(first)} columns, so there is no {what} column to keep")
+    df = read_text(path, use, skip, error=_vcf_error)
+    try:
+        pos = df["c1"].cast(pl.Int64).to_numpy()
+    except Exception as e:                           # noqa: BLE001
+        raise _vcf_error(path, f"POS is not an integer: {e}") from None
+    if df["c1"].null_count():
+        raise _vcf_error(path, "a record has no POS")
+
+    def text(s):
+        return s.replace(".", None).to_numpy().astype(object)
+
+    cols = {}
+    for k in names:
+        if k == "qual":
+            cols[k] = df[f"c{VCF_FIXED[k]}"].cast(pl.Float64, strict=False).to_numpy()
+        elif k in VCF_FIXED:
+            cols[k] = text(df[f"c{VCF_FIXED[k]}"])
+    if want_info:
+        s = df[f"c{_INFO}"]
+        if keep is True and not declared:            # no declarations: the keys the records use
+            found = dict.fromkeys(item.split("=", 1)[0] for v in s.unique(maintain_order=True).drop_nulls().to_list()
+                                  for item in v.split(";"))
+            info = [k for k in found if k not in ("", ".")]
+        for k in info:
+            key = re.escape(k)
+            value = s.str.extract(rf"(?:^|;){key}=([^;]*)", 1)
+            number, kind = declared.get(k, (None, None))
+            if kind == "Flag":
+                cols[k] = s.str.contains(rf"(?:^|;){key}(?:;|=|$)").fill_null(False).to_numpy()
+            elif number == "1" and kind == "Integer":
+                v = value.cast(pl.Int64, strict=False)
+                cols[k] = v.to_numpy() if v.null_count() == 0 else value.cast(pl.Float64, strict=False).to_numpy()
+            elif number == "1" and kind == "Float":
+                cols[k] = value.cast(pl.Float64, strict=False).to_numpy()
+            elif kind is not None:
+                cols[k] = text(value)
+            else:                                    # undeclared
+                given = value.is_not_null() & (value != ".")
+                if not given.any():
+                    flag = s.str.contains(rf"(?:^|;){key}(?:;|$)").fill_null(False)
+                    if not flag.any():
+                        known = ", ".join(declared) or "none"
+                        raise ValueError(f"{path}: no record has the INFO key {k!r}; the header declares: {known}")
+                    cols[k] = flag.to_numpy()
+                    continue
+                num = value.cast(pl.Float64, strict=False)
+                cols[k] = num.to_numpy() if not (given & num.is_null()).any() else text(value)
+    return df["c0"].to_numpy().astype(object), pos, cols

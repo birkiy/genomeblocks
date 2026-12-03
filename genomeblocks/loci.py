@@ -185,21 +185,34 @@ class Loci(TableMixin):
     @classmethod
     def make(cls, filename: str, *, genome: Optional[Genome] = None, sort: bool = True, keep=False,
              on_duplicate: str = "raise") -> "Loci":
-        """Read a BED / narrowPeak / broadPeak file (``.gz`` too).
+        """Read a BED / narrowPeak / broadPeak, bedGraph or VCF file (``.gz`` too).
 
         Coordinates and strand are always read. ``keep=True`` also keeps the other columns under
         their usual names (name, score, signalValue, pValue, qValue, peak for narrowPeak); a list
         keeps just those. Rows are sorted into genome order unless ``sort=False``. A repeated
         interval raises unless ``on_duplicate='first'`` (keep the first row of each, in file order).
+
+        **bedGraph** (``.bedGraph``, ``.bdg``): column 4 is the float column ``value``.
+
+        **VCF** (``.vcf``): every record is the one base at POS (``start = POS - 1``,
+        ``end = POS``) whatever the length of REF, so a deletion sits at its first base and a
+        multi-allelic record is one row whose ``alt`` reads ``"A,T"``. ``keep`` names ``id``,
+        ``ref``, ``alt``, ``qual``, ``filter`` and INFO keys as the file spells them
+        (``keep=["id", "P"]``); INFO keys are typed by the header (:func:`~genomeblocks.backends.tables.read_vcf`).
+        Records at one position repeat an interval: ``on_duplicate='first'`` keeps the first.
+        FORMAT and the sample columns are not read.
         """
         from .backends.tables import first_fields, read_columns
         if on_duplicate not in ("raise", "first"):
             raise ValueError(f"on_duplicate is 'raise' or 'first', not {on_duplicate!r}")
-        low = str(filename).lower().removesuffix(".gz")
+        low = str(filename).lower().removesuffix(".gz").removesuffix(".bgz")
         if low.endswith((".gtf", ".gff", ".gff3")):
             raise ValueError("this is a gene annotation: use Genes.make()")
         if low.endswith(".bedpe"):
             raise ValueError("this is a BEDPE file: use Pairs.make()")
+        if low.endswith(".vcf"):
+            return cls._make_vcf(filename, genome, sort, keep, on_duplicate)
+        bedgraph = low.endswith((".bedgraph", ".bdg"))
         fields = first_fields(filename)
         ncol = len(fields)
         if ncol == 0:                                  # empty or header-only file
@@ -209,18 +222,31 @@ class Loci(TableMixin):
                              f"(chrom, start, end); the first data line has {ncol}")
         names = _bed_names(low, ncol, fields)
         wanted = []
+        strand = None if bedgraph else 5              # the strand column is always the core strand
         if keep is True:
-            wanted = [i for i in range(3, ncol) if i != 5]
-        elif keep:                                     # the strand column is always the core strand
-            wanted = [names.index(k) for k in keep if k in names and names.index(k) >= 3 and names.index(k) != 5]
-        use = [0, 1, 2] + ([5] if ncol > 5 else []) + wanted
+            wanted = [i for i in range(3, ncol) if i != strand]
+        elif keep:
+            wanted = [names.index(k) for k in keep if k in names and names.index(k) >= 3 and names.index(k) != strand]
+        use = [0, 1, 2] + ([5] if ncol > 5 and not bedgraph else []) + wanted
         ints = [1, 2] + [i for i in wanted if names[i] in ("peak", "thickStart", "thickEnd", "blockCount")]
-        floats = [i for i in wanted if names[i] in ("score", "signalValue", "pValue", "qValue")]
+        floats = [i for i in wanted if names[i] in ("score", "signalValue", "pValue", "qValue", "value")]
         d = read_columns(filename, use, ints=ints, floats=floats)
         g = genome if genome is not None else Genome()
         try:
             L = cls(_encode(g, d[0], stacklevel=4), d[1], d[2], _strand_codes(d[5]) if 5 in d else None, genome=g,
                     cols={names[i]: d[i] for i in wanted}, filename=str(filename), on_duplicate=on_duplicate)
+        except ValueError as e:
+            raise ValueError(f"{filename}: {e}") from None
+        return L.sort() if sort else L
+
+    @classmethod
+    def _make_vcf(cls, filename, genome, sort, keep, on_duplicate) -> "Loci":
+        from .backends.tables import read_vcf
+        chrom, pos, cols = read_vcf(filename, keep)
+        g = genome if genome is not None else Genome()
+        try:
+            L = cls(_encode(g, chrom, stacklevel=5), pos - 1, pos, genome=g, cols=cols, filename=str(filename),
+                    on_duplicate=on_duplicate)
         except ValueError as e:
             raise ValueError(f"{filename}: {e}") from None
         return L.sort() if sort else L
@@ -1216,6 +1242,7 @@ def _join_uid(chroms, starts, ends, strands):
 
 
 _NARROWPEAK = ["chrom", "start", "end", "name", "score", "strand", "signalValue", "pValue", "qValue", "peak"]
+_BEDGRAPH = ["chrom", "start", "end", "value"]
 _BED12 = ["chrom", "start", "end", "name", "score", "strand", "thickStart", "thickEnd", "itemRgb",
           "blockCount", "blockSizes", "blockStarts"]
 
@@ -1238,6 +1265,8 @@ def _bed_names(low: str, ncol: int, fields=()):
     """Column names: narrowPeak / broadPeak for those extensions, and for a 9- or
     10-column file whose columns 7-9 are not BED12's integer thickStart, thickEnd
     and itemRgb (ChIP-Atlas and ENCODE ship peaks as .bed); BED12 otherwise."""
+    if low.endswith((".bedgraph", ".bdg")):
+        return _BEDGRAPH[:ncol] + [f"col{i + 1}" for i in range(len(_BEDGRAPH), ncol)]
     peak = low.endswith(("narrowpeak", "broadpeak"))
     if not peak and ncol in (9, 10) and len(fields) >= 9 and "," not in fields[8]:
         peak = not all(x.isdigit() for x in fields[6:9])
