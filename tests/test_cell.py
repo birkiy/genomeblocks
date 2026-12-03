@@ -190,3 +190,31 @@ def test_measure_turns_signal_into_a_column(cell, bw_path):
     np.testing.assert_array_equal(cell["cre"].collect().track.to_numpy(), np.asarray(want))
     with pytest.raises(TypeError, match="no rows"):
         cell["signal"]
+
+
+def test_what_is_not_a_block_names_the_reader_or_the_constructor(cell):
+    for path, reader in (("peaks.bed", "Loci.make"), ("loops.bedpe", "Pairs.make"), ("genes.gtf", "Genes.make")):
+        with pytest.raises(TypeError, match=f"read the file first.*{reader}"):
+            cell["x"] = path
+    table = pd.DataFrame({"chrom": ["chr1"], "start": [150], "end": [160]})
+    cell["frame"] = table                                                        # a table of columns: records
+    assert cell.blocks["frame"] == "records"
+    with pytest.raises(TypeError, match="'frame' is records; a table with chrom, start and end.*Loci.from_frame"):
+        cell.relate("frame", "cre", by="overlap")
+    cell["sites"] = gb.Loci.from_frame(table)
+    cell.relate("sites", "cre", by="overlap")
+    assert cell.sites.to("cre").rows().tolist() == [0]
+
+
+def test_a_block_on_another_named_genome_is_refused():
+    hg38 = gb.Genome(["chr1"], name="hg38")
+    c = gb.Cell("t", genome="hg19")
+    with pytest.raises(ValueError, match="block 'cre' is on genome 'hg38'; cell 't' is on 'hg19'"):
+        c["cre"] = gb.Loci.from_records([("chr1", 1, 5)], genome=hg38)
+    c["cre"] = gb.Loci.from_records([("chr1", 1, 5)])                            # an unnamed Genome is taken
+    gb.Cell("u", genome="hg38")["cre"] = gb.Loci.from_records([("chr1", 1, 5)], genome=hg38)
+    gb.Cell("v")["cre"] = gb.Loci.from_records([("chr1", 1, 5)], genome=hg38)    # an unlabelled cell takes any
+
+
+def test_chain_is_exported():
+    assert gb.Chain is type(gb.Cell("t").add("a", {"x": np.arange(2)})["a"])

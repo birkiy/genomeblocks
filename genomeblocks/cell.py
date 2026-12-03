@@ -124,8 +124,12 @@ class _Block:
                 raise ValueError(f"block {name!r}: its columns have different lengths ({sorted(sizes)})")
             kind = "records"
         else:
-            hint = ("; add its tables instead: genes.genes (records) and genes.promoters(r) (intervals)"
-                    if type(data).__name__ == "Genes" else "")
+            hint = ""
+            if type(data).__name__ == "Genes":
+                hint = "; add its tables instead: genes.genes (records) and genes.promoters(r) (intervals)"
+            elif isinstance(data, (str, os.PathLike)):
+                hint = ("; read the file first: Loci.make(path) for BED, narrowPeak, bedGraph and VCF, "
+                        "Pairs.make(path) for BEDPE, Genes.make(path) for GTF and GFF3")
             raise TypeError(f"block {name!r}: a Loci (intervals), a Pairs (pairs of intervals), a table of columns "
                             f"(records: Props, dict or DataFrame) or a bigWig path (signal), "
                             f"not {type(data).__name__}{hint}")
@@ -303,7 +307,9 @@ class Cell:
     """Named blocks on one genome, the relations between their rows, and chains over both.
 
     A block is set once (``cell[name] = data`` or :meth:`add`); reading ``cell[name]`` or
-    ``cell.name`` starts a :class:`Chain` at it, and :meth:`data` returns what was stored."""
+    ``cell.name`` starts a :class:`Chain` at it, and :meth:`data` returns what was stored.
+    ``genome`` is a label (``"hg19"``): a block whose :class:`~genomeblocks.Genome` carries
+    another name is refused, and two cells with different labels are not combined."""
 
     def __init__(self, name: str, genome: Optional[str] = None):
         self.name, self.genome = str(name), genome
@@ -320,7 +326,11 @@ class Cell:
             raise ValueError(f"block name {name!r} is an attribute of Cell; choose another")
         if name in self._blocks:
             raise ValueError(f"block {name!r} exists; blocks are set once (relations and chains rest on them)")
-        self._blocks[name] = _Block(name, data, key)
+        block = _Block(name, data, key)
+        named = getattr(getattr(block.data, "genome", None), "name", None)
+        if self.genome is not None and named is not None and str(named) != str(self.genome):
+            raise ValueError(f"block {name!r} is on genome {named!r}; cell {self.name!r} is on {self.genome!r}")
+        self._blocks[name] = block
         return self
 
     def __setitem__(self, name: str, data):
@@ -416,7 +426,9 @@ class Cell:
         def intervals(what):
             for x in (A, B):
                 if x.kind not in _INTERVALS:
-                    raise TypeError(f"relate(..., {what}) needs interval blocks; {x.name!r} is {x.kind}")
+                    fix = (f"; a table with chrom, start and end columns is added as Loci.from_frame(table)"
+                           if x.kind == "records" and {"chrom", "start", "end"} <= set(x.columns()) else "")
+                    raise TypeError(f"relate(..., {what}) needs interval blocks; {x.name!r} is {x.kind}{fix}")
 
         if by is not None and by != "overlap":
             intervals(f"by={by!r}")
