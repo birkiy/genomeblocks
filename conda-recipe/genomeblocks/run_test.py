@@ -1,4 +1,4 @@
-"""Smoke test of the conda package: tables, intervals, one motif scan, one graph."""
+"""Smoke test of the conda package: blocks, relations between their rows, chains over both."""
 import numpy as np
 
 import genomeblocks as gb
@@ -12,18 +12,21 @@ assert len(a & b) == 2 and len(a - b) == 1
 assert a.to_pandas().shape == (3, 4)
 assert a.overlap_rows("chr1:150-600").tolist() == [0, 1]
 
-# motifs: a planted ACGTACGT site, found by lightmotif with a score and with a p-value cutoff
-rng = np.random.default_rng(0)
-seq = "".join(rng.choice(list("ACGT"), 2_000))
-seq = seq[:1000] + "ACGTACGT" + seq[1008:]
-fasta = {"chr1": seq}
-site = np.array([[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]] * 2) * 20
-L = gb.Loci.from_records([("chr1", 950, 1050), ("chr1", 1450, 1550)])
-M = L.scan_motifs_matrix(fasta, {"SITE": site}, r=50, threshold=10.0, norm=False, workers=1)
-assert M.iloc[0, 0] >= 1 and M.iloc[1, 0] == 0, M
-P = L.scan_motifs_matrix(fasta, {"SITE": site}, r=50, pvalue=1e-4, norm=False, workers=1)
-assert P.iloc[0, 0] >= 1, P
+# a cell: regions, promoters, loops between them, and gene records pointing to promoters by row
+cre = gb.Loci.from_records([("chr1", 100, 200), ("chr1", 5000, 5100), ("chr1", 9000, 9100)])
+promoters = gb.Loci.from_records([("chr1", 1000, 1200), ("chr1", 7000, 7200)])
+loops = gb.Pairs(gb.Loci.from_records([("chr1", 0, 500), ("chr1", 1000, 1500), ("chr1", 5000, 5500)]),
+                 [0, 1], [1, 2], {"score": np.array([2.0, 5.0])})
+cell = gb.Cell("demo", genome="hg38")
+cell["cre"] = cre
+cell["promoters"] = promoters
+cell["loops"] = loops
+cell.add("genes", {"gene_name": np.array(["A", "B"], object), "tss": np.array([0, 1])}, key="gene_name")
+cell.relate("cre", "promoters", by="loops")
+cell.relate("genes", "promoters", rows="tss")
 
-# graph: components of a small contact graph on graph-tool
-A = gb.Architecture.from_edges(a, [0], [1])
-assert A.n_links == 1 and len(A.components()) == len(a)
+assert cell.genes["A"].to("promoters").to("cre").rows().tolist() == [0, 1]
+per_gene = cell.genes.to("promoters").to("cre").sum("loops.score").collect()
+assert per_gene["loops_score"].tolist() == [7.0, 0.0], per_gene
+assert cell.cre.lacking("promoters").rows().tolist() == [2]
+print("genomeblocks", gb.__version__, "ok")

@@ -1,7 +1,6 @@
 # The development environment of genomeblocks 3: every required library, the
 # optional converter targets and what the test suite uses, from conda-forge and
-# bioconda. graph-tool has no pip distribution, so conda is the way to get a
-# complete install; lightmotif is on PyPI only and comes in with pip.
+# bioconda.
 #
 #   conda env create -f environment.yml && conda activate genomeblocks
 name: genomeblocks
@@ -17,21 +16,14 @@ dependencies:
   - pyarrow
   - narwhals
   - scipy
-  - matplotlib
-  - tqdm
   - polars>=1.44
-  - pybigtools>=0.3.0   # bigWig reading and writing
-  - cooler              # .cool / .mcool matrices
-  - graph-tool          # graph algorithms on an Architecture
-  # optional: BAM pileups, motif logos, converter targets
-  - pysam
-  - logomaker
+  - pybigtools>=0.3.0   # bigWig signal
+  # optional converter targets
   - anndata
-  - xarray
   - pyliftover
-  # tests: frames and motif objects of other libraries handed to the readers, and the table protocols
+  # tests: frames of other libraries handed to the readers, and the table protocols
   - pytest
-  - biopython
+  - pysam
   - bioframe
   - pyranges
   - pybedtools
@@ -41,5 +33,4 @@ dependencies:
   - plotly
   - altair
   - pip:
-      - lightmotif>=0.10.1   # motif scanning (PyPI only)
       - -e .

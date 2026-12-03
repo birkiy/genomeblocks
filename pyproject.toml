@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "genomeblocks"
 version = "3.0.0"
-description = "Fluent building blocks for regulatory genomics, as columnar tables."
+description = "A relational model for regulatory genomic data."
 readme = "README.md"
 requires-python = ">=3.10"
 license = {text = "MIT License"}
@@ -23,25 +23,17 @@ classifiers = [
     "Programming Language :: Python :: 3.13",
     "Topic :: Scientific/Engineering :: Bio-Informatics"
 ]
-# One engine per family, every one required. Heavy modules are imported
-# lazily, so `import genomeblocks` stays light.
+# Every requirement is on PyPI and on conda. Heavy modules are imported lazily,
+# so `import genomeblocks` stays light.
 dependencies = [
     "numpy",
     "pandas>=2.0",
     "pyarrow",
     "narwhals>=1.0",
     "scipy",
-    "matplotlib",
-    "tqdm",
-    "polars>=1.44",            # readers tested on 1.44 and on 2.x
-    "pybigtools>=0.3.0",       # fillna interface; rewritten binned summaries
-    "cooler",
-    "lightmotif>=0.10.1",      # scanner fixes
+    "polars>=1.44",            # file readers; tested on 1.44 and on 2.x
+    "pybigtools>=0.3.0",       # bigWig signal (the fillna interface)
 ]
-# NOTE: graph-tool (the graph engine) is required too but has no pip
-# distribution: install it from conda-forge (`conda install -c conda-forge
-# graph-tool`; no Windows build). Install genomeblocks with conda
-# (conda-forge + bioconda) to get every requirement.
 
 [project.urls]
 Homepage = "https://birkiy.github.io/genomeblocks/"
@@ -50,16 +42,13 @@ Repository = "https://github.com/birkiy/genomeblocks"
 Issues = "https://github.com/birkiy/genomeblocks/issues"
 
 [project.optional-dependencies]
-bam = ["pysam"]                         # BAM pileups (genomeblocks.bam, BAM tracks of the browser)
-viz = ["logomaker"]                     # motif logos (genomeblocks.motifs_draw)
 interop = [                             # optional converter targets
-    "anndata",                          # Loci.from_anndata, Expression.from_anndata, cube_to_anndata
-    "xarray",                           # cube_to_xarray
+    "anndata",                          # Loci.from_anndata
     "pyliftover",                       # Loci.liftover
 ]
-test = ["pytest", "pysam", "logomaker", "anndata", "xarray", "pyliftover", "bioframe", "pyranges", "pybedtools",
-        "duckdb", "seaborn", "plotly", "altair", "biopython"]
-all = ["genomeblocks[bam,viz,interop]"]
+test = ["pytest", "anndata", "pyliftover", "bioframe", "pyranges", "pybedtools", "duckdb", "seaborn", "plotly",
+        "altair", "pysam"]
+all = ["genomeblocks[interop]"]
 
 [tool.setuptools.packages.find]
 include = ["genomeblocks*"]

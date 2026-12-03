@@ -5,26 +5,18 @@
 the bioinformatics dependencies (`cooler`, `pybigtools`) live there, everything
 else on conda-forge.
 
-## Dependencies (checked 2026-11-23)
+## Dependencies
 
 | run dependency | channel |
 | --- | --- |
-| numpy, pandas >=2, pyarrow, narwhals, scipy, matplotlib-base, tqdm, polars | conda-forge |
-| graph-tool (graph algorithms on an `Architecture`) | conda-forge |
-| cooler, pybigtools >=0.3.0 | bioconda |
-| **lightmotif >=0.10.1** (motif scanning) | **PyPI only** |
+| numpy, pandas >=2, pyarrow, narwhals, scipy, polars | conda-forge |
+| pybigtools >=0.3.0 | bioconda |
 
-**lightmotif blocks the submission.** Version 3 has one engine per family, and the
-motif engine is lightmotif, which has no conda package on conda-forge or
-Bioconda (checked 2026-11-23). Bioconda builds only from conda channels, so the
-recipe cannot be merged there until lightmotif is packaged for conda (it is a
-Rust extension built with maturin; its wheels on PyPI cover Linux and macOS).
-Until then a complete install is a conda environment for the conda-only
-libraries plus pip for lightmotif and genomeblocks itself, which is what
-`environment.yml` at the top of the repository does.
+Every run dependency has a conda package, so nothing blocks the submission.
+Version 3 dropped lightmotif, which is on PyPI only and blocked the earlier
+recipe, along with graph-tool, cooler, matplotlib and tqdm.
 
-Optional libraries users can add from conda: `pysam` (BAM pileups),
-`logomaker` (motif logos), `anndata`, `xarray`, `pyliftover`.
+Optional libraries users can add from conda are `anndata` and `pyliftover`.
 
 ## Verifying locally
 
@@ -34,9 +26,8 @@ conda-recipe/build-local.sh /path/to/output     # needs conda-build on PATH
 
 builds the recipe from this checkout (the release recipe with its source
 pointed here) using only `conda-forge` and `bioconda`, the way Bioconda's CI
-will. It can pass only once lightmotif resolves from those channels. The
-package test imports genomeblocks, runs interval set algebra, scans a planted
-motif with a score and with a p-value cutoff, and builds a small contact graph.
+will. The package test imports genomeblocks, runs interval set algebra, builds
+a small `Cell` and runs three chains over it.
 
 ## From a release to Bioconda
 
@@ -66,8 +57,4 @@ motif with a score and with a p-value cutoff, and builds a small contact graph.
 
 ## pip, for comparison
 
-`pip install genomeblocks` installs every requirement except graph-tool, which
-has no pip distribution: `Architecture`'s graph methods (`graph`, `components`,
-`pagerank`, `draw`) need it from conda-forge
-(`conda install -c conda-forge graph-tool`). Everything else works after a
-plain pip install.
+`pip install genomeblocks` installs every requirement. Nothing needs conda.

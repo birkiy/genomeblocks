@@ -2,7 +2,7 @@ name: Tests
 
 on:
   push:
-    branches: [main, redesign]
+    branches: [main]
     paths-ignore:
       - "docs/**"
       - "**.md"
@@ -26,8 +26,8 @@ jobs:
         python-version: ["3.10", "3.12"]
     steps:
       - uses: actions/checkout@v4
-      # graph-tool is required and has no pip distribution, so the environment comes from conda.
-      # It is built fresh on every run (no cache), so each run meets the newest release of every library.
+      # The conda environment of the repository, built fresh on every run (no cache), so each run
+      # meets the newest release of every library.
       - uses: mamba-org/setup-micromamba@v2
         with:
           environment-file: environment.yml
@@ -35,12 +35,12 @@ jobs:
           cache-environment: false
       - name: Versions
         run: |
-          python -c "import importlib.metadata as m; print(*(k + ' ' + m.version(k) for k in ('numpy', 'pandas', 'polars', 'pyarrow', 'scipy', 'narwhals', 'pybigtools', 'cooler', 'lightmotif')), sep=', ')"
+          python -c "import importlib.metadata as m; print(*(k + ' ' + m.version(k) for k in ('numpy', 'pandas', 'polars', 'pyarrow', 'scipy', 'narwhals', 'pybigtools')), sep=', ')"
       - name: Test
         run: pytest -q
 
-  # The newest Python. Bioconda's cooler has no build for it yet, so only Python, graph-tool and
-  # bedtools come from conda and every library comes from PyPI: also the install path of pip users.
+  # The newest Python, with every library from PyPI: the install path of pip users. Only Python
+  # and bedtools (for pybedtools in the tests) come from conda.
   pytest-pip:
     runs-on: ubuntu-latest
     defaults:
@@ -54,7 +54,6 @@ jobs:
           create-args: >-
             -c conda-forge -c bioconda
             python=3.13
-            graph-tool
             bedtools
             pip
           cache-environment: false
