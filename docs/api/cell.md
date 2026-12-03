@@ -61,7 +61,7 @@ cell.measure("cre", "h3k27ac", stat="mean")
 | `cell.data(name)` | The stored object. |
 | `cell.blocks` | `{name: kind}` in the order added. |
 | `cell.column(block, name, values)` | Add or replace a column of a block (one value per row). The column is kept in the cell; the stored object is not changed. |
-| `cell.measure(block, signal, *, stat="mean", name=None)` | Summarise a signal block over every row of an interval block, as a column named after the signal block. `stat` is a statistic of the bigWig handle (`mean`, `min`, `max`, `sum`, `std`, `coverage`) over the bases of the row; rows without data get NaN. A file that shares no chromosome name with the block raises `ValueError`. |
+| `cell.measure(block, signal, *, stat="mean", name=None)` | Summarise a signal block over every row of an interval block, as a column named after the signal block. `stat` is a statistic of the bigWig handle (`mean`, `min`, `max`, `sum`, `std`, `coverage`) over the bases of the row; rows without data get NaN. A file whose chromosomes are named in another style raises `ValueError` naming `Loci.rename_chroms`, and so does a file that shares no chromosome with the block. Rows on chromosomes the file lacks get NaN, with one `UserWarning` that counts them. |
 
 ### Relations
 
