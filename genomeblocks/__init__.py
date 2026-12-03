@@ -36,11 +36,6 @@ _EXPORTS: Dict[str, tuple] = {
     # readers
     "read_fasta": (".backends.fasta", "read_fasta"),
     "load_motifs": (".backends.motifs", "load_motifs"),
-    # analysis helpers
-    "fithichip": (".loops", "fithichip"),
-    "maps": (".loops", "maps"),
-    "mustache": (".loops", "mustache"),
-    "hiccups": (".loops", "hiccups"),
     # viewers
     "browser": (".browserview", "browser"),
     "View": (".view", "View"),
