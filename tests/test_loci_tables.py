@@ -405,12 +405,15 @@ def test_make_keep_true_names_bed6_columns(tmp_path):
     assert L.columns == ["chrom", "start", "end", "strand", "name", "score"]
 
 
-def test_make_keep_list_ignores_strand_and_unknown_names(tmp_path):
+def test_make_keep_list_takes_strand_as_read_and_raises_on_unknown_names(tmp_path):
     p = _write(tmp_path / "peaks.bed", BED)
-    L = Loci.make(p, keep=["score", "strand", "nope"], sort=False)
+    L = Loci.make(p, keep=["score", "strand"], sort=False)         # strand is in the table anyway
     assert list(L.cols) == ["score"]
     assert L.columns.count("strand") == 1
     assert L.strand.tolist() == ["+", "-", ".", "."]
+    with pytest.raises(ValueError, match=r"peaks\.bed: keep= names 'nope', not a column this file can keep; "
+                                         r"it has 'name', 'score' \(chrom, start, end and strand are always read\)"):
+        Loci.make(p, keep=["score", "strand", "nope"], sort=False)
 
 
 NARROWPEAK = (
@@ -544,7 +547,10 @@ def test_from_frame_keeps_frame_order_strand_codes_and_columns():
 def test_from_frame_keep_rules():
     df = _frame()
     assert list(Loci.from_frame(df, keep=False).cols) == []
-    assert list(Loci.from_frame(df, keep=["label", "missing"]).cols) == ["label"]
+    assert list(Loci.from_frame(df, keep=["label"]).cols) == ["label"]
+    assert list(Loci.from_frame(df, keep="label").cols) == ["label"]
+    with pytest.raises(ValueError, match="keep= names 'missing', not a column of the table; it has "):
+        Loci.from_frame(df, keep=["label", "missing"])
 
 
 def test_from_pandas_is_from_frame():

@@ -120,11 +120,12 @@ Every reader takes `genome=` (names are added to that `Genome`) and, except
 For a BED-like file, `make` always reads coordinates and strand (column 6 when present).
 `keep=True` also keeps the other columns under their BED / narrowPeak / BED12
 names (`name`, `score`, `signalValue`, `pValue`, `qValue`, `peak`, ...); a
-list keeps the named columns. A mapping keeps its keys and names each column
-by its value, as in `keep={"signalValue": "signal"}`. It raises `ValueError`
-naming the column for a key that is not a column of the file, for a new name
-given to two columns and for a new name that is `chrom`, `start`, `end` or
-`strand`. `score`, `signalValue`, `pValue` and `qValue`
+list keeps the named columns, and a string keeps the one column of that name.
+A mapping keeps its keys and names each column by its value, as in
+`keep={"signalValue": "signal"}`. A name that is not a column of the file
+raises `ValueError` listing the columns the file can keep. A mapping also
+raises for a new name given to two columns and for a new name that is
+`chrom`, `start`, `end` or `strand`. `score`, `signalValue`, `pValue` and `qValue`
 are float, `peak`, `thickStart`, `thickEnd` and `blockCount` are int, and the
 other kept columns are strings. Leading blank lines and lines starting with
 `#`, `track` or `browser` are skipped. A column-name header line is not:
@@ -136,6 +137,8 @@ Loci.make("peaks.bed", keep=["name"]).columns
 # -> ['chrom', 'start', 'end', 'strand', 'name']
 Loci.make("peaks.bed", keep={"name": "peak_id"}).columns
 # -> ['chrom', 'start', 'end', 'strand', 'peak_id']
+Loci.make("peaks.bed", keep=["name", "signalValue"])
+# -> ValueError: peaks.bed: keep= names 'signalValue', not a column this file can keep; it has 'name', 'score' (chrom, start, end and strand are always read)
 Loci.make("peaks.bed", sort=False).is_sorted, Loci.make("peaks.bed").is_sorted
 # -> (True, True)
 Loci.make("genes.gtf")

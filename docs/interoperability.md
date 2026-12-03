@@ -86,9 +86,10 @@ L.to_polars().shape  # -> (3, 6)   the same rows, chrom and strand as categorica
 Every reader takes `genome=` (to code chromosomes on a shared `Genome`) and,
 except `tile` / `tile_genome`, `on_duplicate=` (`"raise"`, the default, or
 `"first"` to keep the first row of a repeated interval). `keep=True` (the
-default of the frame readers) keeps every other column; a list keeps those;
+default of the frame readers) keeps every other column; a list keeps those and a string keeps one;
 a mapping keeps its keys under the names given as values;
-`keep=False` keeps only the coordinates.
+`keep=False` keeps only the coordinates. A name the file or the table does
+not have raises `ValueError`.
 
 ```python
 import polars as pl, pyarrow as pa

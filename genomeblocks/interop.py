@@ -155,11 +155,11 @@ def loci_from_frame(df, chrom=None, start=None, end=None, strand=None, *, keep=T
     End, strand / Strand), or given with ``chrom=``, ``start=``, ``end=``,
     ``strand=``. A frame without such names but with a text column and two
     integer columns first (``read_csv(header=None)`` on a BED) is read by
-    position. ``keep=True`` keeps every other column (a list keeps those). A
-    mapping keeps its keys and names each column by its value
-    (``keep={"signalValue": "signal"}``): a key that is not a column of the
-    table, a new name given twice and a new name that is ``chrom``, ``start``,
-    ``end`` or ``strand`` raise.
+    position. ``keep=True`` keeps every other column (a list keeps those, a
+    string keeps the one column of that name). A mapping keeps its keys and
+    names each column by its value (``keep={"signalValue": "signal"}``). A
+    name that is not a column of the table raises, and so do a new name given
+    twice and a new name that is ``chrom``, ``start``, ``end`` or ``strand``.
     A repeated interval raises unless ``on_duplicate='first'``."""
     import narwhals as nw
     from .backends.tables import keep_names
@@ -196,11 +196,11 @@ def loci_from_frame(df, chrom=None, start=None, end=None, strand=None, *, keep=T
     if keep is True:
         extra = [k for k in cols if k not in used]
     else:
-        lost = [k for k in new if k not in cols]
-        if lost:                                       # a mapping names what it renames: nothing is dropped
+        lost = [k for k in keep if k not in cols]
+        if lost:                                       # a name is kept or it raises: nothing is dropped
             raise ValueError(f"keep= names {', '.join(map(repr, lost))}, not "
                              f"{'a column' if len(lost) == 1 else 'columns'} of the table; it has {cols}")
-        extra = [k for k in keep if k in cols]
+        extra = list(keep)
     codes = _encode(g, _col(f, c).astype(object), stacklevel=5) if len(f) else np.zeros(0, np.int32)
     return Loci(codes, _col(f, s).astype(np.int64), _col(f, e).astype(np.int64),
                 _strand_codes(_col(f, d), numeric=True) if d is not None else None,
@@ -244,7 +244,7 @@ def loci_from_anndata(adata, axis: str = "var", *, genome: Optional[Genome] = No
     from .backends.tables import keep_names
     from .loci import _CORE_NAMES
     keep, new = keep_names(keep, fixed=_CORE_NAMES)
-    lost = [k for k in new if k not in cols]
+    lost = [] if keep is True else [k for k in keep if k not in cols]
     if lost:
         raise ValueError(f"keep= names {', '.join(map(repr, lost))}, not "
                          f"{'a column' if len(lost) == 1 else 'columns'} of .{axis}; it has {cols}")

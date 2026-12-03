@@ -191,9 +191,10 @@ class Loci(TableMixin):
 
         Coordinates and strand are always read. ``keep=True`` also keeps the other columns under
         their usual names (name, score, signalValue, pValue, qValue, peak for narrowPeak); a list
-        keeps just those. A mapping keeps its keys and names each column by its value
-        (``keep={"signalValue": "signal"}``): a key that is not a column of the file, a new name
-        given twice and a new name that is ``chrom``, ``start``, ``end`` or ``strand`` raise.
+        keeps just those, and a string keeps the one column of that name. A mapping keeps its keys
+        and names each column by its value (``keep={"signalValue": "signal"}``). A name that is not
+        a column the file can keep raises, and so do a new name given twice and a new name that is
+        ``chrom``, ``start``, ``end`` or ``strand``.
         Rows are sorted into genome order unless ``sort=False``. A repeated
         interval raises unless ``on_duplicate='first'`` (keep the first row of each, in file order).
 
@@ -234,8 +235,8 @@ class Loci(TableMixin):
             wanted = [i for i in range(3, ncol) if i != strand]
         elif keep:
             can = [names[i] for i in range(3, ncol) if i != strand]
-            lost = [k for k in new if k not in can]
-            if lost:                                   # a mapping names what it renames: nothing is dropped
+            lost = [k for k in keep if k not in can and (new or k not in _CORE_NAMES)]
+            if lost:                                   # a name is kept or it raises: nothing is dropped
                 raise ValueError(f"{filename}: keep= names {', '.join(map(repr, lost))}, not "
                                  f"{'a column' if len(lost) == 1 else 'columns'} this file can keep; it has "
                                  f"{', '.join(map(repr, can)) or 'none'} (chrom, start, end and strand are "
@@ -272,8 +273,9 @@ class Loci(TableMixin):
         """From any table: pandas, polars (eager or lazy), pyarrow, or bioframe / pyranges frames.
         Columns are found by name (chrom / chromosome / Chromosome / seqnames / chr, start / Start /
         chromStart, end / End / chromEnd, strand / Strand) or else taken as the first three.
-        ``keep=True`` keeps the other columns (a list keeps those, and a mapping keeps its keys
-        under the names given as values). Row order is kept."""
+        ``keep=True`` keeps the other columns (a list keeps those, a string keeps one, and a mapping
+        keeps its keys under the names given as values). A name the table lacks raises. Row order
+        is kept."""
         from . import interop
         return interop.loci_from_frame(df, chrom, start, end, strand, keep=keep, genome=genome,
                                        on_duplicate=on_duplicate)

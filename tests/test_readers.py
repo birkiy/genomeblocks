@@ -289,3 +289,67 @@ def test_from_anndata_and_from_bedtool_keep_as_a_mapping(peaks):
     pybedtools = pytest.importorskip("pybedtools")
     L = gb.Loci.from_bedtool(pybedtools.BedTool(peaks), keep={"signalValue": "signal"})
     assert list(L.cols) == ["signal"] and L["signal"].tolist() == [12.5, 30.0, 2.5]
+
+
+# ── a name that is absent raises, and a string is one column ────────────────
+
+def test_a_list_raises_on_a_name_the_file_lacks(peaks, vcf, tmp_path):
+    with pytest.raises(ValueError, match=r"atac\.narrowPeak: keep= names 'nope', not a column this file can keep; "
+                                         r"it has 'name', 'score', 'signalValue', 'pValue', 'qValue', 'peak' "
+                                         r"\(chrom, start, end and strand are always read\)"):
+        gb.Loci.make(peaks, keep=["signalValue", "nope"])
+    with pytest.raises(ValueError, match="keep= names 'a', 'b', not columns this file can keep"):
+        gb.Loci.make(peaks, keep=["a", "name", "b"])
+    g = tmp_path / "cpgs.bedGraph"
+    g.write_text("chr1\t0\t1\t0.25\nchr1\t5\t6\t0.75\n")
+    with pytest.raises(ValueError, match=r"cpgs\.bedGraph: keep= names 'score', not a column this file can keep; "
+                                         r"it has 'value'"):
+        gb.Loci.make(str(g), keep=["score"])
+    three = tmp_path / "three.bed"
+    three.write_text("chr1\t0\t5\n")
+    with pytest.raises(ValueError, match=r"three\.bed: keep= names 'name', not a column this file can keep; it has none"):
+        gb.Loci.make(str(three), keep=["name"])
+    with pytest.raises(ValueError, match="no record has the INFO key 'nope'"):
+        gb.Loci.make(vcf, keep=["id", "nope"])
+    # a coordinate or the strand in a list is in the table anyway, as before
+    L = gb.Loci.make(peaks, keep=["chrom", "strand", "name"])
+    assert list(L.cols) == ["name"] and L.columns == ["chrom", "start", "end", "strand", "name"]
+    assert dict(gb.Loci.make(str(three), keep=["strand"]).cols) == {}
+    # a list of names the file has reads as it did
+    assert list(gb.Loci.make(peaks, keep=["peak", "name"]).cols) == ["peak", "name"]
+    assert list(gb.Loci.make(peaks, keep=("name",)).cols) == ["name"] and dict(gb.Loci.make(peaks, keep=[]).cols) == {}
+
+
+def test_a_string_keeps_the_one_column_of_that_name(peaks, vcf):
+    L = gb.Loci.make(peaks, keep="signalValue")
+    assert list(L.cols) == ["signalValue"] and L["signalValue"].tolist() == [12.5, 30.0, 2.5]
+    assert gb.Loci.make(peaks, keep="name").equals(gb.Loci.make(peaks, keep=["name"]), cols=True)
+    V = gb.Loci.make(vcf, keep="P")
+    assert list(V.cols) == ["P"] and V.equals(gb.Loci.make(vcf, keep=["P"]), cols=True)
+    from genomeblocks.backends.tables import read_vcf
+    assert list(read_vcf(vcf, "id")[2]) == ["id"]
+    with pytest.raises(ValueError, match="keep= names 'signal', not a column this file can keep"):
+        gb.Loci.make(peaks, keep="signal")
+    with pytest.raises(ValueError, match="no record has the INFO key 'pvalue'"):
+        gb.Loci.make(vcf, keep="pvalue")
+
+
+def test_the_converters_raise_on_an_absent_name_too(peaks):
+    import pandas as pd
+    df = pd.DataFrame({"chrom": ["chr1", "chr1"], "start": [0, 10], "end": [5, 20], "gc": [0.4, 0.6]})
+    assert list(gb.Loci.from_frame(df, keep="gc").cols) == ["gc"]
+    with pytest.raises(ValueError, match=r"keep= names 'nope', not a column of the table; it has \['chrom', 'start', "
+                                         r"'end', 'gc'\]"):
+        gb.Loci.from_frame(df, keep=["gc", "nope"])
+    with pytest.raises(ValueError, match="keep= names 'g', not a column of the table"):
+        gb.Loci.from_polars(__import__("polars").from_pandas(df), keep="g")
+    anndata = pytest.importorskip("anndata")
+    var = pd.DataFrame({"gc": [0.4, 0.6]}, index=["chr1:100-200", "chr1:300-450"])
+    adata = anndata.AnnData(np.zeros((1, 2)), var=var)
+    assert gb.Loci.from_anndata(adata, keep="gc")["gc"].tolist() == [0.4, 0.6]
+    with pytest.raises(ValueError, match=r"keep= names 'nope', not a column of \.var; it has \['gc'\]"):
+        gb.Loci.from_anndata(adata, keep=["gc", "nope"])
+    pybedtools = pytest.importorskip("pybedtools")
+    with pytest.raises(ValueError, match="keep= names 'nope', not a column this file can keep"):
+        gb.Loci.from_bedtool(pybedtools.BedTool(peaks), keep=["name", "nope"])
+    assert list(gb.Loci.from_bedtool(pybedtools.BedTool(peaks), keep="name").cols) == ["name"]

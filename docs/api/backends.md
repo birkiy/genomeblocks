@@ -337,7 +337,8 @@ path and builds the one-base rows `start = pos - 1`, `end = pos`. The `#`
 header lines are skipped, and the `##INFO` lines give the INFO keys their
 types.
 
-`keep=False` reads positions only. A list names the columns to keep. They are
+`keep=False` reads positions only. A list names the columns to keep, and a
+string names one. They are
 `id`, `ref`, `alt`, `qual` and `filter` in lower case, and INFO keys spelled
 as in the file. `keep=True` keeps the five fixed columns and every INFO key
 the header declares, or every key the records use when it declares none. A

@@ -111,11 +111,13 @@ atac.columns
 # -> ['chrom', 'start', 'end', 'strand', 'signal', 'summit']
 ```
 
-A mapping given as `keep=` keeps its keys and names each column by its value, so a column is renamed as the file is read. It raises `ValueError` naming the column when a key is not a column of the file, when two columns get the same new name, or when a new name is `chrom`, `start`, `end` or `strand`.
+A mapping given as `keep=` keeps its keys and names each column by its value, so a column is renamed as the file is read. A string keeps the one column of that name, so `keep="name"` reads like `keep=["name"]`.
+
+A name the file does not have raises `ValueError` and lists the columns the file can keep. Nothing is dropped silently, in a list, a string or a mapping. A mapping also raises when two columns get the same new name, or when a new name is `chrom`, `start`, `end` or `strand`.
 
 | arg | default | meaning |
 |---|---|---|
-| `keep` | `False` | `True` keeps every standard column under its usual name (`name`, `score`, `signalValue`, `pValue`, `qValue`, `peak` for narrowPeak; `thickStart` ... `blockStarts` for BED12; `value` for bedGraph; `col11` ... beyond); a list keeps those. For a VCF see [below](#bedgraph-and-vcf). |
+| `keep` | `False` | `True` keeps every standard column under its usual name (`name`, `score`, `signalValue`, `pValue`, `qValue`, `peak` for narrowPeak; `thickStart` ... `blockStarts` for BED12; `value` for bedGraph; `col11` ... beyond); a list keeps those, a string keeps one and a mapping renames the ones it keeps. A name the file lacks raises `ValueError`. For a VCF see [below](#bedgraph-and-vcf). |
 | `sort` | `True` | sort into genome order (natural chromosome order, then start, end, strand) |
 | `genome` | `None` | a `Genome` to code chromosomes on (shared with other tables) |
 | `on_duplicate` | `"raise"` | a repeated interval raises `ValueError`; `"first"` keeps the first row of each interval |

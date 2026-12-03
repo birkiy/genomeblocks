@@ -114,16 +114,19 @@ def read_columns(path, columns: Sequence[int], *, ints: Sequence[int] = (),
 def keep_names(keep, where: str = "", fixed: Sequence[str] = ()):
     """``keep=`` of a reader as ``(names, new)``.
 
-    ``names`` is True (every column) or the list of the columns to keep. ``new`` maps a kept column
-    to the name it gets: the mapping given as ``keep``, and empty for True, False or a list. A new
-    name must be a non-empty string, must not be one of ``fixed`` (the columns the reader always
-    produces) and is given to one column only; anything else raises ``ValueError`` naming the
-    column. ``where`` starts the message (``"peaks.bed: "``)."""
+    ``names`` is True (every column) or the list of the columns to keep: a string is the one column
+    of that name. ``new`` maps a kept column to the name it gets: the mapping given as ``keep``,
+    and empty for True, False, a string or a list. A new name must be a non-empty string, must not
+    be one of ``fixed`` (the columns the reader always produces) and is given to one column only;
+    anything else raises ``ValueError`` naming the column. ``where`` starts the message
+    (``"peaks.bed: "``)."""
     from collections.abc import Mapping
     if keep is True:
         return True, {}
     if keep is None or keep is False:
         return [], {}
+    if isinstance(keep, str):
+        return [keep], {}
     if not isinstance(keep, Mapping):
         return list(keep), {}
     new, owner = {}, {}
@@ -173,8 +176,9 @@ def read_vcf(path, keep=False):
     """The records of a VCF (``.gz`` / ``.bgz`` too) as ``(chrom, pos, cols)``: chromosome names
     (object), 1-based POS (int64) and the kept columns as a dict of numpy arrays.
 
-    ``keep=False`` reads positions only; a list names what to keep: ``id``, ``ref``, ``alt``,
-    ``qual``, ``filter`` (the fixed columns, lower case) and INFO keys spelled as in the file;
+    ``keep=False`` reads positions only; a list names what to keep (a string names one column):
+    ``id``, ``ref``, ``alt``, ``qual``, ``filter`` (the fixed columns, lower case) and INFO keys
+    spelled as in the file;
     ``keep=True`` keeps the five fixed columns and every INFO key the header declares (the keys of
     the records when it declares none). A mapping keeps its keys and names each column by its
     value (``keep={"id": "rsid", "P": "pvalue"}``).
