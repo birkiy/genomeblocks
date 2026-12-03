@@ -56,7 +56,7 @@ which build `anchors` for you.
 |---|---|---|
 | `P.anchors` | `Loci` | The distinct anchor intervals `(chrom, start, end, strand)`, in genome order. An anchor shared by several loops is one row. Two anchors with the same coordinates and different strands are two rows. |
 | `P.a`, `P.b` | read-only `int64` arrays | Row in `P.anchors` of each loop's first / second anchor. |
-| `P.cols` | `Props` of read-only arrays | Loop columns: `name`, `score`, `col11`, ... Add or replace a column with `P.cols[name] = arr`; writing into an array raises. |
+| `P.cols` | `Props` of read-only arrays | Loop columns: `name`, `score`, `col11`, ... Add or replace a column with `P.cols[name] = arr`; writing into an array raises. A `Pairs` that is a block of a `Cell` adds a column and refuses to replace one (`ValueError`). Replace it with `cell.column(block, name, values, overwrite=True)`. |
 | `P.filename`, `P.meta` | `str` or `None`, `dict` | The source path from `make`; read notes (`meta["truncated"]`). |
 
 `anchors`, `a` and `b` cannot be reassigned and the arrays are read-only, so

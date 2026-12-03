@@ -207,6 +207,14 @@ class _Block:
         if not overwrite and name in self.columns():
             raise ValueError(_taken(name, f"block {self.name!r}"))
 
+    def hold(self, cell: str) -> None:
+        """From here on the table refuses to replace or remove one of its columns in place:
+        chains rest on them, and :meth:`Cell.column` is where a column is replaced."""
+        cols = {"records": self.data, "pairs": getattr(self.data, "cols", None)}.get(
+            self.kind, getattr(self.data, "_cols", None))
+        if isinstance(cols, Props):
+            cols._hold(self.name, cell)
+
     def frame(self, rows: np.ndarray, more: Optional[dict] = None):
         """The given rows as a DataFrame: ``row``, the block's columns, then ``more``."""
         import pandas as pd
@@ -426,10 +434,16 @@ class Cell:
         if self.genome is not None and named is not None and str(named) != str(self.genome):
             raise ValueError(f"block {name!r} is on genome {named!r}; cell {self.name!r} is on {self.genome!r}")
         self._blocks[name] = block
+        block.hold(self.name)
         return self
 
     def __setitem__(self, name: str, data):
         self.add(name, data)
+
+    def __setstate__(self, state):
+        self.__dict__.update(state)
+        for block in self._blocks.values():        # a cell read back holds its tables again
+            block.hold(self.name)
 
     def _name_of(self, loci: Loci) -> Optional[str]:
         """The block that holds this very table, or None."""

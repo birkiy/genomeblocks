@@ -241,9 +241,13 @@ except ValueError as error:
     print(error)
 # -> assignment destination is read-only
 
-cre["signalValue"] = cre["signalValue"] * 2      # replace the column
-cre["signalValue"]                               # -> array([24., 50., 80., 36., 12., 18.])
+peaks = cre.copy()                                   # a copy shares the arrays
+peaks["signalValue"] = peaks["signalValue"] * 2      # replace the column
+peaks["signalValue"]                                 # -> array([24., 50., 80., 36., 12., 18.])
+cre["signalValue"]                                   # -> array([12., 25., 40., 18.,  6.,  9.])
 ```
+
+A table that is a block of a cell keeps the columns it has, because chains were chosen on them. A new column can still be added to it. An existing column is replaced through the cell, with `cell.column("cre", "signalValue", values, overwrite=True)`, or on a copy as above.
 
 ### Tables leave as frames
 

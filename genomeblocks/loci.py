@@ -24,7 +24,7 @@ from typing import Dict, Optional
 import numpy as np
 
 from . import _intervals as K
-from ._props import Props, freeze, own
+from ._props import Props, freeze, held_error, own
 from ._table import TableMixin
 from .genome import Genome, _check_names, _factorize, read_sizes
 from .locus import Locus
@@ -179,6 +179,8 @@ class Loci(TableMixin):
 
     @cols.setter
     def cols(self, mapping):
+        if self._cols._held is not None:
+            raise held_error(self._cols._held)
         self._cols = _columns(mapping, len(self._starts))
 
     # ── construction ──────────────────────────────────────────────────────

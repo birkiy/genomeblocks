@@ -118,6 +118,8 @@ cell.column("cre", "width", cre.lengths, overwrite=True)
 
 A chain written before the replacement keeps its rows. They were chosen on the old values, and its table now shows the new ones. `cell.measure` follows the same rule and checks the name before it reads a file.
 
+The stored table follows the same rule. Once `cre` is a block, `cre["signalValue"] = values` raises and names `cell.column("cre", "signalValue", values, overwrite=True)`. A new column can still be added to the table, and `cre.copy()` gives a table that is free of the cell.
+
 The columns live in the cell. The stored `Loci` is not changed. `stat` is `mean`, `min`, `max`, `sum`, `std` or `coverage` over the bases of each row, and a row without data gets NaN. Several bigWig paths in one signal block are averaged.
 
 ---

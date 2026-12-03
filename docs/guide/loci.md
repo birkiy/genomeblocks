@@ -302,7 +302,9 @@ peaks[["chr2:500-600(+)", "chr1:900-1100(+)"]].to_records()
 ```
 
 `L['name'] = values` adds or replaces a column: one value per row, or a scalar
-broadcast to every row. The arrays a table holds are read-only, so compute a
+broadcast to every row. A table that is a block of a `Cell` only adds: replace
+one of its columns with `cell.column(block, name, values, overwrite=True)`, or
+on `L.copy()`. The arrays a table holds are read-only, so compute a
 new array and assign it; writing into a column (`L['score'][0] = 1`) raises
 `ValueError: assignment destination is read-only`. Coordinates cannot be
 assigned — build a new `Loci` (with `slop`, `resize`, or from the arrays)

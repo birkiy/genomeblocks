@@ -286,7 +286,7 @@ cre.take([0, 0])
 | `L.head(n)`, `L.tail(n)` | `Loci` | First / last `n` rows. |
 | `L.describe()`, `L.summary()` | `DataFrame` | Rows, chromosomes, bases covered (merged), length quartiles, strand counts, genome-sorted flag. |
 | `L['start']`, `L['score']` | `ndarray` | A core column (`chrom` decoded, `strand` as symbols) or an extra column. `start`, `end` and the extra columns are the table's own read-only arrays. |
-| `L['score'] = values` | | Add or replace a column (one value per row, or a scalar broadcast). A core column name raises `KeyError`. |
+| `L['score'] = values` | | Add or replace a column (one value per row, or a scalar broadcast). A core column name raises `KeyError`. A table that is a block of a `Cell` adds a column and refuses to replace one (`ValueError`). Replace it with `cell.column(block, name, values, overwrite=True)`, or on `L.copy()`. |
 | `L[i]` | `LocusView` | Row `i` (negative counts from the end) as a read-only [`Locus`]({{ '/api/locus/' | relative_url }}) reading the columns. |
 | `L['chr1:900-1100(+)']` | `LocusView` | The row with that uid. |
 | `L[mask]`, `L[rows]`, `L[a:b]`, `L[[uid, ...]]` | `Loci` | A selection (`take`). |

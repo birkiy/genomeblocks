@@ -14,7 +14,7 @@ import numpy as np
 
 from .backends.tables import _first_data_line, read_text
 from .genome import Genome, _check_names
-from ._props import Props, freeze, own
+from ._props import Props, freeze, held_error, own
 from ._table import TableMixin
 from .loci import STRANDS, Loci, _need_loci, _strand_codes
 from .locus import Locus
@@ -127,6 +127,11 @@ class Pairs(TableMixin):
         if len(rows):
             raise _repeat_error(anchors, a, b, rows, "drop the repeats, or read with on_duplicate='first'")
         self._set(anchors, a, b, cols, filename, {})
+
+    def __setattr__(self, name, value):
+        if name == "cols" and getattr(self.__dict__.get("cols"), "_held", None) is not None:
+            raise held_error(self.__dict__["cols"]._held)
+        object.__setattr__(self, name, value)
 
     def _set(self, anchors, a, b, cols, filename, meta):
         self._anchors, self._a, self._b = anchors, a, b

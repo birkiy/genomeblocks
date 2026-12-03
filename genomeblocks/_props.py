@@ -38,6 +38,19 @@ def _frozen_error(keys):
                       "removed, build a new owner object instead")
 
 
+def held_error(held, keys=()):
+    """The refusal of a table that is a block of a cell: its columns are replaced through the cell."""
+    block, cell = held
+    names = ", ".join(repr(k) for k in sorted(keys, key=str))
+    what = f"column{'s' if len(keys) > 1 else ''} {names} belong{'' if len(keys) > 1 else 's'}" if keys \
+        else "these columns belong"
+    name = repr(next(iter(keys))) if len(keys) == 1 else "name"
+    return ValueError(f"{what} to block {block!r} of cell {cell!r}: a column of a block is not replaced or "
+                      f"removed in place. Replace it with cell.column({block!r}, {name}, values, overwrite=True); "
+                      f"chains written before keep their rows, which were chosen on the old values. A copy of "
+                      f"the table is free of the cell")
+
+
 def _rebuild(cls, mapping, frozen):
     """Unpickle a ``Props`` (or subclass) through its constructor."""
     return cls(mapping, frozen=frozen)
@@ -48,9 +61,12 @@ class Props(dict):
 
     Every stored value goes through ``freeze``; keys named in ``frozen`` cannot
     be rebound or removed (``ValueError``). A refused operation changes nothing.
+
+    The columns of a table that is a block of a :class:`~genomeblocks.Cell` are held:
+    a key can be added, and a key that exists cannot be rebound or removed.
     """
 
-    __slots__ = ("_frozen",)
+    __slots__ = ("_frozen", "_held")
 
     def __init__(self, mapping, *, frozen=()):
         items = dict(mapping)
@@ -61,6 +77,7 @@ class Props(dict):
             raise ValueError(f"frozen= names {names}, not a key of the mapping")
         items = {k: freeze(v) for k, v in items.items()}
         object.__setattr__(self, "_frozen", frozen)
+        object.__setattr__(self, "_held", None)
         super().__init__(items)
 
     @property
@@ -77,36 +94,46 @@ class Props(dict):
     def __setattr__(self, k, v):
         self[k] = v
 
+    def _hold(self, block: str, cell: str) -> None:
+        """Mark the mapping as the columns of ``block`` of ``cell``: its keys stay as they are."""
+        object.__setattr__(self, "_held", (block, cell))
+
+    def _free(self, keys) -> None:
+        """Raise when one of ``keys`` cannot be rebound or removed."""
+        hit = self._frozen.intersection(keys)
+        if hit:
+            raise _frozen_error(hit)
+        if self._held is not None:
+            hit = [k for k in keys if k in self]
+            if hit:
+                raise held_error(self._held, hit)
+
     def __setitem__(self, k, v):
-        if k in self._frozen:
-            raise _frozen_error([k])
+        self._free([k])
         super().__setitem__(k, freeze(v))
 
     def __delitem__(self, k):
-        if k in self._frozen:
-            raise _frozen_error([k])
+        self._free([k])
         super().__delitem__(k)
 
     def pop(self, k, *default):
-        if k in self._frozen:
-            raise _frozen_error([k])
+        self._free([k])
         return super().pop(k, *default)
 
     def popitem(self):
-        if self and next(reversed(self)) in self._frozen:
-            raise _frozen_error([next(reversed(self))])
+        if self:
+            self._free([next(reversed(self))])
         return super().popitem()
 
     def clear(self):
         if self._frozen:
             raise _frozen_error(self._frozen)
+        self._free(list(self))
         super().clear()
 
     def update(self, *args, **kwargs):
         new = dict(*args, **kwargs)
-        hit = self._frozen.intersection(new)
-        if hit:
-            raise _frozen_error(hit)
+        self._free(list(new))
         super().update({k: freeze(v) for k, v in new.items()})
 
     def __ior__(self, other):

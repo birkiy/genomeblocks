@@ -315,6 +315,52 @@ def test_replacing_a_column_is_explicit(cell, bw_path):
         cell.measure("cre", "gone")
 
 
+def test_the_table_of_a_block_keeps_its_columns(cell):
+    import copy, pickle
+    snps, loops, genes = cell.data("snps"), cell.data("loops"), cell.data("genes")
+    lead = cell.snps.where("p < 1e-8")
+    says = r"column 'p' belongs to block 'snps' of cell 'toy': .* cell\.column\('snps', 'p', values, overwrite=True\)"
+    for change in (lambda: snps.__setitem__("p", np.ones(4)), lambda: snps.cols.__setitem__("p", np.ones(4)),
+                   lambda: setattr(snps.cols, "p", np.ones(4)), lambda: snps.cols.update(p=np.ones(4), q=np.ones(4)),
+                   lambda: snps.cols.__delitem__("p"), lambda: snps.cols.pop("p"), lambda: snps.cols.popitem()):
+        with pytest.raises(ValueError, match=says):
+            change()
+    with pytest.raises(ValueError, match="columns 'id', 'p' belong to block 'snps'"):
+        snps.cols.clear()
+    with pytest.raises(ValueError, match="these columns belong to block 'snps' of cell 'toy'"):
+        snps.cols = {}
+    with pytest.raises(ValueError, match="column 'score' belongs to block 'loops'"):
+        loops.cols["score"] = np.zeros(5)
+    with pytest.raises(ValueError, match="these columns belong to block 'loops'"):
+        loops.cols = Props({})
+    with pytest.raises(ValueError, match="column 'tpm' belongs to block 'genes'"):
+        genes["tpm"] = np.zeros(3)
+    # a refused change changes nothing
+    assert list(snps.cols) == ["id", "p"] and "q" not in snps.cols and lead.rows().tolist() == [0, 2, 3]
+    assert snps["p"].tolist() == [1e-9, 1e-3, 1e-12, 1e-20] and loops["score"].tolist() == [2.0, 5.0, 1.0, 4.0, 3.0]
+    # a new column is added as before, the cell sees it, and from then on it is kept too
+    snps["maf"] = np.array([0.1, 0.2, 0.3, 0.4])
+    assert cell.snps.where("maf > 0.25").rows().tolist() == [2, 3]
+    with pytest.raises(ValueError, match="column 'maf' belongs to block 'snps'"):
+        snps["maf"] = np.zeros(4)
+    # the cell is where a column is replaced
+    cell.column("snps", "p", np.ones(4), overwrite=True)
+    assert lead.rows().tolist() == [0, 2, 3] and len(cell.snps.where("p < 1e-8")) == 0
+    # a copy is free of the cell, and so is a table that only stood in a chain
+    other = snps.copy()
+    other["p"] = np.zeros(4)
+    loose = gb.Loci.from_records([("chr1", 150, 160)])
+    loose["w"] = np.array([1.0])
+    assert len(cell.cre & loose) == 1
+    loose["w"] = np.array([2.0])
+    # a copied cell holds its own tables, and a table read back alone is free
+    twin = copy.deepcopy(cell)
+    assert twin.data("snps") is not snps
+    with pytest.raises(ValueError, match="column 'id' belongs to block 'snps'"):
+        twin.data("snps")["id"] = np.zeros(4)
+    pickle.loads(pickle.dumps(snps))["p"] = np.zeros(4)
+
+
 def test_measure_turns_signal_into_a_column(cell, bw_path):
     cell["signal"] = str(bw_path)
     assert cell.blocks["signal"] == "signal"
