@@ -1,10 +1,10 @@
-"""Toy genomic linear algebra, built from scratch (numpy + the stdlib only).
+"""Toy genomic linear algebra, built from scratch with numpy only.
 
 Run:  python examples/toy_linalg.py
 
 Four layers, each one using only the layer below it:
 
-    1. flat axis   (chrom, pos)  ->  one integer                OFFSET
+    1. flat axis   (chrom, pos)  ->  one integer                OFFSETS
     2. Loci        columns: chrom / start / end / name          class Loci
     3. overlap     Loci x Loci   ->  sparse 0/1 matrix           overlap()   <- the ONLY genomic op
     4. Rel         sparse matrix with a Loci on each axis        class Rel
@@ -18,11 +18,16 @@ and the set operations fall out of it:
 
     A & B  =  A[ (A @ B).any(axis=1) ]
     A - B  =  A[ ~(A @ B).any(axis=1) ]
+
+No Python loops do the work. Five numpy moves do everything:
+
+    np.argsort        sort once
+    np.searchsorted   bisect: for each query, a [lo, hi) range in the sorted array
+    expand()          np.repeat + np.arange: turn [lo, hi) ranges into flat pairs
+    coalesce()        np.lexsort + np.add.reduceat: sum entries at the same (i, j)
+    np.bincount       sum a matrix down to one value per row (or column)
 """
 from __future__ import annotations
-
-from bisect import bisect_left, bisect_right
-from collections import defaultdict
 
 import numpy as np
 
@@ -33,29 +38,63 @@ import numpy as np
 #      chr1 |0 ......... 1000|               chr2 |0 ......... 1000|
 #      flat |0 ......... 1000|1000 ........................... 2000|
 #
-#    flat = OFFSET[chrom] + pos.  Two intervals on different chromosomes can
+#    flat = OFFSETS[code] + pos.  Two intervals on different chromosomes can
 #    never overlap on this axis (as long as they stay inside their chromosome).
 # ─────────────────────────────────────────────────────────────────────────────
-GENOME = {"chr1": 1000, "chr2": 1000}
+CHROMS = np.array(["chr1", "chr2"])
+SIZES = np.array([1000, 1000], np.int64)
+OFFSETS = np.cumsum(SIZES) - SIZES            # [0, 1000]: where each chromosome begins
 
-OFFSET: dict = {}
-_at = 0
-for _chrom, _size in GENOME.items():
-    OFFSET[_chrom] = _at
-    _at += _size
+_BY_NAME = np.argsort(CHROMS)
+
+
+def chrom_code(names):
+    """'chr2' -> 1. A vectorised dictionary lookup: bisect into the sorted names."""
+    return _BY_NAME[np.searchsorted(CHROMS[_BY_NAME], names)]
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# THE TWO NUMPY HELPERS everything below is built on.
+# ─────────────────────────────────────────────────────────────────────────────
+def expand(lo, hi):
+    """Every (q, k) with lo[q] <= k < hi[q], as two flat arrays.
+
+        lo = [2, 5]  hi = [4, 8]   ->   q = [0, 0, 1, 1, 1]
+                                        k = [2, 3, 5, 6, 7]
+
+    n[q] = how many k for query q. np.repeat writes q n[q] times; for k, number
+    each slot 0, 1, 2, ... within its group and add that group's lo.
+    """
+    n = np.maximum(hi - lo, 0)
+    q = np.repeat(np.arange(len(lo)), n)
+    group_start = np.repeat(np.cumsum(n) - n, n)          # where q's block begins in the output
+    k = np.repeat(lo, n) + (np.arange(n.sum()) - group_start)
+    return q, k
+
+
+def coalesce(i, j, v):
+    """Sort entries by (i, j) and sum the ones that land on the same cell.
+
+        i = [1, 0, 1]  j = [2, 0, 2]  v = [3, 1, 4]   ->   (0,0)=1, (1,2)=7
+    """
+    if len(i) == 0:
+        return i, j, v
+    o = np.lexsort((j, i))                                # sort by i, then j
+    i, j, v = i[o], j[o], v[o]
+    first = np.r_[True, (i[1:] != i[:-1]) | (j[1:] != j[:-1])]   # first entry of each (i, j)
+    at = np.flatnonzero(first)
+    return i[at], j[at], np.add.reduceat(v, at)
 
 
 # ─────────────────────────────────────────────────────────────────────────────
 # 2. LOCI: columnar intervals. Row k = (chrom[k], start[k], end[k]), half-open.
 # ─────────────────────────────────────────────────────────────────────────────
 class Loci:
-    def __init__(self, chrom, start, end, name=None):
-        self.chrom = np.asarray(chrom, dtype=object)
+    def __init__(self, chrom, start, end, name):
+        self.chrom = np.asarray(chrom, dtype=str)
         self.start = np.asarray(start, dtype=np.int64)
         self.end = np.asarray(end, dtype=np.int64)
-        if name is None:
-            name = [f"{c}:{s}-{e}" for c, s, e in zip(self.chrom, self.start, self.end)]
-        self.name = np.asarray(name, dtype=object)
+        self.name = np.asarray(name, dtype=str)
 
     @classmethod
     def from_rows(cls, rows):
@@ -69,11 +108,11 @@ class Loci:
     # -- flat coordinates (layer 1) --
     @property
     def fstart(self):
-        return np.array([OFFSET[c] for c in self.chrom], np.int64) + self.start
+        return OFFSETS[chrom_code(self.chrom)] + self.start
 
     @property
     def fend(self):
-        return np.array([OFFSET[c] for c in self.chrom], np.int64) + self.end
+        return OFFSETS[chrom_code(self.chrom)] + self.end
 
     # -- row selection: an int index array or a bool mask -> a smaller Loci --
     def __getitem__(self, idx):
@@ -81,10 +120,9 @@ class Loci:
 
     # -- stack rows: self on top, other below --
     def __add__(self, other):
-        return Loci(np.concatenate([self.chrom, other.chrom]),
-                    np.concatenate([self.start, other.start]),
-                    np.concatenate([self.end, other.end]),
-                    np.concatenate([self.name, other.name]))
+        return Loci(*(np.concatenate([a, b]) for a, b in zip(
+            (self.chrom, self.start, self.end, self.name),
+            (other.chrom, other.start, other.end, other.name))))
 
     # -- algebra --
     def __matmul__(self, other):
@@ -96,7 +134,7 @@ class Loci:
     def __sub__(self, other):          # rows of self that touch nothing in other
         return self[~(self @ other).any(axis=1)]
 
-    def __repr__(self):
+    def __repr__(self):                # printing only
         lines = [f"Loci ({len(self)} rows)", f"  {'name':<8}{'chrom':<7}{'start':>6}{'end':>6}"]
         for n, c, s, e in zip(self.name, self.chrom, self.start, self.end):
             lines.append(f"  {n:<8}{c:<7}{s:>6}{e:>6}")
@@ -107,58 +145,52 @@ class Loci:
 # 3. OVERLAP BY BISECT: the only genomic operation.
 #
 #    Sort B by start once. A query [qs, qe) can only overlap a B interval that
-#      - starts before qe                  -> hi = bisect_left (starts, qe)
-#      - starts after qs - maxlen          -> lo = bisect_right(starts, qs - maxlen)
+#      - starts before qe                  -> hi = searchsorted(starts, qe,          "left")
+#      - starts after qs - maxlen          -> lo = searchsorted(starts, qs - maxlen, "right")
 #        (anything earlier ends before qs, even the longest B)
 #
 #      B starts (sorted):   s0   s1   s2   s3   s4   s5   s6
 #                                 ^lo             ^hi
-#      candidates = B[lo:hi]  ->  keep the ones with end > qs
+#      candidates = B[lo:hi]  ->  expand()  ->  keep the ones with end > qs
+#
+#    searchsorted does this for ALL queries at once.
 # ─────────────────────────────────────────────────────────────────────────────
 def overlap(A: Loci, B: Loci) -> "Rel":
     """O[i, j] = 1 if A[i] overlaps B[j]."""
     order = np.argsort(B.fstart, kind="stable")
-    starts = B.fstart[order].tolist()
-    ends = B.fend[order]
-    maxlen = int((B.end - B.start).max()) if len(B) else 0
+    bs, be = B.fstart[order], B.fend[order]
+    maxlen = (B.end - B.start).max() if len(B) else 0
 
-    I, J = [], []
-    for i, (qs, qe) in enumerate(zip(A.fstart, A.fend)):
-        lo = bisect_right(starts, qs - maxlen)
-        hi = bisect_left(starts, qe)
-        for k in range(lo, hi):
-            if ends[k] > qs:
-                I.append(i)
-                J.append(int(order[k]))
-    return Rel(I, J, [1.0] * len(I), rows=A, cols=B)
+    qs, qe = A.fstart, A.fend
+    lo = np.searchsorted(bs, qs - maxlen, side="right")
+    hi = np.searchsorted(bs, qe, side="left")
+    q, k = expand(lo, hi)                     # every candidate pair (query q, sorted B k)
+    keep = be[k] > qs[q]                      # the real overlaps
+    i, j = q[keep], order[k[keep]]            # back to B's original row numbers
+    return Rel(i, j, np.ones(len(i)), rows=A, cols=B)
 
 
 # ─────────────────────────────────────────────────────────────────────────────
 # 4. REL: a sparse matrix whose rows are one Loci and columns another.
-#    Stored as triplets: value v[k] sits at (row i[k], col j[k]).
-#    Repeated (i, j) are summed when the Rel is built.
+#    Stored as three parallel arrays (COO): value v[n] sits at (i[n], j[n]).
+#    Repeated (i, j) are summed when the Rel is built (coalesce).
 # ─────────────────────────────────────────────────────────────────────────────
 class Rel:
     def __init__(self, i, j, v, rows: Loci, cols: Loci):
-        acc = defaultdict(float)
-        for a, b, x in zip(i, j, v):
-            acc[(int(a), int(b))] += float(x)
-        keys = sorted(acc)
-        self.i = np.array([a for a, _ in keys], np.int64)
-        self.j = np.array([b for _, b in keys], np.int64)
-        self.v = np.array([acc[k] for k in keys], float)
+        i, j, v = (np.asarray(i, np.int64), np.asarray(j, np.int64), np.asarray(v, float))
+        self.i, self.j, self.v = coalesce(i, j, v)
         self.rows, self.cols = rows, cols
 
     # -- the basic matrices --
     @classmethod
-    def identity(cls, L: Loci) -> "Rel":           # I: row k -> row k
-        n = len(L)
-        return cls(range(n), range(n), [1.0] * n, rows=L, cols=L)
+    def identity(cls, L: Loci) -> "Rel":                  # I: row k -> row k
+        n = np.arange(len(L))
+        return cls(n, n, np.ones(len(L)), rows=L, cols=L)
 
     @classmethod
-    def diag(cls, w, rows: Loci, cols: Loci) -> "Rel":   # weights on the diagonal
-        n = len(w)
-        return cls(range(n), range(n), w, rows=rows, cols=cols)
+    def diag(cls, w, rows: Loci, cols: Loci) -> "Rel":    # weights on the diagonal
+        n = np.arange(len(w))
+        return cls(n, n, w, rows=rows, cols=cols)
 
     @property
     def shape(self):
@@ -166,23 +198,22 @@ class Rel:
 
     # -- the basic operations --
     @property
-    def T(self) -> "Rel":                          # transpose: swap the axes
+    def T(self) -> "Rel":                                 # transpose: swap the axes
         return Rel(self.j, self.i, self.v, rows=self.cols, cols=self.rows)
 
-    def sum(self, axis):                           # reduce -> a vector
+    def sum(self, axis):                                  # reduce -> a vector
         if axis == 1:
             return np.bincount(self.i, weights=self.v, minlength=len(self.rows))
         return np.bincount(self.j, weights=self.v, minlength=len(self.cols))
 
-    def any(self, axis):                           # reduce -> a mask
-        mask = np.zeros(len(self.rows) if axis == 1 else len(self.cols), bool)
-        mask[self.i if axis == 1 else self.j] = True
-        return mask
+    def any(self, axis):                                  # reduce -> a mask
+        idx, n = (self.i, len(self.rows)) if axis == 1 else (self.j, len(self.cols))
+        return np.bincount(idx, minlength=n) > 0
 
-    def sources(self) -> Loci:                     # rows that hit something
+    def sources(self) -> Loci:                            # rows that hit something
         return self.rows[self.any(axis=1)]
 
-    def targets(self) -> Loci:                     # columns that get hit
+    def targets(self) -> Loci:                            # columns that get hit
         return self.cols[self.any(axis=0)]
 
     def dense(self):
@@ -193,11 +224,11 @@ class Rel:
     def __matmul__(self, other):
         return matmul(self, other)
 
-    def show(self, drop_empty=False):
+    def show(self, drop_empty=False):                     # printing only
         M, r, c = self.dense(), np.arange(self.shape[0]), np.arange(self.shape[1])
         if drop_empty:
             r, c = r[self.any(axis=1)], c[self.any(axis=0)]
-        w = max([8] + [len(str(n)) + 2 for n in self.cols.name[c]])
+        w = max([8] + [len(n) + 2 for n in self.cols.name[c]])
         out = [f"Rel {self.shape[0]}x{self.shape[1]}" + ("  (empty rows/cols hidden)" if drop_empty else ""),
                " " * 8 + "".join(f"{n:>{w}}" for n in self.cols.name[c])]
         for a in r:
@@ -212,21 +243,21 @@ class Rel:
 #
 #        (X Y)[i, j] = sum over k of  X[i, k] * Y[k, j]
 #
-#    Group Y's entries by their row k; every X entry (i, k) then meets every
-#    Y entry (k, j). Rel() sums the repeated (i, j): that is the "sum over k".
+#    It is the same move as overlap(), with "same k" instead of "overlapping":
+#
+#      overlap: for each A interval, the range of sorted B starts that can touch it
+#      matmul : for each X entry (i, k), the range of Y entries whose row is k
+#
+#    searchsorted finds the ranges, expand() lists the pairs, multiply,
+#    and coalesce() (inside Rel) adds up the repeated (i, j): the "sum over k".
 # ─────────────────────────────────────────────────────────────────────────────
 def _mm(X: Rel, Y: Rel) -> Rel:
     assert len(X.cols) == len(Y.rows), "inner axes must match"
-    by_k = defaultdict(list)
-    for k, j, u in zip(Y.i, Y.j, Y.v):
-        by_k[k].append((j, u))
-    I, J, V = [], [], []
-    for i, k, x in zip(X.i, X.j, X.v):
-        for j, u in by_k[k]:
-            I.append(i)
-            J.append(j)
-            V.append(x * u)
-    return Rel(I, J, V, rows=X.rows, cols=Y.cols)
+    # Y is already sorted by row (coalesce sorts by i, then j)
+    lo = np.searchsorted(Y.i, X.j, side="left")
+    hi = np.searchsorted(Y.i, X.j, side="right")
+    x, y = expand(lo, hi)                     # every (X entry, Y entry) sharing k
+    return Rel(X.i[x], Y.j[y], X.v[x] * Y.v[y], rows=X.rows, cols=Y.cols)
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -332,6 +363,11 @@ if __name__ == "__main__":
     def title(s):
         print(f"\n{'─' * 60}\n{s}\n{'─' * 60}")
 
+    title("0) the two helpers")
+    print("expand([2, 5], [4, 8])          ->", *expand(np.array([2, 5]), np.array([4, 8])))
+    print("coalesce i=[1,0,1] j=[2,0,2] v=[3,1,4] ->",
+          *coalesce(np.array([1, 0, 1]), np.array([2, 0, 2]), np.array([3., 1., 4.])))
+
     title("1) cre @ promoter   -> the overlap matrix (5 cre x 3 promoters)")
     print(cre @ promoter)
 
@@ -351,8 +387,8 @@ if __name__ == "__main__":
     print(M)
 
     title("6) reductions back to Loci")
-    print("total AR contact per gene  :", dict(zip(M.rows.name, M.sum(axis=1).tolist())))
-    print("genes looped to any AR     :", list((promoter @ loops @ ar).sources().name))
+    print("total AR contact per gene  :", dict(zip(M.rows.name.tolist(), M.sum(axis=1).tolist())))
+    print("genes looped to any AR     :", (promoter @ loops @ ar).sources().name.tolist())
 
     title("7) sanity checks")
     left = (promoter @ loops.w) @ ar
