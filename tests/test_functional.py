@@ -38,8 +38,8 @@ def cell(bed_path, gtf_path, bedpe_path, bw_path):
 
 
 def test_the_blocks_have_the_five_kinds(cell):
-    assert cell.blocks == {"cre": "intervals", "promoters": "intervals", "snps": "points", "genes": "records",
-                           "loops": "pairs", "h3k27ac": "signal"}
+    assert cell.blocks == {"cre": "loci", "promoters": "loci", "snps": "loci", "genes": "table",
+                           "loops": "pairs", "h3k27ac": "handle"}
     assert cell.relations == [("snps", "cre", "overlap"), ("cre", "promoters", "loops"), ("cre", "cre", "loops"),
                               ("genes", "promoters", "tss")]
     h = cell.cre.to_pandas()["h3k27ac"].to_numpy()

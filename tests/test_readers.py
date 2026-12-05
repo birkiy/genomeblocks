@@ -114,7 +114,7 @@ def test_vcf_repeated_position_and_short_files(tmp_path):
 def test_vcf_is_a_points_block_with_typed_columns(vcf):
     cell = gb.Cell("t")
     cell["snps"] = gb.Loci.make(vcf, keep=["id", "P"])
-    assert cell.blocks == {"snps": "points"}
+    assert cell.blocks == {"snps": "loci"}
     assert cell.snps.where("P < 1e-7").to_pandas()["id"].tolist() == ["rs1", "rs9"]
 
 

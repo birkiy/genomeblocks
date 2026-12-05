@@ -39,13 +39,13 @@ def cell():
 
 
 def test_blocks_have_kinds_and_are_set_once(cell):
-    assert cell.blocks == {"cre": "intervals", "promoters": "intervals", "snps": "points", "loops": "pairs",
-                           "genes": "records"}
+    assert cell.blocks == {"cre": "loci", "promoters": "loci", "snps": "loci", "loops": "pairs",
+                           "genes": "table"}
     with pytest.raises(ValueError, match="set once"):
         cell["cre"] = cell.data("cre")
     with pytest.raises(ValueError, match="'overlap'"):
         cell["overlap"] = cell.data("cre")
-    with pytest.raises(TypeError, match=r"block 'annot': a Loci \(intervals\), a Pairs .* not object"):
+    with pytest.raises(TypeError, match=r"block 'annot': a Loci, a Pairs, a table of columns .* a handle on a file .* not object"):
         cell["annot"] = object()
 
 
@@ -72,7 +72,7 @@ def test_joins_follow_overlap_loops_and_row_pointers(cell):
     # cre and promoters meet by overlap and through loops: the expression says which, there is nothing to pick
     assert (cell.cre @ cell.promoters).rows("cre").tolist() == [1, 3]
     assert (cell.cre @ cell.loops @ cell.promoters).rows("cre").tolist() == [0, 2, 4]
-    with pytest.raises(ValueError, match=r"'snps' \(points\) and 'genes' \(records\) do not meet by themselves"):
+    with pytest.raises(ValueError, match=r"'snps' \(loci\) and 'genes' \(table\) do not meet by themselves"):
         cell.snps @ cell.genes
 
 
@@ -366,7 +366,7 @@ def test_the_table_of_a_block_keeps_its_columns(cell):
 
 def test_measure_turns_signal_into_a_column(cell, bw_path):
     cell["signal"] = str(bw_path)
-    assert cell.blocks["signal"] == "signal"
+    assert cell.blocks["signal"] == "handle"
     cell.measure("cre", "signal", stat="mean", name="track")
     from genomeblocks.backends.bigwig import open_bigwig
     h = open_bigwig(str(bw_path))
@@ -399,8 +399,8 @@ def test_a_path_is_read_and_a_table_of_columns_is_records(cell):
     assert "x" not in cell
     table = pd.DataFrame({"chrom": ["chr1"], "start": [150], "end": [160]})
     cell["frame"] = table                                                        # a table of columns: records
-    assert cell.blocks["frame"] == "records"
-    with pytest.raises(TypeError, match="'frame' is records; a table with chrom, start and end.*Loci.from_frame"):
+    assert cell.blocks["frame"] == "table"
+    with pytest.raises(TypeError, match="'frame' is a table; a table with chrom, start and end.*Loci.from_frame"):
         cell.relate("frame", "cre", by="overlap")
     cell["sites"] = gb.Loci.from_frame(table)
     assert (cell.sites @ cell.cre).rows().tolist() == [0]                        # no declaration: overlap
@@ -557,7 +557,7 @@ def test_what_relate_refuses(cell):
     c = _fresh(cell)
     for (a, b), kw, match in (
             (("snps", "cre"), dict(r=100), "r= is the window around the ends of a pairs block"),
-            (("cre", "promoters"), dict(by="genes"), r"'genes' is a records block, not a pairs block"),
+            (("cre", "promoters"), dict(by="genes"), r"'genes' is a table, not a pairs block"),
             (("genes", "promoters"), dict(by="nope"), "block 'genes' has no column 'nope'"),
             (("genes", "promoters"), dict(by="tss", rows="tss"), "give by= or rows=, not both"),
             (("cre", "cre"), dict(by="overlap"), "meets itself only through a pairs block"),
@@ -603,7 +603,7 @@ def test_the_plan_line_states_the_whole_question(cell):
     assert plan(a - other.cre) == "Chain(toy: cre [h3k27ac > 10] [- (other: cre)])"
     files = gb.Cell("files")
     files["a"], files["b"] = "x/y/m.cool", "m.mcool::resolutions/5000"
-    assert "contacts   m.cool\n" in repr(files) + "\n" and "contacts   m.mcool::resolutions/5000" in repr(files)
+    assert "handle     contacts, m.cool\n" in repr(files) + "\n" and "contacts, m.mcool::resolutions/5000" in repr(files)
 
 
 def test_and_and_minus_meet_through_the_pairs_block_named(cell):
@@ -773,7 +773,7 @@ def test_a_table_with_a_key_meets_a_table_that_holds_that_column():
 def test_two_tables_that_do_not_meet_or_meet_two_ways_say_so():
     c = _keyed()
     c.add("free", {"x": np.array([1, 2])})
-    with pytest.raises(ValueError, match=r"'free' \(records\) and 'snps' \(points\) do not meet by themselves.*"
+    with pytest.raises(ValueError, match=r"'free' \(table\) and 'snps' \(loci\) do not meet by themselves.*"
                                          r"cell.relate\('free', 'snps', by=\.\.\.\)"):
         c.free & c.snps
     with pytest.raises(ValueError, match="'free' .* and 'eqtl' .* do not meet by themselves"):
@@ -838,7 +838,7 @@ def gcell():
 
 
 def test_genes_add_their_records_and_one_promoter_each(gcell):
-    assert gcell.blocks == {"cre": "intervals", "genes": "records", "promoters": "intervals", "loops": "pairs"}
+    assert gcell.blocks == {"cre": "loci", "genes": "table", "promoters": "loci", "loops": "pairs"}
     assert gcell.relations == [("genes", "promoters", "promoter")]
     assert gcell.genes.to_pandas()["gene_name"].tolist() == ["A", "C", "B"] and gcell.genes["B"].rows().tolist() == [2]
     # A and C start at the same base and share one window
@@ -852,9 +852,9 @@ def test_genes_add_their_records_and_one_promoter_each(gcell):
     # no promoters, another key, another name
     c = gb.Cell("n")
     c.add("genes", _annot(), promoters=None)
-    assert c.blocks == {"genes": "records"} and c.relations == []
+    assert c.blocks == {"genes": "table"} and c.relations == []
     c.add("annot", _annot(), key="gene_id", promoters=50)
-    assert c.blocks["annot_promoters"] == "intervals" and c.annot["GB"].rows().tolist() == [2]
+    assert c.blocks["annot_promoters"] == "loci" and c.annot["GB"].rows().tolist() == [2]
     assert c.annot_promoters.to_pandas()[["start", "end"]].values.tolist() == [[950, 1051], [7949, 8050]]
     for bad, err in ((-1, ValueError), ((5, -1), ValueError), ("wide", TypeError)):
         with pytest.raises(err, match="promoters="):
@@ -891,7 +891,7 @@ def test_a_promoters_block_set_by_the_user_is_used(gcell):
     mine["gene_name"] = np.array(["A", "B"], object)
     c.add("promoters", mine)
     c.add("genes", _annot())
-    assert c.blocks == {"cre": "intervals", "promoters": "intervals", "genes": "records"}
+    assert c.blocks == {"cre": "loci", "promoters": "loci", "genes": "table"}
     assert c.relations == [("genes", "promoters", "gene_name")]
     names = lambda q: q.to_pandas()["gene_name"].tolist()                    # noqa: E731
     assert names(c.genes & c.cre) == ["A", "B"] and names(c.genes - c.cre) == ["C"]
@@ -916,8 +916,8 @@ def test_add_reads_a_file_by_its_extension(tmp_path, bed_path, bedpe_path, gtf_p
     c.add("calls", tmp_path / "calls.csv", comment="#")                          # a reader option, and a PathLike
     c.add("loops", bedpe_path)
     c.add("genes", gtf_path)
-    assert c.blocks == {"cre": "intervals", "expression": "records", "calls": "records", "loops": "pairs",
-                        "genes": "records", "promoters": "intervals"}
+    assert c.blocks == {"cre": "loci", "expression": "table", "calls": "table", "loops": "pairs",
+                        "genes": "table", "promoters": "loci"}
     assert c.calls.to_pandas()[["site", "alt"]].values.tolist() == [["rs1", "T"]]
     assert (c.genes & c.expression.where("tpm > 1")).to_pandas()["gene_name"].tolist() == ["GENE_A", "GENE_C"]
     # reader options belong to a file
@@ -974,7 +974,7 @@ def test_what_the_operators_refuse(cell):
         cell.cre @ (cell.promoters @ cell.loops)
     with pytest.raises(ValueError, match="a pairs block on both sides of the test"):
         (cell.cre @ cell.loops) & cell.promoters @ cell.loops
-    with pytest.raises(TypeError, match="the pairs block 'loops' joins rows that have positions; 'genes' is records"):
+    with pytest.raises(TypeError, match="the pairs block 'loops' joins rows that have positions; 'genes' is a table"):
         cell.genes @ cell.loops
     with pytest.raises(ValueError, match="the pairs block 'loops' joins two blocks and has no rows to test by itself"):
         cell.cre & cell.loops                                                    # a pairs block stands between two blocks
@@ -1093,7 +1093,7 @@ def test_what_a_table_that_is_not_a_block_refuses(cell):
         (cell.cre @ cell.loops) & peaks @ cell.loops
     with pytest.raises(ValueError, match="the pairs block 'loops' joins as a whole"):
         peaks @ cell.loops.where("score > 1")
-    with pytest.raises(ValueError, match=r"'genes' \(records\) and 'loci' \(intervals\) do not meet by themselves"):
+    with pytest.raises(ValueError, match=r"'genes' \(table\) and 'loci' \(loci\) do not meet by themselves"):
         cell.genes & peaks
     hg38 = gb.Loci.from_records([("chr1", 1, 2)], genome=gb.Genome(name="hg38"))
     for op in (lambda: cell.cre & hg38, lambda: cell.cre | hg38, lambda: cell.cre @ cell.loops @ hg38,

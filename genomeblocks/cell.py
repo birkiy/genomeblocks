@@ -2,13 +2,13 @@
 
     cell = gb.Cell("LNCaP", genome="hg19")
 
-    cell.add("cre", peaks)                             # a Loci: intervals
-    cell.add("snps", gwas_sites, key="id")             # a Loci of 1-base rows: points
+    cell.add("cre", peaks)                             # a Loci: positions, with any columns
+    cell.add("snps", gwas_sites, key="id")             # a Loci again, here of single bases
     cell.add("genes", annot)                           # a Genes: gene records, and their promoters
-    cell.add("eqtl", table)                            # a table of columns: records
-    cell.add("loops", loops)                           # a Pairs: pairs of intervals
-    cell.add("h3k27ac", "h3k27ac.bw")                  # a bigWig path: signal
-    cell.add("hic", "hic.mcool")                       # a .cool / .mcool path: contacts
+    cell.add("eqtl", table)                            # a table: no position of its own
+    cell.add("loops", loops)                           # a Pairs: two positions per row
+    cell.add("h3k27ac", "h3k27ac.bw")                  # a handle on a bigWig: signal
+    cell.add("hic", "hic.mcool")                       # a handle on a contact matrix
 
     cell.cre & cell.snps                               # regions that hold a SNP
     cell.cre - cell.promoters                          # regions that overlap no promoter
@@ -18,7 +18,7 @@
     (cell.genes @ cell.loops @ cell.cre).count()       # per gene, the regions its promoter loops to
 
 ``a & b`` keeps the rows of ``a`` that meet a row of ``b`` and ``a - b`` the rows that meet none.
-The answer is always rows of the block on the left. ``a @ b`` joins the two blocks: it is the
+The answer is always rows of the block on the left, with every column it carries. ``a @ b`` joins the two blocks: it is the
 pairs of rows that meet, and it is what ``count``, ``sum`` and ``collect`` read. Each operator has
 a method of the same meaning: ``a.having(b)``, ``a.lacking(b)`` and ``a.join(b)``.
 
@@ -62,8 +62,8 @@ from .bedpe import Pairs
 from .genome import _check_names
 from .loci import STRANDS, Loci
 
-_INTERVALS = ("intervals", "points")
-_DENSE = ("signal", "contacts")                             # kinds without rows: they are measured
+_INTERVALS = ("loci",)                                      # blocks whose rows are positions
+_DENSE = ("signal", "contacts")                             # the two handles: no rows, they are measured
 _SYMBOLS = "@>~&|"                                          # operators, kept out of block names
 _NAME = re.compile(r"^[A-Za-z_]\w*(\.[A-Za-z_]\w*)?$")     # a column, block.column or relation.column
 _CORE = ("chrom", "start", "end", "strand", "length")
@@ -125,13 +125,28 @@ def _is_bigwig(x) -> bool:
 
 
 class _Block:
-    """One named table of a cell: its data, its kind and the columns added through the cell."""
+    """One named block of a cell: its data, how it sits on the genome and the columns added
+    through the cell.
+
+    ``kind`` is ``"loci"`` (rows are positions), ``"pairs"`` (rows are two positions), ``"table"``
+    (rows have no position of their own) or one of the two handles, ``"signal"`` and
+    ``"contacts"``, which have no rows and are measured onto the rows of the others."""
 
     __slots__ = ("name", "data", "kind", "key", "extra", "place")
 
+    @property
+    def word(self) -> str:
+        """The kind as ``cell.blocks`` gives it: loci, pairs, table or handle."""
+        return "handle" if self.kind in _DENSE else self.kind
+
+    @property
+    def says(self) -> str:
+        """The kind as a message says it after "is"."""
+        return {"table": "a table", "signal": "a signal handle", "contacts": "a contacts handle"}.get(self.kind, self.kind)
+
     def __init__(self, name: str, data, key: Optional[str]):
         if isinstance(data, Loci):
-            kind = "points" if len(data) and bool((data.lengths == 1).all()) else "intervals"
+            kind = "loci"
         elif isinstance(data, Pairs):
             kind = "pairs"
         elif _is_bigwig(data) or (isinstance(data, (list, tuple)) and data and all(_is_bigwig(p) for p in data)):
@@ -145,16 +160,16 @@ class _Block:
             sizes = {len(v) for v in data.values()}
             if len(sizes) > 1:
                 raise ValueError(f"block {name!r}: its columns have different lengths ({sorted(sizes)})")
-            kind = "records"
+            kind = "table"
         else:
             hint = ""
             if type(data).__name__ == "Genes":
                 hint = "; a Genes is added through the cell: cell.add(name, genes)"
             elif isinstance(data, (str, os.PathLike)):
                 hint = "; a file is read through the cell: cell.add(name, path)"
-            raise TypeError(f"block {name!r}: a Loci (intervals), a Pairs (pairs of intervals), a table of columns "
-                            f"(records: Props, dict or DataFrame), a bigWig path (signal) or a .cool / .mcool "
-                            f"path (contacts), not {type(data).__name__}{hint}")
+            raise TypeError(f"block {name!r}: a Loci, a Pairs, a table of columns (a Props, dict or DataFrame), or "
+                            f"a handle on a file (a bigWig path for signal, a .cool / .mcool path for contacts), "
+                            f"not {type(data).__name__}{hint}")
         self.name, self.data, self.kind, self.extra = name, data, kind, {}
         self.place = None                                   # gene records: the block their promoters are in
         if key is not None and (kind in _DENSE or key not in self.columns()):
@@ -163,12 +178,12 @@ class _Block:
 
     def __len__(self) -> int:
         if self.kind == "signal":
-            raise TypeError(f"block {self.name!r} is signal: it has no rows; measure it on an interval block "
+            raise TypeError(f"block {self.name!r} is a signal handle: it has no rows; measure it on a loci block "
                             f"(cell.measure(block, {self.name!r}))")
         if self.kind == "contacts":
-            raise TypeError(f"block {self.name!r} is contacts: it has no rows; measure it on a relation or on a "
+            raise TypeError(f"block {self.name!r} is a contacts handle: it has no rows; measure it on a relation or on a "
                             f"pairs block (cell.measure((a, b), {self.name!r}))")
-        if self.kind == "records":
+        if self.kind == "table":
             return len(next(iter(self.data.values()), ()))
         return len(self.data)
 
@@ -177,7 +192,7 @@ class _Block:
             own = list(_CORE) + list(self.data.cols)
         elif self.kind == "pairs":
             own = list(self.data.cols)
-        elif self.kind == "records":
+        elif self.kind == "table":
             own = list(self.data)
         else:
             own = []
@@ -202,7 +217,7 @@ class _Block:
                 return d.cols[name]
         elif self.kind == "pairs" and name in d.cols:
             return d.cols[name]
-        elif self.kind == "records" and name in d:
+        elif self.kind == "table" and name in d:
             return d[name]
         raise ValueError(f"block {self.name!r} has no column {name!r}; it has {_names(self.columns())}")
 
@@ -214,7 +229,7 @@ class _Block:
     def hold(self, cell: str) -> None:
         """From here on the table refuses to replace or remove one of its columns in place:
         chains rest on them, and :meth:`Cell.column` is where a column is replaced."""
-        cols = {"records": self.data, "pairs": getattr(self.data, "cols", None)}.get(
+        cols = {"table": self.data, "pairs": getattr(self.data, "cols", None)}.get(
             self.kind, getattr(self.data, "_cols", None))
         if isinstance(cols, Props):
             cols._hold(self.name, cell)
@@ -497,9 +512,10 @@ class Cell:
         """Add a block. ``key`` names the column that ``cell[name][value]`` looks values up in, and
         the column other tables meet this one by.
 
-        ``data`` is a ``Loci`` (intervals), a ``Pairs`` (pairs of intervals), a table of columns
-        (records: a DataFrame, dict or Props), a bigWig path (signal), a ``.cool`` / ``.mcool``
-        path (contacts), or a ``Genes``. The path of another file is read first, by the reader its
+        ``data`` is a ``Loci`` (rows are positions), a ``Pairs`` (rows are two positions), a table
+        of columns (a DataFrame, dict or Props, with no position of its own), a ``Genes``, or a
+        handle on a file whose values are measured onto the others: a bigWig path (signal) or a
+        ``.cool`` / ``.mcool`` path (contacts). The path of another file is read first, by the reader its
         extension names, and ``read`` holds that reader's options:
         ``cell.add("cre", "atac.narrowPeak", keep=["signalValue"])``.
 
@@ -602,7 +618,7 @@ class Cell:
 
     def __getitem__(self, name: str) -> "Chain":
         b = self._block(name)
-        return Chain._start(self, name, np.ones(len(b), bool))  # a signal block has no rows: len raises
+        return Chain._start(self, name, np.ones(len(b), bool))  # a handle has no rows: len raises
 
     def __getattr__(self, name: str) -> "Chain":
         blocks = self.__dict__.get("_blocks")
@@ -620,8 +636,10 @@ class Cell:
 
     @property
     def blocks(self) -> dict:
-        """``{name: kind}`` in the order the blocks were added."""
-        return {k: b.kind for k, b in self._blocks.items()}
+        """``{name: kind}`` in the order the blocks were added. A kind says how a block sits on the
+        genome: ``"loci"`` (positions), ``"pairs"`` (two positions), ``"table"`` (no position of its
+        own) or ``"handle"`` (a bigWig or a contact matrix, measured onto the others)."""
+        return {k: b.word for k, b in self._blocks.items()}
 
     def data(self, name: str):
         """The object stored as block ``name`` (a Loci, a Pairs, a Props, or bigWig paths)."""
@@ -652,9 +670,9 @@ class Cell:
     def measure(self, block, signal: str, *, stat: Optional[str] = None, name: Optional[str] = None,
                 resolution: Optional[int] = None, balance=False, share: bool = False,
                 overwrite: bool = False) -> "Cell":
-        """Turn a block without rows into a column: signal on rows, contacts on pairs of rows.
+        """Turn a handle into a column: signal on rows, contacts on pairs of rows.
 
-        **Signal** on an interval block gives a column of that block. ``stat`` is a statistic of
+        **Signal** on a loci block gives a column of that block. ``stat`` is a statistic of
         the bigWig handle (mean, min, max, sum, std, coverage; default mean) over the bases of the
         row; rows without data get NaN; several files are averaged.
 
@@ -673,21 +691,21 @@ class Cell:
         s = self._block(signal)
         if s.kind == "contacts":
             if stat is not None:
-                raise TypeError(f"stat= is an option of a signal block; {signal!r} is contacts "
+                raise TypeError(f"stat= is an option of a signal handle; {signal!r} is a contacts handle "
                                 f"(its options are resolution=, balance= and share=)")
             return self._measure_contacts(block, s, name or signal, resolution, balance, share, overwrite)
         if resolution is not None or balance is not False or share:
-            raise TypeError(f"resolution=, balance= and share= are options of a contacts block; "
-                            f"{signal!r} is {s.kind}")
+            raise TypeError(f"resolution=, balance= and share= are options of a contacts handle; "
+                            f"{signal!r} is {s.says}")
         if isinstance(block, tuple):
-            raise TypeError(f"measure({block!r}, {signal!r}): a relation is measured with a contacts block "
-                            f"(a .cool / .mcool path); {signal!r} is {s.kind}")
+            raise TypeError(f"measure({block!r}, {signal!r}): a relation is measured with a contacts handle "
+                            f"(a .cool / .mcool path); {signal!r} is {s.says}")
         stat = "mean" if stat is None else stat
         from .backends.bigwig import open_bigwig
         b = self._block(block)
         if b.kind not in _INTERVALS or s.kind != "signal":
-            raise TypeError(f"measure(block, signal): an interval block and a signal block, "
-                            f"got {block!r} ({b.kind}) and {signal!r} ({s.kind})")
+            raise TypeError(f"measure(block, signal): a loci block and a signal handle, "
+                            f"got {block!r} ({b.word}) and {signal!r} ({s.word})")
         b.new(name or signal, overwrite)
         loci = b.data
         chroms, starts, ends = loci.chroms.tolist(), loci.starts.tolist(), loci.ends.tolist()
@@ -724,7 +742,7 @@ class Cell:
             for x in (A, B):
                 if x.kind not in _INTERVALS:
                     raise TypeError(f"contacts are measured between rows with positions; {x.name!r} of the {r} "
-                                    f"is {x.kind}")
+                                    f"is {x.says}")
             r.new(name, overwrite)
             (i, j), la, lb, what = r.ends(), A.data, B.data, f"edges of the {r}"
         else:
@@ -733,7 +751,7 @@ class Cell:
                 fix = f"; name a relation of it: cell.measure(({block!r}, other), {s.name!r})" \
                     if P.kind in _INTERVALS else ""
                 raise TypeError(f"measure(block, contacts): a relation (a, b) or a pairs block, "
-                                f"got {block!r} ({P.kind}){fix}")
+                                f"got {block!r} ({P.word}){fix}")
             P.new(name, overwrite)
             la = lb = P.data.anchors
             i, j, what = np.asarray(P.data.a), np.asarray(P.data.b), f"rows of {block!r}"
@@ -829,7 +847,7 @@ class Cell:
         if keys:
             raise ValueError(f"{A.name!r} and {B.name!r} can meet by {_names(keys)}; say which: "
                              f"cell.relate({A.name!r}, {B.name!r}, by=...)")
-        raise ValueError(f"{A.name!r} ({A.kind}) and {B.name!r} ({B.kind}) do not meet by themselves: two blocks "
+        raise ValueError(f"{A.name!r} ({A.word}) and {B.name!r} ({B.word}) do not meet by themselves: two blocks "
                          f"with positions meet by overlap, and a table with a key meets a table that holds that "
                          f"column. Declare the column: cell.relate({A.name!r}, {B.name!r}, by=...)")
 
@@ -866,8 +884,8 @@ class Cell:
             for x in (A, B):
                 if x.kind not in _INTERVALS:
                     fix = (f"; a table with chrom, start and end columns is added as Loci.from_frame(table)"
-                           if x.kind == "records" and {"chrom", "start", "end"} <= set(x.columns()) else "")
-                    raise TypeError(f"{what} joins rows that have positions; {x.name!r} is {x.kind}{fix}")
+                           if x.kind == "table" and {"chrom", "start", "end"} <= set(x.columns()) else "")
+                    raise TypeError(f"{what} joins rows that have positions; {x.name!r} is {x.says}{fix}")
 
         if pairs:
             intervals(f"the pairs block {by!r}")
@@ -905,7 +923,7 @@ class Cell:
                                     f"each as (column of {a!r}, column of {b!r}); got {by!r}")
                 for x, c in ((A, ca), (B, cb)):
                     if c not in x.columns():
-                        what = f" ({by!r} is a {self._blocks[by].kind} block, not a pairs block)" \
+                        what = f" ({by!r} is {self._blocks[by].says}, not a pairs block)" \
                             if isinstance(by, str) and by in self._blocks else ""
                         raise ValueError(f"by={by!r}: block {x.name!r} has no column {c!r}{what}; it has "
                                          f"{_names(x.columns())}")
@@ -959,8 +977,8 @@ class Cell:
         key = tuple(sorted((x, y)))
         slot = self._relations.get(key, {})
         if via is not None and via in self._blocks and self._blocks[via].kind != "pairs":
-            raise TypeError(f"{via!r} is {self._blocks[via].kind}, not a pairs block: rows are joined through pairs "
-                            f"of intervals (a Pairs)")
+            raise TypeError(f"{via!r} is {self._blocks[via].says}, not a pairs block: rows are joined through pairs "
+                            f"of positions (a Pairs)")
         if via is not None and via not in self._blocks:
             r = self._hop(x, y)[0]                          # the relation of their own, asked for by its name
             if r.name != via:
@@ -990,9 +1008,9 @@ class Cell:
                                                            if self.relations else "")]
         for k, b in self._blocks.items():
             file, sep, group = b.data.partition("::") if b.kind == "contacts" else ("", "", "")
-            rows = (f"{len(b.data)} file(s)" if b.kind == "signal" else os.path.basename(file) + sep + group
-                    if b.kind == "contacts" else f"{len(b):,} rows")
-            lines.append(f"  {k:<14} {b.kind:<10} {rows}" + (f"  key={b.key}" if b.key else ""))
+            rows = (f"signal, {len(b.data)} file(s)" if b.kind == "signal" else "contacts, " + os.path.basename(file)
+                    + sep + group if b.kind == "contacts" else f"{len(b):,} rows")
+            lines.append(f"  {k:<14} {b.word:<10} {rows}" + (f"  key={b.key}" if b.key else ""))
         lines += [f"  {a} -- {b}  by {n}" for a, b, n in self.relations]
         return "\n".join(lines)
 
@@ -1171,7 +1189,7 @@ class Chain(FrameTable):
         """The chain joined to the promoters of its gene records, when it stands on gene records
         and what it faces has positions. A pairs block is faced with ``facing=None``."""
         cell, A = self._cell, self._cell._block(self.block)
-        if A.kind != "records" or A.place is None:
+        if A.kind != "table" or A.place is None:
             return self
         if facing is not None and (facing.name == A.place or facing.kind not in _INTERVALS or cell._direct(A, facing)):
             return self
@@ -1240,7 +1258,7 @@ class Chain(FrameTable):
             here = here._placed()
             if here._kind() not in _INTERVALS:
                 raise TypeError(f"the pairs block {B.name!r} joins rows that have positions; {here.block!r} is "
-                                f"{here._kind()}")
+                                f"{cell._block(here.block).says}")
             here = here._on(cell, (B.name, None))
             if other._weight is not None:                   # a @ cell.loops.score: the column the join sums
                 here._weight = f"{B.name}.{other._weight}"
@@ -1251,7 +1269,7 @@ class Chain(FrameTable):
         if via is None:
             here = here._placed(B)
         A = cell._block(here.block)
-        if (B.kind == "records" and B.place is not None and A.name != B.place and A.kind in _INTERVALS
+        if (B.kind == "table" and B.place is not None and A.name != B.place and A.kind in _INTERVALS
                 and not cell._direct(A, B)):                # gene records are reached through their promoters
             head = other._head()
             mid = cell[B.place] if head._whole() else cell[B.place]._test(head, False)
@@ -1348,13 +1366,13 @@ class Chain(FrameTable):
                                  "a & b @ cell.loops")
             if isinstance(other, Chain):
                 B = other._cell._block(other.block)
-                if B.kind == "records" and B.place is not None and self._mine(other):
+                if B.kind == "table" and B.place is not None and self._mine(other):
                     other = cell[B.place] if other._whole() else cell[B.place]._test(other, False)
             return self._on(cell)._link(other, via, edge, negate)
         if not loose:
             other = self._other(other)
         B = None if loose else other._cell._block(other.block)
-        if A.kind == "records" and A.place is not None and (loose or tagged or (
+        if A.kind == "table" and A.place is not None and (loose or tagged or (
                 self._mine(other) and B.kind in _INTERVALS and B.name != A.place and not cell._direct(A, B))):
             return self._link(cell[A.place]._test(other, False), None, None, negate)   # where the genes stand
         if loose or tagged:
@@ -1362,7 +1380,7 @@ class Chain(FrameTable):
         if not self._mine(other) or B is A or (A.kind in _INTERVALS and B.kind in _INTERVALS
                                                and not cell._named(A.name, B.name)):
             return self._set(other, negate)                 # the same block, overlap, or keys across two cells
-        if (B.kind == "records" and B.place is not None and A.kind in _INTERVALS and A.name != B.place
+        if (B.kind == "table" and B.place is not None and A.kind in _INTERVALS and A.name != B.place
                 and not cell._direct(A, B)):
             return self._test(cell[B.place] if other._whole() else cell[B.place]._test(other, False), negate)
         return self._link(other, None, None, negate)
@@ -1821,7 +1839,7 @@ class Chain(FrameTable):
             return b.data.overlap_any(ob.data.take(np.sort(other.rows())))
         if b.key is not None and ob.key is not None:
             return np.isin(b.column(b.key), ob.column(ob.key)[other.rows()])
-        raise TypeError(f"cannot compare block {b.name!r} ({b.kind}) with block {ob.name!r} ({ob.kind}): two interval "
+        raise TypeError(f"cannot compare block {b.name!r} ({b.word}) with block {ob.name!r} ({ob.word}): two loci "
                         f"blocks are compared by overlap, two other tables by their key columns (add(..., key=))")
 
     def _data(self):
@@ -1832,9 +1850,9 @@ class Chain(FrameTable):
             for c, v in b.extra.items():
                 out[c] = v[rows]
             return out
-        if b.kind == "records":
+        if b.kind == "table":
             return Props({c: b.column(c)[rows] for c in b.columns()})
-        raise TypeError(f"either() across two tables works on interval and record blocks, not {b.kind}")
+        raise TypeError(f"either() across two tables works on loci and table blocks, not {b.says}")
 
     def _steps(self) -> str:
         """The route and its filters as one line: what the plan line shows after the cell's name."""
