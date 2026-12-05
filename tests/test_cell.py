@@ -1,4 +1,6 @@
 """Cell: blocks, relations and chains, checked against joins written out by hand."""
+import warnings
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -389,6 +391,78 @@ def test_measure_runs_the_naming_check_against_the_bigwig(bw_path):
     assert v[0] > 0 and np.isnan(v[1:]).all()
     with pytest.raises(ValueError, match="another naming style.*rename_chroms"):
         c.measure("ens", "signal")
+
+
+def _stats(path, c, s, e, n_bins=1, stat="mean"):
+    from genomeblocks.backends.bigwig import open_bigwig
+    h = open_bigwig(path)
+    try:
+        return h.stats_array(c, s, e, n_bins=n_bins, stat=stat, missing=np.nan)
+    finally:
+        h.close()
+
+
+def test_measure_reads_in_processes_and_gives_the_same_bits(bw2_path):
+    tiles = [("chr1", s, s + 500) for s in range(0, 20_000, 500)] + [("chr2", s, s + 500) for s in range(0, 8_000, 500)]
+    c = gb.Cell("t")
+    c["bins"] = gb.Loci.from_records(tiles + [("chr1", 130, 980), ("chr2", 7_990, 8_000)])
+    c["sig"] = bw2_path
+    L = c.data("bins")
+    for stat in ("mean", "max", "std", "coverage"):
+        want = [_stats(bw2_path, *x, stat=stat)[0] for x in zip(L.chroms, L.starts, L.ends)]
+        c.measure("bins", "sig", stat=stat, name=f"{stat}1")
+        c.measure("bins", "sig", stat=stat, name=f"{stat}3", workers=3)
+        np.testing.assert_array_equal(c.bins.to_pandas()[f"{stat}1"], want)
+        np.testing.assert_array_equal(c.bins.to_pandas()[f"{stat}3"], want)
+
+
+def test_measure_over_a_window_around_the_midpoint(bw_path):
+    c = gb.Cell("t")                                                              # two rows share a midpoint
+    c["cre"] = gb.Loci.from_records([("chr1", 900, 1100), ("chr1", 950, 1050), ("chr1", 0, 100)])
+    c["signal"] = bw_path
+    c.measure("cre", "signal", r=200, stat="sum")
+    want = [_stats(bw_path, "chr1", 800, 1200, stat="sum")[0]] * 2 + [_stats(bw_path, "chr1", -150, 250, stat="sum")[0]]
+    np.testing.assert_array_equal(c.cre.to_pandas()["signal"], want)
+    with pytest.raises(ValueError, match="r= is a positive number of bases"):
+        c.measure("cre", "signal", r=0, name="w")
+
+
+def test_a_profile_is_bins_of_each_row_read_5_to_3(bw_path):
+    c = gb.Cell("t")
+    c["cre"] = gb.Loci.from_records([("chr1", 900, 1100, "+"), ("chr1", 900, 1100, "-"), ("chr1", 5000, 5300, ".")])
+    c["signal"] = bw_path
+    p = c.profile("cre", "signal", bins=4)
+    plus, minus = _stats(bw_path, "chr1", 900, 1100, 4), _stats(bw_path, "chr1", 5000, 5300, 4)
+    np.testing.assert_array_equal(p, [plus, plus[::-1], minus])
+    w = c.profile("cre", "signal", bins=8, r=1000, workers=2)
+    np.testing.assert_array_equal(w[1], _stats(bw_path, "chr1", 0, 2000, 8)[::-1])
+    c.measure("cre", "signal")
+    np.testing.assert_array_equal(c.profile("cre", "signal", bins=1)[:, 0], c.cre.to_pandas()["signal"])
+    assert c.cre.columns == ["row", "chrom", "start", "end", "strand", "signal"]   # a profile is not kept
+
+
+def test_missing_says_whether_a_file_without_data_counts(bw_path, bw2_path):
+    c = gb.Cell("t")                                                              # signal.bw: no data on chr2
+    c["cre"] = gb.Loci.from_records([("chr1", 0, 50), ("chr1", 60, 90), ("chr2", 0, 20)])
+    c["two"] = [bw_path, bw2_path]
+    a, b = _stats(bw_path, "chr1", 0, 50)[0], _stats(bw2_path, "chr1", 0, 50)[0]
+    c.measure("cre", "two", verbose=False)
+    c.measure("cre", "two", name="zero", missing=0, verbose=False)
+    t = c.cre.to_pandas()
+    np.testing.assert_array_equal(t["two"], [np.nanmean([a, b]), np.nan, 2.0])     # without data: left out
+    np.testing.assert_array_equal(t["zero"], [np.mean([a, b]), 0.0, 1.0])          # without data: 0
+
+
+def test_verbose_false_leaves_the_warning_out(bw_path):
+    c = gb.Cell("t")
+    c["cre"] = gb.Loci.from_records([("chr1", 100, 200), ("chr2", 100, 200)])
+    c["signal"] = bw_path
+    with pytest.warns(UserWarning, match="1 rows of 'cre' lie on chromosomes .* lacks"):
+        c.measure("cre", "signal")
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        c.measure("cre", "signal", name="quiet", verbose=False)
+        c.profile("cre", "signal", bins=2, verbose=False)
 
 
 def test_a_path_is_read_and_a_table_of_columns_is_records(cell):

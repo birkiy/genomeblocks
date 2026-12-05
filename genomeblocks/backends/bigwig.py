@@ -4,6 +4,7 @@
     h.chroms()                                     # {chrom: size}
     h.summary()                                    # header mean, max, bases covered, zoom levels
     h.stats_array(chrom, start, end, n_bins=100, stat="mean", missing=0.0)
+    h.stats_windows(chroms, starts, ends, n_bins=1, stat="mean", missing=0.0, workers=1)
     h.values(chrom, start, end)                    # per base, NaN where no data
     h.close()
 
@@ -13,14 +14,92 @@ on every path, every statistic is base-exact (zoom levels are never read),
 and bins without data are ``missing``. An already-open pybigtools reader is
 accepted too, so signal extraction works on files a caller has opened
 elsewhere.
+
+``stats_windows`` is ``stats_array`` over many windows, row ``i`` of its result
+the bins of window ``i``, bit for bit. It reads the windows grouped by
+chromosome and in order, reads a run of adjacent windows of one width (the
+tiles of ``Loci.tile_genome``) with one binned call, and with ``workers > 1``
+reads in that many processes. Each bin is computed by pybigtools from the
+records under it alone, so neither the runs nor the processes change a bit.
 """
 from __future__ import annotations
+
+import os
 
 import numpy as np
 
 _NATIVE = {"mean": "mean", "min": "min", "max": "max", "sum": "sum",
            "coverage": "bin_covered", "cov": "bin_covered"}    # stat -> pybigtools summary
 _STATS = set(_NATIVE) | {"std"}                                # pybigtools' std is not the population std
+
+
+def _check(n_bins, stat) -> int:
+    n_bins = int(n_bins)
+    if n_bins < 1:
+        raise ValueError(f"n_bins must be at least 1, got {n_bins}")
+    if stat not in _STATS:
+        raise ValueError(f"unknown stat {stat!r}; use mean, min, max, sum, std or coverage")
+    return n_bins
+
+
+def _plan(codes, starts, ends, size, n_bins, stat, cap):
+    """The reads of windows sorted by (chromosome, start): ``(first, count)`` per read, in order.
+
+    A read is one window, or a run of adjacent windows of one width that each take pybigtools'
+    binned call (inside the chromosome, ``n_bins`` dividing the width; never ``std``), read as
+    one window of ``count * n_bins`` bins. No run is longer than ``cap`` windows."""
+    n = len(codes)
+    width = ends - starts
+    native = (stat in _NATIVE) & (width > 0) & (starts >= 0) & (ends <= size) & (width % n_bins == 0)
+    new = np.ones(n, bool)
+    if n > 1:
+        new[1:] = ~(native[1:] & native[:-1] & (codes[1:] == codes[:-1]) & (starts[1:] == ends[:-1])
+                    & (width[1:] == width[:-1]))
+    new[::cap] = True
+    first = np.flatnonzero(new)
+    return first, np.diff(np.append(first, n))
+
+
+def _read_runs(h, chroms, starts, ends, counts, n_bins, stat, missing):
+    """The bins of a list of reads (chromosome, start, end, windows) as ``(windows, n_bins)``."""
+    parts = [h.stats_array(c, s, e, n_bins=k * n_bins, stat=stat, missing=missing)
+             for c, s, e, k in zip(chroms, starts, ends, counts)]
+    return (np.concatenate(parts) if parts else np.empty(0)).reshape(-1, n_bins)
+
+
+def _read_in_process(path, chroms, starts, ends, counts, n_bins, stat, missing):
+    """``_read_runs`` in a worker process, on a handle of its own."""
+    h = PyBigToolsHandle(path)
+    try:
+        return _read_runs(h, chroms, starts, ends, counts, n_bins, stat, missing)
+    finally:
+        h.close()
+
+
+class _pool:
+    """A process pool of ``n`` workers. On Linux the workers are forked: they start in a tenth
+    of a second, where a spawned worker spends seconds importing numpy. A worker only opens a
+    file with pybigtools and bins it with numpy, so the locks of the parent's idle threads
+    (BLAS, polars), which Python 3.12 warns about at a fork, are never taken in it."""
+
+    def __init__(self, n: int):
+        import multiprocessing
+        import sys
+        from concurrent.futures import ProcessPoolExecutor
+        ctx = multiprocessing.get_context("fork" if sys.platform == "linux" else None)
+        self._ex = ProcessPoolExecutor(n, mp_context=ctx)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self._ex.shutdown()
+
+    def map(self, fn, *args):
+        import warnings
+        with warnings.catch_warnings():                     # the workers fork as map submits
+            warnings.filterwarnings("ignore", message=r".*use of fork\(\) may lead to deadlocks", category=DeprecationWarning)
+            return list(self._ex.map(fn, *args))
 
 
 def _reduce(vals, n_bins, stat, missing):
@@ -73,11 +152,12 @@ class PyBigToolsHandle:
     other window, and ``std``, is binned from NaN-padded per-base values:
     ``missing`` per bin, NaN per base. ``uncovered`` is left at its default,
     so bases without data stay out of every statistic."""
-    __slots__ = ("_h", "_own", "_sizes")
+    __slots__ = ("_h", "_own", "_sizes", "_path")
 
     def __init__(self, src):
         import pybigtools
         self._own = isinstance(src, str) or hasattr(src, "__fspath__")
+        self._path = os.fspath(src) if self._own else None
         self._h = pybigtools.open(str(src), "r") if self._own else src
         self._sizes = None
 
@@ -99,11 +179,8 @@ class PyBigToolsHandle:
         return size is not None and 0 <= start and end <= size
 
     def stats_array(self, chrom, start, end, *, n_bins=1, stat="mean", missing=0.0):
-        start, end, n_bins = int(start), int(end), int(n_bins)
-        if n_bins < 1:
-            raise ValueError(f"n_bins must be at least 1, got {n_bins}")
-        if stat not in _STATS:
-            raise ValueError(f"unknown stat {stat!r}; use mean, min, max, sum, std or coverage")
+        start, end = int(start), int(end)
+        n_bins = _check(n_bins, stat)
         n = end - start
         native = _NATIVE.get(stat)
         if native is not None and n > 0 and n % n_bins == 0 and self._inside(chrom, start, end):
@@ -113,6 +190,50 @@ class PyBigToolsHandle:
                 out[out == 0] = missing
             return out
         return _reduce(self.values(chrom, start, end), n_bins, stat, missing)
+
+    def stats_windows(self, chroms, starts, ends, *, n_bins=1, stat="mean", missing=0.0, workers=1):
+        """``stats_array`` of every window ``(chroms[i], starts[i], ends[i])``: a new
+        ``(windows, n_bins)`` array whose row ``i`` equals ``stats_array`` of window ``i``, bit
+        for bit, whatever ``workers``. A window on a chromosome the file lacks is ``missing``.
+
+        ``workers > 1`` reads in that many processes, each opening the file by its path; a
+        handle on an open pybigtools reader reads in this process only."""
+        n_bins = _check(n_bins, stat)
+        workers = int(workers)
+        if workers < 1:
+            raise ValueError(f"workers must be at least 1, got {workers}")
+        if workers > 1 and self._path is None:
+            raise ValueError("workers > 1 reads in other processes, which open the file by its path; this "
+                             "handle reads an open pybigtools reader: pass the path, or workers=1")
+        from ..genome import _factorize
+        starts, ends = np.asarray(starts, np.int64), np.asarray(ends, np.int64)
+        n = len(starts)
+        out = np.full((n, n_bins), float(missing))
+        if not n:
+            return out
+        codes, names = _factorize(chroms)
+        sizes = self.chroms()
+        size = np.array([sizes.get(c, -1) for c in names], np.int64)[codes]
+        rows = np.flatnonzero(size >= 0)                    # a chromosome the file lacks: missing
+        rows = rows[np.lexsort((starts[rows], codes[rows]))]
+        if not len(rows):
+            return out
+        c, s, e = codes[rows], starts[rows], ends[rows]
+        n_tasks = 1 if workers == 1 else min(len(rows), 4 * workers)
+        cap = -(-len(rows) // n_tasks)
+        first, count = _plan(c, s, e, size[rows], n_bins, stat, cap)
+        last = first + count - 1
+        reads = (np.asarray(names, dtype=object)[c[first]], s[first], e[last], count)
+        if workers == 1:
+            out[rows] = _read_runs(self, *(x.tolist() for x in reads), n_bins, stat, missing)
+            return out
+        task = (first * n_tasks) // len(rows)               # reads of one task are adjacent
+        cuts = np.flatnonzero(np.diff(task)) + 1
+        jobs = [[x.tolist() for x in part] for part in zip(*(np.split(x, cuts) for x in reads))]
+        with _pool(min(workers, len(jobs))) as ex:
+            parts = list(ex.map(_read_in_process, *zip(*[(self._path, *j, n_bins, stat, missing) for j in jobs])))
+        out[rows] = np.concatenate(parts)
+        return out
 
     def values(self, chrom, start, end):
         start, end = int(start), int(end)

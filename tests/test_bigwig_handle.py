@@ -516,6 +516,51 @@ def test_values_reversed_window_raises(bw_path, start, end):
         h.close()
 
 
+# ── stats_windows ─────────────────────────────────────────────────────────────
+
+def _windows():
+    """Tiles of 250 bp over chr1 and chr2 (runs read with one binned call), out of order, between
+    single windows: overlapping, empty, past both ends, of odd widths, and on a chromosome the
+    file lacks."""
+    rng = np.random.default_rng(3)
+    tiles = [("chr1", s, s + 250) for s in range(0, 20_000, 250)] + [("chr2", s, s + 250) for s in range(0, 8_000, 250)]
+    other = [("chr1", -40, 60), ("chr1", 19_950, 20_050), ("chr2", 500, 500), ("chrX", 0, 100), ("chr1", 333, 1_334)]
+    other += [("chr1", int(s), int(s) + int(w)) for s, w in zip(rng.integers(0, 19_000, 30), rng.integers(1, 900, 30))]
+    rows = tiles + other
+    order = rng.permutation(len(rows))
+    return [rows[i] for i in order]
+
+
+@pytest.mark.parametrize("n_bins", [1, 5])
+@pytest.mark.parametrize("stat", ["mean", "min", "max", "sum", "std", "coverage"])
+def test_stats_windows_is_stats_array_of_every_window_bit_for_bit(bw2_path, stat, n_bins):
+    """Row i is stats_array of window i, bit for bit, read in this process or in three."""
+    rows = _windows()
+    chroms, starts, ends = (np.array([r[k] for r in rows], dtype=object if k == 0 else np.int64) for k in range(3))
+    h = PyBigToolsHandle(bw2_path)
+    try:
+        want = np.array([h.stats_array(c, s, e, n_bins=n_bins, stat=stat, missing=np.nan) for c, s, e in rows])
+        for workers in (1, 3):
+            got = h.stats_windows(chroms, starts, ends, n_bins=n_bins, stat=stat, missing=np.nan, workers=workers)
+            assert got.shape == (len(rows), n_bins)
+            np.testing.assert_array_equal(got, want)
+        got = h.stats_windows(chroms, starts, ends, n_bins=n_bins, stat=stat, missing=-1.0)
+        np.testing.assert_array_equal(got, np.where(np.isnan(want), -1.0, want))
+    finally:
+        h.close()
+
+
+def test_stats_windows_in_processes_needs_a_path(bw_path):
+    reader = pybigtools.open(bw_path, "r")
+    h = PyBigToolsHandle(reader)
+    try:
+        np.testing.assert_array_equal(h.stats_windows(["chr1"], [0], [100])[:, 0], h.stats_array("chr1", 0, 100))
+        with pytest.raises(ValueError, match="workers > 1 reads in other processes.*pass the path"):
+            h.stats_windows(["chr1"], [0], [100], workers=2)
+    finally:
+        reader.close()
+
+
 # ── close ─────────────────────────────────────────────────────────────────────
 
 def test_close_twice_keeps_owned_handle_closed(bw_path):

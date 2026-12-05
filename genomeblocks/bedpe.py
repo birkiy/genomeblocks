@@ -176,14 +176,14 @@ class Pairs(TableMixin):
     # ── construction ──────────────────────────────────────────────────────
     @classmethod
     def make(cls, filename: str, *, genome: Optional[Genome] = None, min_score: Optional[float] = None,
-             max_distance: Optional[float] = None, on_duplicate: str = "raise") -> "Pairs":
+             max_distance: Optional[float] = None, on_duplicate: str = "raise", verbose: bool = True) -> "Pairs":
         """Read a BEDPE (``.gz`` too, FitHiChIP IGV BEDPE included): the six anchor columns, then
         name, score, strand1, strand2 when present; further columns are kept as ``col11`` ...
 
         Leading blank, ``#``, ``track``, ``browser`` and column-name lines are skipped; an empty file
-        gives an empty Pairs. Non-integer coordinates are truncated (one ``UserWarning`` with the
-        count, ``meta["truncated"]``). A repeated loop raises, or with ``on_duplicate="first"`` only
-        its first row is kept."""
+        gives an empty Pairs. Non-integer coordinates are truncated (``meta["truncated"]`` holds the
+        count, and one ``UserWarning`` says it unless ``verbose=False``). A repeated loop raises, or
+        with ``on_duplicate="first"`` only its first row is kept."""
         _check_on_duplicate(on_duplicate)
         g = genome if genome is not None else Genome()
         skip, first = _first_data_line(filename, None, is_header=_names_line, eol="\r\n")
@@ -204,7 +204,7 @@ class Pairs(TableMixin):
         (s1, f1), (e1, f2), (s2, f3), (e2, f4) = (_coordinates(df[f"c{i}"], filename, skip) for i in (1, 2, 4, 5))
         fractional = [f for f in (f1, f2, f3, f4) if f is not None]
         truncated = int(np.logical_or.reduce(fractional).sum()) if fractional else 0
-        if truncated:
+        if truncated and verbose:
             warnings.warn(f"{filename}: {truncated} BEDPE row(s) have non-integer coordinates; "
                           f"truncated to integers", UserWarning, stacklevel=2)
         n = df.height

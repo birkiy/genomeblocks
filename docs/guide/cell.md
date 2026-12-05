@@ -121,7 +121,14 @@ A question written before the replacement keeps its rows. They were chosen on th
 
 The stored table follows the same rule. Once `cre` is a block, `cre["signalValue"] = values` raises and names `cell.column("cre", "signalValue", values, overwrite=True)`. A new column can still be added to the table, and `cre.copy()` gives a table that is free of the cell.
 
-The columns live in the cell. The stored `Loci` is not changed. `stat` is `mean`, `min`, `max`, `sum`, `std` or `coverage` over the bases of each row, and a row without data gets NaN. Several bigWig paths in one handle are averaged.
+The columns live in the cell. The stored `Loci` is not changed. `stat` is `mean`, `min`, `max`, `sum`, `std` or `coverage` over the bases of each row, and a row without data gets NaN, or the value `missing=` gives. Several bigWig paths in one handle are averaged with NaN left out, so `missing=0` counts a file without data as 0. `r=500` reads the 500 bases on each side of each row's midpoint in place of the row, and two rows that share a midpoint each get that window. `workers=8` reads in eight processes and gives the same values, bit for bit. `verbose=False` leaves out the warning for rows on chromosomes a file lacks.
+
+`cell.profile` reads the signal of every row in bins, as an array of rows by bins. A row on the `-` strand reads 5' to 3'. The array is not kept in the cell, since a column holds one value per row.
+
+```python
+p = cell.profile("cre", "h3k27ac", bins=4, r=1000)                  # 4 bins over the 2 kb around each midpoint
+p.shape                                                            # -> (6, 4)
+```
 
 ---
 

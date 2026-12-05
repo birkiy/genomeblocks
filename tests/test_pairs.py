@@ -273,6 +273,9 @@ def test_make_truncates_fractional_coordinates_with_one_warning(tmp_path):
     assert uids(P.anchors) == ["chrM:100-102(.)", "chrM:15783-15785(.)", "chrM:20000-20002(.)",
                                "chrM:30000-30002(.)"]
     assert P.a.tolist() == [1, 1, 0] and P.b.tolist() == [2, 3, 2]
+    with warnings.catch_warnings():                              # verbose=False: no warning, the count kept
+        warnings.simplefilter("error")
+        assert Pairs.make(path, verbose=False).meta["truncated"] == 2
 
 
 def test_make_integer_file_issues_no_warning(bedpe_path):

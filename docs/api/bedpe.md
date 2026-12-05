@@ -89,7 +89,7 @@ anchor of loop 3; it is stored once.
 
 | Method | Signature | One line |
 |---|---|---|
-| `Pairs.make` | `make(filename, *, genome=None, min_score=None, max_distance=None, on_duplicate="raise")` | Read a BEDPE (`.gz` too): the six anchor columns, then `name`, `score`, `strand1`, `strand2` when present; further columns are kept as `col11`, `col12`, ... (strings). |
+| `Pairs.make` | `make(filename, *, genome=None, min_score=None, max_distance=None, on_duplicate="raise", verbose=True)` | Read a BEDPE (`.gz` too): the six anchor columns, then `name`, `score`, `strand1`, `strand2` when present; further columns are kept as `col11`, `col12`, ... (strings). |
 | `Pairs.from_frame` | `from_frame(df, *, genome=None, on_duplicate="raise")` | From a pandas / polars / pyarrow frame with BEDPE columns (`chrom1 ... end2` by name, case-insensitive, else the first six); `strand1` / `strand2` are read by name and every other column is kept, in frame order. |
 | `Pairs.load` | `load(path, *, genome=None, on_duplicate="raise")` | Read back a Parquet file written by `save`. |
 
@@ -102,8 +102,8 @@ default each call makes a new one.
 comments and a column-name header line; an empty file gives an empty `Pairs`.
 It reads FitHiChIP's IGV BEDPE as it is: a non-integer coordinate (FitHiChIP
 writes `.5` on a chromosome's odd last bin) is truncated to an integer, one
-`UserWarning` gives the number of rows truncated, and `P.meta["truncated"]`
-keeps it. `min_score` and `max_distance` drop loops while reading (see
+`UserWarning` gives the number of rows truncated unless `verbose=False`, and
+`P.meta["truncated"]` keeps it. `min_score` and `max_distance` drop loops while reading (see
 [`filter`](#selections)). A file with fewer than six columns, or a
 coordinate that is not a number, raises `ValueError` naming the file and the
 BEDPE column.

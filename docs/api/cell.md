@@ -97,19 +97,21 @@ A `Genes` gives two blocks. `name` is a table of the gene records, with `gene_na
 | `cell.data(name)` | The stored object. While it is a block, the table refuses to replace or remove one of its columns in place (`ValueError` naming `cell.column(..., overwrite=True)`). A new column can be added to it, and a copy is free of the cell. |
 | `cell.blocks` | `{name: kind}` in the order added. The kind is `loci`, `pairs`, `table` or `handle`. |
 | `cell.column(block, name, values, *, overwrite=False)` | Add a column of a block, one value per row. The column is kept in the cell, and the stored object is not changed. `block` may be a relation, `(a, b)` or `(a, b, pairs)`. The column is then a column of the joined pairs, one value per pair, in the order of `cell.edges`. A name the block or the relation already has raises `ValueError`. `overwrite=True` replaces the column. A question written before keeps its rows, which were chosen on the old values, and its table shows the new ones. |
-| `cell.measure(block, signal, *, stat=None, name=None, resolution=None, balance=False, share=False, overwrite=False)` | Read a handle into a column, named after the handle unless `name` is given. See [Measure](#measure). |
+| `cell.measure(block, signal, *, stat=None, name=None, r=None, missing=None, workers=1, resolution=None, balance=False, share=False, overwrite=False, verbose=True)` | Read a handle into a column, named after the handle unless `name` is given. See [Measure](#measure). |
+| `cell.profile(block, signal, *, bins, r=None, stat="mean", missing=None, workers=1, verbose=True)` | The signal of every row of a loci block in `bins` bins, as a new array of rows by bins. See [Measure](#measure). |
 
 ### Measure
 
 ```python
-cell.measure(block, signal, *, stat=None, name=None, resolution=None, balance=False, share=False, overwrite=False)
+cell.measure(block, signal, *, stat=None, name=None, r=None, missing=None, workers=1, resolution=None, balance=False, share=False, overwrite=False, verbose=True)
+cell.profile(block, signal, *, bins, r=None, stat="mean", missing=None, workers=1, verbose=True)
 ```
 
 A name the block or the relation already has raises `ValueError` before any file is read. `overwrite=True` replaces the column, as in `cell.column`. The same name on two relations is two columns.
 
 | Handle | `block` | Result |
 |---|---|---|
-| a bigWig (signal) | a loci block | A column of that block. `stat` is a statistic of the bigWig handle (`mean`, `min`, `max`, `sum`, `std`, `coverage`, default `mean`) over the bases of the row. Rows without data get NaN. Several files are averaged. |
+| a bigWig (signal) | a loci block | A column of that block. `stat` is a statistic of the bigWig handle (`mean`, `min`, `max`, `sum`, `std`, `coverage`, default `mean`) over the bases of the row, or of the window of `r` bases on each side of its midpoint. A row without data in a file gets `missing`. Several files are averaged, NaN left out. |
 | a contact matrix (contacts) | a relation of two blocks with positions, `(a, b, pairs)` for the rows a pairs block joins or `(a, b)` for two blocks that meet without one | A column of those pairs of rows. |
 | a contact matrix (contacts) | a pairs block | A column of that block. The two rows of a pair are its two ends. |
 
@@ -119,11 +121,25 @@ The value read from contacts is the pixel (bin of one row's midpoint, bin of the
 |---|---|---|
 | `stat` | signal | The statistic, `mean` by default. |
 | `name` | both | The name of the new column. The default is the name of the handle. |
+| `r` | signal | Read the window of `r` bases on each side of the row's midpoint, `(start + end) // 2`, in place of the row. Two rows that share a midpoint each get the window. The window is not clipped: bases past the end of a chromosome have no data. |
+| `missing` | signal | The value of a row without data in a file, NaN unless given. A row on a chromosome the file lacks has no data. Several files are averaged with NaN left out, so the default averages the files with data, and `missing=0` counts a file without data as 0. |
+| `workers` | signal | Read in that many processes. The values are the same, bit for bit, for every number of workers. |
 | `resolution` | contacts | The bin size of the matrix to read. It may be left out for a file with one resolution. An `.mcool` with several raises `ValueError` naming them. |
 | `balance` | contacts | `True` multiplies the count by the `weight` of the two bins. A string names another column of the bin table, as [`CoolerHandle.pixels`]({{ '/api/backends/' | relative_url }}#coolerhandle) reads it. A bin without a valid weight gives NaN. |
 | `share` | contacts | `True` divides each pixel equally among the pairs of rows that fall in it, and gives 0 to one whose two rows fall in one bin. |
+| `verbose` | both | `False` leaves out the warning for rows on chromosomes a file lacks. |
 
-`stat` on a contacts handle raises `TypeError`, and so do `resolution`, `balance` and `share` on a signal handle, a relation measured with a signal handle and a loci block measured with a contacts handle. A file whose chromosomes are named in another style raises `ValueError` naming `Loci.rename_chroms`, and so does a bigWig that shares no chromosome with the block. Rows on chromosomes the file lacks get NaN, with one `UserWarning` that counts them. `measure` returns the cell.
+The rows are read grouped by chromosome and in order, and a run of adjacent rows of one width, as `Loci.tile_genome` gives, is read with one binned call. Each value equals [`PyBigToolsHandle.stats_array`]({{ '/api/backends/' | relative_url }}#pybigtoolshandle) over its row.
+
+`stat`, `r`, `missing` and `workers` on a contacts handle raise `TypeError`, and so do `resolution`, `balance` and `share` on a signal handle, a relation measured with a signal handle and a loci block measured with a contacts handle. A file whose chromosomes are named in another style raises `ValueError` naming `Loci.rename_chroms`, and so does a bigWig that shares no chromosome with the block. Rows on chromosomes the file lacks get NaN (`missing` for signal), with one `UserWarning` that counts them unless `verbose=False`. `measure` returns the cell.
+
+`cell.profile` reads a signal handle as `measure` does, in `bins` bins per row: a new float64 array of rows by bins, in the order of the block's rows. The bins split the row, or the window of `r` bases, as `stats_array` splits a window. A row on the `-` strand reads 5' to 3', so its bin 0 is the window's right end. `profile(block, signal, bins=1)[:, 0]` is the column `measure` gives. A profile is not kept in the cell, since a column holds one value per row. It feeds a heatmap (`plt.imshow(p)`), a mean profile (`np.nanmean(p, axis=0)`), or a column of the cell through `cell.column`.
+
+```python
+cell.measure("cre", "h3k27ac", r=500, name="h3k27ac_1kb")            # the 1 kb around each midpoint
+cell.measure("bins", "h3k27ac", workers=8)                            # 5 kb tiles, eight processes
+p = cell.profile("cre", "h3k27ac", bins=200, r=3000)                  # rows x 200 bins over 6 kb
+```
 
 ### How blocks meet
 

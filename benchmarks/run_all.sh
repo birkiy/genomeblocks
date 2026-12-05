@@ -14,6 +14,7 @@
 #   loci_api        GB_BENCH_REAL=dir (required)
 #   genes_api       GB_BENCH_GTF=annotation.gtf
 #   bigwig_handle   GB_BENCH_BIGWIG=file.bw (its results are not on the page)
+#   signal          GB_BENCH_SIGNAL_LOCI=table GB_BENCH_SIGNAL_BIGWIGS=a.bw,b.bw (its results are not on the page)
 set -euo pipefail
 cd "$(dirname "$0")"
 PY=${PY:-python}

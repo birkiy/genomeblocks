@@ -807,13 +807,17 @@ class Cell:
         return self
 
     def measure(self, block, signal: str, *, stat: Optional[str] = None, name: Optional[str] = None,
+                r: Optional[int] = None, missing: Optional[float] = None, workers: int = 1,
                 resolution: Optional[int] = None, balance=False, share: bool = False,
-                overwrite: bool = False) -> "Cell":
+                overwrite: bool = False, verbose: bool = True) -> "Cell":
         """Turn a handle into a column: signal on rows, contacts on pairs of rows.
 
         **Signal** on a loci block gives a column of that block. ``stat`` is a statistic of
         the bigWig handle (mean, min, max, sum, std, coverage; default mean) over the bases of the
-        row; rows without data get NaN; several files are averaged.
+        row, or with ``r`` over the window of ``r`` bases on each side of the row's midpoint. A
+        row without data in a file gets ``missing`` (NaN unless given), and several files are
+        averaged: NaN stays out of the average, so with ``missing=0`` a file without data counts
+        as 0. ``workers`` reads in that many processes; the values do not depend on it.
 
         **Contacts** on a relation, ``(a, b)`` or ``(a, b, via)``, give an edge column of that
         relation. On a pairs block they give a column of that block. The value is the pixel
@@ -826,54 +830,97 @@ class Cell:
         The column is named after the measured block unless ``name`` is given. A name the block
         (or the relation) already has raises before any file is read; ``overwrite=True`` replaces
         the column, as in :meth:`column`. A file whose chromosomes are named in another style
-        raises; rows on chromosomes a file lacks get NaN, with one warning."""
+        raises; rows on chromosomes a file lacks get NaN (``missing`` for signal), with one
+        warning that ``verbose=False`` leaves out."""
         s = self._block(signal)
         if s.kind == "contacts":
-            if stat is not None:
-                raise TypeError(f"stat= is an option of a signal handle; {signal!r} is a contacts handle "
-                                f"(its options are resolution=, balance= and share=)")
-            return self._measure_contacts(block, s, name or signal, resolution, balance, share, overwrite)
+            given = [f"{k}=" for k, v in (("stat", stat), ("r", r), ("missing", missing)) if v is not None]
+            given += ["workers="] if workers != 1 else []
+            if given:
+                raise TypeError(f"{', '.join(given)} {'is an option' if len(given) == 1 else 'are options'} of a "
+                                f"signal handle; {signal!r} is a contacts handle (its options are resolution=, "
+                                f"balance= and share=)")
+            return self._measure_contacts(block, s, name or signal, resolution, balance, share, overwrite, verbose)
         if resolution is not None or balance is not False or share:
             raise TypeError(f"resolution=, balance= and share= are options of a contacts handle; "
                             f"{signal!r} is {s.says}")
         if isinstance(block, tuple):
             raise TypeError(f"measure({block!r}, {signal!r}): a relation is measured with a contacts handle "
                             f"(a .cool / .mcool path); {signal!r} is {s.says}")
-        stat = "mean" if stat is None else stat
-        from .backends.bigwig import open_bigwig
+        self._signal_rows(block, s, "measure")
+        self._block(block).new(name or signal, overwrite)
+        values = self._read_signal(block, s, 1, r, stat, missing, workers, verbose)[:, 0]
+        return self.column(block, name or signal, values, overwrite=overwrite)
+
+    def profile(self, block, signal: str, *, bins: int, r: Optional[int] = None, stat: str = "mean",
+                missing: Optional[float] = None, workers: int = 1, verbose: bool = True) -> np.ndarray:
+        """The signal of every row of a loci block in ``bins`` bins: a new array of (rows, bins).
+
+        The bins split the row, or with ``r`` the window of ``r`` bases on each side of the row's
+        midpoint, as :meth:`PyBigToolsHandle.stats_array` splits a window. A row on the ``-``
+        strand reads 5' to 3': its bin 0 is the window's right end. ``stat``, ``missing``,
+        ``workers``, ``verbose`` and the rule for several files are those of :meth:`measure`,
+        so ``profile(block, signal, bins=1)[:, 0]`` is the column ``measure`` gives.
+
+        A profile is not kept in the cell: a column holds one value per row."""
+        s = self._block(signal)
+        if s.kind != "signal":
+            raise TypeError(f"profile(block, signal): {signal!r} is {s.says}; a profile is read from a signal "
+                            f"handle (a bigWig path)")
+        self._signal_rows(block, s, "profile")
+        if isinstance(bins, bool) or not isinstance(bins, (int, np.integer)) or bins < 1:
+            raise ValueError(f"bins= is a positive number of bins, got {bins!r}")
+        values = self._read_signal(block, s, int(bins), r, stat, missing, workers, verbose)
+        minus = np.asarray(self._block(block).data.strands) == 2
+        values[minus] = values[minus, ::-1]
+        return values
+
+    def _signal_rows(self, block, s: _Block, what: str) -> None:
         b = self._block(block)
         if b.kind not in _INTERVALS or s.kind != "signal":
-            raise TypeError(f"measure(block, signal): a loci block and a signal handle, "
-                            f"got {block!r} ({b.word}) and {signal!r} ({s.word})")
-        b.new(name or signal, overwrite)
-        loci = b.data
-        chroms, starts, ends = loci.chroms.tolist(), loci.starts.tolist(), loci.ends.tolist()
-        per_file = np.empty((len(s.data), len(loci)))
-        on = {}
-        for c in chroms:
-            on[c] = on.get(c, 0) + 1
+            raise TypeError(f"{what}(block, signal): a loci block and a signal handle, "
+                            f"got {block!r} ({b.word}) and {s.name!r} ({s.word})")
+
+    def _read_signal(self, block, s: _Block, n_bins: int, r, stat, missing, workers, verbose) -> np.ndarray:
+        """(rows, n_bins): the bins of every row of ``block`` (or of its window of ``r`` bases on
+        each side of the midpoint) in each file of ``s``, averaged over the files without NaN."""
+        from .backends.bigwig import open_bigwig
+        if r is not None and (isinstance(r, bool) or not isinstance(r, (int, np.integer)) or r < 1):
+            raise ValueError(f"r= is a positive number of bases, got {r!r}")
+        stat = "mean" if stat is None else stat
+        missing = np.nan if missing is None else float(missing)
+        loci = self._block(block).data
+        starts, ends = (loci.starts, loci.ends) if r is None else (loci.centers - r, loci.centers + r)
+        chroms = loci.chroms
+        on = np.bincount(loci.codes, minlength=len(loci.genome.names)) if len(loci) else np.zeros(0, np.int64)
+        used = loci._used_names()
+        per_file = np.empty((len(s.data), len(loci), n_bins))
         for f, path in enumerate(s.data):
             h = open_bigwig(path)
             try:
                 known = set(h.chroms())
-                lack = _check_names(list(on), known)        # another naming style raises
-                if chroms and not known.intersection(chroms):
+                lack = _check_names(used, known)            # another naming style raises
+                if used and not known.intersection(used):
                     raise ValueError(f"{path}: none of the chromosomes of {block!r} "
-                                     f"({_names(sorted(set(chroms))[:3])}, ...) is in the file "
+                                     f"({_names(sorted(used)[:3])}, ...) is in the file "
                                      f"({_names(sorted(known)[:3])}, ...); rename one side (Loci.rename_chroms)")
-                if lack:
-                    warnings.warn(f"{sum(on[c] for c in lack):,} rows of {block!r} lie on chromosomes {path} lacks "
-                                  f"({', '.join(lack[:3])}{', ...' if len(lack) > 3 else ''}): they get NaN",
-                                  UserWarning, stacklevel=2)
-                per_file[f] = [h.stats_array(c, a, e, n_bins=1, stat=stat, missing=np.nan)[0]
-                               for c, a, e in zip(chroms, starts, ends)]
+                if lack and verbose:
+                    rows = int(sum(on[loci.genome.code[c]] for c in lack))
+                    warnings.warn(f"{rows:,} rows of {block!r} lie on chromosomes {path} lacks "
+                                  f"({', '.join(lack[:3])}{', ...' if len(lack) > 3 else ''}): they get "
+                                  f"{'NaN' if np.isnan(missing) else missing}", UserWarning, stacklevel=3)
+                per_file[f] = h.stats_windows(chroms, starts, ends, n_bins=n_bins, stat=stat, missing=missing,
+                                              workers=workers)
             finally:
                 h.close()
-        with np.errstate(invalid="ignore"):
-            values = per_file[0] if len(per_file) == 1 else np.nanmean(per_file, axis=0)
-        return self.column(block, name or signal, values, overwrite=overwrite)
+        if len(per_file) == 1:
+            return per_file[0]
+        with warnings.catch_warnings(), np.errstate(invalid="ignore"):
+            warnings.simplefilter("ignore", RuntimeWarning)  # a row without data in any file stays NaN
+            return np.nanmean(per_file, axis=0)
 
-    def _measure_contacts(self, block, s: _Block, name: str, resolution, balance, share, overwrite) -> "Cell":
+    def _measure_contacts(self, block, s: _Block, name: str, resolution, balance, share, overwrite,
+                          verbose) -> "Cell":
         from .backends.cooler import open_cooler
         if isinstance(block, tuple):
             r = self._relation(block)
@@ -902,7 +949,7 @@ class Cell:
                 lacking = list(dict.fromkeys(lacking + more))
             b1, b2 = ba[i], bb[j]
             off = (b1 < 0) | (b2 < 0)
-            if off.any():
+            if off.any() and verbose:
                 warnings.warn(f"{int(off.sum()):,} {what} have an end on chromosomes {h.path} lacks "
                               f"({', '.join(lacking[:3])}{', ...' if len(lacking) > 3 else ''}): they get NaN",
                               UserWarning, stacklevel=3)
