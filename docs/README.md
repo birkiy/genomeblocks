@@ -52,7 +52,7 @@ docs/
 │   ├── loci.md
 │   ├── genes.md
 │   ├── bedpe.md
-│   ├── contacts.md      # observed over expected and the knee, on contact columns
+│   ├── contacts.md      # observed over expected and the ranked-curve cut-off, on contact columns
 │   ├── interop.md
 │   └── backends.md     # the objects of genomeblocks.backends: bigWig and cooler handles, FASTA sources
 ├── design/              # how each table works, with diagrams (children of Concepts; index.md points there)

@@ -844,7 +844,7 @@ m.toarray()[2]                        # -> array([30., 20.,  0.,  0.,  0.,  0.])
 `genomeblocks.contacts` holds two functions on plain columns. `observed_over_expected(value, distance)` divides each value by the value expected at its distance. For pairs on one chromosome that is a power law `C * distance ** -alpha` fitted to them, and for pairs on two chromosomes the mean of their values. A pair without a usable expectation gets 0. The fit needs 3 pairs at 2 distances, and a warning says when it cannot be made. `fit=True` also returns `alpha` and `C`.
 
 ```python
-from genomeblocks.contacts import observed_over_expected, knee
+from genomeblocks.contacts import observed_over_expected, rank_cutoff
 
 e = cell.edges("cre", "cre", "loops")
 cell.column(("cre", "cre", "loops"), "oe", observed_over_expected(e["hic"], e["d"]))
@@ -859,11 +859,11 @@ cc.where("loops.oe > 1").rows()        # -> array([0, 1, 2])
 
 `e1` and `p_klk3` are 40.75 kb apart and hold the most contacts, about twice what their distance predicts.
 
-`knee(values)` ranks the positive values from the highest and returns `(cutoff, order)`. `order` holds their positions in rank order, and the first `cutoff` of them lie beyond the knee of the ranked curve. `descending=False` ranks from the lowest.
+`rank_cutoff(values)` ranks the positive values from the highest and returns `(cutoff, order)`. `order` holds their positions in rank order, and the first `cutoff` of them lie beyond the ROSE inflection point of the ranked curve, the first point where its slope reaches 1. `descending=False` ranks from the lowest, `slope=` sets another slope, and `ties="keep"` or `ties="drop"` keeps or drops all the equal values at the cut, so that the rows kept are those beyond a value.
 
 ```python
 strength = cc.sum("loops.hic").to_pandas()
-cutoff, order = knee(strength["loops_hic"])
+cutoff, order = rank_cutoff(strength["loops_hic"])
 strength["name"].to_numpy()[order[:cutoff]]
 # -> array(['p_klk3', 'e1', 'e2'], dtype=object)
 ```

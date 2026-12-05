@@ -1,12 +1,14 @@
 """Contacts in a Cell: the cooler reader, measure on relations, edge filters and the anchor window.
 
 Every expected value is worked out from a dense numpy matrix of the same pixels."""
+import warnings
+
 import numpy as np
 import pytest
 
 import genomeblocks as gb
 from genomeblocks.backends.cooler import is_cooler, open_cooler, write_cool
-from genomeblocks.contacts import knee, observed_over_expected
+from genomeblocks.contacts import observed_over_expected, rank_cutoff
 
 from conftest import requires
 
@@ -401,19 +403,44 @@ def test_observed_over_expected_divides_by_the_fit_on_distance():
         observed_over_expected([1.0], [1.0, 2.0])
 
 
-def test_knee_keeps_the_values_beyond_the_bend():
+def test_rank_cutoff_keeps_the_values_beyond_the_bend():
     # 20 points, so no smoothing. Scaled to [0, 1] the slope first reaches 1 at the value 10:
     # (20 - 2) / 159 over two steps of 1 / 19 is 1.08, and one point earlier (10 - 1.93) / 159 gives 0.48.
     values = np.r_[np.linspace(1, 2, 15), [10, 20, 40, 80, 160]]
     shuffled = np.random.default_rng(0).permutation(len(values))
-    cutoff, order = knee(values[shuffled])
+    cutoff, order = rank_cutoff(values[shuffled])
     assert cutoff == 5 and sorted(values[shuffled][order[:cutoff]]) == [10, 20, 40, 80, 160]
     assert values[shuffled][order].tolist() == sorted(values, reverse=True)
-    assert knee(np.r_[values, 0, -3])[0] == 5                               # only positive values are ranked
-    with pytest.warns(UserWarning, match="no knee: 2 positive values"):
-        assert knee([0, 3, 1])[0] == 2
+    assert rank_cutoff(np.r_[values, 0, -3])[0] == 5                        # only positive values are ranked
+    # a steeper slope is reached later: (80 - 20) / 159 over two steps is 3.6 at 40, (160 - 80) / 159 over one 9.6 at 160
+    assert rank_cutoff(values, slope=2.0)[0] == 3 and rank_cutoff(values, slope=8.0)[0] == 1
+    with pytest.warns(UserWarning, match="no cut-off: 2 positive values"):
+        assert rank_cutoff([0, 3, 1])[0] == 2
     with pytest.warns(UserWarning, match="the curve is flat"):
-        assert knee([2, 2, 2, 2])[0] == 0
+        assert rank_cutoff([2, 2, 2, 2])[0] == 0
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        assert rank_cutoff([2, 2, 2, 2], verbose=False)[0] == 0
+    with pytest.raises(ValueError, match="ties must be 'split', 'keep' or 'drop'"):
+        rank_cutoff(values, ties="first")
+    with pytest.raises(ValueError, match="slope must be a positive number"):
+        rank_cutoff(values, slope=0)
+
+
+def test_ties_say_what_happens_to_equal_values_at_the_cut():
+    # three 8s straddle the cut: the slope is 1 or more first at the 8 next to 40, (40 - 8) / 159 over two steps of
+    # 1 / 20 is 2.0, and 0 or 0.38 at the other two
+    values = np.r_[np.linspace(1, 2, 15), [8, 8, 8], [40, 80, 160]]
+    shuffled = values[np.random.default_rng(1).permutation(len(values))]
+    eights = np.flatnonzero(shuffled == 8)
+    cutoff, order = rank_cutoff(shuffled)
+    assert cutoff == 4 and order[:cutoff].tolist()[-1] == eights[0]       # split: the first 8 by row order
+    keep, order_k = rank_cutoff(shuffled, ties="keep")
+    drop, order_d = rank_cutoff(shuffled, ties="drop")
+    assert order_k.tolist() == order_d.tolist() == order.tolist()
+    assert sorted(order_k[:keep]) == np.flatnonzero(shuffled >= 8).tolist()   # every 8: a threshold
+    assert sorted(order_d[:drop]) == np.flatnonzero(shuffled > 8).tolist()    # no 8: a threshold
+    assert rank_cutoff(values, ties="keep")[0] == rank_cutoff(values, ties="split")[0] + 2
 
 
 def test_declaring_a_relation_does_not_drop_what_was_set_on_it():

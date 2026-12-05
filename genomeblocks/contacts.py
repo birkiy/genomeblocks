@@ -1,4 +1,4 @@
-"""Functions on contact columns: observed over expected by distance, and the knee of a ranked curve.
+"""Functions on contact columns: observed over expected by distance, and the cut-off of a ranked curve.
 
 Both take plain arrays, so they work on a column of joined pairs and on a column of a block:
 
@@ -6,7 +6,7 @@ Both take plain arrays, so they work on a column of joined pairs and on a column
     cell.column(("cre", "cre", "loops"), "oe", observed_over_expected(e["hic"], e["d"]))
 
     strength = (cell.cre @ cell.loops @ cell.cre).sum("loops.hic").to_pandas()   # per row, the contact of its pairs
-    cutoff, order = knee(strength["loops_hic"])
+    cutoff, order = rank_cutoff(strength["loops_hic"])
     hubs = strength["row"].to_numpy()[order[:cutoff]]
 """
 from __future__ import annotations
@@ -15,7 +15,8 @@ import warnings
 
 import numpy as np
 
-__all__ = ["observed_over_expected", "knee"]
+__all__ = ["observed_over_expected", "rank_cutoff"]
+_TIES = ("split", "keep", "drop")
 
 
 def _power_law(x, C, alpha):
@@ -69,30 +70,42 @@ def observed_over_expected(value, distance, *, fit: bool = False):
     return (ratio, found) if fit else ratio
 
 
-def knee(values, *, descending: bool = True):
-    """The slope-1 knee of a ranked curve, as ``(cutoff, order)``.
+def rank_cutoff(values, *, slope: float = 1.0, descending: bool = True, ties: str = "split", verbose: bool = True):
+    """The ROSE inflection point of a ranked curve, as ``(cutoff, order)``.
 
     ``order`` holds the positions of the positive values sorted by value (descending, or ascending
-    with ``descending=False``; ties keep their order), and the first ``cutoff`` of them lie beyond
-    the knee.
+    with ``descending=False``; equal values keep their order), and the first ``cutoff`` of them lie
+    beyond the cut-off.
 
     The ranked curve is scaled to [0, 1] on both axes, a curve of 50 or more points is smoothed
-    with a uniform filter of ``max(11, m // 200)`` points, and the knee is the first point where
-    the slope reaches 1. ``descending=False`` runs the same rule on the reflected values. A
-    ``UserWarning`` says why when the curve has no knee."""
+    with a uniform filter of ``max(11, m // 200)`` points, and the cut-off is the first point where
+    the slope reaches ``slope``: the rule ROSE uses for super-enhancers. ``descending=False`` runs
+    the same rule on the reflected values.
+
+    ``ties`` says what happens to equal values on both sides of the cut-off: ``"split"`` cuts
+    them by their order, ``"keep"`` keeps all of them and ``"drop"`` none, so that with either of
+    the two the rows kept are those beyond a value. A ``UserWarning`` says why when the curve
+    has no clear cut-off; ``verbose=False`` leaves it out."""
+    if ties not in _TIES:
+        raise ValueError(f"ties must be 'split', 'keep' or 'drop', not {ties!r}")
+    if isinstance(slope, bool) or not isinstance(slope, (int, float, np.integer, np.floating)) or not slope > 0:
+        raise ValueError(f"slope must be a positive number, not {slope!r}")
     v = np.asarray(values, float).ravel()
     idx = np.flatnonzero(v > 0)
     order = idx[np.argsort((-1.0 if descending else 1.0) * v[idx], kind="stable")]
     y = v[order]
     m = len(y)
     if m < 3:
-        warnings.warn(f"no knee: {m} positive value{'s' if m != 1 else ''} (a knee needs 3); every one is kept",
-                      UserWarning, stacklevel=2)
+        if verbose:
+            warnings.warn(f"no cut-off: {m} positive value{'s' if m != 1 else ''} (a cut-off needs 3); every one "
+                          f"is kept", UserWarning, stacklevel=2)
         return m, order
     if y[0] == y[-1]:
-        warnings.warn(f"no knee: the curve is flat (all {m} positive values equal); none is kept",
-                      UserWarning, stacklevel=2)
+        if verbose:
+            warnings.warn(f"no cut-off: the curve is flat (all {m} positive values equal); none is kept",
+                          UserWarning, stacklevel=2)
         return 0, order
+    ranked = y
     if not descending:
         y = (y[0] + y[-1]) - y                              # reflected, now descending
     from scipy.ndimage import uniform_filter1d
@@ -101,10 +114,13 @@ def knee(values, *, descending: bool = True):
     yn = (ys - ys[0]) / (ys[-1] - ys[0])
     size = max(11, m // 200) if m >= 50 else 1              # long curves only
     smooth = uniform_filter1d(yn, size=size, mode="nearest") if size > 1 else yn
-    crossed = np.flatnonzero(np.gradient(smooth, xn) >= 1.0)
-    i = int(crossed[0]) if len(crossed) else m
+    crossed = np.flatnonzero(np.gradient(smooth, xn) >= slope)
+    cutoff = m - (int(crossed[0]) if len(crossed) else m)
     gap = float(np.max(xn - smooth))
-    if gap < 0.05:
-        warnings.warn(f"no knee: the ranked curve never comes more than 0.05 below the diagonal (at most {gap:.3g})",
-                      UserWarning, stacklevel=2)
-    return m - i, order
+    if gap < 0.05 and verbose:
+        warnings.warn(f"no clear cut-off: the ranked curve never comes more than 0.05 below the diagonal (at most "
+                      f"{gap:.3g})", UserWarning, stacklevel=2)
+    if ties != "split" and 0 < cutoff < m and ranked[cutoff - 1] == ranked[cutoff]:
+        tied = ranked == ranked[cutoff]                    # one run of equal values in the ranked order
+        cutoff = int(np.flatnonzero(tied)[-1]) + 1 if ties == "keep" else int(np.flatnonzero(tied)[0])
+    return cutoff, order

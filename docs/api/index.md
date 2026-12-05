@@ -31,7 +31,7 @@ These are the names of `gb.__all__`. Names are imported on first use, so `import
 | Module | Public names | Page |
 |---|---|---|
 | `genomeblocks.cell` | `Cell`, `Chain`, `Block` | [cell]({{ '/api/cell/' | relative_url }}) |
-| `genomeblocks.contacts` | `observed_over_expected`, `knee` | [contacts]({{ '/api/contacts/' | relative_url }}) |
+| `genomeblocks.contacts` | `observed_over_expected`, `rank_cutoff` | [contacts]({{ '/api/contacts/' | relative_url }}) |
 | `genomeblocks.loci` | `Loci`, `LocusView`, `STRANDS` | [loci]({{ '/api/loci/' | relative_url }}) |
 | `genomeblocks.locus` | `Locus`, `parse_region` | [locus]({{ '/api/locus/' | relative_url }}) |
 | `genomeblocks.bedpe` | `Pairs` | [bedpe]({{ '/api/bedpe/' | relative_url }}) |

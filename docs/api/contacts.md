@@ -13,13 +13,13 @@ Two functions on contact columns. They take plain arrays, so they work on a colu
 
 ```python
 import numpy as np
-from genomeblocks.contacts import observed_over_expected, knee
+from genomeblocks.contacts import observed_over_expected, rank_cutoff
 ```
 
 | Name | Does |
 |---|---|
 | `observed_over_expected(value, distance, *, fit=False)` | Each value divided by the value expected at its distance. |
-| `knee(values, *, descending=True)` | The slope-1 knee of a ranked curve, as `(cutoff, order)`. |
+| `rank_cutoff(values, *, slope=1.0, descending=True, ties="split", verbose=True)` | The ROSE inflection point of a ranked curve, as `(cutoff, order)`. |
 
 ## Table of contents
 {: .no_toc .text-delta }
@@ -41,7 +41,7 @@ cc = cell.cre @ cell.loops @ cell.cre
 cc.where("loops.oe > 1")                                       # the pairs above their expectation
 
 strength = cc.sum("loops.hic").to_pandas()                     # per row, the contacts of its pairs
-cutoff, order = knee(strength["loops_hic"])
+cutoff, order = rank_cutoff(strength["loops_hic"])
 hubs = strength["row"].to_numpy()[order[:cutoff]]
 ```
 
@@ -79,29 +79,42 @@ In the first call the two trans edges are divided by their mean, 3.
 
 ---
 
-## `knee`
+## `rank_cutoff`
 {: .sec-green }
 
 ```python
-knee(values, *, descending=True) -> (int, ndarray)
+rank_cutoff(values, *, slope=1.0, descending=True, ties="split", verbose=True) -> (int, ndarray)
 ```
 
 | Argument | Type, default | Meaning |
 |---|---|---|
 | `values` | array-like | The values to rank, such as a column of contact strength per row. Values of 0 or less are left out. |
+| `slope` | `float`, `1.0` | The slope of the scaled curve that marks the cut-off. A steeper slope keeps fewer values. |
 | `descending` | `bool`, `True` | Rank from the highest. `False` ranks from the lowest and runs the same rule on the reflected values. |
+| `ties` | `str`, `"split"` | What happens to equal values on both sides of the cut-off. `"split"` cuts them by their order, `"keep"` keeps all of them and `"drop"` keeps none. |
+| `verbose` | `bool`, `True` | `False` leaves out the warning of a curve without a clear cut-off. |
 
-`order` holds the positions of the positive values sorted by value, ties in their order. The first `cutoff` of them lie beyond the knee. The ranked curve is scaled to [0, 1] on both axes, and a curve of 50 or more points is smoothed with a uniform filter of `max(11, m // 200)` points. The knee is the first point where the slope reaches 1.
+`order` holds the positions of the positive values sorted by value, equal values in their order. The first `cutoff` of them lie beyond the cut-off. The ranked curve is scaled to [0, 1] on both axes, and a curve of 50 or more points is smoothed with a uniform filter of `max(11, m // 200)` points. The cut-off is the first point where the slope reaches `slope`. With `slope=1` this is the rule ROSE uses to call super-enhancers, which that literature calls the inflection point.
 
-A curve without a knee gives a `UserWarning` that says why. Fewer than 3 positive values keep every one, and a flat curve keeps none.
+With `ties="split"` the values kept depend on the order of equal values, so the rows kept are not always those at or above a value. `"keep"` and `"drop"` make them so: the first `cutoff` values are then those at or above the value at the cut, or those above it.
+
+A curve without a clear cut-off gives a `UserWarning` that says why, unless `verbose=False`. Fewer than 3 positive values keep every one, and a flat curve keeps none. `ties` other than the three names raises `ValueError`, and so does a `slope` that is not a positive number.
 
 ```python
 strength = np.array([1.2, 160.0, 1.5, 1.1, 20.0, 1.9, 1.0, 1.4, 0.0, 80.0, 1.7, 1.3, 10.0, 1.6, 40.0, 1.8, 2.0])
-cutoff, order = knee(strength)
+cutoff, order = rank_cutoff(strength)
 cutoff, strength[order[:cutoff]]                # -> (4, array([160.,  80.,  40.,  20.]))
 order[:cutoff]                                  # -> array([ 1,  9, 14,  4])
 len(order)                                      # -> 16   the 0 is not ranked
-knee([0, 3, 1])
-# -> UserWarning: no knee: 2 positive values (a knee needs 3); every one is kept
+rank_cutoff(strength, slope=2.0)[0]             # -> 3
+rank_cutoff([0, 3, 1])
+# -> UserWarning: no cut-off: 2 positive values (a cut-off needs 3); every one is kept
 # -> (2, array([1, 2]))
+```
+
+Three equal values at the cut:
+
+```python
+tied = np.r_[np.linspace(1, 2, 15), [8, 8, 8], [40, 80, 160]]
+rank_cutoff(tied)[0], rank_cutoff(tied, ties="keep")[0], rank_cutoff(tied, ties="drop")[0]   # -> (4, 6, 3)
 ```
