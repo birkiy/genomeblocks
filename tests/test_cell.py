@@ -911,6 +911,52 @@ def gcell():
     return c
 
 
+def test_a_cell_of_every_kind_of_block_pickles_and_answers_the_same(bw_path):
+    import pickle
+    c = gb.Cell("all", genome="hg19")
+    c.add("cre", gb.Loci.from_records([("chr1", 1500, 1600), ("chr1", 4000, 4100), ("chr1", 7500, 7600),
+                                       ("chr1", 12000, 12100)]))
+    c.add("genes", _annot())                                                      # genes and promoters
+    snps = gb.Loci.from_records([("chr1", 1550, 1551), ("chr1", 4050, 4051), ("chr1", 9000, 9001)])
+    snps["id"] = np.array(["rs1", "rs2", "rs3"], object)
+    c.add("snps", snps, key="id")
+    c.add("eqtl", pd.DataFrame({"id": ["rs1", "rs3"], "gene_name": ["A", "B"]}))                 # a table
+    c.add("expression", pd.DataFrame({"gene_name": ["A", "B", "C"], "tpm": [5.0, 0.0, 2.0]}), key="gene_name")
+    anchors = gb.Loci.from_records([("chr1", 1900, 2000), ("chr1", 4000, 4100), ("chr1", 8000, 8100),
+                                    ("chr1", 12000, 12100), ("chr1", 7500, 7600)])
+    c.add("loops", gb.Pairs(anchors, [0, 2, 1], [1, 3, 4], {"score": np.array([2.0, 7.0, 4.0])}))
+    c.add("hits", gb.Block(pd.DataFrame({"motif": ["AR", "FOXA1", "AR"]}), at="cre", rows=np.array([0, 1, 3]),
+                           key="motif"))                                          # a block of your own
+    c.add("h3k27ac", bw_path)                                                     # a handle
+    c.measure("cre", "h3k27ac")                                                   # a measured column
+    c.relate("eqtl", "snps", by="id")
+    early = pickle.dumps(c)                                                       # relations not built yet
+    c.column(("cre", "promoters", "loops"), "hic", np.arange(len(c.edges("cre", "promoters", "loops")), dtype=float))
+
+    def answers(x):
+        return [(x.cre & x.snps).rows().tolist(),
+                (x.cre - x.hits["AR"]).rows().tolist(),
+                (x.cre & x.genes["B"] @ x.loops).rows().tolist(),
+                (x.genes @ x.loops @ x.cre).sum("loops.score").to_pandas()["loops_score"].tolist(),
+                (x.cre @ x.loops @ x.cre).count().to_pandas()["count"].tolist(),
+                (x.genes & x.expression.where("tpm > 1")).rows().tolist(),
+                (x.snps & x.eqtl).rows().tolist(),
+                (x.cre @ x.loops @ x.promoters).where("loops.hic >= 1").rows().tolist(),
+                x.cre.to_pandas()["h3k27ac"].tolist(),
+                x.edges("cre", "promoters", "loops").to_dict("list")]
+    before = answers(c)                                                           # every relation is built
+    back = pickle.loads(pickle.dumps(c))
+    assert back.blocks == c.blocks and back.relations == c.relations
+    np.testing.assert_equal(answers(back), before)
+    young = pickle.loads(early)                                                   # relations built after the read
+    young.column(("cre", "promoters", "loops"), "hic", c.edges("cre", "promoters", "loops")["hic"])
+    np.testing.assert_equal(answers(young), before)
+    with pytest.raises(ValueError, match="column 'h3k27ac' of block 'cre' exists"):
+        back.measure("cre", "h3k27ac")
+    with pytest.raises(ValueError, match="belongs to block 'snps'"):
+        back.data("snps")["id"] = np.zeros(3)                                     # the tables are held again
+
+
 def test_genes_add_their_records_and_one_promoter_each(gcell):
     assert gcell.blocks == {"cre": "loci", "genes": "table", "promoters": "loci", "loops": "pairs"}
     assert gcell.relations == [("genes", "promoters", "promoter")]

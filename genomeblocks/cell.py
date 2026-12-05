@@ -50,6 +50,7 @@ import os
 import re
 import warnings
 from collections.abc import Mapping
+from functools import partial
 from typing import Optional
 
 import numpy as np
@@ -403,6 +404,11 @@ def _by_column(va, vb):
     return i, j, np.arange(len(i)), {}
 
 
+def _by_columns(A: "_Block", ca: str, B: "_Block", cb: str):
+    """``_by_column`` of a column of each block, read when the relation is built."""
+    return _by_column(A.column(ca), B.column(cb))
+
+
 def _positions(block: "_Block", columns):
     """``(loci, row of each record)`` from the position columns of a table: each distinct position
     once, in the order met, and for every record the row of its position."""
@@ -684,7 +690,7 @@ class Cell:
             self._put(_Block(place, at, None))
         else:
             self._put(block)
-        rel = _Relation(name, place, B._label, "rows", lambda: _by_rows(pointer, False), (n, size))
+        rel = _Relation(name, place, B._label, "rows", partial(_by_rows, pointer, False), (n, size))
         self._relations.setdefault(tuple(sorted((name, place))), {})[rel.name] = rel
         block.place = place
         return self
@@ -1077,7 +1083,7 @@ class Cell:
             intervals(f"the pairs block {by!r}")
             P = self._blocks[by]
             name, how = by, "pairs"
-            build = lambda: _by_pairs(A.data, B.data, P.data, a == b, r)     # noqa: E731
+            build = partial(_by_pairs, A.data, B.data, P.data, a == b, r)
         elif a == b:
             raise ValueError(f"{a!r} meets itself only through a pairs block: cell.{a} @ cell.loops @ cell.{a}")
         elif rows is not None:
@@ -1091,14 +1097,14 @@ class Cell:
                 raise ValueError(f"rows={rows!r}: {holder.name}.{rows} must hold int rows of {target.name!r} "
                                  f"(0 to {len(target) - 1}, or -1 for none)")
             name, how = rows, "rows"
-            build = lambda: _by_rows(p, holder is B)                         # noqa: E731
+            build = partial(_by_rows, p, holder is B)
         else:
             if by is None:
                 by = self._own(A, B)
             if by == "overlap":
                 intervals("overlap")
                 name, how = "overlap", "overlap"
-                build = lambda: _by_overlap(A.data, B.data)                  # noqa: E731
+                build = partial(_by_overlap, A.data, B.data)
             else:
                 if isinstance(by, str):
                     ca = cb = by
@@ -1114,7 +1120,7 @@ class Cell:
                         raise ValueError(f"by={by!r}: block {x.name!r} has no column {c!r}{what}; it has "
                                          f"{_names(x.columns())}")
                 name, how = (ca if ca == cb else f"{ca}={cb}"), "column"
-                build = lambda: _by_column(A.column(ca), B.column(cb))       # noqa: E731
+                build = partial(_by_columns, A, ca, B, cb)
         rel = _Relation(a, b, name, how, build, shape)
         rel.auto = auto
         return tuple(sorted((a, b))), rel
