@@ -1,0 +1,538 @@
+{
+ "bench": "signal",
+ "env": {
+  "cpu": "Intel(R) Xeon(R) Gold 6130 CPU @ 2.10GHz",
+  "cores": 64,
+  "mem_gb": 811.27800832,
+  "python": "3.12.12",
+  "platform": "Linux-5.15.0-113-generic-x86_64-with-glibc2.35",
+  "versions": {
+   "genomeblocks": "3.0.0",
+   "numpy": "2.3.4",
+   "scipy": "1.16.3",
+   "pandas": "2.3.3",
+   "polars": "1.44.2",
+   "pyarrow": "21.0.0",
+   "narwhals": "2.10.2",
+   "pybigtools": "0.3.0",
+   "pyranges": "0.1.4",
+   "bioframe": "0.8.0",
+   "bedtools": "v2.31.1"
+  }
+ },
+ "meta": {
+  "loci": "vertices.parquet",
+  "bigwigs": [
+   "mESC_V65_H3K27ac_REP1.mLb.clN.bigWig",
+   "mESC_H3K27ac_HiChIP_shortrange.bw"
+  ],
+  "tile": 5000,
+  "stat": "mean"
+ },
+ "rows": [
+  {
+   "bigwig": "mESC_V65_H3K27ac_REP1.mLb.clN.bigWig",
+   "workload": "nodes",
+   "rows": 57952,
+   "impl": "per_row",
+   "workers": 1,
+   "equal": true,
+   "seconds": 1.4948235731571913,
+   "runs": [
+    1.4850200088694692,
+    1.4959209500811994,
+    1.4948235731571913
+   ]
+  },
+  {
+   "bigwig": "mESC_V65_H3K27ac_REP1.mLb.clN.bigWig",
+   "workload": "nodes",
+   "rows": 57952,
+   "impl": "2x_reader",
+   "workers": 1,
+   "equal": true,
+   "seconds": 1.4948235731571913,
+   "runs": [
+    1.4850200088694692,
+    1.4959209500811994,
+    1.4948235731571913
+   ]
+  },
+  {
+   "bigwig": "mESC_V65_H3K27ac_REP1.mLb.clN.bigWig",
+   "workload": "nodes",
+   "rows": 57952,
+   "impl": "measure",
+   "workers": 1,
+   "equal": true,
+   "seconds": 1.5183921782299876,
+   "runs": [
+    1.5375636192038655,
+    1.4962374838069081,
+    1.5183921782299876
+   ]
+  },
+  {
+   "bigwig": "mESC_V65_H3K27ac_REP1.mLb.clN.bigWig",
+   "workload": "nodes",
+   "rows": 57952,
+   "impl": "2x_reader",
+   "workers": 4,
+   "equal": true,
+   "seconds": 0.5496303648687899,
+   "runs": [
+    0.5451818648725748,
+    0.5510208182968199,
+    0.5496303648687899
+   ]
+  },
+  {
+   "bigwig": "mESC_V65_H3K27ac_REP1.mLb.clN.bigWig",
+   "workload": "nodes",
+   "rows": 57952,
+   "impl": "measure",
+   "workers": 4,
+   "equal": true,
+   "seconds": 0.4783446714282036,
+   "runs": [
+    0.47397433733567595,
+    0.49157230788841844,
+    0.4783446714282036
+   ]
+  },
+  {
+   "bigwig": "mESC_V65_H3K27ac_REP1.mLb.clN.bigWig",
+   "workload": "nodes",
+   "rows": 57952,
+   "impl": "2x_reader",
+   "workers": 8,
+   "equal": true,
+   "seconds": 0.4071223218925297,
+   "runs": [
+    0.4064198387786746,
+    0.4071223218925297,
+    0.41141747822985053
+   ]
+  },
+  {
+   "bigwig": "mESC_V65_H3K27ac_REP1.mLb.clN.bigWig",
+   "workload": "nodes",
+   "rows": 57952,
+   "impl": "measure",
+   "workers": 8,
+   "equal": true,
+   "seconds": 0.32183752581477165,
+   "runs": [
+    0.3192466632463038,
+    0.32183752581477165,
+    0.322099810000509
+   ]
+  },
+  {
+   "bigwig": "mESC_V65_H3K27ac_REP1.mLb.clN.bigWig",
+   "workload": "nodes",
+   "rows": 57952,
+   "impl": "2x_reader",
+   "workers": 16,
+   "equal": true,
+   "seconds": 0.41524287732318044,
+   "runs": [
+    0.412461182102561,
+    0.41962164593860507,
+    0.41524287732318044
+   ]
+  },
+  {
+   "bigwig": "mESC_V65_H3K27ac_REP1.mLb.clN.bigWig",
+   "workload": "nodes",
+   "rows": 57952,
+   "impl": "measure",
+   "workers": 16,
+   "equal": true,
+   "seconds": 0.2735462859272957,
+   "runs": [
+    0.26984794810414314,
+    0.2735462859272957,
+    0.27966452995315194
+   ]
+  },
+  {
+   "bigwig": "mESC_V65_H3K27ac_REP1.mLb.clN.bigWig",
+   "workload": "bins",
+   "rows": 545114,
+   "impl": "per_row",
+   "workers": 1,
+   "equal": true,
+   "seconds": 5.654660282190889,
+   "runs": [
+    5.654173239134252,
+    5.656480674166232,
+    5.654660282190889
+   ]
+  },
+  {
+   "bigwig": "mESC_V65_H3K27ac_REP1.mLb.clN.bigWig",
+   "workload": "bins",
+   "rows": 545114,
+   "impl": "2x_reader",
+   "workers": 1,
+   "equal": true,
+   "seconds": 5.654660282190889,
+   "runs": [
+    5.654173239134252,
+    5.656480674166232,
+    5.654660282190889
+   ]
+  },
+  {
+   "bigwig": "mESC_V65_H3K27ac_REP1.mLb.clN.bigWig",
+   "workload": "bins",
+   "rows": 545114,
+   "impl": "measure",
+   "workers": 1,
+   "equal": true,
+   "seconds": 2.8335579936392605,
+   "runs": [
+    2.8639181358739734,
+    2.8335579936392605,
+    2.8290597680024803
+   ]
+  },
+  {
+   "bigwig": "mESC_V65_H3K27ac_REP1.mLb.clN.bigWig",
+   "workload": "bins",
+   "rows": 545114,
+   "impl": "2x_reader",
+   "workers": 4,
+   "equal": true,
+   "seconds": 1.9603990837931633,
+   "runs": [
+    1.958646407816559,
+    1.9626662908121943,
+    1.9603990837931633
+   ]
+  },
+  {
+   "bigwig": "mESC_V65_H3K27ac_REP1.mLb.clN.bigWig",
+   "workload": "bins",
+   "rows": 545114,
+   "impl": "measure",
+   "workers": 4,
+   "equal": true,
+   "seconds": 0.9369563800282776,
+   "runs": [
+    0.9274312928318977,
+    0.9535788148641586,
+    0.9369563800282776
+   ]
+  },
+  {
+   "bigwig": "mESC_V65_H3K27ac_REP1.mLb.clN.bigWig",
+   "workload": "bins",
+   "rows": 545114,
+   "impl": "2x_reader",
+   "workers": 8,
+   "equal": true,
+   "seconds": 1.6529329046607018,
+   "runs": [
+    1.6529329046607018,
+    1.6506812050938606,
+    1.6549643143080175
+   ]
+  },
+  {
+   "bigwig": "mESC_V65_H3K27ac_REP1.mLb.clN.bigWig",
+   "workload": "bins",
+   "rows": 545114,
+   "impl": "measure",
+   "workers": 8,
+   "equal": true,
+   "seconds": 0.5824364931322634,
+   "runs": [
+    0.5778491911478341,
+    0.6200038562528789,
+    0.5824364931322634
+   ]
+  },
+  {
+   "bigwig": "mESC_V65_H3K27ac_REP1.mLb.clN.bigWig",
+   "workload": "bins",
+   "rows": 545114,
+   "impl": "2x_reader",
+   "workers": 16,
+   "equal": true,
+   "seconds": 1.9978207987733185,
+   "runs": [
+    1.9468512311577797,
+    1.9978207987733185,
+    2.0186553010717034
+   ]
+  },
+  {
+   "bigwig": "mESC_V65_H3K27ac_REP1.mLb.clN.bigWig",
+   "workload": "bins",
+   "rows": 545114,
+   "impl": "measure",
+   "workers": 16,
+   "equal": true,
+   "seconds": 0.4719100990332663,
+   "runs": [
+    0.4617594708688557,
+    0.4719100990332663,
+    0.48597742384299636
+   ]
+  },
+  {
+   "bigwig": "mESC_H3K27ac_HiChIP_shortrange.bw",
+   "workload": "nodes",
+   "rows": 57952,
+   "impl": "per_row",
+   "workers": 1,
+   "equal": true,
+   "seconds": 4.572176672052592,
+   "runs": [
+    4.670283993240446,
+    4.572176672052592,
+    4.537123838439584
+   ]
+  },
+  {
+   "bigwig": "mESC_H3K27ac_HiChIP_shortrange.bw",
+   "workload": "nodes",
+   "rows": 57952,
+   "impl": "2x_reader",
+   "workers": 1,
+   "equal": true,
+   "seconds": 4.572176672052592,
+   "runs": [
+    4.670283993240446,
+    4.572176672052592,
+    4.537123838439584
+   ]
+  },
+  {
+   "bigwig": "mESC_H3K27ac_HiChIP_shortrange.bw",
+   "workload": "nodes",
+   "rows": 57952,
+   "impl": "measure",
+   "workers": 1,
+   "equal": true,
+   "seconds": 4.59148288005963,
+   "runs": [
+    4.593541129026562,
+    4.590431122109294,
+    4.59148288005963
+   ]
+  },
+  {
+   "bigwig": "mESC_H3K27ac_HiChIP_shortrange.bw",
+   "workload": "nodes",
+   "rows": 57952,
+   "impl": "2x_reader",
+   "workers": 4,
+   "equal": true,
+   "seconds": 1.4253284921869636,
+   "runs": [
+    1.4253284921869636,
+    1.4108944409526885,
+    1.4483653591014445
+   ]
+  },
+  {
+   "bigwig": "mESC_H3K27ac_HiChIP_shortrange.bw",
+   "workload": "nodes",
+   "rows": 57952,
+   "impl": "measure",
+   "workers": 4,
+   "equal": true,
+   "seconds": 1.293328074272722,
+   "runs": [
+    1.2929053120315075,
+    1.29481080500409,
+    1.293328074272722
+   ]
+  },
+  {
+   "bigwig": "mESC_H3K27ac_HiChIP_shortrange.bw",
+   "workload": "nodes",
+   "rows": 57952,
+   "impl": "2x_reader",
+   "workers": 8,
+   "equal": true,
+   "seconds": 0.952136951033026,
+   "runs": [
+    0.952136951033026,
+    1.0986945810727775,
+    0.9376878482289612
+   ]
+  },
+  {
+   "bigwig": "mESC_H3K27ac_HiChIP_shortrange.bw",
+   "workload": "nodes",
+   "rows": 57952,
+   "impl": "measure",
+   "workers": 8,
+   "equal": true,
+   "seconds": 0.8046563188545406,
+   "runs": [
+    0.7760104429908097,
+    0.8174813543446362,
+    0.8046563188545406
+   ]
+  },
+  {
+   "bigwig": "mESC_H3K27ac_HiChIP_shortrange.bw",
+   "workload": "nodes",
+   "rows": 57952,
+   "impl": "2x_reader",
+   "workers": 16,
+   "equal": true,
+   "seconds": 0.7677851729094982,
+   "runs": [
+    0.7671510381624103,
+    0.7780563686974347,
+    0.7677851729094982
+   ]
+  },
+  {
+   "bigwig": "mESC_H3K27ac_HiChIP_shortrange.bw",
+   "workload": "nodes",
+   "rows": 57952,
+   "impl": "measure",
+   "workers": 16,
+   "equal": true,
+   "seconds": 0.5518758618272841,
+   "runs": [
+    0.5518758618272841,
+    0.5435157557949424,
+    0.5742855910211802
+   ]
+  },
+  {
+   "bigwig": "mESC_H3K27ac_HiChIP_shortrange.bw",
+   "workload": "bins",
+   "rows": 545114,
+   "impl": "per_row",
+   "workers": 1,
+   "equal": true,
+   "seconds": 23.188850563019514,
+   "runs": [
+    23.27144211763516,
+    23.188850563019514,
+    23.145373919047415
+   ]
+  },
+  {
+   "bigwig": "mESC_H3K27ac_HiChIP_shortrange.bw",
+   "workload": "bins",
+   "rows": 545114,
+   "impl": "2x_reader",
+   "workers": 1,
+   "equal": true,
+   "seconds": 23.188850563019514,
+   "runs": [
+    23.27144211763516,
+    23.188850563019514,
+    23.145373919047415
+   ]
+  },
+  {
+   "bigwig": "mESC_H3K27ac_HiChIP_shortrange.bw",
+   "workload": "bins",
+   "rows": 545114,
+   "impl": "measure",
+   "workers": 1,
+   "equal": true,
+   "seconds": 22.61526811681688,
+   "runs": [
+    22.577183059882373,
+    22.6675783530809,
+    22.61526811681688
+   ]
+  },
+  {
+   "bigwig": "mESC_H3K27ac_HiChIP_shortrange.bw",
+   "workload": "bins",
+   "rows": 545114,
+   "impl": "2x_reader",
+   "workers": 4,
+   "equal": true,
+   "seconds": 6.8537163701839745,
+   "runs": [
+    6.867291721049696,
+    6.8537163701839745,
+    6.788821815978736
+   ]
+  },
+  {
+   "bigwig": "mESC_H3K27ac_HiChIP_shortrange.bw",
+   "workload": "bins",
+   "rows": 545114,
+   "impl": "measure",
+   "workers": 4,
+   "equal": true,
+   "seconds": 6.3535609790124,
+   "runs": [
+    6.352975935675204,
+    6.3535609790124,
+    6.535243932157755
+   ]
+  },
+  {
+   "bigwig": "mESC_H3K27ac_HiChIP_shortrange.bw",
+   "workload": "bins",
+   "rows": 545114,
+   "impl": "2x_reader",
+   "workers": 8,
+   "equal": true,
+   "seconds": 4.568647499196231,
+   "runs": [
+    4.568647499196231,
+    4.441486040130258,
+    4.582793400157243
+   ]
+  },
+  {
+   "bigwig": "mESC_H3K27ac_HiChIP_shortrange.bw",
+   "workload": "bins",
+   "rows": 545114,
+   "impl": "measure",
+   "workers": 8,
+   "equal": true,
+   "seconds": 3.4390628412365913,
+   "runs": [
+    3.4225451280362904,
+    3.4390628412365913,
+    3.4774727574549615
+   ]
+  },
+  {
+   "bigwig": "mESC_H3K27ac_HiChIP_shortrange.bw",
+   "workload": "bins",
+   "rows": 545114,
+   "impl": "2x_reader",
+   "workers": 16,
+   "equal": true,
+   "seconds": 3.7217015121132135,
+   "runs": [
+    3.6815697280690074,
+    3.7345954100601375,
+    3.7217015121132135
+   ]
+  },
+  {
+   "bigwig": "mESC_H3K27ac_HiChIP_shortrange.bw",
+   "workload": "bins",
+   "rows": 545114,
+   "impl": "measure",
+   "workers": 16,
+   "equal": true,
+   "seconds": 1.9494686941616237,
+   "runs": [
+    1.9494686941616237,
+    2.020849430002272,
+    1.946306578349322
+   ]
+  }
+ ]
+}
