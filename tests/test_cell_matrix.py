@@ -104,3 +104,17 @@ def test_what_cannot_be_a_matrix_or_a_weight_raises(cell):
         cell.loops.nope
     with pytest.raises(AttributeError, match="weighs a join"):
         cell.promoters.start
+
+
+def test_a_weighted_join_shows_its_weight_and_an_open_one_takes_a_pair_filter(cell):
+    assert repr(cell.promoters @ cell.loops.w @ cell.ar).startswith("Chain(toy: promoters @ loops.w @ ar)")
+    assert repr(cell.promoters @ cell.loops.w).startswith("Chain(toy: promoters @ loops.w)")
+    assert repr(cell.promoters @ cell.loops @ cell.ar).startswith("Chain(toy: promoters @ loops @ ar)")
+    sites = gb.Loci.from_frame(frame([("chr1", 560, 700), ("chr1", 820, 930)]))      # ar1 and ar2, not a block
+    strong = (sites @ cell.loops).where("loops.w >= 4")
+    assert (cell.promoters & strong).to_pandas()["start"].tolist() == [60, 330]      # L1 and L5; L2 has w = 3
+    assert len(strong @ cell.promoters) == 2
+    with pytest.raises(ValueError, match="names no column of the pairs"):
+        (sites @ cell.loops).where("start > 600")
+    with pytest.raises(AttributeError, match="Only a column of a pairs block weighs a join, as cell.loops.score"):
+        cell.promoters.start

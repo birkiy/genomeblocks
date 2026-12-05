@@ -398,20 +398,33 @@ def _by_rows(pointer, flip: bool):
 class _Through:
     """``loci @ cell.loops``: a table that is not a block of a cell, seen through a pairs block."""
 
-    __slots__ = ("loci", "name", "where")
+    __slots__ = ("loci", "name", "filter")
 
-    def __init__(self, loci: Loci, name: str, where: Optional[str] = None):
-        self.loci, self.name, self.where = loci, name, where
+    def __init__(self, loci: Loci, name: str, filter: Optional[str] = None):
+        self.loci, self.name, self.filter = loci, name, filter
 
     def __repr__(self) -> str:
-        return f"{self.loci!r} @ {self.name}" + (f" [{self.where}]" if self.where else "")
+        return f"{self.loci!r} @ {self.name}" + (f" [{self.filter}]" if self.filter else "")
+
+    def where(self, expr: str) -> "_Through":
+        """Keep the pairs for which ``expr`` holds, each column written with the pairs block before
+        it: ``(loci @ cell.loops).where("loops.d < 5e5")``. The rows of the table are filtered on
+        the table itself, before the join."""
+        if not isinstance(expr, str):
+            raise TypeError(f"where() takes an expression string, not {type(expr).__name__}")
+        new = _pair_filter(expr, self.name)
+        if new is None:
+            raise ValueError(f"where({expr!r}) names no column of the pairs: write each as {self.name}.column, as "
+                             f"(loci @ cell.{self.name}).where('{self.name}.d < 5e5'), and filter the rows of the "
+                             f"table before the join")
+        return _Through(self.loci, self.name, new if self.filter is None else f"({self.filter}) and ({new})")
 
     def __matmul__(self, other):
         """``loci @ cell.loops @ b``: the table joined through the pairs block to a block of the cell."""
         if not isinstance(other, Chain):
             return NotImplemented
         cell, name = other._cell._with(self.loci)
-        return cell[name]._on(cell, (self.name, self.where))._joined(other._on(cell, other._via))
+        return cell[name]._on(cell, (self.name, self.filter))._joined(other._on(cell, other._via))
 
 
 def _read(path, options: dict):
@@ -1105,8 +1118,9 @@ class Chain(FrameTable):
             out = self._on(self._cell, self._via)
             out._weight = name
             return out
-        hint = (f"; a column of a pairs block weighs a join (cell.{b.name}.score), and the other columns are read "
-                f"with where(), sum() or to_pandas()" if name in b.columns() else "")
+        pairs = next((k for k, x in self._cell._blocks.items() if x.kind == "pairs"), "loops")
+        hint = (f"; the column {name!r} of {b.name!r} is read with where(), sum() or to_pandas(). Only a column of "
+                f"a pairs block weighs a join, as cell.{pairs}.score" if name in b.columns() else "")
         raise AttributeError(f"{type(self).__name__!r} has no attribute {name!r}{hint}")
 
     def __getitem__(self, value) -> "Chain":
@@ -1123,7 +1137,7 @@ class Chain(FrameTable):
         table as the block ``loci``. A table that is a block of the cell already is used as that
         block. Anything else is returned as it came."""
         if isinstance(other, _Through):
-            loci, tag = other.loci, (other.name, other.where)
+            loci, tag = other.loci, (other.name, other.filter)
         elif isinstance(other, Loci):
             loci, tag = other, (None, None)
         else:
@@ -1424,7 +1438,12 @@ class Chain(FrameTable):
         the pairs a join was made through (``"loops.score"``): an entry is then the sum of that
         column over the pairs that join the two rows, each pair once. A join written with a
         weighted pairs block, ``a @ cell.loops.score @ b``, uses that column when none is given."""
-        self._by(None)                                      # rows of one block and open joins raise here
+        if self._via[0] is not None:
+            raise ValueError(f"the pairs block {self._via[0]!r} has no block after it: matrix() is of a join that "
+                             f"names both ends, as (a @ cell.{self._via[0]} @ b).matrix()")
+        if len(self._pos) == 1:
+            raise ValueError("matrix() is of a join, over the rows of the block it starts from and the rows of the "
+                             "block it ends on: (cell.genes @ cell.cre).matrix(). Rows of one block have no matrix")
         weight = self._weight if weight is None else weight
         last = len(self._pos) - 1
         if weight is None:
@@ -1842,15 +1861,18 @@ class Chain(FrameTable):
             via = ""
             if p:
                 r, _, where = self._hops[p - 1][:3]
-                via = (f" @ {r.name}{f'[{where}]' if where else ''} @ " if r.how == "pairs" else " @ ")
+                weight = self._weight[len(r.name):] if (self._weight or "").startswith(r.name + ".") else ""
+                via = (f" @ {r.name}{weight}{f'[{where}]' if where else ''} @ " if r.how == "pairs" else " @ ")
             name = self._label if p == 0 and self._label is not None else pos.block
             steps.append(via + name + "".join(f" [{show(f)}]" for f in pos.filters))
         return "".join(steps)
 
     def _text(self) -> str:
         """The steps, with the pairs block a join was left open on."""
-        return self._steps() + (f" @ {self._via[0]}" + (f"[{self._via[1]}]" if self._via[1] else "")
-                                if self._via[0] else "")
+        if self._via[0] is None:
+            return self._steps()
+        weight = self._weight[len(self._via[0]):] if (self._weight or "").startswith(self._via[0] + ".") else ""
+        return self._steps() + f" @ {self._via[0]}{weight}" + (f"[{self._via[1]}]" if self._via[1] else "")
 
     def _plan(self) -> str:
         return f"Chain({self._cell.name}: {self._text()})"
@@ -1909,7 +1931,7 @@ def _show(x) -> str:
         text = x._text()
         return text if text == x.block else f"({text})"
     if isinstance(x, _Through):
-        return f"Loci[{len(x.loci):,}] @ {x.name}"
+        return f"Loci[{len(x.loci):,}] @ {x.name}" + (f"[{x.filter}]" if x.filter else "")
     return f"{type(x).__name__}[{len(x):,}]" if hasattr(x, "__len__") else type(x).__name__
 
 
