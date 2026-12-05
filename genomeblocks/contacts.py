@@ -1,11 +1,11 @@
 """Functions on contact columns: observed over expected by distance, and the knee of a ranked curve.
 
-Both take plain arrays, so they work on an edge column of a relation and on a column of a block:
+Both take plain arrays, so they work on a column of joined pairs and on a column of a block:
 
-    e = cell.edges("cre", "cre")                                   # one row per edge: cre, cre_2, d, hic, ...
-    cell.column(("cre", "cre"), "oe", observed_over_expected(e["hic"], e["d"]))
+    e = cell.edges("cre", "cre", "loops")                          # one row per pair: cre, cre_2, d, hic, ...
+    cell.column(("cre", "cre", "loops"), "oe", observed_over_expected(e["hic"], e["d"]))
 
-    strength = cell.cre.to("cre").sum("loops.hic").to_pandas()     # per row, the contact of its edges
+    strength = (cell.cre @ cell.loops @ cell.cre).sum("loops.hic").to_pandas()   # per row, the contact of its pairs
     cutoff, order = knee(strength["loops_hic"])
     hubs = strength["row"].to_numpy()[order[:cutoff]]
 """

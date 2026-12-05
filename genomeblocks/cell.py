@@ -1,47 +1,51 @@
-"""Cell: the blocks of one cell type, the relations between them, and chains over both.
+"""Cell: the blocks of one cell type, and three operators that ask questions of them.
 
     cell = gb.Cell("LNCaP", genome="hg19")
 
-    cell["cre"]       = peaks                          # a Loci: intervals
-    cell["promoters"] = annot.promoters(1000)          # a Loci
-    cell["snps"]      = gwas_sites                     # a Loci of 1-base rows: points
-    cell.add("genes", annot.genes, key="gene_name")    # records: columns, no positions
-    cell["loops"]     = loops                          # a Pairs: pairs of intervals
-    cell["h3k27ac"]   = "h3k27ac.bw"                   # a bigWig path: signal
-    cell["hic"]       = "hic.mcool"                    # a .cool / .mcool path: contacts
+    cell.add("cre", peaks)                             # a Loci: intervals
+    cell.add("snps", gwas_sites, key="id")             # a Loci of 1-base rows: points
+    cell.add("genes", annot)                           # a Genes: gene records, and their promoters
+    cell.add("eqtl", table)                            # a table of columns: records
+    cell.add("loops", loops)                           # a Pairs: pairs of intervals
+    cell.add("h3k27ac", "h3k27ac.bw")                  # a bigWig path: signal
+    cell.add("hic", "hic.mcool")                       # a .cool / .mcool path: contacts
 
-    cell.relate("snps & cre", "cre > promoters @ loops", "genes ~ promoters @ tss")   # the same, as strings
+    cell.cre & cell.snps                               # regions that hold a SNP
+    cell.cre - cell.promoters                          # regions that overlap no promoter
+    (cell.cre @ cell.loops) & cell.promoters           # regions that a loop joins to a promoter
+    cell.promoters - cell.cre @ cell.loops             # promoters that no loop joins to a region
+    cell.genes & cell.eqtl                             # genes that an eQTL record names
+    (cell.genes @ cell.loops @ cell.cre).count()       # per gene, the regions its promoter loops to
 
-    cell.relate("snps", "cre", by="overlap")           # computed from coordinates
-    cell.relate("cre", "promoters", by="loops")        # through a Pairs block; edges carry loops.score
-    cell.relate("genes", "promoters", rows="tss")      # a column of row numbers of the other block
-    cell.relate("assoc", "snps", on="rsid")            # a column both blocks hold
-    cell.measure("cre", "h3k27ac", stat="mean")        # signal becomes a column of cre
-    cell.measure(("cre", "promoters"), "hic", resolution=5000)   # contacts become a column of the edges
+``a & b`` keeps the rows of ``a`` that meet a row of ``b`` and ``a - b`` the rows that meet none.
+The answer is always rows of the block on the left. ``a @ b`` joins the two blocks: it is the
+pairs of rows that meet, and it is what ``count``, ``sum`` and ``collect`` read. Each operator has
+a method of the same meaning: ``a.having(b)``, ``a.lacking(b)`` and ``a.join(b)``.
 
-    (cell["snps"].where("p < 5e-8")
-         .to("cre").where("h3k27ac > 10")
-         .to("promoters").to("genes").where("tpm > 1")
-         .collect())
+How the rows of two blocks meet is read from the blocks:
 
-``cell["x"]`` starts a :class:`Chain` at a block. ``where``, ``to``, ``having``, ``lacking``,
-``count``, ``sum``, ``top``, ``minus``, ``both`` and ``either`` each return a new chain, and each
-computes its rows as it is written, so a wrong name raises on its own line and a chain is a value
-that later changes to the cell do not touch. A chain is the table of the rows of the block it
-stands on: it prints, has a ``len`` and passes to pandas, polars and Arrow. ``collect`` gives the
-routes instead, one row for each. ``a & b``, ``a | b`` and ``a - b`` are ``both``, ``either`` and
-``minus``. ``chain @ "loops"`` names the relation a hop to that chain
-goes through: ``cell.cre >> cell.promoters @ "loops"``. A relation is the distinct pairs of rows of
-two blocks and is walked in either direction.
+- two blocks with positions meet by overlap;
+- ``a @ cell.loops @ b`` meets through a pairs block: one end of a pair on a row of ``a``, the
+  other on a row of ``b``. ``a @ cell.loops`` alone is ``a`` seen through its pairs:
+  ``(a @ cell.loops) & b`` keeps the rows of ``a`` joined to ``b``, and ``b & a @ cell.loops``
+  the rows of ``b`` joined to ``a``;
+- a table with a key meets a table that holds that column (``eqtl.id`` and the key of ``snps``);
+- gene records have no position of their own and stand at their promoter, so
+  ``cell.cre & cell.genes["KLK3"] @ cell.loops`` is the regions that loop to the promoter of KLK3;
+- :meth:`Cell.relate` declares anything else: ``cell.relate("eqtl", "snps", by="rsid")``.
 
-A ``Loci`` that is not a block of the cell can stand where a chain stands: ``cell.cre & peaks``,
-``cell.cre.having(peaks)``, ``cell.cre >> peaks``, and ``peaks @ "loops"`` for the rows joined to
-it by a pairs block. Nothing is kept: the test is built each time, so declare what several
-questions share.
+Every step computes its rows as it is written, so a wrong name raises on its own line. A chain is
+a table: it prints, has a ``len`` and passes to pandas, polars and Arrow. A join is the table of
+its pairs, and ``collect`` gives the routes through every block walked.
+
+A ``Loci`` that is not a block of the cell can stand where a block stands: ``cell.cre & peaks``,
+``cell.cre @ peaks``, and ``peaks @ cell.loops`` for the rows a pairs block joins to it. Nothing
+is kept: the test is built each time, so add what several questions share.
 """
 from __future__ import annotations
 
 import ast
+import operator
 import os
 import re
 import warnings
@@ -60,8 +64,8 @@ from .loci import STRANDS, Loci
 
 _INTERVALS = ("intervals", "points")
 _DENSE = ("signal", "contacts")                             # kinds without rows: they are measured
-_SYMBOLS = "@>~&|"                                          # the symbols of relate("a > b @ loops") and of "b @ loops"
-_COMPACT = re.compile(r"^\s*([^\s@>~&|]+)\s*([>~&])\s*([^\s@>~&|]+)\s*(?:@\s*([^\s@>~&|]+)\s*)?$")
+_SYMBOLS = "@>~&|"                                          # operators, kept out of block names
+_NAME = re.compile(r"^[A-Za-z_]\w*(\.[A-Za-z_]\w*)?$")     # a column, block.column or relation.column
 _CORE = ("chrom", "start", "end", "strand", "length")
 
 
@@ -123,7 +127,7 @@ def _is_bigwig(x) -> bool:
 class _Block:
     """One named table of a cell: its data, its kind and the columns added through the cell."""
 
-    __slots__ = ("name", "data", "kind", "key", "extra")
+    __slots__ = ("name", "data", "kind", "key", "extra", "place")
 
     def __init__(self, name: str, data, key: Optional[str]):
         if isinstance(data, Loci):
@@ -145,14 +149,14 @@ class _Block:
         else:
             hint = ""
             if type(data).__name__ == "Genes":
-                hint = "; add its tables instead: genes.genes (records) and genes.promoters(r) (intervals)"
+                hint = "; a Genes is added through the cell: cell.add(name, genes)"
             elif isinstance(data, (str, os.PathLike)):
-                hint = ("; read the file first: Loci.make(path) for BED, narrowPeak, bedGraph and VCF, "
-                        "Pairs.make(path) for BEDPE, Genes.make(path) for GTF and GFF3")
+                hint = "; a file is read through the cell: cell.add(name, path)"
             raise TypeError(f"block {name!r}: a Loci (intervals), a Pairs (pairs of intervals), a table of columns "
                             f"(records: Props, dict or DataFrame), a bigWig path (signal) or a .cool / .mcool "
                             f"path (contacts), not {type(data).__name__}{hint}")
         self.name, self.data, self.kind, self.extra = name, data, kind, {}
+        self.place = None                                   # gene records: the block their promoters are in
         if key is not None and (kind in _DENSE or key not in self.columns()):
             raise ValueError(f"block {name!r}: key {key!r} is not one of its columns ({_names(self.columns())})")
         self.key = key
@@ -238,12 +242,15 @@ class _Relation:
     ``i``, ``j`` are the pairs, ``eid`` the edge of each pair and ``cols`` one value per edge.
     A relation of a block with itself lists every pair in both directions with one shared edge."""
 
-    __slots__ = ("a", "b", "name", "how", "_build", "_shape", "i", "j", "eid", "cols", "_mats", "_ends")
+    __slots__ = ("a", "b", "name", "how", "auto", "added", "_build", "_shape", "i", "j", "eid", "cols", "_mats",
+                 "_ends")
 
     def __init__(self, a: str, b: str, name: str, how: str, build, shape):
         self.a, self.b, self.name, self.how, self._build, self._shape = a, b, name, how, build, shape
         self.i = self._ends = None
         self._mats = {}
+        self.auto = False                                   # read from the blocks, not declared
+        self.added = []                                     # the columns set or measured on it
 
     def __str__(self) -> str:
         return f"relation {self.name!r} of {self.a!r} and {self.b!r}"
@@ -282,9 +289,11 @@ class _Relation:
         if v.shape != (self.n_edges,):
             raise ValueError(f"column {name!r} of the {self}: one value per edge ({self.n_edges}), got shape {v.shape}")
         if not isinstance(name, str) or not name.isidentifier():
-            raise ValueError(f"column name {name!r} must be an identifier, so that where= can name it")
+            raise ValueError(f"column name {name!r} must be an identifier, so that where() can name it")
         self.new(name, overwrite)
         self.cols[name] = v
+        if name not in self.added:
+            self.added.append(name)
         self._mats = {k: m for k, m in self._mats.items() if isinstance(k, bool)}     # filtered matrices are stale
 
     def mat(self, reverse: bool, where: Optional[str] = None) -> sp.csr_matrix:
@@ -294,7 +303,7 @@ class _Relation:
             if (reverse, where) not in self._mats:
                 m = self.mat(reverse).copy()
                 keep = _evaluate(f"the {self}", list(self.cols), self.cols.__getitem__, self.n_edges, where,
-                                 "edge", "to(..., where=)")
+                                 "pair")
                 m.data[~keep[m.data - 1]] = 0
                 m.eliminate_zeros()
                 self._mats[(reverse, where)] = m
@@ -387,28 +396,81 @@ def _by_rows(pointer, flip: bool):
 
 
 class _Through:
-    """``loci @ "loops"``: a table that is not a block of a cell, reached through a pairs block."""
+    """``loci @ cell.loops``: a table that is not a block of a cell, seen through a pairs block."""
 
     __slots__ = ("loci", "name", "where")
 
-    def __init__(self, loci: Loci, relation):
-        name, where = relation if isinstance(relation, tuple) and len(relation) == 2 else (relation, None)
-        if not isinstance(name, str):
-            raise TypeError(f"loci @ name takes the name of a pairs block of the cell, or (name, edge filter), "
-                            f"not {type(relation).__name__}")
-        self.loci, self.name, self.where = loci, name, _edge_filter(where)
+    def __init__(self, loci: Loci, name: str, where: Optional[str] = None):
+        self.loci, self.name, self.where = loci, name, where
 
     def __repr__(self) -> str:
-        return f"{self.loci!r} @ {self.name!r}" + (f" [{self.where}]" if self.where else "")
+        return f"{self.loci!r} @ {self.name}" + (f" [{self.where}]" if self.where else "")
+
+    def __matmul__(self, other):
+        """``loci @ cell.loops @ b``: the table joined through the pairs block to a block of the cell."""
+        if not isinstance(other, Chain):
+            return NotImplemented
+        cell, name = other._cell._with(self.loci)
+        return cell[name]._on(cell, (self.name, self.where))._joined(other._on(cell, other._via))
+
+
+def _read(path, options: dict):
+    """The table a file holds, read by the reader its extension names."""
+    name = os.fspath(path).lower()
+    name = name[:-3] if name.endswith(".gz") else name
+    if name.endswith((".gtf", ".gff", ".gff3")):
+        from .genes import Genes
+        return Genes.make(path, **options)
+    if name.endswith(".bedpe"):
+        return Pairs.make(path, **options)
+    if name.endswith((".tsv", ".txt", ".csv")):
+        import pandas as pd
+        return pd.read_csv(path, **{"sep": "," if name.endswith(".csv") else "\t", **options})
+    return Loci.make(path, **options)
+
+
+def _promoters(G, window):
+    """``(windows, row of each gene)``: the distinct promoter windows of an annotation and, per
+    gene record, the row of its one promoter.
+
+    A gene's promoter is the window around the start of one transcript: the canonical one when
+    isoforms were selected (``Genes.select_isoforms``), else the one with the longest body. A
+    gene record without a transcript uses its own start. Two genes that start at the same base
+    share one window."""
+    rep, T = G.representative(), G.transcripts
+    start = np.asarray(G.genes["tss"], np.int64).copy()
+    has = rep >= 0
+    start[has] = np.asarray(T["tss"], np.int64)[rep[has]]
+    distinct, row = np.unique(start, return_inverse=True)
+    tss = G.tss.take(distinct)
+    if isinstance(window, (int, np.integer)) and not isinstance(window, bool):
+        if window < 0:
+            raise ValueError(f"promoters= is a number of bases on each side of the start, got {window}")
+        return tss.slop(int(window)), row
+    try:
+        up, down = (operator.index(x) for x in window)
+    except (TypeError, ValueError):
+        raise TypeError(f"promoters= is a number of bases on each side of the start, or (upstream, downstream), "
+                        f"got {window!r}") from None
+    if up < 0 or down < 0:
+        raise ValueError(f"promoters=(upstream, downstream) are two numbers of bases, got {window!r}")
+    minus = tss.strands == 2
+    s = np.maximum(np.where(minus, tss.starts - down, tss.starts - up), 0)
+    e = np.where(minus, tss.ends + up, tss.ends + down)
+    size = tss._sizes_per_row()
+    if size is not None:
+        over = (size >= 0) & (e > size)
+        e[over] = size[over]
+    return Loci._new(tss.genome, tss.codes, freeze(s), freeze(e), tss.strands), row
 
 
 # ── the cell ─────────────────────────────────────────────────────────────
 
 class Cell:
-    """Named blocks on one genome, the relations between their rows, and chains over both.
+    """Named blocks on one genome, and how their rows meet.
 
-    A block is set once (``cell[name] = data`` or :meth:`add`); reading ``cell[name]`` or
-    ``cell.name`` starts a :class:`Chain` at it, and :meth:`data` returns what was stored.
+    A block is set once (:meth:`add`, or ``cell[name] = data``); reading ``cell.name`` or
+    ``cell[name]`` gives its rows as a :class:`Chain`, and :meth:`data` returns what was stored.
     ``genome`` is a label (``"hg19"``): a block whose :class:`~genomeblocks.Genome` carries
     another name is refused, and two cells with different labels are not combined."""
 
@@ -418,23 +480,78 @@ class Cell:
         self._relations: dict = {}          # (a, b) sorted -> {relation name: _Relation}
 
     # ── blocks ───────────────────────────────────────────────────────────
-    def add(self, name: str, data, *, key: Optional[str] = None) -> "Cell":
-        """Add a block. ``key`` names the column that ``cell[name][value]`` looks values up in."""
+    def add(self, name: str, data, *, key: Optional[str] = None, promoters=1000, **read) -> "Cell":
+        """Add a block. ``key`` names the column that ``cell[name][value]`` looks values up in, and
+        the column other tables meet this one by.
+
+        ``data`` is a ``Loci`` (intervals), a ``Pairs`` (pairs of intervals), a table of columns
+        (records: a DataFrame, dict or Props), a bigWig path (signal), a ``.cool`` / ``.mcool``
+        path (contacts), or a ``Genes``. The path of another file is read first, by the reader its
+        extension names, and ``read`` holds that reader's options:
+        ``cell.add("cre", "atac.narrowPeak", keep=["signalValue"])``.
+
+        A ``Genes`` gives two blocks. ``name`` holds the gene records, with ``gene_name`` as the
+        key unless ``key`` names another column. ``promoters`` (``<name>_promoters`` for a name
+        other than ``"genes"``) holds one window per gene: ``promoters`` bases on each side of
+        the start of its transcript, or ``(upstream, downstream)``. The transcript is the
+        canonical one when isoforms were selected, else the longest. Gene records have no
+        position of their own, so they stand at their promoter wherever a question meets them
+        with positions. ``promoters=None`` adds the records alone. A block named ``promoters``
+        that is already in the cell is used as it is, when it holds the key column."""
+        self._free(name)
+        if isinstance(data, (str, os.PathLike)) and not _is_bigwig(data) and not is_cooler(data):
+            data = _read(data, read)
+        elif read:
+            raise TypeError(f"add({name!r}, ...): {_names(read)} {'is an option' if len(read) == 1 else 'are options'} "
+                            f"of a file reader, and the data given is not a file the cell reads (a table is added "
+                            f"as it is, and a bigWig or .cool path is measured, not read)")
+        if type(data).__name__ == "Genes":
+            return self._add_genes(name, data, "gene_name" if key is None else key, promoters)
+        self._put(_Block(name, data, key))
+        return self
+
+    def _free(self, name: str) -> None:
+        """Refuse a block name that cannot be used or is taken."""
         if (not isinstance(name, str) or not name or "." in name or name == "overlap"
                 or any(c.isspace() or c in _SYMBOLS for c in name)):
-            raise ValueError(f"block name {name!r}: a non-empty string without '.', spaces or any of {_SYMBOLS} "
-                             f"(the symbols that write a relation), and not 'overlap' (the name of the relation "
-                             f"by coordinates)")
+            raise ValueError(f"block name {name!r}: a non-empty string without '.', spaces or any of {_SYMBOLS}, "
+                             f"and not 'overlap' (the name of the relation by coordinates)")
         if name in ("name", "genome") or name.startswith("_") or hasattr(type(self), name):
             raise ValueError(f"block name {name!r} is an attribute of Cell; choose another")
         if name in self._blocks:
             raise ValueError(f"block {name!r} exists; blocks are set once (relations and chains rest on them)")
-        block = _Block(name, data, key)
+
+    def _put(self, block: _Block) -> None:
         named = getattr(getattr(block.data, "genome", None), "name", None)
         if self.genome is not None and named is not None and str(named) != str(self.genome):
-            raise ValueError(f"block {name!r} is on genome {named!r}; cell {self.name!r} is on {self.genome!r}")
-        self._blocks[name] = block
+            raise ValueError(f"block {block.name!r} is on genome {named!r}; cell {self.name!r} is on {self.genome!r}")
+        self._blocks[block.name] = block
         block.hold(self.name)
+
+    def _add_genes(self, name: str, G, key: str, promoters) -> "Cell":
+        frame = G.to_pandas("genes")
+        table = {c: frame[c].to_numpy() for c in frame.columns if c not in ("span", "tss")}
+        block = _Block(name, table, key)
+        if promoters is None or promoters is False:
+            self._put(block)
+            return self
+        place = "promoters" if name == "genes" else f"{name}_promoters"
+        if place in self._blocks:                           # promoters the user set stand as they are
+            P = self._blocks[place]
+            if P.kind not in _INTERVALS or key not in P.columns():
+                raise ValueError(f"block {place!r} is in the cell and cannot stand for the promoters of {name!r}: "
+                                 f"it needs positions and the column {key!r}. Add the genes with promoters=None, "
+                                 f"or add them before {place!r}")
+            self._put(block)
+            self.relate(name, place, by=key)
+        else:
+            self._free(place)
+            windows, row = _promoters(G, promoters)
+            self._put(block)
+            self._put(_Block(place, windows, None))
+            rel = _Relation(name, place, "promoter", "rows", lambda: _by_rows(row, False), (len(row), len(windows)))
+            self._relations.setdefault(tuple(sorted((name, place))), {})[rel.name] = rel
+        block.place = place
         return self
 
     def __setitem__(self, name: str, data):
@@ -633,101 +750,103 @@ class Cell:
         return self.column(block, name, values, overwrite=overwrite)
 
     # ── relations ────────────────────────────────────────────────────────
-    def relate(self, *blocks, by: Optional[str] = None, on: Optional[str] = None,
-               rows: Optional[str] = None, r: Optional[int] = None) -> "Cell":
-        """Declare how the rows of two blocks are related; chains hop along it in both directions.
+    def relate(self, a, b, by=None, *, rows: Optional[str] = None, r: Optional[int] = None) -> "Cell":
+        """Declare how the rows of two blocks meet, where the cell cannot read it from the blocks.
 
-        Two block names and one keyword declare one relation: ``relate("cre", "promoters", by="loops")``.
-        Strings declare several in one call::
+        Nothing needs declaring for overlap (two blocks with positions), for a pairs block (it is
+        named where it is used: ``a @ cell.loops @ b``), or for a table with a key and a table
+        that holds that column. Declare the rest::
 
-            cell.relate("snps & cre",                  # by="overlap"
-                        "cre > promoters @ loops",     # by="loops", a pairs block
-                        "eqtl ~ snps @ id",            # on="id": a column both blocks hold
-                        "genes ~ promoters @ tss")     # rows="tss": a column only one of them holds
+            cell.relate("eqtl", "snps", by="rsid")              # a column both tables hold
+            cell.relate("eqtl", "snps", by=("variant", "id"))   # a column of each
+            cell.relate("genes", "tss", rows="tss")             # a column of row numbers of the other (-1: none)
+            cell.relate("cre", "promoters", by="loops", r=2500) # a pairs block, with a window
 
-        ``a ~ b @ column`` is ``on=`` when both blocks hold the column and ``rows=`` when one does.
-        ``r=`` applies to every ``>`` relation of the call. Either all the relations of a call are
-        declared or none is.
+        ``by=<pairs block>`` with ``r`` changes how a row meets an end of a pair: it meets it when
+        it overlaps the window of ``r`` bases on each side of the end's midpoint. Without ``r`` it
+        meets it when it overlaps the end's interval, which is what ``a @ cell.loops @ b`` does
+        undeclared. The pairs' numeric columns are summed per pair of rows, with the number of
+        pairs ``n`` and the distance ``d`` between the midpoints of the two rows.
 
-        ``by="overlap"``: rows that share a base (two interval blocks).
-        ``by=<pairs block>``: rows joined by a pair of that block, one end on each. A row meets an
-        end when it overlaps the end's interval. With ``r`` it meets the end when it overlaps the
-        window of ``r`` bases on each side of the end's midpoint. The edges carry the pairs'
-        numeric columns, summed over the pairs that join the two rows, the number of those pairs
-        ``n`` and the distance ``d`` between the midpoints of the two rows (inf on two chromosomes).
-        ``on=<column>``: rows with the same value in a column both blocks hold.
-        ``rows=<column>``: a column of one block holding row numbers of the other (-1: none).
-
-        The relation is named ``"overlap"``, the pairs block, or the column: ``.to(b, via=name)``
-        or ``chain >> cell[b] @ name``."""
-        if not blocks or not all(isinstance(x, str) for x in blocks):
-            raise TypeError("relate() takes two block names and one of by=, on=, rows=, or strings such as "
-                            "'cre > promoters @ loops'")
-        compact = [any(c in x for c in ">~&") for x in blocks]
-        if not any(compact):
-            if len(blocks) != 2:
-                raise TypeError(f"relate() takes two block names and one of by=, on=, rows= (got {len(blocks)} "
-                                f"names), or strings such as 'cre > promoters @ loops'")
-            new = [self._declare(blocks[0], blocks[1], by, on, rows, r)]
-        elif not all(compact) or by is not None or on is not None or rows is not None:
-            raise ValueError(f"relate({', '.join(map(repr, blocks))}): either two block names with by=, on= or "
-                             f"rows=, or strings that each hold a relation ('a & b', 'a > b @ pairs', "
-                             f"'a ~ b @ column')")
-        else:
-            specs = [self._compact(x) for x in blocks]
-            if r is not None and not any(k.get("by") not in (None, "overlap") for _, _, k in specs):
-                raise ValueError("r= is the window around the ends of a pairs block: no 'a > b @ pairs' relation "
-                                 "in this call")
-            new = [self._declare(a, b, **k, r=r if k.get("by") not in (None, "overlap") else None)
-                   for a, b, k in specs]
-        seen = set()
-        for key, rel in new:
-            if rel.name in self._relations.get(key, {}) or (key, rel.name) in seen:
-                raise ValueError(f"{rel.a!r} and {rel.b!r} are already related by {rel.name!r}")
-            seen.add((key, rel.name))
-        for key, rel in new:
-            self._relations.setdefault(key, {})[rel.name] = rel
+        ``a``, ``b`` and ``by`` take block names, or the blocks themselves (``cell.eqtl``). Two
+        blocks have one relation of their own, and one more for each pairs block."""
+        a, b, by = (x.block if isinstance(x, Chain) else x for x in (a, b, by))
+        for x in (a, b):
+            if not isinstance(x, str):
+                raise TypeError(f"relate(a, b, by=...) takes two blocks of the cell (their names, or cell.a and "
+                                f"cell.b), not {type(x).__name__}")
+            if any(c in x for c in _SYMBOLS):
+                raise ValueError(f"relate({x!r}): a relation is declared with two block names and by=, as "
+                                 f"cell.relate('eqtl', 'snps', by='id'); overlap and pairs blocks need no declaration")
+        key, rel = self._declare(a, b, by=by, rows=rows, r=r)
+        slot = self._relations.setdefault(key, {})
+        old = slot.get(rel.name)
+        if old is not None and not old.auto:
+            raise ValueError(f"{a!r} and {b!r} are already related by {rel.name!r}")
+        for x in ([old] if old is not None else [x for x in slot.values() if x.how != "pairs"] if rel.how != "pairs"
+                  else []):
+            if x.added:                                     # a declaration would replace the relation that holds them
+                raise ValueError(f"the {x} already holds {_names(x.added)}, set or measured on it; declare a "
+                                 f"relation before columns are added to it")
+        if rel.how != "pairs":
+            taken = [x.name for x in slot.values() if x.how != "pairs" and not x.auto]
+            if taken:
+                raise ValueError(f"{a!r} and {b!r} already meet by {taken[0]!r}: two blocks have one relation of "
+                                 f"their own, and one more for each pairs block")
+            for name in [n for n, x in slot.items() if x.how != "pairs"]:
+                del slot[name]                              # the relation read from the blocks gives way
+        slot[rel.name] = rel
         return self
 
-    def _compact(self, text: str):
-        """``(a, b, {keyword: value})`` of one relation written as a string."""
-        m = _COMPACT.match(text)
-        if m is None:
-            raise ValueError(f"relate({text!r}): write 'a & b' (overlap), 'a > b @ pairs' (through a pairs block) "
-                             f"or 'a ~ b @ column' (a column), with block names")
-        a, op, b, name = m.groups()
-        A, B = self._block(a), self._block(b)
-        if op == "&":
-            if name not in (None, "overlap"):
-                raise ValueError(f"relate({text!r}): '&' is the relation by overlap and takes no '@ {name}'")
-            return a, b, {"by": "overlap"}
-        if name is None:
-            names = [k for k, x in self._blocks.items() if x.kind == "pairs"] if op == ">" else \
-                [c for c in A.columns() if c in B.columns() and c not in _CORE]
-            raise ValueError(f"relate({text!r}): name the {'pairs block' if op == '>' else 'column'} after '@' "
-                             f"({_names(names)})")
-        if op == ">":
-            if name == "overlap":
-                raise ValueError(f"relate({text!r}): overlap is written {a + ' & ' + b!r}")
-            return a, b, {"by": name}
-        holders = sum(name in x.columns() for x in (A, B))
-        if not holders:
-            raise ValueError(f"relate({text!r}): neither {a!r} nor {b!r} has a column {name!r} "
-                             f"({a!r} has {_names(A.columns())}; {b!r} has {_names(B.columns())})")
-        return a, b, ({"on": name} if holders == 2 else {"rows": name})
+    def _own(self, A: _Block, B: _Block):
+        """What ``by=`` is when nothing was declared: how two blocks meet by themselves."""
+        if A.kind in _INTERVALS and B.kind in _INTERVALS:
+            return "overlap"
+        for P, X in ((A, B), (B, A)):
+            if P.kind == "pairs":
+                raise ValueError(f"the pairs block {P.name!r} joins two blocks and has no rows to test by itself: "
+                                 f"write cell.{X.name} @ cell.{P.name} @ b, or (cell.{X.name} @ cell.{P.name}) & b")
+        keys = []
+        if B.key is not None and B.key in A.columns():
+            keys.append(B.key)
+        if A.key is not None and A.key in B.columns() and A.key not in keys:
+            keys.append(A.key)
+        if len(keys) == 1:
+            return keys[0]
+        if keys:
+            raise ValueError(f"{A.name!r} and {B.name!r} can meet by {_names(keys)}; say which: "
+                             f"cell.relate({A.name!r}, {B.name!r}, by=...)")
+        raise ValueError(f"{A.name!r} ({A.kind}) and {B.name!r} ({B.kind}) do not meet by themselves: two blocks "
+                         f"with positions meet by overlap, and a table with a key meets a table that holds that "
+                         f"column. Declare the column: cell.relate({A.name!r}, {B.name!r}, by=...)")
 
-    def _declare(self, a: str, b: str, by=None, on=None, rows=None, r=None):
+    def _direct(self, A: _Block, B: _Block) -> bool:
+        """Whether two blocks meet without going through the promoters of one of them."""
+        slot = self._relations.get(tuple(sorted((A.name, B.name))), {})
+        if any(x.how != "pairs" for x in slot.values()):
+            return True
+        try:
+            self._own(A, B)
+        except ValueError:
+            return False
+        return True
+
+    def _named(self, a: str, b: str) -> bool:
+        """Whether a relation was declared for two blocks (pairs blocks aside)."""
+        return any(x.how != "pairs" and not x.auto for x in self._relations.get(tuple(sorted((a, b))), {}).values())
+
+    def _declare(self, a: str, b: str, by=None, rows=None, r=None, auto: bool = False):
         """``((a, b) sorted, relation)`` of one relation, checked and not yet added to the cell."""
-        given = [k for k, v in (("by", by), ("on", on), ("rows", rows)) if v is not None]
-        if len(given) != 1:
-            raise ValueError(f"relate({a!r}, {b!r}): give one of by=, on=, rows= (got {_names(given)})")
+        A, B = self._block(a), self._block(b)
+        if by is not None and rows is not None:
+            raise ValueError(f"relate({a!r}, {b!r}): give by= or rows=, not both")
+        pairs = isinstance(by, str) and by in self._blocks and self._blocks[by].kind == "pairs"
         if r is not None:
-            if by is None or by == "overlap":
+            if not pairs:
                 raise ValueError(f"relate({a!r}, {b!r}): r= is the window around the ends of a pairs block "
                                  f"(by=<pairs block>)")
             if isinstance(r, bool) or not isinstance(r, (int, np.integer)) or r < 1:
                 raise ValueError(f"r= is a positive number of bases, got {r!r}")
-        A, B = self._block(a), self._block(b)
         shape = (len(A), len(B))
 
         def intervals(what):
@@ -735,28 +854,16 @@ class Cell:
                 if x.kind not in _INTERVALS:
                     fix = (f"; a table with chrom, start and end columns is added as Loci.from_frame(table)"
                            if x.kind == "records" and {"chrom", "start", "end"} <= set(x.columns()) else "")
-                    raise TypeError(f"relate(..., {what}) needs interval blocks; {x.name!r} is {x.kind}{fix}")
+                    raise TypeError(f"{what} joins rows that have positions; {x.name!r} is {x.kind}{fix}")
 
-        if by is not None and by != "overlap":
-            intervals(f"by={by!r}")
-            P = self._block(by)
-            if P.kind != "pairs":
-                raise TypeError(f"by={by!r}: 'overlap' or a pairs block; {by!r} is {P.kind}")
+        if pairs:
+            intervals(f"the pairs block {by!r}")
+            P = self._blocks[by]
             name, how = by, "pairs"
             build = lambda: _by_pairs(A.data, B.data, P.data, a == b, r)     # noqa: E731
         elif a == b:
-            raise ValueError(f"a block is related to itself only through a pairs block (by=<pairs block>), not {given[0]}=")
-        elif by == "overlap":
-            intervals("by='overlap'")
-            name, how = "overlap", "overlap"
-            build = lambda: _by_overlap(A.data, B.data)                      # noqa: E731
-        elif on is not None:
-            for x in (A, B):
-                if on not in x.columns():
-                    raise ValueError(f"on={on!r}: block {x.name!r} has no such column ({_names(x.columns())})")
-            name, how = on, "column"
-            build = lambda: _by_column(A.column(on), B.column(on))           # noqa: E731
-        else:
+            raise ValueError(f"{a!r} meets itself only through a pairs block: cell.{a} @ cell.loops @ cell.{a}")
+        elif rows is not None:
             holders = [x for x in (A, B) if rows in x.columns()]
             if len(holders) != 1:
                 raise ValueError(f"rows={rows!r}: the column must be in exactly one of {a!r} and {b!r} "
@@ -768,12 +875,39 @@ class Cell:
                                  f"(0 to {len(target) - 1}, or -1 for none)")
             name, how = rows, "rows"
             build = lambda: _by_rows(p, holder is B)                         # noqa: E731
-        return tuple(sorted((a, b))), _Relation(a, b, name, how, build, shape)
+        else:
+            if by is None:
+                by = self._own(A, B)
+            if by == "overlap":
+                intervals("overlap")
+                name, how = "overlap", "overlap"
+                build = lambda: _by_overlap(A.data, B.data)                  # noqa: E731
+            else:
+                if isinstance(by, str):
+                    ca = cb = by
+                elif isinstance(by, (tuple, list)) and len(by) == 2 and all(isinstance(c, str) for c in by):
+                    ca, cb = by
+                else:
+                    raise TypeError(f"by= is 'overlap', a pairs block, a column both blocks hold, or a column of "
+                                    f"each as (column of {a!r}, column of {b!r}); got {by!r}")
+                for x, c in ((A, ca), (B, cb)):
+                    if c not in x.columns():
+                        what = f" ({by!r} is a {self._blocks[by].kind} block, not a pairs block)" \
+                            if isinstance(by, str) and by in self._blocks else ""
+                        raise ValueError(f"by={by!r}: block {x.name!r} has no column {c!r}{what}; it has "
+                                         f"{_names(x.columns())}")
+                name, how = (ca if ca == cb else f"{ca}={cb}"), "column"
+                build = lambda: _by_column(A.column(ca), B.column(cb))       # noqa: E731
+        rel = _Relation(a, b, name, how, build, shape)
+        rel.auto = auto
+        return tuple(sorted((a, b))), rel
 
     @property
     def relations(self) -> list:
-        """``(a, b, name)`` of every relation, in the order declared."""
-        return [(r.a, r.b, r.name) for slot in self._relations.values() for r in slot.values()]
+        """``(a, b, name)`` of every relation that was declared, in the order declared. The
+        relations the cell reads from its blocks (overlap, a key column, a pairs block named in
+        a question) are not listed: they exist whether or not a question has used them."""
+        return [(r.a, r.b, r.name) for slot in self._relations.values() for r in slot.values() if not r.auto]
 
     def _relation(self, spec) -> _Relation:
         """The relation named by ``(a, b)`` or ``(a, b, via)``, built."""
@@ -783,8 +917,8 @@ class Cell:
         return self._hop(spec[0], spec[1], spec[2] if len(spec) == 3 else None)[0]._edges()
 
     def edges(self, a: str, b: str, via: Optional[str] = None):
-        """A relation as a DataFrame, one row per edge: the row of ``a``, the row of ``b`` and the
-        edge columns. The two row columns are named after the blocks. A block related to itself
+        """A relation as a DataFrame, one row per pair of rows that meet: the row of ``a``, the row
+        of ``b`` and the columns of the pair. ``via`` names a pairs block. The two row columns are named after the blocks. A block related to itself
         gives ``name`` and ``name_2``, the lower row first."""
         import pandas as pd
         r = self._relation((a, b) if via is None else (a, b, via))
@@ -802,24 +936,45 @@ class Cell:
             else np.ones(len(m.data), np.int8)
         return m
 
-    def _hop(self, x: str, y: str, via: Optional[str]):
-        """The relation between two blocks and whether it is walked from its ``b`` side."""
-        self._block(y)
-        slot = self._relations.get(tuple(sorted((x, y))), {})
-        if not slot:
-            near = sorted({n for pair in self._relations for n in pair if x in pair and n != x})
-            raise ValueError(f"{x!r} and {y!r} are not related; {x!r} is related to {_names(near)} "
-                             f"(declare it: cell.relate({x!r}, {y!r}, by=... / on=... / rows=...))")
-        if via is None and len(slot) > 1:
-            raise ValueError(f"{x!r} and {y!r} are related by {_names(slot)}; pick one with via=")
-        if via is not None and via not in slot:
-            raise ValueError(f"{x!r} and {y!r} are not related by {via!r} (they are by {_names(slot)})")
-        r = slot[via] if via is not None else next(iter(slot.values()))
+    def _hop(self, x: str, y: str, via: Optional[str] = None):
+        """The relation between two blocks and whether it is walked from its ``b`` side.
+
+        ``via`` names a pairs block. Without it the relation is the one declared for the two
+        blocks, else the one they have by themselves (overlap, or a key column). A relation that
+        was not declared is built the first time it is asked for, and kept."""
+        self._block(x), self._block(y)
+        key = tuple(sorted((x, y)))
+        slot = self._relations.get(key, {})
+        if via is not None and via in self._blocks and self._blocks[via].kind != "pairs":
+            raise TypeError(f"{via!r} is {self._blocks[via].kind}, not a pairs block: rows are joined through pairs "
+                            f"of intervals (a Pairs)")
+        if via is not None and via not in self._blocks:
+            r = self._hop(x, y)[0]                          # the relation of their own, asked for by its name
+            if r.name != via:
+                raise ValueError(f"{x!r} and {y!r} are not related by {via!r}: they meet by {r.name!r}, or through "
+                                 f"a pairs block")
+        elif via is not None:
+            r = slot.get(via)
+            if r is None:
+                r = self._declare(x, y, by=via, auto=True)[1]
+                self._relations.setdefault(key, {})[via] = r
+        else:
+            plain = [q for q in slot.values() if q.how != "pairs"]
+            r = next((q for q in plain if not q.auto), plain[0] if plain else None)
+            if r is None:
+                if x == y:
+                    pairs = [k for k, b in self._blocks.items() if b.kind == "pairs"]
+                    raise ValueError(f"{x!r} meets itself only through a pairs block ({_names(pairs)}): name it, as "
+                                     f"cell.{x} @ cell.loops @ cell.{x}, or ({x!r}, {x!r}, 'loops') for a relation")
+                r = self._declare(x, y, auto=True)[1]
+                self._relations.setdefault(key, {})[r.name] = r
         return r, r.a != x
 
     def __repr__(self) -> str:
         head = f"Cell {self.name!r}" + (f" ({self.genome})" if self.genome else "")
-        lines = [f"{head}: {len(self._blocks)} blocks, {len(self.relations)} relations"]
+        lines = [f"{head}: {len(self._blocks)} blocks" + (f", {len(self.relations)} declared relation"
+                                                           f"{'' if len(self.relations) == 1 else 's'}"
+                                                           if self.relations else "")]
         for k, b in self._blocks.items():
             file, sep, group = b.data.partition("::") if b.kind == "contacts" else ("", "", "")
             rows = (f"{len(b.data)} file(s)" if b.kind == "signal" else os.path.basename(file) + sep + group
@@ -849,35 +1004,46 @@ class _Result:
 
 
 class Chain(FrameTable):
-    """Rows of one block, reached by walking from block to block along the cell's relations.
+    """Rows of one block, or the pairs of rows of two blocks that meet.
 
-    Every verb returns a new chain and computes its rows there and then: a wrong block, relation
-    or column name raises on the line that names it. A chain is a value. It holds the rows it had
-    when it was built, so a column the cell gains or replaces later shows in a chain written
-    after that and leaves the rows of an earlier one as they were.
+    ``cell.cre`` is a chain: every row of the block. ``where`` and ``chain[key]`` keep some of
+    its rows. Three operators combine it with another block, each with a method of the same
+    meaning:
 
-    The chain is the table of its rows: the rows of the block it stands on, each once. It prints,
-    has ``len``, ``columns`` and ``head``, and goes out through :meth:`to_pandas`, ``to_polars``,
-    ``to_arrow`` and the dataframe protocols. :meth:`rows` gives the row numbers. :meth:`collect`
-    is the one call that returns more than one block: a row per route, or per combination of rows
-    of the blocks it names.
+    - ``a & b`` (``a.having(b)``) keeps the rows of ``a`` that meet a row of ``b``;
+    - ``a - b`` (``a.lacking(b)``) keeps the rows of ``a`` that meet none;
+    - ``a @ b`` (``a.join(b)``) is the pairs of rows that meet. ``count`` and ``sum`` reduce it
+      to one value per row of ``a``, ``a @ b @ c`` walks on, and ``collect`` gives the routes.
 
-    ``chain >> "block"`` is ``chain.to("block")``, ``chain >> other`` hops to the block of another
-    chain and keeps its rows, and ``chain[value]`` keeps the rows whose key column holds ``value``.
-    ``a & b`` is ``a.both(b)``, ``a | b`` is ``a.either(b)``, ``a - b`` is ``a.minus(b)`` and
-    ``a ^ b`` is the rows of either that the other does not match. ``b @ "loops"`` on the right
-    of ``&`` or ``-`` tests for a link through that relation in place of overlap."""
+    ``a | b`` (``a.either(b)``) is the rows of either and ``a ^ b`` the rows of either that the
+    other does not match. The result of ``&``, ``-``, ``|`` and ``^`` is always rows of the block
+    on the left.
+
+    A pairs block is named where rows meet through it: ``a @ cell.loops @ b``. Left open,
+    ``a @ cell.loops`` is ``a`` seen through its pairs: ``(a @ cell.loops) & b`` and
+    ``a & b @ cell.loops`` both keep the rows of ``a`` that a pair joins to a row of ``b``.
+
+    Every step returns a new chain and computes its rows there and then: a wrong block or column
+    name raises on the line that names it. A chain is a value. It holds the rows it had when it
+    was built, so a column the cell gains or replaces later shows in a chain written after that
+    and leaves the rows of an earlier one as they were.
+
+    A chain is a table. It prints, has ``len``, ``columns`` and ``head``, and goes out through
+    :meth:`to_pandas`, ``to_polars``, ``to_arrow`` and the dataframe protocols. A chain of rows
+    is the table of those rows. A join is the table of its pairs: the row of the block it starts
+    from, the row of the block it ends on, and the columns of the pair. :meth:`rows` gives row
+    numbers and :meth:`collect` the routes through every block of a longer join."""
 
     # _pos: the blocks of the route and the filters applied on each. _hops: per hop the relation,
     # its direction, its edge filter and the two matrices it had when the hop was written.
     # _fwd, _extra, _order: per block the rows selected walking forward, the computed columns and
     # the order of the last top(). _label: what the rows of the first block are, when not a block.
-    __slots__ = ("_cell", "_pos", "_hops", "_fwd", "_extra", "_order", "_label", "_via", "_res")
+    __slots__ = ("_cell", "_pos", "_hops", "_fwd", "_extra", "_order", "_label", "_via", "_weight", "_res")
     __iter__ = None                                         # a chain is a table, not a sequence of rows
 
     def __init__(self, cell: Cell, pos: tuple, hops: tuple, fwd: tuple, extra: tuple, order: tuple,
-                 label: Optional[str] = None, via: tuple = (None, None)):
-        self._cell, self._pos, self._hops, self._via = cell, pos, hops, via
+                 label: Optional[str] = None, via: tuple = (None, None), weight: Optional[str] = None):
+        self._cell, self._pos, self._hops, self._via, self._weight = cell, pos, hops, via, weight
         self._fwd, self._extra, self._order, self._label = fwd, extra, order, label
         self._res = None
 
@@ -888,14 +1054,16 @@ class Chain(FrameTable):
 
     def _on(self, cell: Cell, via: tuple = (None, None)) -> "Chain":
         """This chain on another cell that holds the same blocks, or with another relation mark."""
-        return Chain(cell, self._pos, self._hops, self._fwd, self._extra, self._order, self._label, via)
+        return Chain(cell, self._pos, self._hops, self._fwd, self._extra, self._order, self._label, via,
+                     self._weight)
 
     # ── building ─────────────────────────────────────────────────────────
     def _filtered(self, f: tuple) -> "Chain":
         last = self._pos[-1]
         mask, order = self._apply(self._cell._block(last.block), f, self._fwd[-1], self._extra[-1], self._order[-1])
         return Chain(self._cell, self._pos[:-1] + (_Pos(last.block, last.filters + (f,)),), self._hops,
-                     self._fwd[:-1] + (mask,), self._extra, self._order[:-1] + (order,), self._label, self._via)
+                     self._fwd[:-1] + (mask,), self._extra, self._order[:-1] + (order,), self._label, self._via,
+                     self._weight)
 
     @property
     def block(self) -> str:
@@ -904,15 +1072,42 @@ class Chain(FrameTable):
 
     def where(self, expr: Optional[str] = None, **equals) -> "Chain":
         """Keep the rows for which ``expr`` holds: an expression over the block's columns
-        (``"h3k27ac > 10 and chrom == 'chr8'"``). ``column=value`` keywords test equality."""
+        (``"h3k27ac > 10 and chrom == 'chr8'"``). ``column=value`` keywords test equality.
+
+        On a join the rows are those of the block it ends on. An expression that names the
+        columns of the joined pairs filters the pairs instead, each written with the pairs block
+        (or the relation) before it: ``(a @ cell.loops @ b).where("loops.d < 5e5 and loops.score > 3")``."""
         if expr is None and not equals:
             raise ValueError("where() needs an expression or column=value keywords")
         c = self
         if expr is not None:
             if not isinstance(expr, str):
                 raise TypeError(f"where() takes an expression string, not {type(expr).__name__}")
-            c = c._filtered(("expr", expr))
+            via, old = self._via
+            if via is not None and _pair_filter(expr, via) is not None:     # an open join: its pairs, when it closes
+                new = _pair_filter(expr, via)
+                c = c._on(c._cell, (via, new if old is None else f"({old}) and ({new})"))
+            else:
+                pairs = _pair_filter(expr, self._hops[-1][0].name) if self._hops else None
+                c = c._edges_where(pairs) if pairs is not None else c._filtered(("expr", expr))
         return c._filtered(("eq", dict(equals))) if equals else c
+
+    def __getattr__(self, name: str) -> "Chain":
+        """``cell.loops.score``: the pairs block with one of its columns chosen as the weight of a
+        join through it. ``a @ cell.loops.score @ b`` is ``a @ cell.loops @ b`` whose
+        :meth:`matrix` and :meth:`sum` read ``loops.score``."""
+        if name.startswith("_"):
+            raise AttributeError(name)
+        b = self._cell._block(self.block)
+        if b.kind == "pairs" and self._whole() and name in b.columns():
+            if np.asarray(b.column(name)).dtype.kind not in "biuf":
+                raise TypeError(f"{b.name}.{name} is not a number column, so it cannot weigh a join")
+            out = self._on(self._cell, self._via)
+            out._weight = name
+            return out
+        hint = (f"; a column of a pairs block weighs a join (cell.{b.name}.score), and the other columns are read "
+                f"with where(), sum() or to_pandas()" if name in b.columns() else "")
+        raise AttributeError(f"{type(self).__name__!r} has no attribute {name!r}{hint}")
 
     def __getitem__(self, value) -> "Chain":
         b = self._cell._block(self.block)
@@ -921,180 +1116,259 @@ class Chain(FrameTable):
                              f"cell.add({b.name!r}, data, key=...) or filter with where()")
         return self._filtered(("eq", {b.key: value}))
 
-    def _adopt(self, other, via=None, where=None):
+    def _adopt(self, other):
         """``(this chain, other as a chain)`` once a table that is not a block has become one.
 
-        ``other`` is a ``Loci`` or ``loci @ "pairs block"``. The chain moves to a copy of the cell
-        that holds the table as the block ``loci`` and relates it to the current block, by overlap
-        or through the pairs block named. A table that is a block of the cell already is used as
-        that block: ``(this chain, (block name, via, where))``. Anything else gives ``(this chain, None)``."""
+        A ``Loci``, or ``loci @ cell.loops``, moves the chain to a copy of the cell that holds the
+        table as the block ``loci``. A table that is a block of the cell already is used as that
+        block. Anything else is returned as it came."""
         if isinstance(other, _Through):
-            if via is not None and via != other.name:
-                raise ValueError(f"via={via!r} and @ {other.name!r} name two different pairs blocks")
-            if where is not None and other.where is not None and where != other.where:
-                raise ValueError(f"where={where!r} and the filter after @ ({other.where!r}) are two different filters")
-            loci, by, where = other.loci, other.name, (other.where if where is None else where)
+            loci, tag = other.loci, (other.name, other.where)
         elif isinstance(other, Loci):
-            loci, by = other, via
+            loci, tag = other, (None, None)
         else:
-            return self, None
+            return self, other
         cell, name = self._cell._with(loci)
-        if cell is self._cell:                              # a declared block: its own relations apply
-            return self, (name, by, where)
-        if by is None and where is not None:
-            raise ValueError("where= filters the edges of a pairs block: name it, as loci @ ('loops', 'd < 1e6')")
-        if by is not None and by != "overlap" and (by not in cell._blocks or cell._blocks[by].kind != "pairs"):
-            pairs = [k for k, b in cell._blocks.items() if b.kind == "pairs"]
-            raise ValueError(f"a table that is not a block is reached by overlap or through a pairs block of the "
-                             f"cell; {by!r} is not one ({_names(pairs)})")
-        cell.relate(self.block, name, by=by or "overlap")
-        return self._on(cell, self._via), cell[name] @ (by or "overlap", where)
+        return self._on(cell, self._via), cell[name]._on(cell, tag)
 
     def _mine(self, other: "Chain") -> bool:
         """Whether the block ``other`` stands on is a block of this chain's cell."""
         return other._cell._blocks.get(other.block) is self._cell._blocks.get(other.block)
 
-    def to(self, block, via: Optional[str] = None, where: Optional[str] = None) -> "Chain":
-        """Hop to a related block: the rows linked to the current rows.
+    def _kind(self) -> str:
+        return self._cell._block(self.block).kind
 
-        ``block`` is a block name, ``"block @ relation"``, or a chain standing on the block, whose
-        rows the hop keeps. ``via`` picks the relation when the two blocks have several, as does
-        ``chain @ "relation"``. ``where`` keeps the edges for which an expression over the
-        relation's edge columns holds (``"d < 1e6 and hic >= 10"``).
+    def _whole(self) -> bool:
+        """Whether the chain is a block as it was added: every row, nothing computed."""
+        return self._label is None and not self._hops and not self._pos[0].filters and not self._extra[0]
 
-        ``block`` may also be a ``Loci`` that is not a block of the cell: the hop goes to the rows
-        of that table that overlap the current rows, or with ``loci @ "loops"`` to the rows a pair
-        of that pairs block joins them to. The table is called ``loci`` on the route."""
-        here, adopted = self._adopt(block, via, where)
-        if isinstance(adopted, Chain):
-            return here.to(adopted)
-        if adopted is not None:
-            block, via, where = adopted
-        target, via, where = self._target(block, via, where)
-        r, reverse = self._cell._hop(self.block, target, via)
-        where = _edge_filter(where)
+    def _head(self) -> "Chain":
+        """The rows the chain starts from, as a chain of their own."""
+        return Chain(self._cell, self._pos[:1], (), self._fwd[:1], self._extra[:1], self._order[:1], self._label)
+
+    def _tail(self) -> "Chain":
+        """The rows the chain ends on, as a chain of their own. A pairs block named last stays named."""
+        if not self._hops:
+            return self
+        return Chain._start(self._cell, self.block, self._fwd[-1], dict(self._extra[-1]),
+                            label=f"({self._steps()})")._on(self._cell, self._via)
+
+    def _placed(self, facing: Optional[_Block] = None) -> "Chain":
+        """The chain joined to the promoters of its gene records, when it stands on gene records
+        and what it faces has positions. A pairs block is faced with ``facing=None``."""
+        cell, A = self._cell, self._cell._block(self.block)
+        if A.kind != "records" or A.place is None:
+            return self
+        if facing is not None and (facing.name == A.place or facing.kind not in _INTERVALS or cell._direct(A, facing)):
+            return self
+        return self._joined(cell[A.place])
+
+    # ── joining: @ ───────────────────────────────────────────────────────
+    def join(self, *others) -> "Chain":
+        """``a.join(b)`` is ``a @ b``: the pairs of rows of the two blocks that meet. ``a.join(b, c)``
+        is ``a @ b @ c``, a route through three blocks.
+
+        How two blocks meet is read from them: overlap for two blocks with positions, a key column
+        for tables, the promoter for gene records, or what :meth:`Cell.relate` declared. A pairs
+        block is named between the two blocks it joins: ``cell.genes.join(cell.loops, cell.cre)``.
+        Named last it leaves the join open: ``cell.cre.join(cell.loops)`` is ``cell.cre`` seen
+        through its loops, for ``&`` and ``-`` to test.
+
+        ``b`` may be a chain, whose rows the join keeps, or a ``Loci`` that is not a block."""
+        if not others:
+            raise TypeError("join() takes the block to join, or several in the order they are walked")
+        chain = self
+        for other in others:
+            chain = chain._joined(other)
+        return chain
+
+    def __matmul__(self, other) -> "Chain":
+        return self._joined(other)
+
+    def __rshift__(self, other):
+        raise TypeError("chains no longer hop with >>: a @ b joins two blocks, a @ cell.loops @ b joins them through "
+                        "a pairs block, and a & b keeps the rows of a that meet b")
+
+    def __rmatmul__(self, other):
+        if not isinstance(other, Loci):
+            return NotImplemented
+        if self._kind() == "pairs":                         # loci @ cell.loops
+            if not self._whole():
+                raise ValueError(f"the pairs block {self.block!r} joins as a whole; filter the joined pairs instead: "
+                                 f"(a @ cell.{self.block} @ b).where('{self.block}.score > 5')")
+            return _Through(other, self.block)
+        cell, name = self._cell._with(other)
+        return cell[name]._joined(self._on(cell, self._via))
+
+    def _joined(self, other) -> "Chain":
+        if isinstance(other, str):
+            raise TypeError(f"@ and join() take a block, not its name: cell.{other}" if other.isidentifier()
+                            else f"@ and join() take a block of the cell, not the string {other!r}")
+        if isinstance(other, _Through):
+            raise TypeError("a table seen through a pairs block (loci @ cell.loops) stands on the right of & or -; "
+                            "to join through the pairs block write a @ cell.loops @ loci")
+        here, other = self._adopt(other)
+        if not isinstance(other, Chain):
+            raise TypeError(f"@ and join() take a block of the cell, a chain or a Loci, not {type(other).__name__}")
+        cell = here._cell
+        if not here._mine(other):
+            raise ValueError(f"@ joins blocks of one cell; the block given is on cell {other._cell.name!r}, this one "
+                             f"on {cell.name!r} (two cells are compared by overlap or key: a & b, a - b)")
+        via, edge = here._via
+        B = cell._block(other._pos[0].block)
+        if B.kind == "pairs":                               # the join stays open until the next block
+            if via is not None:
+                raise ValueError(f"two pairs blocks in a row ({via!r}, {B.name!r}): name the block between them, as "
+                                 f"a @ cell.{via} @ b @ cell.{B.name}")
+            if not other._whole():
+                raise ValueError(f"the pairs block {B.name!r} joins as a whole; filter the joined pairs instead: "
+                                 f"(a @ cell.{B.name} @ b).where('{B.name}.score > 5')")
+            here = here._placed()
+            if here._kind() not in _INTERVALS:
+                raise TypeError(f"the pairs block {B.name!r} joins rows that have positions; {here.block!r} is "
+                                f"{here._kind()}")
+            here = here._on(cell, (B.name, None))
+            if other._weight is not None:                   # a @ cell.loops.score: the column the join sums
+                here._weight = f"{B.name}.{other._weight}"
+            return here
+        if other._via[0] is not None:
+            raise ValueError(f"the pairs block {other._via[0]!r} has no block after it on the right of @; write the "
+                             f"join left to right: a @ b @ cell.{other._via[0]} @ c")
+        if via is None:
+            here = here._placed(B)
+        A = cell._block(here.block)
+        if (B.kind == "records" and B.place is not None and A.name != B.place and A.kind in _INTERVALS
+                and not cell._direct(A, B)):                # gene records are reached through their promoters
+            head = other._head()
+            mid = cell[B.place] if head._whole() else cell[B.place]._test(head, False)
+            return here._joined(mid)._joined(other)
+        r, reverse = cell._hop(A.name, B.name, via)
+        return here._step(B.name, r, reverse, edge)._follow(other)
+
+    def _step(self, target: str, r: _Relation, reverse: bool, where: Optional[str]) -> "Chain":
+        """The chain one block further along a relation, on every row it reaches."""
         out, back = r.mat(reverse, where), r.mat(not reverse, where)
-        hop = Chain(self._cell, self._pos + (_Pos(target, ()),), self._hops + ((r, reverse, where, out, back),),
-                    self._fwd + (_reach(back, self._fwd[-1]),), self._extra + ({},), self._order + (None,),
-                    self._label)
-        if not isinstance(block, Chain):
-            return hop
-        whole = self._mine(block) and block._label is None and not block._hops and not block._pos[0].filters
-        return hop if whole else hop._set(block, False)         # a chain that holds its whole block keeps every row
+        return Chain(self._cell, self._pos + (_Pos(target, ()),), self._hops + ((r, reverse, where, out, back),),
+                     self._fwd + (_reach(back, self._fwd[-1]),), self._extra + ({},), self._order + (None,),
+                     self._label, weight=self._weight)
 
-    def __rshift__(self, step) -> "Chain":
-        if isinstance(step, tuple) and len(step) in (2, 3):
-            return self.to(*step)
-        if isinstance(step, (str, Chain, Loci, _Through)):
-            return self.to(step)
-        raise TypeError(f">> takes a block name, 'block @ relation', a (block, via) or (block, via, where) tuple "
-                        f"or a chain, not {type(step).__name__}")
+    def _follow(self, other: "Chain") -> "Chain":
+        """Keep the rows ``other`` starts from, then walk the rest of its route."""
+        chain = self if other._whole() else self._set(other._head(), False)
+        for p in range(1, len(other._pos)):
+            back = other._hops[p - 1][4]
+            chain = Chain(chain._cell, chain._pos + (other._pos[p],), chain._hops + (other._hops[p - 1],),
+                          chain._fwd + (other._fwd[p] & _reach(back, chain._fwd[-1]),),
+                          chain._extra + (other._extra[p],), chain._order + (None,), chain._label,
+                          weight=chain._weight or other._weight)
+        return chain
 
-    def __matmul__(self, relation) -> "Chain":
-        """``chain @ "loops"`` names the relation a hop to this chain goes through, and
-        ``chain @ ("loops", "d < 1e6")`` adds a filter on its edge columns. It reads after ``>>``
-        and inside ``having`` / ``lacking``: ``cell.cre >> cell.promoters @ "loops"``."""
-        name, where = relation if isinstance(relation, tuple) and len(relation) == 2 else (relation, None)
-        if not isinstance(name, str):
-            raise TypeError(f"chain @ relation takes the name of a relation, or (name, edge filter), "
-                            f"not {type(relation).__name__}")
-        known = sorted({n for pair, slot in self._cell._relations.items() if self.block in pair for n in slot})
-        if name not in known:
-            raise ValueError(f"{self.block!r} has no relation named {name!r}; its relations are {_names(known)}")
-        where = _edge_filter(where)
-        if where is not None:                               # a wrong edge column raises here
-            next(r for slot in self._cell._relations.values() for r in slot.values()
-                 if r.name == name and self.block in (r.a, r.b)).mat(False, where)
-        return self._on(self._cell, (name, where))
+    def _edges_where(self, where: str) -> "Chain":
+        """The chain with the pairs of its last join filtered on their own columns."""
+        r, reverse, old = self._hops[-1][:3]
+        where = where if old is None else f"({old}) and ({where})"
+        out, back = r.mat(reverse, where), r.mat(not reverse, where)
+        last = self._pos[-1]
+        b, mask, order = self._cell._block(last.block), _reach(back, self._fwd[-2]), None
+        for f in last.filters:
+            mask, order = self._apply(b, f, mask, self._extra[-1], order)
+        return Chain(self._cell, self._pos, self._hops[:-1] + ((r, reverse, where, out, back),),
+                     self._fwd[:-1] + (mask,), self._extra, self._order[:-1] + (order,), self._label, self._via,
+                     self._weight)
 
-    def _target(self, other, via, where):
-        """(block name, via, where) of a hop or a link test: ``other`` is a block name,
-        ``"block @ relation"`` or a chain that may carry ``@ relation``."""
-        if isinstance(other, Chain):
-            tag, edge = other._via
-            for mine, theirs, what in ((via, tag, "via"), (where, edge, "where")):
-                if mine is not None and theirs is not None and mine != theirs:
-                    raise ValueError(f"{what}={mine!r} and the chain's @ {theirs!r} name two different things")
-            return other.block, (tag if via is None else via), (edge if where is None else where)
-        if not isinstance(other, str):
-            raise TypeError(f"a block name, 'block @ relation' or a chain, not {type(other).__name__}")
-        if "@" in other:
-            name, _, tag = (x.strip() for x in other.partition("@"))
-            if via is not None and via != tag:
-                raise ValueError(f"via={via!r} and {other!r} name two different relations")
-            return name, tag, where
-        return other, via, where
+    # ── testing: & and - ─────────────────────────────────────────────────
+    def having(self, other) -> "Chain":
+        """``a.having(b)`` is ``a & b``: the rows of ``a`` that meet a row of ``b``.
 
-    def _link(self, other, via, where, negate: bool) -> "Chain":
-        here, adopted = self._adopt(other, via, where)
-        if isinstance(adopted, Chain):
-            return here._link(adopted, None, None, negate)
-        if adopted is not None:
-            other, via, where = adopted
-        if isinstance(other, Chain) and not self._mine(other):
-            raise ValueError(f"a relation joins blocks of one cell; the chain given is on cell {other._cell.name!r}, "
-                             f"this one on {self._cell.name!r} (two cells are compared by overlap or key: a & b, a - b)")
-        target, via, where = self._target(other, via, where)
-        r, reverse = self._cell._hop(self.block, target, via)
-        return self._filtered(("link", r, reverse, other if isinstance(other, Chain) else None, negate,
-                               _edge_filter(where)))
-
-    def having(self, other, via: Optional[str] = None, where: Optional[str] = None) -> "Chain":
-        """Keep the rows linked to a row of a related block (or to a row of a chain standing on
-        it), without moving. ``where`` counts only the edges for which the expression holds.
-
-        ``other`` may be a ``Loci`` that is not a block of the cell: the rows that overlap a row
-        of it, or with ``loci @ "loops"`` the rows a pair of that pairs block joins to it."""
-        return self._link(other, via, where, False)
-
-    def lacking(self, other, via: Optional[str] = None, where: Optional[str] = None) -> "Chain":
-        """Keep the rows with no link to a related block (or to the rows of a chain), without moving."""
-        return self._link(other, via, where, True)
-
-    def _set(self, other: "Chain", negate: bool) -> "Chain":
-        """Keep (or drop) the rows ``other`` selects too, whatever relation it is marked with."""
-        return self._filtered(("set", self._other(other), negate))
-
-    def both(self, other: "Chain") -> "Chain":
-        """Rows also selected by ``other``. On another table: rows that overlap its rows (interval
-        blocks) or share its key (records). When ``other`` names a relation (``b @ "loops"``) the
-        test is that relation: ``a & b @ "loops"`` is ``a.having(b @ "loops")``."""
+        Rows meet as in :meth:`join`. With a pairs block on either side they meet through it:
+        ``(a @ cell.loops) & b`` and ``a & b @ cell.loops`` both keep the rows of ``a`` that a
+        loop joins to a row of ``b``. A join on the right is tested on the rows it ends on, and a
+        join on the left answers with the rows it starts from: ``(a @ b) & c`` is the rows of
+        ``a`` that meet a row of ``b`` that meets ``c``."""
         return self._test(other, False)
 
-    def minus(self, other: "Chain") -> "Chain":
-        """Rows not selected by ``other`` (on another table: not overlapping, or not sharing a key).
-        When ``other`` names a relation the test is that relation: ``a - b @ "loops"`` is
-        ``a.lacking(b @ "loops")``."""
+    def lacking(self, other) -> "Chain":
+        """``a.lacking(b)`` is ``a - b``: the rows of ``a`` that meet no row of ``b``."""
         return self._test(other, True)
 
+    def _set(self, other: "Chain", negate: bool) -> "Chain":
+        """Keep (or drop) the rows ``other`` selects too: the same rows, overlapping rows, or equal keys."""
+        return self._filtered(("set", self._other(other), negate))
+
+    def _link(self, other, via: Optional[str], where: Optional[str], negate: bool) -> "Chain":
+        """Keep (or drop) the rows that a relation joins to the rows of ``other``."""
+        here, other = self._adopt(other)
+        if not isinstance(other, Chain):
+            raise TypeError(f"& and - take a block of the cell, a chain or a Loci, not {type(other).__name__}")
+        if not here._mine(other):
+            raise ValueError(f"a pairs block joins blocks of one cell; the block given is on cell "
+                             f"{other._cell.name!r}, this one on {here._cell.name!r} (two cells are compared by "
+                             f"overlap or key: a & b, a - b)")
+        if via is None:
+            via, where = other._via
+        r, reverse = here._cell._hop(here.block, other.block, via)
+        return here._filtered(("link", r, reverse, None if other._whole() else other, negate, where))
+
     def _test(self, other, negate: bool) -> "Chain":
-        """``&`` and ``-``: a set comparison, or a link test when ``other`` names a relation or is
-        a table that is not a block."""
-        if isinstance(other, Loci):
-            name = self._cell._name_of(other)
-            if name is not None:                            # a block of the cell: compared as cell[name] is
-                return self._set(self._cell[name], negate)
+        """``&`` and ``-``: the rows on the left that meet (or do not meet) the rows on the right."""
+        if isinstance(other, str):
+            raise TypeError(f"& and - take a block, not its name: cell.{other}" if other.isidentifier()
+                            else f"& and - take a block of the cell, not the string {other!r}")
+        cell = self._cell
+        if self._hops:                                      # a join answers with the rows it starts from
+            hit = self._tail()._test(other, False)
+            reach = _reach(self._compose(0, len(self._pos) - 1), hit._fwd[-1])
+            return Chain._start(cell, self._pos[0].block, self._fwd[0] & (reach != negate), dict(self._extra[0]),
+                                label=f"{self._text()} {'-' if negate else '&'} {_show(other)}")
+        if isinstance(other, Loci) and cell._name_of(other) is not None:
+            other = cell[cell._name_of(other)]              # a block of the cell: compared as cell[name] is
+        if isinstance(other, Chain) and other._hops:
+            other = other._tail()                           # a join is tested on the rows it ends on
+        loose = isinstance(other, (Loci, _Through))
+        tagged = isinstance(other, _Through) or (isinstance(other, Chain) and other._via[0] is not None)
+        A = cell._block(self.block)
+        via, edge = self._via
+        if via is not None:                                 # a @ loops on the left: joined through loops
+            if tagged:
+                raise ValueError("a pairs block on both sides of the test; name it once: (a @ cell.loops) & b, or "
+                                 "a & b @ cell.loops")
+            if isinstance(other, Chain):
+                B = other._cell._block(other.block)
+                if B.kind == "records" and B.place is not None and self._mine(other):
+                    other = cell[B.place] if other._whole() else cell[B.place]._test(other, False)
+            return self._on(cell)._link(other, via, edge, negate)
+        if not loose:
+            other = self._other(other)
+        B = None if loose else other._cell._block(other.block)
+        if A.kind == "records" and A.place is not None and (loose or tagged or (
+                self._mine(other) and B.kind in _INTERVALS and B.name != A.place and not cell._direct(A, B))):
+            return self._link(cell[A.place]._test(other, False), None, None, negate)   # where the genes stand
+        if loose or tagged:
             return self._link(other, None, None, negate)
-        if isinstance(other, _Through) or self._other(other)._via[0] is not None:
-            return self._link(other, None, None, negate)
-        return self._set(other, negate)
+        if not self._mine(other) or B is A or (A.kind in _INTERVALS and B.kind in _INTERVALS
+                                               and not cell._named(A.name, B.name)):
+            return self._set(other, negate)                 # the same block, overlap, or keys across two cells
+        if (B.kind == "records" and B.place is not None and A.kind in _INTERVALS and A.name != B.place
+                and not cell._direct(A, B)):
+            return self._test(cell[B.place] if other._whole() else cell[B.place]._test(other, False), negate)
+        return self._link(other, None, None, negate)
 
     def _untagged(self, other, symbol: str) -> "Chain":
-        if isinstance(other, _Through):
-            raise ValueError(f"{symbol} joins the rows of two tables and a pairs block (@ {other.name!r}) only tests "
-                             f"for a link: use & or -")
+        """The right-hand side of ``|`` or ``^``, which combine the rows of two blocks and nothing else."""
+        fix = f"{symbol} combines the rows of two blocks; a join (a @ b) is tested with & or -"
+        if self._hops or self._via[0] is not None or isinstance(other, _Through):
+            raise ValueError(fix)
         if isinstance(other, Loci):                         # a table of its own: compared by overlap
             other = Cell(self._cell.name, self._cell.genome)._with(other)[0]["loci"]
         other = self._other(other)
-        if other._via[0] is not None:
-            raise ValueError(f"{symbol} joins the rows of two chains and a relation (@ {other._via[0]!r}) only tests "
-                             f"for a link: a & b @ {other._via[0]!r} keeps the rows of a linked to b, "
-                             f"a - b @ {other._via[0]!r} the rows that are not")
+        if other._hops or other._via[0] is not None:
+            raise ValueError(fix)
         return other
 
     def either(self, other: "Chain") -> "Chain":
-        """Rows selected by this chain or by ``other``. On another table the result is a new
-        table: this chain's rows, then the rows of ``other`` that ``both`` would not match."""
+        """``a.either(b)`` is ``a | b``: rows selected by this chain or by ``other``. On another
+        table the result is a new table: this chain's rows, then the rows of ``other`` that
+        ``a & b`` would not match."""
         other = self._untagged(other, "|")
         cell, name = self._cell, self.block
         if other.block == name and self._mine(other):
@@ -1113,13 +1387,13 @@ class Chain(FrameTable):
         return out[name]
 
     def __and__(self, other) -> "Chain":
-        return self.both(other)
+        return self._test(other, False)
 
     def __or__(self, other) -> "Chain":
         return self.either(other)
 
     def __sub__(self, other) -> "Chain":
-        return self.minus(other)
+        return self._test(other, True)
 
     def __xor__(self, other) -> "Chain":
         other = self._untagged(other, "^")
@@ -1127,26 +1401,77 @@ class Chain(FrameTable):
 
     def _other(self, other) -> "Chain":
         if not isinstance(other, Chain):
-            hint = "; start one at a block: cell[name]" if isinstance(other, str) else ""
-            raise TypeError(f"a set operation takes another chain, not {type(other).__name__}{hint}")
+            raise TypeError(f"&, -, | and ^ take a block of the cell, a chain or a Loci, not {type(other).__name__}")
         g, h = self._cell.genome, other._cell.genome
         if g is not None and h is not None and g != h:
             raise ValueError(f"cells {self._cell.name!r} ({g}) and {other._cell.name!r} ({h}) are on different genomes")
         return other
 
     def count(self, by: Optional[str] = None, name: str = "count") -> "Chain":
-        """Per row of block ``by`` (default: where the chain started), the number of distinct rows
-        of the current block it reaches. The result stands on ``by`` with the column ``name``."""
+        """Of a join: per row of the block it starts from, the number of distinct rows it is joined
+        to. The result is the rows of that block with the column ``name``. ``by`` names another
+        block of the route to count for."""
         p = self._by(by)
 
         return self._aggregated(p, name, np.asarray(self._compose(p, len(self._pos) - 1).sum(axis=1)).ravel())
 
-    def sum(self, col: str, by: Optional[str] = None, name: Optional[str] = None) -> "Chain":
-        """Per row of block ``by``, the sum of ``col`` over the distinct rows (or edges) it reaches.
+    def matrix(self, weight: Optional[str] = None) -> sp.csr_matrix:
+        """The join as a scipy sparse matrix: one row per row of the block it starts from, one
+        column per row of the block it ends on. From here on it is linear algebra: ``m.sum(1)``,
+        ``m @ vector``, ``m.multiply(other)``, ``m.T``.
 
-        ``col`` is a column of the current block, ``"block.column"`` for another block of the
-        route, or ``"relation.column"`` for an edge column of a hop (``"loops.score"``). NaN adds 0."""
+        Without a weight an entry is 1 where two rows are joined. ``weight`` names a column of
+        the pairs a join was made through (``"loops.score"``): an entry is then the sum of that
+        column over the pairs that join the two rows, each pair once. A join written with a
+        weighted pairs block, ``a @ cell.loops.score @ b``, uses that column when none is given."""
+        self._by(None)                                      # rows of one block and open joins raise here
+        weight = self._weight if weight is None else weight
+        last = len(self._pos) - 1
+        if weight is None:
+            return self._compose(0, last).astype(np.int8)
+        hop, _, column = self._column(weight)
+        if hop is None:
+            via = sorted({h[0].name for h in self._hops if h[0].how == "pairs"})
+            raise ValueError(f"matrix({weight!r}): the weight is a column of the pairs a join was made through, "
+                             f"written with the pairs block before it ({_names(v + '.score' for v in via)}); "
+                             f"a column of a block multiplies the matrix instead: m @ values")
+        # pattern, weighted step, pattern: a weight is never multiplied by the number of routes to it
+        return (self._compose(0, hop) @ self._weighted(hop, column) @ self._compose(hop + 1, last)).tocsr()
+
+    def _weighted(self, hop: int, column: str) -> sp.csr_matrix:
+        """Join ``hop`` of the route as a matrix over (rows it leaves, rows it reaches) whose values
+        are the pair column ``column``, on the rows that lie on a complete route. NaN is 0."""
+        alive, r = self._run().alive, self._hops[hop][0]
+        m = (_diag(alive[hop]) @ self._mat(hop) @ _diag(alive[hop + 1])).tocsr().astype(np.float64)
+        m.data = np.nan_to_num(np.asarray(r.cols[column], float))[m.data.astype(np.int64) - 1]
+        return m
+
+    def sum(self, col=None, by: Optional[str] = None, name: Optional[str] = None):
+        """Of a join: per row of the block it starts from, the sum of ``col`` over the distinct rows
+        (or pairs) it is joined to.
+
+        ``col`` is a column of the block the join ends on, ``"block.column"`` for another block of
+        the route, or ``"loops.score"`` for a column of the pairs joined through ``loops``. NaN
+        adds 0. An expression over such names is summed over the distinct routes through the
+        blocks it names, and needs ``name``: ``sum("cre.signalValue * loops.hic", name="abc")``.
+
+        A join through a weighted pairs block, ``a @ cell.loops.score @ b``, sums that weight when
+        no column is given. ``sum(1)`` and ``sum(0)`` are the row and column sums of
+        :meth:`matrix` as plain arrays, one value per row of the block the join starts from
+        (``1``) or ends on (``0``)."""
+        if isinstance(col, (int, np.integer)) and not isinstance(col, bool):
+            if col not in (0, 1):
+                raise ValueError(f"sum(axis) of a join is sum(1), per row of the block it starts from, or sum(0), "
+                                 f"per row of the block it ends on; got {col}")
+            return np.asarray(self.matrix().sum(axis=int(col))).ravel()
+        if col is None:
+            col = self._weight
+            if col is None:
+                raise TypeError("sum() needs a column, or a join through a weighted pairs block: "
+                                "(a @ cell.loops.score @ b).sum()")
         p = self._by(by)
+        if not _NAME.match(col):
+            return self._sum_of(col, p, name)
         hop, q, column = self._column(col)
 
         name, res = name or col.replace(".", "_"), self._run()
@@ -1164,6 +1489,55 @@ class Chain(FrameTable):
         reach.data[:] = 1                                    # an edge counts once per row of `by`
         return self._aggregated(p, name, reach @ np.nan_to_num(np.asarray(r.cols[column], float)))
 
+    def _sum_of(self, expr: str, p: int, name: Optional[str]) -> "Chain":
+        """``sum`` of an expression: one value per distinct route through the blocks it names."""
+        if name is None:
+            raise ValueError(f"sum({expr!r}): the sum of an expression needs name=, the column it becomes")
+        labels, via = self._labels(), [hop[0].name for hop in self._hops]
+        want = {}
+
+        class Names(ast.NodeTransformer):
+            def visit_Attribute(self, node):
+                if not isinstance(node.value, ast.Name):
+                    return self.generic_visit(node)
+                alias = want.setdefault((node.value.id, node.attr), f"_{len(want)}")
+                return ast.copy_location(ast.Name(id=alias, ctx=ast.Load()), node)
+
+            def visit_Name(self, node):
+                if node.id in ("inf", "nan"):
+                    return node
+                alias = want.setdefault((labels[-1], node.id), f"_{len(want)}")
+                return ast.copy_location(ast.Name(id=alias, ctx=ast.Load()), node)
+
+        text = ast.unparse(Names().visit(ast.parse(expr, mode="eval")))
+        chosen = {labels[p]: []}
+        for head, column in want:
+            if head in labels:
+                self._cell._block(self._pos[labels.index(head)].block).column(column)
+                chosen.setdefault(head, []).append(column)
+            elif via.count(head) == 1:
+                h = via.index(head)
+                if column not in self._hops[h][0]._edges().cols:
+                    raise ValueError(f"sum({expr!r}): the pairs joined through {head!r} have no column {column!r}; "
+                                     f"they have {_names(self._hops[h][0].cols)}")
+                chosen.setdefault(labels[h], [])
+                chosen.setdefault(labels[h + 1], [])
+            elif head in via:
+                raise ValueError(f"sum({expr!r}): {via.count(head)} joins of the route go through {head!r}; "
+                                 f"sum one at a time")
+            else:
+                raise ValueError(f"sum({expr!r}): {head!r} is neither a block of the route ({_names(labels)}) nor "
+                                 f"a relation of it ({_names(sorted(set(via)))})")
+        import pandas as pd
+        routes = self.collect(**chosen)
+        frame = pd.DataFrame({alias: routes[f"{head}.{column}"].to_numpy() for (head, column), alias in want.items()},
+                             index=range(len(routes)))
+        values = np.asarray(frame.eval(text, engine="python", local_dict={"inf": np.inf, "nan": np.nan}), float)
+        if values.shape != (len(routes),):
+            raise ValueError(f"sum({expr!r}) must give one number per route; it gave shape {values.shape}")
+        total = np.bincount(routes[labels[p]].to_numpy(), weights=np.nan_to_num(values), minlength=len(self._fwd[p]))
+        return self._aggregated(p, name, total)
+
     def top(self, n: int, col: Optional[str] = None) -> "Chain":
         """The ``n`` rows with the highest ``col`` (default: the column of the last ``count`` / ``sum``)."""
         if int(n) < 1:
@@ -1172,18 +1546,38 @@ class Chain(FrameTable):
 
     # ── the table ────────────────────────────────────────────────────────
     def rows(self, at: Optional[str] = None) -> np.ndarray:
-        """Row numbers selected at block ``at`` of the route (default: where the chain stands):
-        the rows that lie on a complete route."""
+        """Row numbers selected at block ``at`` of the route (default: the block the chain stands
+        on, which for a join is the one it ends on): the rows that lie on a complete route."""
         return self._ordered(self._at(at))
 
     def to_pandas(self, at: Optional[str] = None):
-        """The selected rows of block ``at`` (default: where the chain stands) as a DataFrame:
-        ``row``, the block's columns and the columns computed by ``count`` / ``sum``."""
+        """The chain as a DataFrame. Rows of a block give ``row``, the block's columns and the
+        columns computed by ``count`` / ``sum``. A join gives its pairs: the row of the block it
+        starts from and the row of the block it ends on, each with its key and its coordinates,
+        and the columns of the pair when the two blocks are joined directly. ``at`` names a
+        block of the route and gives its selected rows instead."""
+        if at is None and self._paired():
+            return self._pairs()
         p = self._at(at)
         return self._cell._block(self._pos[p].block).frame(self._ordered(p), self._extra[p])
 
     def __len__(self) -> int:
+        if self._paired():
+            return int(self._compose(0, len(self._pos) - 1).nnz)
         return int(self._fwd[-1].sum())
+
+    def _paired(self) -> bool:
+        """Whether the chain is a join that names both of its ends: its table is its pairs."""
+        return bool(self._hops) and self._via[0] is None
+
+    def _pairs(self):
+        """The pairs of a join: the rows it starts from and the rows it ends on, each pair once."""
+        labels, ends = self._labels(), {}
+        for p in (0, len(self._pos) - 1):
+            b = self._cell._block(self._pos[p].block)
+            ends[labels[p]] = (([b.key] if b.key else []) + (["chrom", "start", "end"] if b.kind in _INTERVALS else [])
+                               + [c for c in self._extra[p] if c != b.key])
+        return self.collect(**ends)
 
     def __array__(self, dtype=None, copy=None):
         return self.to_pandas().to_numpy(dtype=dtype)
@@ -1191,10 +1585,18 @@ class Chain(FrameTable):
     @property
     def columns(self) -> list:
         """The columns of the chain's table, in the order of :meth:`to_pandas`."""
+        if self._paired():
+            return list(self._pairs().columns)
         return list(self._cell._block(self.block).frame(np.empty(0, np.int64), self._extra[-1]).columns)
 
     def _preview(self, n: int = 10):
         """(number of rows, the first rows and the last rows as one DataFrame, rows in the first part)."""
+        if self._paired():
+            import pandas as pd
+            frame = self._pairs()
+            first = len(frame) if len(frame) <= n else n // 2
+            shown = frame if len(frame) <= n else pd.concat([frame.iloc[:first], frame.iloc[first - n:]])
+            return len(frame), shown, first
         rows = self._ordered(len(self._pos) - 1)
         first = len(rows) if len(rows) <= n else n // 2
         shown = rows if len(rows) <= n else np.concatenate([rows[:first], rows[first - n:]])
@@ -1212,10 +1614,10 @@ class Chain(FrameTable):
         A block gives its row number in a column named after it (a block walked twice is
         ``name_2``). Named without columns it also gives its key as ``block.key`` and the columns
         computed by ``count`` / ``sum``, and named with columns it gives those as ``block.column``.
-        The edge columns of a hop come as ``relation.column``, after the block the hop leaves,
-        when both of its blocks are in the table. Blocks that are not next to each other on the
-        route are joined through the rows between them, and the edge columns of the hops between
-        them are left out."""
+        The columns of the pairs a join made come as ``relation.column`` (``loops.score``), after
+        the first of its two blocks, when both blocks are in the table. Blocks that are not next
+        to each other on the route are joined through the rows between them, and the pair columns
+        of the joins between them are left out."""
         import pandas as pd
         res, labels = self._run(), self._labels()
         chosen = {k: [v] if isinstance(v, str) else list(v) for k, v in columns.items()}
@@ -1281,9 +1683,13 @@ class Chain(FrameTable):
 
     def _by(self, by: Optional[str]) -> int:
         p = 0 if by is None else self._at(by)
+        if self._via[0] is not None:
+            raise ValueError(f"the pairs block {self._via[0]!r} has no block after it: count() and sum() reduce a "
+                             f"join that names both ends, as (a @ cell.{self._via[0]} @ b).count()")
         if p == len(self._pos) - 1:
-            raise ValueError("an aggregate counts the rows the chain stands on, per row of an earlier block of "
-                             "the route: hop first (cell['genes'].to('promoters').count()), or name that block in by=")
+            raise ValueError("count() and sum() reduce a join to one value per row of the block it starts from: "
+                             "(cell.genes @ cell.cre).count(). Rows of one block have nothing to count" if by is None
+                             else f"by={by!r} is the block the join ends on; name an earlier block of the route")
         return p
 
     def _column(self, col: str):
@@ -1297,7 +1703,7 @@ class Chain(FrameTable):
         if len(hops) == 1:
             return hops[0], None, column
         if len(hops) > 1:
-            raise ValueError(f"{col!r}: {len(hops)} hops of the route go through {head!r}; sum one hop at a time")
+            raise ValueError(f"{col!r}: {len(hops)} joins of the route go through {head!r}; sum one at a time")
         if head in labels:
             q = labels.index(head)
             self._cell._block(self._pos[q].block).column(column)
@@ -1426,27 +1832,37 @@ class Chain(FrameTable):
                 return ", ".join(f"{k}={v!r}" for k, v in f[1].items())
             if f[0] == "link":
                 target = operand(f[3]) if f[3] is not None else (f[1].a if f[2] else f[1].b)
-                return f"{'lacking' if f[4] else 'having'} {target} @ {f[1].name}" + (f"[{f[5]}]" if f[5] else "")
+                through = f" @ {f[1].name}" + (f"[{f[5]}]" if f[5] else "") if f[1].how == "pairs" else ""
+                return f"{'-' if f[4] else '&'} {target}{through}"
             if f[0] == "set":
-                return ("minus " if f[2] else "both ") + operand(f[1])
+                return ("- " if f[2] else "& ") + operand(f[1])
             return f"top {f[1]}" + (f" by {f[2]}" if f[2] else "")
         steps = []
         for p, pos in enumerate(self._pos):
             via = ""
             if p:
                 r, _, where = self._hops[p - 1][:3]
-                via = f" -{r.name}{f'[{where}]' if where else ''}-> "
+                via = (f" @ {r.name}{f'[{where}]' if where else ''} @ " if r.how == "pairs" else " @ ")
             name = self._label if p == 0 and self._label is not None else pos.block
             steps.append(via + name + "".join(f" [{show(f)}]" for f in pos.filters))
         return "".join(steps)
 
+    def _text(self) -> str:
+        """The steps, with the pairs block a join was left open on."""
+        return self._steps() + (f" @ {self._via[0]}" + (f"[{self._via[1]}]" if self._via[1] else "")
+                                if self._via[0] else "")
+
     def _plan(self) -> str:
-        tag = f" @ {self._via[0]}" + (f"[{self._via[1]}]" if self._via[1] else "") if self._via[0] else ""
-        return f"Chain({self._cell.name}: {self._steps()}{tag})"
+        return f"Chain({self._cell.name}: {self._text()})"
+
+    def _title(self, n: int, sep: str = " of ") -> str:
+        if self._paired():
+            return f"{n:,} pair{'' if n == 1 else 's'}{sep}{self._pos[0].block} and {self.block}"
+        return f"{n:,} row{'' if n == 1 else 's'}{sep}{self.block}"
 
     def __repr__(self) -> str:
         n, frame, first = self._preview()
-        head = f"{self._plan()}\n{n:,} row{'' if n == 1 else 's'} of {self.block}"
+        head = f"{self._plan()}\n{self._title(n)}"
         if not n:
             return head
         lines = frame.to_string(index=False).split("\n")
@@ -1459,18 +1875,42 @@ class Chain(FrameTable):
         n, frame, first = self._preview()
         body = [[f"{v:,}" if isinstance(v, (int, np.integer)) and c in ("row", "start", "end") else str(v)
                  for c, v in zip(frame.columns, r)] for r in frame.itertuples(index=False)]
-        return table_html(f"{self.block} · {n:,} row{'' if n == 1 else 's'}", list(frame.columns), body,
+        return table_html(self._title(n, " · "), list(frame.columns), body,
                           gap_after=first - 1 if n > len(frame) else None, note=self._plan())
 
 
-def _edge_filter(where) -> Optional[str]:
-    """The ``where=`` of a hop, checked for its type and its syntax."""
-    if where is None:
-        return None
-    if not isinstance(where, str):
-        raise TypeError(f"where= takes an expression string over the edge columns, not {type(where).__name__}")
-    ast.parse(where, mode="eval")
-    return where
+def _pair_filter(expr: str, name: str) -> Optional[str]:
+    """``expr`` over the columns of the pairs joined through ``name``, with that name before each
+    column removed; None when the expression names no such column (it is about the block then)."""
+    found, other = [], []
+
+    class Columns(ast.NodeTransformer):
+        def visit_Attribute(self, node):
+            if isinstance(node.value, ast.Name) and node.value.id == name:
+                found.append(node.attr)
+                return ast.copy_location(ast.Name(id=node.attr, ctx=ast.Load()), node)
+            return self.generic_visit(node)
+
+        def visit_Name(self, node):
+            if node.id not in ("inf", "nan"):
+                other.append(node.id)
+            return node
+
+    tree = Columns().visit(ast.parse(expr, mode="eval"))
+    if found and other:
+        raise ValueError(f"where({expr!r}) names columns of the joined pairs ({_names(name + '.' + c for c in found)}) "
+                         f"and columns of the block ({_names(other)}); filter each in its own where()")
+    return ast.unparse(tree) if found else None
+
+
+def _show(x) -> str:
+    """One operand of ``&`` or ``-`` as the plan line writes it."""
+    if isinstance(x, Chain):
+        text = x._text()
+        return text if text == x.block else f"({text})"
+    if isinstance(x, _Through):
+        return f"Loci[{len(x.loci):,}] @ {x.name}"
+    return f"{type(x).__name__}[{len(x):,}]" if hasattr(x, "__len__") else type(x).__name__
 
 
 def _evaluate(owner: str, names: list, column, n: int, expr: str, unit: str = "row", verb: str = "where") -> np.ndarray:

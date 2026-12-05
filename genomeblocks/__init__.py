@@ -32,19 +32,15 @@ the same chain works whatever assay sits behind a block.
     loops = gb.Pairs.make("loops.bedpe")                   # pairs of rows
 
     cell = gb.Cell("LNCaP", genome="hg38")
-    cell["cre"]       = cre
-    cell["promoters"] = genes.promoters(1000)
-    cell["snps"]      = sites
-    cell.add("genes", genes.genes, key="gene_name")
-    cell["loops"]     = loops
-    cell["h3k27ac"]   = "h3k27ac.bw"
-
-    cell.relate("snps", "cre", by="overlap")
-    cell.relate("cre", "promoters", by="loops")
-    cell.relate("genes", "promoters", rows="tss")
+    cell.add("cre", cre)
+    cell.add("genes", genes)                               # gene records, and one promoter each
+    cell.add("snps", sites, key="id")
+    cell.add("loops", loops)
+    cell.add("h3k27ac", "h3k27ac.bw")
     cell.measure("cre", "h3k27ac", stat="mean")
 
-    cell.genes["KLK3"].to("promoters").to("cre").to("snps")       # a chain is its table
+    cell.snps & (cell.cre & cell.genes["KLK3"] @ cell.loops)      # SNPs in a region that loops to KLK3
+    (cell.genes @ cell.loops @ cell.cre).count()                  # regions per gene
 
 The objects are :class:`Loci` (intervals, each once, the row number is the key),
 :class:`Pairs` (pairs of rows of one ``Loci``), :class:`Genes` (records that

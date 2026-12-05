@@ -48,31 +48,32 @@ def test_the_blocks_have_the_five_kinds(cell):
 
 def test_one_question_three_spellings(cell):
     # GENE_A's start window chr1:500-1501 lies on the p1 anchor of l1 and l3: p3 and p6 loop to it
-    path = cell.snps.to("cre").to("promoters", via="loops").to("genes").where(gene_name="GENE_A")
-    shift = cell.snps >> cell.cre >> cell.promoters @ "loops" >> cell.genes["GENE_A"]
-    back = cell.genes["GENE_A"].to("promoters").to("cre", via="loops").to("snps")
-    assert back.to_pandas()["id"].tolist() == ["rs3", "rs4"]
-    assert path.rows("snps").tolist() == shift.rows("snps").tolist() == back.rows().tolist()
-    assert path.to_pandas()["gene_name"].tolist() == ["GENE_A"]
+    path = (cell.snps @ cell.cre @ cell.loops @ cell.promoters @ cell.genes).where(gene_name="GENE_A")
+    back = cell.genes["GENE_A"].join(cell.promoters, cell.loops, cell.cre, cell.snps)
+    test = cell.snps & (cell.cre & (cell.promoters & cell.genes["GENE_A"]) @ cell.loops)
+    assert back.to_pandas(at="snps")["id"].tolist() == test.to_pandas()["id"].tolist() == ["rs3", "rs4"]
+    assert path.rows("snps").tolist() == back.rows().tolist() == test.rows().tolist()
+    assert path.to_pandas(at="genes")["gene_name"].tolist() == ["GENE_A"]
     assert back.to_pandas("cre")["name"].tolist() == ["p3", "p6"]
 
 
 def test_routes_carry_rows_keys_and_edge_columns(cell):
-    t = (cell.snps >> "cre" >> "promoters @ loops" >> "genes").collect("promoters", "genes", snps="id", cre="name")
+    t = (cell.snps @ cell.cre @ cell.loops @ cell.promoters @ cell.genes).collect("promoters", "genes", snps="id",
+                                                                                cre="name")
     got = sorted(zip(t["snps.id"], t["cre.name"], t["genes.gene_name"], t["loops.score"]))
     # GENE_B's window chr1:10499-11500 lies on the p5 anchor of l2, so p2 (with rs2) loops to it
     assert got == [("rs2", "p2", "GENE_B", 3.0), ("rs3", "p3", "GENE_A", 5.0), ("rs4", "p6", "GENE_A", 1.0)]
 
 
 def test_aggregates_filters_and_set_verbs(cell):
-    per_gene = cell.genes.to("promoters").to("cre", via="loops")
+    per_gene = cell.genes @ cell.promoters @ cell.loops @ cell.cre
     n = per_gene.count().to_pandas()
     assert dict(zip(n["gene_name"], n["count"])) == {"GENE_A": 2, "GENE_B": 1, "GENE_C": 0}
     w = per_gene.sum("loops.score").top(1).to_pandas()
     assert w["gene_name"].tolist() == ["GENE_A"] and w["loops_score"].tolist() == [6.0]
-    assert cell.cre.having("snps").to_pandas()["name"].tolist() == ["p1", "p2", "p3", "p6"]
-    assert cell.cre.lacking("snps").to_pandas()["name"].tolist() == ["p4", "p5", "p7"]
-    looped = cell.cre.having("cre")
-    assert looped.minus(cell.cre.having("snps")).to_pandas()["name"].tolist() == ["p5", "p7"]
-    assert looped.both(cell.cre.where("chrom == 'chr2'")).to_pandas()["name"].tolist() == ["p6", "p7"]
+    assert (cell.cre & cell.snps).to_pandas()["name"].tolist() == ["p1", "p2", "p3", "p6"]
+    assert (cell.cre - cell.snps).to_pandas()["name"].tolist() == ["p4", "p5", "p7"]
+    looped = cell.cre & cell.cre @ cell.loops
+    assert (looped - (cell.cre & cell.snps)).to_pandas()["name"].tolist() == ["p5", "p7"]
+    assert (looped & cell.cre.where("chrom == 'chr2'")).to_pandas()["name"].tolist() == ["p6", "p7"]
     assert cell.cre.where(name="p4").either(cell.cre.where(name="p1")).to_pandas()["name"].tolist() == ["p1", "p4"]

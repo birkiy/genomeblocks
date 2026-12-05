@@ -118,7 +118,7 @@ def cell(cool):
 
 
 def _edges(cell):
-    e = cell.edges("cre", "cre")
+    e = cell.edges("cre", "cre", "loops")
     cre = cell.data("cre")
     b = np.array([_bin(c, int(m)) for c, m in zip(cre.chroms, cre.centers)])
     return e, cre, b[e["cre"].to_numpy()], b[e["cre_2"].to_numpy()]
@@ -135,25 +135,29 @@ def test_a_cooler_path_is_a_contacts_block(cell, cool):
 
 def test_measure_on_a_relation_is_the_pixel_of_the_two_midpoints(cell, pixels):
     dense, w = pixels[4], pixels[3]
-    assert cell.measure(("cre", "cre"), "hic", resolution=RES) is cell
+    assert cell.measure(("cre", "cre", "loops"), "hic", resolution=RES) is cell
     e, cre, b1, b2 = _edges(cell)
     assert len(e) > 50 and (e["cre"] < e["cre_2"]).all()
     assert np.array_equal(e["hic"].to_numpy(), dense[b1, b2])
     assert (b1 == b2).any() and np.isinf(e["d"]).any()                       # same-bin and trans edges are read too
     cell.measure(("cre", "cre", "loops"), "hic", resolution=RES, balance=True, name="balanced")
-    assert np.allclose(cell.edges("cre", "cre")["balanced"], dense[b1, b2] * w[b1] * w[b2], equal_nan=True)
-    cell.measure(("cre", "cre"), "hic", resolution=2 * RES, name="wide")
-    assert not np.array_equal(cell.edges("cre", "cre")["wide"], e["hic"])
+    assert np.allclose(cell.edges("cre", "cre", "loops")["balanced"], dense[b1, b2] * w[b1] * w[b2], equal_nan=True)
+    cell.measure(("cre", "cre", "loops"), "hic", resolution=2 * RES, name="wide")
+    assert not np.array_equal(cell.edges("cre", "cre", "loops")["wide"], e["hic"])
     # the edge column is summed and listed like any other
-    strength = cell.cre.to("cre").sum("loops.hic").to_pandas()["loops_hic"].to_numpy()
+    cc = cell.cre @ cell.loops @ cell.cre
+    strength = cc.sum("loops.hic").to_pandas()["loops_hic"].to_numpy()
     by_hand = np.bincount(e["cre"], e["hic"], len(cre)) + np.bincount(e["cre_2"], e["hic"], len(cre))
     assert np.allclose(strength, by_hand)
-    assert "loops.hic" in cell.cre.to("cre").collect().columns
+    assert "loops.hic" in cc.collect().columns and "loops.hic" in cc.columns
+    # two names are the blocks' own relation: a block meets itself only through a pairs block
+    with pytest.raises(ValueError, match=r"'cre' meets itself only through a pairs block \('loops'\)"):
+        cell.measure(("cre", "cre"), "hic", resolution=RES, name="own")
 
 
 def test_share_hands_each_pixel_out_once(cell, pixels):
     dense = pixels[4]
-    cell.measure(("cre", "cre"), "hic", resolution=RES, share=True)
+    cell.measure(("cre", "cre", "loops"), "hic", resolution=RES, share=True)
     e, _, b1, b2 = _edges(cell)
     key = np.minimum(b1, b2) * NB + np.maximum(b1, b2)
     n = np.bincount(key, minlength=NB * NB)[key]
@@ -185,9 +189,9 @@ def test_rows_off_the_file_and_other_naming_styles(cool):
     c.relate("cre", "cre", by="loops")
     with pytest.warns(UserWarning, match=r"1 edges of the relation 'loops' of 'cre' and 'cre' have an end on "
                                          r"chromosomes .*t\.cool lacks \(chrX\): they get NaN"):
-        c.measure(("cre", "cre"), "hic")
-    assert np.isnan(c.edges("cre", "cre")["hic"]).tolist() == [False, True]
-    assert c.cre.to("cre").sum("loops.hic").to_pandas()["loops_hic"].notna().all()       # NaN adds 0
+        c.measure(("cre", "cre", "loops"), "hic")
+    assert np.isnan(c.edges("cre", "cre", "loops")["hic"]).tolist() == [False, True]
+    assert (c.cre @ c.loops @ c.cre).sum("loops.hic").to_pandas()["loops_hic"].notna().all()       # NaN adds 0
     bare = gb.Cell("bare")
     bare["cre"] = gb.Loci.from_records([("1", 100, 200), ("1", 50_000, 50_100)])
     bare["loops"] = gb.Pairs.from_frame({"chrom1": ["1"], "start1": [0], "end1": [1000],
@@ -195,31 +199,30 @@ def test_rows_off_the_file_and_other_naming_styles(cool):
     bare["hic"] = str(cool / "t.cool")
     bare.relate("cre", "cre", by="loops")
     with pytest.raises(ValueError, match="another naming style"):
-        bare.measure(("cre", "cre"), "hic")
+        bare.measure(("cre", "cre", "loops"), "hic")
 
 
 def test_measuring_twice_under_one_name_is_explicit(cell, pixels):
     dense = pixels[4]
     cell["promoters"] = gb.Loci.from_records([(c, int(s) + 20, int(s) + 90) for c, s in
                                               zip(cell.data("cre").chroms[::3], cell.data("cre").starts[::3])])
-    cell.relate("cre", "promoters", by="loops")
     # the same name on two relations is two columns
-    cell.measure(("cre", "cre"), "hic", resolution=RES)
+    cell.measure(("cre", "cre", "loops"), "hic", resolution=RES)
     cell.measure(("cre", "promoters", "loops"), "hic", resolution=RES)
     e, _, b1, b2 = _edges(cell)
-    assert np.array_equal(e["hic"].to_numpy(), dense[b1, b2]) and "hic" in cell.edges("cre", "promoters").columns
-    old = cell.cre.to("cre", where="hic >= 20")
+    assert np.array_equal(e["hic"].to_numpy(), dense[b1, b2]) and "hic" in cell.edges("cre", "promoters", "loops").columns
+    old = (cell.cre @ cell.loops @ cell.cre).where("loops.hic >= 20")
     rows = old.rows().tolist()
     # the same relation again is a replacement: refused without the flag, before the file is opened
     for again in (dict(resolution=2 * RES), dict(resolution=RES, share=True), dict(resolution=RES, name="d")):
         with pytest.raises(ValueError, match=r"column '(hic|d)' of the relation 'loops' of 'cre' and 'cre' exists; "
                                              r"pass overwrite=True"):
-            cell.measure(("cre", "cre"), "hic", **again)
+            cell.measure(("cre", "cre", "loops"), "hic", **again)
     with pytest.raises(ValueError, match="column 'hic' of the relation"):
-        cell.measure(("cre", "cre"), "hic")                                  # not "several resolutions"
-    assert np.array_equal(cell.edges("cre", "cre")["hic"].to_numpy(), dense[b1, b2])
-    cell.measure(("cre", "cre"), "hic", resolution=2 * RES, overwrite=True)
-    assert not np.array_equal(cell.edges("cre", "cre")["hic"].to_numpy(), dense[b1, b2])
+        cell.measure(("cre", "cre", "loops"), "hic")                         # not "several resolutions"
+    assert np.array_equal(cell.edges("cre", "cre", "loops")["hic"].to_numpy(), dense[b1, b2])
+    cell.measure(("cre", "cre", "loops"), "hic", resolution=2 * RES, overwrite=True)
+    assert not np.array_equal(cell.edges("cre", "cre", "loops")["hic"].to_numpy(), dense[b1, b2])
     assert old.rows().tolist() == rows                                       # the old chain keeps its rows
     # a pairs block
     cell.measure("loops", "hic", resolution=RES)
@@ -235,15 +238,17 @@ def test_measuring_twice_under_one_name_is_explicit(cell, pixels):
 def test_measure_names_what_it_cannot_do(cell, bw_path):
     cell["k27"] = bw_path
     with pytest.raises(TypeError, match="stat= is an option of a signal block"):
-        cell.measure(("cre", "cre"), "hic", stat="max")
+        cell.measure(("cre", "cre", "loops"), "hic", stat="max")
     with pytest.raises(TypeError, match="options of a contacts block; 'k27' is signal"):
         cell.measure("cre", "k27", resolution=RES)
     with pytest.raises(TypeError, match="a relation is measured with a contacts block"):
-        cell.measure(("cre", "cre"), "k27")
+        cell.measure(("cre", "cre", "loops"), "k27")
     with pytest.raises(TypeError, match=r"a relation \(a, b\) or a pairs block, got 'cre' \(intervals\); name a relation"):
         cell.measure("cre", "hic")
     with pytest.raises(ValueError, match="several resolutions"):
-        cell.measure(("cre", "cre"), "hic")
+        cell.measure(("cre", "cre", "loops"), "hic")
+    with pytest.raises(TypeError, match="'cre' is intervals, not a pairs block"):
+        cell.measure(("cre", "cre", "cre"), "hic", resolution=RES)               # the third name is a pairs block
     with pytest.raises(TypeError, match=r"named \(a, b\) or \(a, b, via\)"):
         cell.measure(("cre",), "hic", resolution=RES)
     cell["genes"] = {"name": np.array(["A", "B"], object), "site": np.array([0, 1])}
@@ -262,45 +267,51 @@ def test_a_pairs_relation_carries_the_distance_of_its_two_rows(cell):
     assert list(e.columns) == ["cre", "cre_2", "score", "n", "d"]
 
 
-def test_a_hop_filters_on_edge_columns(cell):
-    cell.measure(("cre", "cre"), "hic", resolution=RES)
+def test_where_filters_the_joined_pairs_on_their_columns(cell):
+    cell.measure(("cre", "cre", "loops"), "hic", resolution=RES)
     e, cre, _, _ = _edges(cell)
     keep = e[(e["d"] < 40_000) & (e["hic"] >= 10)]
     assert 0 < len(keep) < len(e)
-    q = cell.cre.to("cre", via="loops", where="d < 40000 and hic >= 10")
+    cc = cell.cre @ cell.loops @ cell.cre
+    q = cc.where("loops.d < 40000 and loops.hic >= 10")
     assert sorted(q.rows()) == sorted(set(keep["cre"]) | set(keep["cre_2"]))
-    assert "-loops[d < 40000 and hic >= 10]->" in repr(q)
+    assert len(q) == 2 * len(keep)                                           # each kept pair in both directions
+    assert "@ loops[d < 40000 and hic >= 10] @" in repr(q).splitlines()[0]
     # one row and its filtered partners, both directions of the edge
     row = int(keep["cre"].iloc[0])
     partners = set(keep.loc[keep["cre"] == row, "cre_2"]) | set(keep.loc[keep["cre_2"] == row, "cre"])
     start = cell.cre.where(f"start == {int(cre.starts[row])}")
-    assert set(start.to("cre", where="d < 40000 and hic >= 10").rows()) == partners
-    assert set((start >> ("cre", "loops", "d < 40000 and hic >= 10")).rows()) == partners
-    # aggregates and routes see the kept edges only
-    n = cell.cre.to("cre", where="d < 40000 and hic >= 10").count().to_pandas()["count"].to_numpy()
+    assert set((start @ cell.loops @ cell.cre).where("loops.d < 40000 and loops.hic >= 10").rows()) == partners
+    assert set(start.join(cell.loops, cell.cre).where("loops.d < 40000").where("loops.hic >= 10").rows()) == partners
+    # aggregates and routes see the kept pairs only
+    n = q.count().to_pandas()["count"].to_numpy()
     assert np.array_equal(n, np.bincount(np.r_[keep["cre"], keep["cre_2"]], minlength=len(cre)))
-    total = cell.cre.to("cre", where="d < 40000 and hic >= 10").sum("loops.hic").to_pandas()["loops_hic"]
+    total = q.sum("loops.hic").to_pandas()["loops_hic"]
     assert np.allclose(total, np.bincount(np.r_[keep["cre"], keep["cre_2"]], np.r_[keep["hic"], keep["hic"]], len(cre)))
-    routes = cell.cre.to("cre", where="d < 40000 and hic >= 10").collect()
+    routes = q.collect()
     assert len(routes) == 2 * len(keep) and (routes["loops.d"] < 40_000).all() and (routes["loops.hic"] >= 10).all()
+    assert q.to_pandas()["loops.hic"].min() >= 10
     # trans edges are the edges at an infinite distance
-    assert len(cell.cre.to("cre", where="d == inf").collect()) == 2 * int(np.isinf(e["d"]).sum())
-    # having and lacking count the kept edges only
+    assert len(cc.where("loops.d == inf").collect()) == 2 * int(np.isinf(e["d"]).sum())
+    # & and - see the kept pairs only: on the right the rows the join ends on, on the left the rows it starts from
     linked = set(keep["cre"]) | set(keep["cre_2"])
-    assert set(cell.cre.having("cre", where="d < 40000 and hic >= 10").rows()) == linked
-    assert set(cell.cre.lacking("cre", where="d < 40000 and hic >= 10").rows()) == set(range(len(cre))) - linked
+    assert set((cell.cre & q).rows()) == set((q & cell.cre).rows()) == set(q.rows("cre")) == linked
+    assert set((cell.cre - q).rows()) == set((q - cell.cre).rows()) == set(range(len(cre))) - linked
 
 
-def test_an_edge_filter_names_what_it_cannot_do(cell):
+def test_a_pair_filter_names_what_it_cannot_do(cell):
+    cc = cell.cre @ cell.loops @ cell.cre
     with pytest.raises(ValueError, match=r"the relation 'loops' of 'cre' and 'cre' has no column 'hic'; it has "
                                          r"'score', 'n', 'd'"):
-        cell.cre.to("cre", where="hic > 1").rows()
-    with pytest.raises(ValueError, match="one True / False per edge"):
-        cell.cre.to("cre", where="d + 1").rows()
+        cc.where("loops.hic > 1")
+    with pytest.raises(ValueError, match="one True / False per pair"):
+        cc.where("loops.d + 1")
     with pytest.raises(SyntaxError):
-        cell.cre.to("cre", where="d <")
-    with pytest.raises(TypeError, match="expression string over the edge columns"):
-        cell.cre.to("cre", where=3)
+        cc.where("loops.d <")
+    with pytest.raises(TypeError, match=r"where\(\) takes an expression string, not int"):
+        cc.where(3)
+    with pytest.raises(ValueError, match="names columns of the joined pairs"):
+        cc.where("loops.d < 1e5 and start > 0")
 
 
 # ── the anchor window ────────────────────────────────────────────────────
@@ -317,7 +328,7 @@ def test_r_meets_rows_within_a_window_of_the_end_midpoints():
         c = gb.Cell("w")
         c["cre"], c["loops"] = cre, gb.Pairs.from_frame(frame)
         c.relate("cre", "cre", by="loops", r=r)
-        e = c.edges("cre", "cre")
+        e = c.edges("cre", "cre", "loops")
         return {(i, j): (s, n) for i, j, s, n in zip(e["cre"], e["cre_2"], e["score"], e["n"])}
 
     # by interval overlap: row 0 meets [0, 1000); rows 2 and 3 meet [8000, 10000), row 2 meets [8900, 9100)
@@ -341,27 +352,30 @@ def test_r_meets_rows_within_a_window_of_the_end_midpoints():
 # ── relations as tables and matrices ─────────────────────────────────────
 
 def test_a_relation_is_an_edge_table_and_a_matrix(cell):
-    e = cell.edges("cre", "cre")
+    e = cell.edges("cre", "cre", "loops")
     n = len(cell.data("cre"))
-    m = cell.matrix("cre", "cre")
+    m = cell.matrix("cre", "cre", "loops")
     assert m.shape == (n, n) and m.nnz == 2 * len(e) and (m != m.T).nnz == 0 and m.max() == 1
-    w = cell.matrix("cre", "cre", weight="score").toarray()
+    w = cell.matrix("cre", "cre", "loops", weight="score").toarray()
     assert np.array_equal(w[e["cre"], e["cre_2"]], e["score"]) and np.array_equal(w, w.T)
     with pytest.raises(ValueError, match="no edge column 'nope'"):
-        cell.matrix("cre", "cre", weight="nope")
+        cell.matrix("cre", "cre", "loops", weight="nope")
+    for op in (lambda: cell.edges("cre", "cre"), lambda: cell.matrix("cre", "cre")):
+        with pytest.raises(ValueError, match="meets itself only through a pairs block"):
+            op()
     # a column set from outside is one value per edge, in the order of edges()
-    assert cell.column(("cre", "cre"), "half", e["score"] / 2) is cell
+    assert cell.column(("cre", "cre", "loops"), "half", e["score"] / 2) is cell
     assert np.array_equal(cell.edges("cre", "cre", via="loops")["half"], e["score"] / 2)
-    assert len(cell.cre.to("cre", where="half > 20").collect()) == 2 * int((e["score"] / 2 > 20).sum())
-    cell.column(("cre", "cre"), "half", np.zeros(len(e)), overwrite=True)    # replacing it refreshes the filter
-    assert len(cell.cre.to("cre", where="half > 20").collect()) == 0
+    cc = cell.cre @ cell.loops @ cell.cre
+    assert len(cc.where("loops.half > 20").collect()) == 2 * int((e["score"] / 2 > 20).sum())
+    cell.column(("cre", "cre", "loops"), "half", np.zeros(len(e)), overwrite=True)    # replacing it refreshes the filter
+    assert len(cc.where("loops.half > 20").collect()) == 0
     with pytest.raises(ValueError, match="one value per edge"):
-        cell.column(("cre", "cre"), "half", [1.0])
+        cell.column(("cre", "cre", "loops"), "half", [1.0])
     with pytest.raises(ValueError, match="must be an identifier"):
-        cell.column(("cre", "cre"), "a b", np.zeros(len(e)))
-    # two blocks: the columns follow the order asked for, the rows stay in edge order
+        cell.column(("cre", "cre", "loops"), "a b", np.zeros(len(e)))
+    # two blocks: the columns follow the order asked for, the rows stay in edge order; overlap needs no declaration
     cell["points"] = gb.Loci.from_records([("chr1", int(s), int(s) + 1) for s in cell.data("cre").starts[:5]])
-    cell.relate("points", "cre", by="overlap")
     ab, ba = cell.edges("points", "cre"), cell.edges("cre", "points")
     assert list(ab.columns) == ["points", "cre"] and list(ba.columns) == ["cre", "points"]
     assert ab["cre"].tolist() == ba["cre"].tolist() and len(ab) == 5
@@ -400,3 +414,19 @@ def test_knee_keeps_the_values_beyond_the_bend():
         assert knee([0, 3, 1])[0] == 2
     with pytest.warns(UserWarning, match="the curve is flat"):
         assert knee([2, 2, 2, 2])[0] == 0
+
+
+def test_declaring_a_relation_does_not_drop_what_was_set_on_it():
+    import pandas as pd
+    c = gb.Cell("toy")
+    c.add("a", gb.Loci.from_records([("chr1", 100, 200), ("chr1", 900, 1000)]))
+    c.add("b", gb.Loci.from_records([("chr1", 5000, 5100), ("chr1", 150, 250)]))
+    c.add("loops", gb.Pairs.from_frame(pd.DataFrame(
+        [("chr1", 100, 200, "chr1", 5000, 5100)], columns=["chrom1", "start1", "end1", "chrom2", "start2", "end2"])))
+    c.column(("a", "b", "loops"), "hic", [7.0])             # the relation was read from the blocks, then given a column
+    with pytest.raises(ValueError, match="already holds 'hic', set or measured on it; declare a relation before"):
+        c.relate("a", "b", by="loops", r=1000)
+    assert c.edges("a", "b", "loops")["hic"].tolist() == [7.0]
+    c.column(("a", "b"), "w", [1.0])                        # the same for the relation of their own (overlap)
+    with pytest.raises(ValueError, match="already holds 'w'"):
+        c.relate("a", "b", by="overlap")

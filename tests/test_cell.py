@@ -11,7 +11,7 @@ from genomeblocks._props import Props
 #   c0 [100, 200)   c1 [1000, 1100)   c2 [2000, 2100)   c3 [5000, 5100)   c4 [9000, 9100)
 #   p0 [1050, 1250) overlaps c1        p1 [5000, 5200) overlaps c3        p2 [7000, 7200) overlaps none
 # Loops (anchor, anchor, score): c0-c1 (2), c0-c3 (5), c2-c3 (1), c0-c1 again through wider anchors (4),
-# and c4-p2's region (3).
+# and c4-p2's region (3). Through the loops: c0-p0 (2 + 4), c0-p1 (5), c2-p1 (1), c4-p2 (3).
 @pytest.fixture
 def cell():
     cre = gb.Loci.from_records([("chr1", 100, 200), ("chr1", 1000, 1100), ("chr1", 2000, 2100),
@@ -45,8 +45,8 @@ def test_blocks_have_kinds_and_are_set_once(cell):
         cell["cre"] = cell.data("cre")
     with pytest.raises(ValueError, match="'overlap'"):
         cell["overlap"] = cell.data("cre")
-    with pytest.raises(TypeError, match="genes.genes"):
-        cell["annot"] = type("Genes", (), {})()
+    with pytest.raises(TypeError, match=r"block 'annot': a Loci \(intervals\), a Pairs .* not object"):
+        cell["annot"] = object()
 
 
 def test_where_filters_by_expression_keyword_and_key(cell):
@@ -62,43 +62,44 @@ def test_where_filters_by_expression_keyword_and_key(cell):
         cell["cre"]["x"]
 
 
-def test_hops_follow_overlap_loops_and_row_pointers(cell):
-    assert cell["snps"].to("cre").rows().tolist() == [0, 2]                       # rs1, rs2 in c0; rs3 in c2
-    assert cell["snps"].where("id == 'rs3'").to("cre").rows().tolist() == [2]
+def test_joins_follow_overlap_loops_and_row_pointers(cell):
+    assert (cell.snps @ cell.cre).rows().tolist() == [0, 2]                       # rs1, rs2 in c0; rs3 in c2
+    assert (cell.snps.where("id == 'rs3'") @ cell.cre).rows().tolist() == [2]
     # c0 loops to the anchors over c1 and c3: p0 lies on c1's anchors, p1 on c3's
-    assert cell["cre"].where("start == 100").to("promoters", via="loops").rows().tolist() == [0, 1]
-    assert cell["cre"].to("promoters", via="overlap").rows().tolist() == [0, 1]
-    assert cell["promoters"].to("genes").rows().tolist() == [0, 1, 2]
-    with pytest.raises(ValueError, match="pick one with via="):
-        cell["cre"].to("promoters")
-    with pytest.raises(ValueError, match="not related"):
-        cell["snps"].to("genes")
+    assert (cell.cre.where("start == 100") @ cell.loops @ cell.promoters).rows().tolist() == [0, 1]
+    assert (cell.cre @ cell.promoters).rows().tolist() == [0, 1]                  # their own relation: overlap
+    assert (cell.promoters @ cell.genes).rows().tolist() == [0, 1, 2]
+    # cre and promoters meet by overlap and through loops: the expression says which, there is nothing to pick
+    assert (cell.cre @ cell.promoters).rows("cre").tolist() == [1, 3]
+    assert (cell.cre @ cell.loops @ cell.promoters).rows("cre").tolist() == [0, 2, 4]
+    with pytest.raises(ValueError, match=r"'snps' \(points\) and 'genes' \(records\) do not meet by themselves"):
+        cell.snps @ cell.genes
 
 
 def test_a_chain_walks_both_ways_and_gives_the_rows_of_any_block(cell):
-    fwd = cell.snps >> "cre" >> "promoters @ loops" >> "genes"
+    fwd = cell.snps @ cell.cre @ cell.loops @ cell.promoters @ cell.genes
     assert fwd.rows().tolist() == [0, 1]                                          # genes A and B
     assert fwd.where(name="B").rows("snps").tolist() == [0, 1, 2]                 # rs1, rs2 (c0-c3) and rs3 (c2-c3)
     assert fwd.where(name="A").rows("snps").tolist() == [0, 1]
-    back = cell["genes"].where("name == 'A'").to("promoters").to("cre", via="loops").to("snps")
+    back = cell.genes.where("name == 'A'") @ cell.promoters @ cell.loops @ cell.cre @ cell.snps
     assert back.rows().tolist() == [0, 1]
-    short = cell.snps >> "cre" >> ("promoters", "loops") >> cell.genes["A"]
+    short = cell.snps @ cell.cre @ cell.loops @ cell.promoters @ cell.genes["A"]
     assert short.rows("snps").tolist() == [0, 1]
     assert list(fwd.to_pandas("snps").id) == ["rs1", "rs2", "rs3"]
 
 
 def test_having_and_lacking_keep_the_block(cell):
-    assert cell["cre"].having("snps").rows().tolist() == [0, 2]
-    assert cell["cre"].lacking("snps").rows().tolist() == [1, 3, 4]
-    assert cell["promoters"].lacking("cre", via="loops").rows().tolist() == []
-    assert cell["promoters"].lacking("cre", via="overlap").rows().tolist() == [2]
-    strong = cell["snps"].where("p < 5e-8")
-    assert cell["cre"].having(strong).rows().tolist() == [0, 2]
-    assert cell["cre"].having(cell["snps"].where("id == 'rs2'")).rows().tolist() == [0]
+    assert (cell.cre & cell.snps).rows().tolist() == cell.cre.having(cell.snps).rows().tolist() == [0, 2]
+    assert (cell.cre - cell.snps).rows().tolist() == cell.cre.lacking(cell.snps).rows().tolist() == [1, 3, 4]
+    assert (cell.promoters - cell.cre @ cell.loops).rows().tolist() == []
+    assert (cell.promoters - cell.cre).rows().tolist() == [2]
+    strong = cell.snps.where("p < 5e-8")
+    assert (cell.cre & strong).rows().tolist() == [0, 2]
+    assert (cell.cre & cell.snps.where("id == 'rs2'")).rows().tolist() == [0]
 
 
 def test_loop_edges_sum_each_loop_once(cell):
-    t = cell["cre"].to("cre").collect()
+    t = (cell.cre @ cell.loops @ cell.cre).collect()
     edge = {(a, b): s for a, b, s in zip(t["cre"], t["cre_2"], t["loops.score"])}
     # c0-c1 is joined by two loops (2 and 4), c0-c3 by one (5), c2-c3 by one (1); both directions are listed
     assert edge == {(0, 1): 6.0, (1, 0): 6.0, (0, 3): 5.0, (3, 0): 5.0, (2, 3): 1.0, (3, 2): 1.0}
@@ -106,63 +107,65 @@ def test_loop_edges_sum_each_loop_once(cell):
 
 
 def test_count_and_sum_aggregate_distinct_rows_and_edges(cell):
-    per_gene = cell["genes"].to("promoters").to("cre", via="loops").count()
+    gc = cell.genes @ cell.promoters @ cell.loops @ cell.cre
+    per_gene = gc.count()
     assert per_gene.to_pandas()[["name", "count"]].values.tolist() == [["A", 1], ["B", 2], ["C", 1]]
-    total = cell["genes"].to("promoters").to("cre", via="loops").sum("loops.score", by="genes")
+    total = gc.sum("loops.score", by="genes")
     assert total.to_pandas().loops_score.tolist() == [6.0, 6.0, 3.0]                # A: c0-p0; B: c0-p1 + c2-p1; C: c4-p2
     assert total.top(1).to_pandas().name.tolist() == ["A"]
     assert total.where("loops_score > 5").top(2).rows().tolist() == [0, 1]
-    strength = cell["cre"].to("cre").sum("loops.score")
+    strength = (cell.cre @ cell.loops @ cell.cre).sum("loops.score")
     assert strength.to_pandas().loops_score.tolist() == [11.0, 6.0, 1.0, 6.0, 0.0]
-    acetyl = cell["genes"].to("promoters").to("cre", via="loops").sum("h3k27ac")
+    acetyl = gc.sum("h3k27ac")
     assert acetyl.to_pandas().h3k27ac.tolist() == [12.0, 32.0, 1.0]
-    with pytest.raises(ValueError, match="hop first"):
-        cell["genes"].count()
+    with pytest.raises(ValueError, match="Rows of one block have nothing to count"):
+        cell.genes.count()
 
 
 def test_an_edge_inside_a_group_counts_once(cell):
     groups = gb.Loci.from_records([("chr1", 0, 1200), ("chr1", 1900, 6000)])     # {c0, c1} and {c2, c3}
-    cell["group"] = groups
-    cell.relate("group", "cre", by="overlap")
-    contacts = cell["group"].to("cre").to("cre").sum("loops.score", by="group")
+    cell["group"] = groups                                                       # overlap needs no declaration
+    contacts = (cell.group @ cell.cre @ cell.loops @ cell.cre).sum("loops.score", by="group")
     # group 0: c0-c1 (6, inside, once) + c0-c3 (5); group 1: c2-c3 (1, inside) + c3-c0 (5)
     assert contacts.to_pandas().loops_score.tolist() == [11.0, 6.0]
 
 
 def test_set_operations_on_one_block_and_across_cells(cell):
-    a, b = cell["cre"].where("h3k27ac > 10"), cell["cre"].having("snps")
-    assert a.both(b).rows().tolist() == [0, 2]
-    assert a.minus(b).rows().tolist() == [3]
-    assert a.either(cell["cre"].where("start == 9000")).rows().tolist() == [0, 2, 3, 4]
-    assert a.either(b).to("snps").rows().tolist() == [0, 1, 2]                    # the result keeps hopping
+    a, b = cell.cre.where("h3k27ac > 10"), cell.cre & cell.snps
+    assert (a & b).rows().tolist() == [0, 2]
+    assert (a - b).rows().tolist() == [3]
+    assert a.either(cell.cre.where("start == 9000")).rows().tolist() == [0, 2, 3, 4]
+    assert (a.either(b) @ cell.snps).rows().tolist() == [0, 1, 2]                 # the result keeps joining
     other = gb.Cell("other", genome="hg19")
     other["cre"] = gb.Loci.from_records([("chr1", 150, 300), ("chr1", 7000, 7100)])
-    assert cell["cre"].minus(other["cre"]).rows().tolist() == [1, 2, 3, 4]
-    assert cell["cre"].both(other["cre"]).rows().tolist() == [0]
-    union = cell["cre"].either(other["cre"]).to_pandas()
+    assert (cell.cre - other.cre).rows().tolist() == [1, 2, 3, 4]
+    assert (cell.cre & other.cre).rows().tolist() == [0]
+    union = cell.cre.either(other.cre).to_pandas()
     assert sorted(union.start.tolist()) == [100, 1000, 2000, 5000, 7000, 9000]
     hg38 = gb.Cell("lifted", genome="hg38")
     hg38["cre"] = other.data("cre")
     with pytest.raises(ValueError, match="different genomes"):
-        cell["cre"].minus(hg38["cre"])
+        cell.cre - hg38.cre
+    # the verbs both and minus are gone: & is having, - is lacking
+    assert not hasattr(a, "both") and not hasattr(a, "minus")
 
 
 def test_collect_lists_every_route_with_keys_and_edge_columns(cell):
-    chain = (cell["snps"].where("p < 5e-8").to("cre").where("h3k27ac > 10")
-             .to("promoters", via="loops").to("genes").where("tpm > 1"))
+    chain = (cell.snps.where("p < 5e-8") @ cell.cre.where("h3k27ac > 10") @ cell.loops @ cell.promoters
+             @ cell.genes.where("tpm > 1"))
     t = chain.collect()
     assert list(t.columns) == ["snps", "cre", "loops.score", "loops.n", "loops.d", "promoters", "genes", "genes.name"]
     assert t[["snps", "cre", "promoters", "genes.name", "loops.score"]].values.tolist() == [[0, 0, 0, "A", 6.0]]
-    full = (cell.snps >> "cre" >> "promoters @ loops" >> "genes").collect()
+    full = (cell.snps @ cell.cre @ cell.loops @ cell.promoters @ cell.genes).collect()
     assert len(full) == 5                                                         # rs1, rs2 x {p0, p1}; rs3 x p1
-    # the two spellings that are gone
-    assert not hasattr(chain, "paths")
+    # the spellings that are gone
+    assert not hasattr(chain, "paths") and not hasattr(chain, "to")
     with pytest.raises(AttributeError, match="no attribute or block 'path'"):
         cell.path
 
 
 def test_collect_names_blocks_and_chooses_columns(cell):
-    chain = cell.snps >> "cre" >> "promoters @ loops" >> "genes"
+    chain = cell.snps @ cell.cre @ cell.loops @ cell.promoters @ cell.genes
     full = chain.collect()
     # blocks that are not next to each other: each combination once, no edge columns
     ends = chain.collect("snps", "genes")
@@ -176,7 +179,7 @@ def test_collect_names_blocks_and_chooses_columns(cell):
     assert list(whole.columns) == ["snps", "snps.id", "cre", "cre.start", "loops.score", "loops.n", "loops.d",
                                    "promoters", "genes", "genes.name"]
     assert whole[["snps", "cre", "promoters", "genes"]].equals(full[["snps", "cre", "promoters", "genes"]])
-    # blocks next to each other keep the edge columns of the hop between them
+    # blocks next to each other keep the edge columns of the join between them
     hop = chain.collect("cre", "promoters")
     assert list(hop.columns) == ["cre", "loops.score", "loops.n", "loops.d", "promoters"]
     pairs = full[["cre", "promoters", "loops.score"]].drop_duplicates()
@@ -192,11 +195,11 @@ def test_collect_names_blocks_and_chooses_columns(cell):
     assert list(mixed.columns) == ["snps", "genes", "genes.tpm"] and len(mixed) == len(ends)
     assert list(chain.collect(genes=[]).columns) == ["genes"]
     # a computed column is a column of its block
-    n = cell.genes.to("promoters").count().to("promoters")
+    n = (cell.genes @ cell.promoters).count() @ cell.promoters
     assert list(n.collect().columns) == ["genes", "genes.name", "genes.count", "promoters"]
     assert list(n.collect(genes="count").columns) == ["genes", "genes.count"]
     # a block walked twice
-    twice = cell.cre.to("cre").collect("cre", cre_2=["start"])
+    twice = (cell.cre @ cell.loops @ cell.cre).collect("cre", cre_2=["start"])
     assert list(twice.columns) == ["cre", "loops.score", "loops.n", "loops.d", "cre_2", "cre_2.start"]
     with pytest.raises(ValueError, match="not a block of the route"):
         chain.collect("loops")
@@ -208,9 +211,11 @@ def test_collect_names_blocks_and_chooses_columns(cell):
 
 def test_relation_on_a_shared_column(cell):
     cell["assoc"] = {"id": np.array(["rs1", "rs1", "rs3", "rs9"], object), "study": np.array([1, 2, 3, 4])}
-    cell.relate("assoc", "snps", on="id")
-    assert cell["snps"].to("assoc").count().to_pandas()["count"].tolist() == [2, 0, 1, 0]
-    assert cell["assoc"].lacking("snps").to_pandas().study.tolist() == [4]
+    cell.relate("assoc", "snps", by="id")
+    assert (cell.snps @ cell.assoc).count().to_pandas()["count"].tolist() == [2, 0, 1, 0]
+    assert (cell.assoc - cell.snps).to_pandas().study.tolist() == [4]
+    with pytest.raises(TypeError, match="unexpected keyword argument 'on'"):
+        cell.relate("assoc", "snps", on="id")                                    # on= is by= now
     with pytest.raises(ValueError, match="exactly one"):
         cell.relate("genes", "cre", rows="tss2")
     bad = gb.Cell("bad")
@@ -227,42 +232,40 @@ def test_a_wrong_name_raises_on_its_own_line_and_frames_are_blocks(cell):
     with pytest.raises(ValueError, match="no column 'no_such_column'"):
         cell["snps"].where(no_such_column=1)
     with pytest.raises(KeyError, match="no block 'nope'"):
-        cell["snps"].to("nope")
-    with pytest.raises(ValueError, match="no relation named 'nope'"):
+        cell["nope"]
+    with pytest.raises(AttributeError, match="no attribute or block 'nope'"):
+        cell.snps @ cell.nope
+    with pytest.raises(TypeError, match="take a block, not its name: cell.nope"):
         cell.cre @ "nope"
-    with pytest.raises(ValueError, match="has no edge column|has no column 'nope'"):
-        cell.cre @ ("loops", "nope > 1")
     with pytest.raises(ValueError, match="has no column 'nope'"):
-        cell.cre.to("cre", where="nope > 1")
+        (cell.cre @ cell.loops @ cell.cre).where("loops.nope > 1")
     with pytest.raises(ValueError, match="has no column 'nope'"):
-        cell.cre.having("cre", where="nope > 1")
-    with pytest.raises(ValueError, match="has no column 'nope'"):
-        cell.genes.to("promoters").sum("nope")
+        (cell.genes @ cell.promoters).sum("nope")
     with pytest.raises(ValueError, match="has no column 'nope'"):
         cell.cre.top(2, "nope")
     with pytest.raises(SyntaxError):
         cell.cre.where("start >")
-    assert cell["snps"].to("calls").count().to_pandas()["count"].tolist() == [2, 0, 0, 1]
+    assert (cell.snps @ cell.calls).count().to_pandas()["count"].tolist() == [2, 0, 0, 1]
 
 
 def test_a_chain_is_a_value(cell):
     old = cell.cre.where("h3k27ac > 10")
-    hop = old >> "snps"
-    agg = cell.genes.to("promoters").to("cre", via="loops").sum("h3k27ac")
-    edge = cell.cre.to("cre", where="score >= 5")
+    hop = old @ cell.snps
+    agg = (cell.genes @ cell.promoters @ cell.loops @ cell.cre).sum("h3k27ac")
+    edge = (cell.cre @ cell.loops @ cell.cre).where("loops.score >= 5")
     seen = (old.rows().tolist(), hop.rows().tolist(), agg.to_pandas()["h3k27ac"].tolist(),
             edge.rows().tolist(), edge.collect()[["cre", "cre_2"]].values.tolist())
     assert len(old) == 3 and repr(old).splitlines()[1] == "3 rows of cre"       # looked at, as in the report
     # the cell changes under them: a block column and an edge column are replaced
     cell.column("cre", "h3k27ac", np.zeros(5), overwrite=True)
-    cell.column(("cre", "cre"), "score", np.zeros(len(cell.edges("cre", "cre"))), overwrite=True)
+    cell.column(("cre", "cre", "loops"), "score", np.zeros(len(cell.edges("cre", "cre", "loops"))), overwrite=True)
     assert (old.rows().tolist(), hop.rows().tolist(), agg.to_pandas()["h3k27ac"].tolist(),
             edge.rows().tolist(), edge.collect()[["cre", "cre_2"]].values.tolist()) == seen
     assert len(old) == 3 and old.rows("cre").tolist() == seen[0]
     # a chain written now sees the cell as it is now
     assert len(cell.cre.where("h3k27ac > 10")) == 0 and len(cell.cre.where("h3k27ac == 0")) == 5
-    assert len(cell.cre.to("cre", where="score >= 5")) == 0
-    assert cell.genes.to("promoters").to("cre", via="loops").sum("h3k27ac").to_pandas()["h3k27ac"].tolist() == [0, 0, 0]
+    assert len((cell.cre @ cell.loops @ cell.cre).where("loops.score >= 5")) == 0
+    assert (cell.genes @ cell.promoters @ cell.loops @ cell.cre).sum("h3k27ac").to_pandas()["h3k27ac"].tolist() == [0, 0, 0]
     # a step added to an old chain is worked out when it is written, on the old chain's rows
     assert old.where("h3k27ac == 0").rows().tolist() == seen[0]
     # the values a table shows are the cell's own, read when the table is made
@@ -271,7 +274,7 @@ def test_a_chain_is_a_value(cell):
 
 def test_replacing_a_column_is_explicit(cell, bw_path):
     strong = cell.cre.where("h3k27ac > 10")
-    n = len(cell.edges("cre", "cre"))
+    n = len(cell.edges("cre", "cre", "loops"))
     # a column added through the cell, a column of the table, a coordinate, a records column
     for block, name, size in (("cre", "h3k27ac", 5), ("snps", "p", 4), ("cre", "start", 5), ("genes", "tpm", 3),
                               ("loops", "score", 5)):
@@ -279,24 +282,24 @@ def test_replacing_a_column_is_explicit(cell, bw_path):
                                              rf"to replace it\. Chains written before keep their rows"):
             cell.column(block, name, np.zeros(size))
     # an edge column: one the relation came with, and one added
-    cell.column(("cre", "cre"), "w", np.ones(n))
+    cell.column(("cre", "cre", "loops"), "w", np.ones(n))
     for name in ("score", "d", "w"):
         with pytest.raises(ValueError, match=rf"column '{name}' of the relation 'loops' of 'cre' and 'cre' exists; "
                                              rf"pass overwrite=True"):
-            cell.column(("cre", "cre"), name, np.zeros(n))
+            cell.column(("cre", "cre", "loops"), name, np.zeros(n))
     # a refused call changes nothing
     assert cell.cre.to_pandas()["h3k27ac"].tolist() == [12.0, 3.0, 20.0, 15.0, 1.0]
-    assert cell.edges("cre", "cre")["w"].tolist() == [1.0] * n and len(strong) == 3
+    assert cell.edges("cre", "cre", "loops")["w"].tolist() == [1.0] * n and len(strong) == 3
     # a new name needs no flag, and the same name on another block or another relation is new
     cell.column("cre", "tpm", np.arange(5.0)).column("promoters", "h3k27ac", np.zeros(3))
     cell.column(("cre", "promoters", "loops"), "w", np.zeros(len(cell.edges("cre", "promoters", "loops"))))
-    cell.column(("cre", "promoters", "overlap"), "w", np.zeros(len(cell.edges("cre", "promoters", "overlap"))))
-    assert cell.edges("cre", "cre")["w"].tolist() == [1.0] * n
+    cell.column(("cre", "promoters"), "w", np.zeros(len(cell.edges("cre", "promoters"))))      # their own: overlap
+    assert cell.edges("cre", "cre", "loops")["w"].tolist() == [1.0] * n
     # overwrite=True replaces: an old chain keeps its rows and shows the new values
     assert cell.column("cre", "h3k27ac", np.zeros(5), overwrite=True) is cell
-    cell.column(("cre", "cre"), "w", np.full(n, 7.0), overwrite=True)
+    cell.column(("cre", "cre", "loops"), "w", np.full(n, 7.0), overwrite=True)
     assert strong.rows().tolist() == [0, 2, 3] and strong.to_pandas()["h3k27ac"].tolist() == [0, 0, 0]
-    assert len(cell.cre.where("h3k27ac > 10")) == 0 and cell.edges("cre", "cre")["w"].tolist() == [7.0] * n
+    assert len(cell.cre.where("h3k27ac > 10")) == 0 and cell.edges("cre", "cre", "loops")["w"].tolist() == [7.0] * n
     # measure follows the same rule, and refuses before it opens a file
     cell["signal"] = str(bw_path)
     cell.measure("cre", "signal")
@@ -388,18 +391,19 @@ def test_measure_runs_the_naming_check_against_the_bigwig(bw_path):
         c.measure("ens", "signal")
 
 
-def test_what_is_not_a_block_names_the_reader_or_the_constructor(cell):
-    for path, reader in (("peaks.bed", "Loci.make"), ("loops.bedpe", "Pairs.make"), ("genes.gtf", "Genes.make")):
-        with pytest.raises(TypeError, match=f"read the file first.*{reader}"):
+def test_a_path_is_read_and_a_table_of_columns_is_records(cell):
+    # a path is read by the reader its extension names, so a missing file raises when it is added
+    for path in ("peaks.bed", "loops.bedpe", "genes.gtf", "table.tsv"):
+        with pytest.raises(FileNotFoundError):
             cell["x"] = path
+    assert "x" not in cell
     table = pd.DataFrame({"chrom": ["chr1"], "start": [150], "end": [160]})
     cell["frame"] = table                                                        # a table of columns: records
     assert cell.blocks["frame"] == "records"
     with pytest.raises(TypeError, match="'frame' is records; a table with chrom, start and end.*Loci.from_frame"):
         cell.relate("frame", "cre", by="overlap")
     cell["sites"] = gb.Loci.from_frame(table)
-    cell.relate("sites", "cre", by="overlap")
-    assert cell.sites.to("cre").rows().tolist() == [0]
+    assert (cell.sites @ cell.cre).rows().tolist() == [0]                        # no declaration: overlap
 
 
 def test_a_block_on_another_named_genome_is_refused():
@@ -417,11 +421,11 @@ def test_chain_is_exported():
 
 
 def test_set_operators_are_the_set_verbs(cell):
-    a, b = cell.cre.where("h3k27ac > 10"), cell.cre.having("snps")           # rows 0 2 3 and rows 0 2
+    a, b = cell.cre.where("h3k27ac > 10"), cell.cre & cell.snps              # rows 0 2 3 and rows 0 2
     c = cell.cre.where("start >= 2000")                                      # rows 2 3 4
-    assert (a & c).rows().tolist() == a.both(c).rows().tolist() == [2, 3]
+    assert (a & c).rows().tolist() == a.having(c).rows().tolist() == [2, 3]
     assert (a | c).rows().tolist() == a.either(c).rows().tolist() == [0, 2, 3, 4]
-    assert (a - b).rows().tolist() == a.minus(b).rows().tolist() == [3]
+    assert (a - b).rows().tolist() == a.lacking(b).rows().tolist() == [3]
     assert (a ^ c).rows().tolist() == [0, 4]
     assert ((a | c) - b).rows().tolist() == [3, 4]
     # two blocks of one cell are compared by overlap, with no relation declared
@@ -429,7 +433,7 @@ def test_set_operators_are_the_set_verbs(cell):
     assert (cell.cre & cell.promoters).rows().tolist() == [1, 3]
     assert (cell.cre - cell.promoters).rows().tolist() == [0, 2, 4]
     for op in (lambda: a & "cre", lambda: a | 3, lambda: a - None, lambda: a ^ [1]):
-        with pytest.raises(TypeError, match="takes another chain"):
+        with pytest.raises(TypeError, match="take a block"):
             op()
 
 
@@ -447,11 +451,12 @@ def test_a_chain_is_its_table(cell):
     assert not cell.cre.where("h3k27ac > 100") and len(cell.cre.where("h3k27ac > 100")) == 0
     with pytest.raises(TypeError, match="not iterable"):
         iter(q)
-    # an aggregate and a route are tables too; to_pandas reads any block of the route
-    n = cell.genes.to("promoters").to("cre", via="overlap").count()
+    # an aggregate and a join are tables too; to_pandas reads any block of the route
+    n = (cell.genes @ cell.promoters @ cell.cre).count()
     assert n.columns[-1] == "count" and n.to_pandas()["count"].tolist() == [1, 1, 0]
-    route = cell.snps.to("cre")
-    assert route.to_pandas(at="snps")["id"].tolist() == ["rs1", "rs2", "rs3"] and len(route) == 2
+    route = cell.snps @ cell.cre
+    assert route.to_pandas(at="snps")["id"].tolist() == ["rs1", "rs2", "rs3"]
+    assert len(route) == 3 and route.rows().tolist() == [0, 2]                  # three pairs, two regions
 
 
 def test_printing_a_chain_shows_its_plan_and_its_rows(cell):
@@ -461,7 +466,11 @@ def test_printing_a_chain_shows_its_plan_and_its_rows(cell):
     assert text.splitlines()[1] == "3 rows of cre" and len(text.splitlines()) == 6
     assert "h3k27ac" in text.splitlines()[2] and text.splitlines()[-1].split()[:4] == ["3", "chr1", "5000", "5100"]
     assert repr(cell.cre.where("h3k27ac > 100")).splitlines()[1:] == ["0 rows of cre"]
-    assert "cre · 3 rows" in q._repr_html_() and "h3k27ac &gt; 10" in q._repr_html_()
+    assert "3 rows · cre" in q._repr_html_() and "h3k27ac &gt; 10" in q._repr_html_()
+    # a join prints its pairs
+    j = cell.cre @ cell.loops @ cell.promoters
+    assert repr(j).splitlines()[:2] == ["Chain(toy: cre @ loops @ promoters)", "4 pairs of cre and promoters"]
+    assert "4 pairs · cre and promoters" in j._repr_html_()
     # a long table shows its first and its last rows
     big = gb.Cell("big")
     big["x"] = gb.Loci.from_records([("chr1", i, i + 1) for i in range(0, 300, 10)])
@@ -470,49 +479,46 @@ def test_printing_a_chain_shows_its_plan_and_its_rows(cell):
     assert lines[3].split()[0] == "0" and lines[-1].split()[0] == "29"
 
 
-def test_at_names_the_relation_of_a_hop(cell):
-    # cre and promoters are related by loops and by overlap: a hop has to say which
-    with pytest.raises(ValueError, match="pick one with via="):
-        cell.cre >> cell.promoters
-    by_loops = cell.cre.to("promoters", via="loops").rows().tolist()
-    by_overlap = cell.cre.to("promoters", via="overlap").rows().tolist()
-    assert by_loops != by_overlap
-    assert (cell.cre >> cell.promoters @ "loops").rows().tolist() == by_loops          # @ binds tighter than >>
-    assert (cell.cre >> cell.promoters @ "overlap").rows().tolist() == by_overlap
-    assert (cell.cre >> "promoters @ loops").rows().tolist() == by_loops
-    assert (cell.cre >> "promoters@overlap").rows().tolist() == by_overlap
-    assert cell.cre.to(cell.promoters @ "loops").rows().tolist() == by_loops
-    assert cell.cre.to("promoters @ loops").rows().tolist() == by_loops
-    assert (cell.snps >> "cre" >> "promoters @ loops" >> "genes").rows().tolist() == \
-        (cell.snps >> "cre" >> ("promoters", "loops") >> "genes").rows().tolist()
-    # the chain after @ keeps its own rows: the hop lands on them only
+def test_the_pairs_block_named_in_the_expression_picks_the_relation(cell):
+    # cre and promoters meet by overlap and through loops; a join names the pairs block to go through it
+    by_loops = (cell.cre @ cell.loops @ cell.promoters).rows().tolist()
+    by_overlap = (cell.cre @ cell.promoters).rows().tolist()
+    assert by_loops == [0, 1, 2] and by_overlap == [0, 1]
+    assert cell.cre.join(cell.loops, cell.promoters).rows().tolist() == by_loops
+    assert ((cell.cre @ cell.loops) @ cell.promoters).rows().tolist() == by_loops    # @ reads left to right
+    assert cell.cre.join(cell.promoters).rows().tolist() == by_overlap
+    # the chain after the pairs block keeps its own rows: the join lands on them only
     p1 = cell.promoters.where("start == 5000")
-    assert (cell.cre >> p1 @ "loops").rows().tolist() == [1]
-    assert (cell.cre >> p1 @ "loops").rows("cre").tolist() == cell.cre.to("promoters", via="loops").both(p1).rows("cre").tolist()
-    assert (cell.cre >> (cell.promoters @ "loops").where("start == 5000")).rows().tolist() == [1]
-    # having and lacking read the same tag
-    assert cell.promoters.lacking(cell.cre @ "loops").rows().tolist() == cell.promoters.lacking("cre", via="loops").rows().tolist()
-    assert cell.promoters.having(cell.cre @ "overlap").rows().tolist() == cell.promoters.having("cre", via="overlap").rows().tolist()
-    assert cell.promoters.having("cre @ loops").rows().tolist() == cell.promoters.having("cre", via="loops").rows().tolist()
-    strong = cell.cre.where("h3k27ac > 10")
-    assert cell.promoters.having(strong @ "loops").rows().tolist() == cell.promoters.having(strong, via="loops").rows().tolist()
-    # an edge filter rides along as (relation, expression)
-    kept = cell.cre.to("promoters", via="loops", where="score >= 6").rows().tolist()
-    assert (cell.cre >> cell.promoters @ ("loops", "score >= 6")).rows().tolist() == kept and kept != by_loops
-    assert cell.cre.having(cell.promoters @ ("loops", "score >= 6")).rows().tolist() == \
-        cell.cre.having("promoters", via="loops", where="score >= 6").rows().tolist()
-    assert "@ loops[score >= 6]" in repr(cell.promoters @ ("loops", "score >= 6")).splitlines()[0]
-    # what @ refuses
-    with pytest.raises(ValueError, match="'promoters' has no relation named 'tss2'; its relations are 'loops', 'overlap', 'tss'"):
-        cell.promoters @ "tss2"
-    with pytest.raises(TypeError, match="takes the name of a relation"):
-        cell.promoters @ 3
-    with pytest.raises(ValueError, match="name two different things"):
-        cell.cre.to(cell.promoters @ "loops", via="overlap")
-    with pytest.raises(ValueError, match="name two different relations"):
-        cell.cre.to("promoters @ loops", via="overlap")
-    with pytest.raises(ValueError, match="not related by 'tss'"):
-        cell.cre >> cell.promoters @ "tss"
+    assert (cell.cre @ cell.loops @ p1).rows().tolist() == [1]
+    assert (cell.cre @ cell.loops @ p1).rows("cre").tolist() == (cell.cre & p1 @ cell.loops).rows().tolist() == [0, 2]
+    assert (cell.cre @ cell.loops @ cell.promoters).where("start == 5000").rows().tolist() == [1]
+    # & and - read the same pairs block
+    assert (cell.promoters - cell.cre @ cell.loops).rows().tolist() == []
+    assert (cell.promoters & cell.cre @ cell.loops).rows().tolist() == by_loops
+    assert (cell.promoters & cell.cre).rows().tolist() == by_overlap
+    strong = cell.cre.where("h3k27ac > 10")                                          # c0, c2, c3
+    assert (cell.promoters & strong @ cell.loops).rows().tolist() == \
+        (cell.promoters @ cell.loops @ strong).rows("promoters").tolist() == [0, 1]
+    # a filter on the pairs: the join is filtered on the columns of its loops
+    kept = (cell.cre @ cell.loops @ cell.promoters).where("loops.score >= 6")        # c0-p0 only
+    assert kept.rows().tolist() == [0] and kept.rows("cre").tolist() == [0]
+    assert (kept & cell.promoters).rows().tolist() == [0]
+    assert "@ loops[score >= 6] @" in repr(kept).splitlines()[0]
+    # the spellings that are gone
+    with pytest.raises(TypeError, match="take a block, not its name: cell.loops"):
+        cell.cre @ "loops"
+    with pytest.raises(TypeError, match="take a block of the cell, a chain or a Loci, not tuple"):
+        cell.cre @ ("loops", "score >= 6")
+    with pytest.raises(TypeError, match="not the string 'cre @ loops'"):
+        cell.promoters & "cre @ loops"
+    with pytest.raises(TypeError, match="no longer hop with >>"):
+        cell.cre >> cell.promoters
+    with pytest.raises(TypeError, match="no longer hop with >>"):
+        cell.cre >> "promoters @ loops"
+    with pytest.raises(TypeError, match="unexpected keyword argument 'via'"):
+        cell.promoters.having(cell.cre, via="loops")
+    with pytest.raises(TypeError, match="unexpected keyword argument 'where'"):
+        cell.cre.lacking(cell.promoters, where="score >= 6")
 
 
 def _fresh(cell):
@@ -524,51 +530,52 @@ def _fresh(cell):
     return c
 
 
-def test_relations_written_as_strings_in_one_call(cell):
+def test_relations_are_read_from_the_blocks_and_declared_by_keyword(cell):
     c = _fresh(cell)
-    assert c.relate("snps & cre", "cre > promoters @ loops", "cre & promoters", "cre>cre@loops",
-                    "genes ~ promoters @ tss", "assoc ~ snps @ id") is c
-    assert c.relations == [("snps", "cre", "overlap"), ("cre", "promoters", "loops"), ("cre", "promoters", "overlap"),
-                           ("cre", "cre", "loops"), ("genes", "promoters", "tss"), ("assoc", "snps", "id")]
-    # the same cell as the keyword form builds
-    for a, b, name in cell.relations:
-        assert c.edges(a, b, via=name).equals(cell.edges(a, b, via=name))
-    assert c.snps.to("assoc").count().to_pandas()["count"].tolist() == [2, 0, 1, 0]          # on= : both hold id
-    assert c.genes["B"].to("promoters").rows().tolist() == [1]                               # rows= : genes holds tss
-    # r= reaches the > relations of the call
-    w = _fresh(cell).relate("snps & cre", "cre > cre @ loops", r=150)
-    k = _fresh(cell).relate("cre", "cre", by="loops", r=150)
-    assert w.edges("cre", "cre").equals(k.edges("cre", "cre")) and w.relations[0] == ("snps", "cre", "overlap")
+    # a relation written as a string is gone
+    with pytest.raises(ValueError, match="a relation is declared with two block names and by="):
+        c.relate("snps & cre", "cre > promoters @ loops")
+    # overlap and pairs blocks need no declaration: the same edges as the cell that declared them
+    for a, b, via in (("snps", "cre", None), ("cre", "promoters", None), ("cre", "promoters", "loops"),
+                      ("cre", "cre", "loops")):
+        assert c.edges(a, b, via).equals(cell.edges(a, b, via))
+    # a column and a column of row numbers are declared
+    assert c.relate("genes", "promoters", rows="tss").relate("assoc", "snps", by="id") is c
+    assert c.edges("genes", "promoters").equals(cell.edges("genes", "promoters"))
+    assert (c.snps @ c.assoc).count().to_pandas()["count"].tolist() == [2, 0, 1, 0]           # by= : both hold id
+    assert (c.genes["B"] @ c.promoters).rows().tolist() == [1]                                # rows= : genes holds tss
+    # r= declares the window around the ends of a pairs block. With r = 10 the wide anchor
+    # [950, 1300) (mid 1125) misses c1, so the second c0-c1 loop (4) is lost
+    w = _fresh(cell).relate("cre", "cre", by="loops", r=10)
+    e = w.edges("cre", "cre", "loops")
+    assert {(i, j): (s, n) for i, j, s, n in zip(e["cre"], e["cre_2"], e["score"], e["n"])} == \
+        {(0, 1): (2.0, 1), (0, 3): (5.0, 1), (2, 3): (1.0, 1)}
+    assert (w.cre @ w.loops @ w.cre).sum("loops.score").to_pandas()["loops_score"].tolist() == [7.0, 2.0, 1.0, 6.0, 0.0]
 
 
-def test_a_call_declares_all_its_relations_or_none(cell):
+def test_what_relate_refuses(cell):
     c = _fresh(cell)
-    for bad, match in ((("snps & cre", "cre > promoters"), "name the pairs block after '@' \\('loops'\\)"),
-                       (("snps & cre", "genes ~ promoters"), "name the column after '@'"),
-                       (("snps & cre", "genes ~ promoters @ nope"), "neither 'genes' nor 'promoters' has a column 'nope'"),
-                       (("snps & cre", "cre > promoters @ overlap"), "overlap is written 'cre & promoters'"),
-                       (("snps & cre", "cre & promoters @ loops"), "takes no '@ loops'"),
-                       (("snps & cre", "cre >> promoters @ loops"), "write 'a & b'"),
-                       (("snps & cre", "cre > promoters @ loops", "cre > promoters @ loops"), "already related by 'loops'"),
-                       (("snps & cre", "cre > promoters @ genes"), "'genes' is records")):
+    for (a, b), kw, match in (
+            (("snps", "cre"), dict(r=100), "r= is the window around the ends of a pairs block"),
+            (("cre", "promoters"), dict(by="genes"), r"'genes' is a records block, not a pairs block"),
+            (("genes", "promoters"), dict(by="nope"), "block 'genes' has no column 'nope'"),
+            (("genes", "promoters"), dict(by="tss", rows="tss"), "give by= or rows=, not both"),
+            (("cre", "cre"), dict(by="overlap"), "meets itself only through a pairs block"),
+            (("snps", "cre"), dict(by=3), "by= is 'overlap', a pairs block, a column both blocks hold"),
+            (("cre", "loops"), dict(r=0), "r= is the window around the ends of a pairs block")):
         with pytest.raises((ValueError, TypeError), match=match):
-            c.relate(*bad)
-        assert c.relations == []
+            c.relate(a, b, **kw)
     with pytest.raises(KeyError, match="no block 'nope'"):
-        c.relate("snps & nope")
-    with pytest.raises(ValueError, match="either two block names with by="):
-        c.relate("snps & cre", by="overlap")
-    with pytest.raises(ValueError, match="either two block names with by="):
-        c.relate("snps & cre", "cre")
-    with pytest.raises(TypeError, match="two block names and one of by=, on=, rows="):
-        c.relate("snps")
-    with pytest.raises(ValueError, match="give one of by=, on=, rows="):
-        c.relate("snps", "cre")
-    with pytest.raises(ValueError, match="no 'a > b @ pairs' relation in this call"):
-        c.relate("snps & cre", r=100)
-    assert c.relations == []
-    for name in ("a b", "a@b", "a>b", "a~b", "a&b", "a|b"):
-        with pytest.raises(ValueError, match="symbols that write a relation"):
+        c.relate("snps", "nope", by="overlap")
+    with pytest.raises(TypeError, match="takes two blocks of the cell"):
+        c.relate(3, "cre")
+    assert c.relations == []                                                     # a refused call declares nothing
+    c.relate("genes", "promoters", rows="tss")
+    with pytest.raises(ValueError, match="already related by 'tss'"):
+        c.relate("genes", "promoters", rows="tss")
+    assert c.relations == [("genes", "promoters", "tss")]
+    for name in ("a b", "a@b", "a>b", "a~b", "a&b", "a|b", "a.b"):
+        with pytest.raises(ValueError, match=r"without '\.', spaces or any of @>~&\|"):
             c[name] = cell.data("cre")
 
 
@@ -576,66 +583,426 @@ def test_the_plan_line_states_the_whole_question(cell):
     def plan(q):
         return repr(q).splitlines()[0]
     a = cell.cre.where("h3k27ac > 10")
-    assert plan(cell.genes.to("promoters").to("cre", via="loops").sum("loops.score").top(2)) == \
-        "Chain(toy: genes + loops_score (genes -tss-> promoters -loops-> cre) [top 2])"
-    assert plan(cell.cre.lacking("promoters", via="overlap")) == "Chain(toy: cre [lacking promoters @ overlap])"
-    assert plan(cell.cre.having(cell.snps.where("p < 1e-8"))) == "Chain(toy: cre [having (snps [p < 1e-8]) @ overlap])"
-    assert plan(a - cell.cre.having("snps")) == "Chain(toy: cre [h3k27ac > 10] [minus (cre [having snps @ overlap])])"
-    assert plan(a & cell.promoters) == "Chain(toy: cre [h3k27ac > 10] [both promoters])"
+    assert plan((cell.genes @ cell.promoters @ cell.loops @ cell.cre).sum("loops.score").top(2)) == \
+        "Chain(toy: genes + loops_score (genes @ promoters @ loops @ cre) [top 2])"
+    assert plan(cell.cre - cell.promoters) == "Chain(toy: cre [- promoters])"
+    assert plan(cell.cre & cell.snps.where("p < 1e-8")) == "Chain(toy: cre [& (snps [p < 1e-8])])"
+    assert plan(a - (cell.cre & cell.snps)) == "Chain(toy: cre [h3k27ac > 10] [- (cre [& snps])])"
+    assert plan(a & cell.promoters) == "Chain(toy: cre [h3k27ac > 10] [& promoters])"
     assert plan(a | cell.cre.where("start >= 2000")) == "Chain(toy: (cre [h3k27ac > 10] | cre [start >= 2000]))"
     assert plan(a.top(2, "h3k27ac")) == "Chain(toy: cre [h3k27ac > 10] [top 2 by h3k27ac])"
-    assert plan(cell.snps >> cell.cre >> cell.promoters @ "loops" >> cell.genes["A"]) == \
-        "Chain(toy: snps -overlap-> cre -loops-> promoters -tss-> genes [both (genes [name='A'])])"
+    assert plan(cell.snps @ cell.cre @ cell.loops @ cell.promoters @ cell.genes["A"]) == \
+        "Chain(toy: snps @ cre @ loops @ promoters @ genes [& (genes [name='A'])])"
+    assert plan(cell.promoters - cell.cre @ cell.loops) == "Chain(toy: promoters [- cre @ loops])"
+    assert plan((cell.cre @ cell.loops) & cell.promoters) == "Chain(toy: cre [& promoters @ loops])"
+    assert plan((cell.cre @ cell.loops @ cell.promoters).where("loops.score >= 6")) == \
+        "Chain(toy: cre @ loops[score >= 6] @ promoters)"
+    assert plan(cell.cre @ cell.loops) == "Chain(toy: cre @ loops)"
     other = gb.Cell("other", genome="hg19")
     other["cre"] = gb.Loci.from_records([("chr1", 150, 300)])
-    assert plan(a - other.cre) == "Chain(toy: cre [h3k27ac > 10] [minus (other: cre)])"
+    assert plan(a - other.cre) == "Chain(toy: cre [h3k27ac > 10] [- (other: cre)])"
     files = gb.Cell("files")
     files["a"], files["b"] = "x/y/m.cool", "m.mcool::resolutions/5000"
     assert "contacts   m.cool\n" in repr(files) + "\n" and "contacts   m.mcool::resolutions/5000" in repr(files)
 
 
-def test_and_and_minus_test_the_relation_named_by_at(cell):
-    # promoters and cre are related by overlap and by loops, and the two tests differ
-    by_overlap = cell.promoters.having("cre", via="overlap").rows().tolist()
-    by_loops = cell.promoters.having("cre", via="loops").rows().tolist()
+def test_and_and_minus_meet_through_the_pairs_block_named(cell):
+    # promoters and cre meet by overlap and through loops, and the two tests differ
+    by_overlap = (cell.promoters & cell.cre).rows().tolist()
+    by_loops = (cell.promoters & cell.cre @ cell.loops).rows().tolist()
     assert by_overlap == [0, 1] and by_loops == [0, 1, 2]
-    assert (cell.promoters & cell.cre).rows().tolist() == by_overlap                     # no @: overlap, as before
-    assert (cell.promoters & cell.cre @ "loops").rows().tolist() == by_loops
-    assert (cell.promoters & cell.cre @ "overlap").rows().tolist() == by_overlap
-    assert (cell.promoters - cell.cre @ "loops").rows().tolist() == cell.promoters.lacking(cell.cre @ "loops").rows().tolist() == []
-    assert (cell.promoters - cell.cre @ "overlap").rows().tolist() == [2]
-    assert cell.promoters.minus(cell.cre @ "overlap").rows().tolist() == [2]
-    assert cell.promoters.both(cell.cre @ "loops").rows().tolist() == by_loops
-    # the chain after @ keeps its rows, and an edge filter rides along
+    assert ((cell.promoters @ cell.loops) & cell.cre).rows().tolist() == by_loops      # the pairs block on either side
+    assert cell.promoters.having(cell.cre.join(cell.loops)).rows().tolist() == by_loops
+    assert (cell.promoters - cell.cre @ cell.loops).rows().tolist() == \
+        cell.promoters.lacking(cell.cre @ cell.loops).rows().tolist() == []
+    assert (cell.promoters - cell.cre).rows().tolist() == [2]
+    # the chain after @ keeps its rows
     strong = cell.cre.where("h3k27ac > 10")
-    assert (cell.promoters & strong @ "loops").rows().tolist() == cell.promoters.having(strong, via="loops").rows().tolist()
-    assert (cell.promoters - strong @ "loops").rows().tolist() == cell.promoters.lacking(strong, via="loops").rows().tolist()
-    assert (cell.cre & cell.promoters @ ("loops", "score >= 6")).rows().tolist() == \
-        cell.cre.having("promoters", via="loops", where="score >= 6").rows().tolist()
+    assert (cell.promoters & strong @ cell.loops).rows().tolist() == [0, 1]           # p2 loops to c4 only
+    assert (cell.promoters - strong @ cell.loops).rows().tolist() == [2]
     # regions off every promoter that loop to one: - and & read left to right, @ binds first
-    assert (cell.cre - cell.promoters & cell.promoters @ "loops").rows().tolist() == \
-        cell.cre.lacking("promoters", via="overlap").having("promoters", via="loops").rows().tolist() == [0, 2, 4]
+    assert (cell.cre - cell.promoters & cell.promoters @ cell.loops).rows().tolist() == \
+        cell.cre.lacking(cell.promoters).having(cell.promoters.join(cell.loops)).rows().tolist() == [0, 2, 4]
     # a block with itself: the rows a loop joins to another row
-    assert (cell.cre & cell.cre @ "loops").rows().tolist() == cell.cre.having("cre").rows().tolist()
-    assert (cell.cre - cell.cre @ "loops").rows().tolist() == cell.cre.lacking("cre").rows().tolist()
-    # a relation the route also uses: >> keeps the rows of the chain it lands on
-    assert (cell.cre >> strong @ "loops").rows().tolist() == cell.cre.to("cre", via="loops").both(strong).rows().tolist()
-    assert repr(cell.promoters - cell.cre @ "loops").splitlines()[0] == "Chain(toy: promoters [lacking cre @ loops])"
-    # | and ^ join rows and do not take a relation; a relation stays in its cell
-    for op in (lambda: cell.promoters | cell.cre @ "loops", lambda: cell.promoters ^ cell.cre @ "loops",
-               lambda: cell.promoters.either(cell.cre @ "loops")):
-        with pytest.raises(ValueError, match="only tests for a link"):
+    assert (cell.cre & cell.cre @ cell.loops).rows().tolist() == [0, 1, 2, 3]
+    assert (cell.cre - cell.cre @ cell.loops).rows().tolist() == [4]
+    # a join ends on the rows of the chain it lands on
+    assert (cell.cre @ cell.loops @ strong).rows().tolist() == \
+        (cell.cre @ cell.loops @ cell.cre).where("h3k27ac > 10").rows().tolist() == [0, 2, 3]
+    assert repr(cell.promoters - cell.cre @ cell.loops).splitlines()[0] == "Chain(toy: promoters [- cre @ loops])"
+    # | and ^ combine rows and take no join, open or not
+    for op in (lambda: cell.promoters | cell.cre @ cell.loops, lambda: cell.promoters ^ cell.cre @ cell.loops,
+               lambda: cell.promoters.either(cell.cre @ cell.loops), lambda: (cell.cre @ cell.loops) ^ cell.cre,
+               lambda: (cell.cre @ cell.loops) | cell.cre):
+        with pytest.raises(ValueError, match=r"combines the rows of two blocks; a join \(a @ b\) is tested with & or -"):
             op()
-    with pytest.raises(ValueError, match="not related by 'tss'"):
-        cell.cre & cell.promoters @ "tss"
+    # a pairs block joins the blocks of its own cell; two cells are compared by overlap
     other = gb.Cell("other", genome="hg19")
     other["cre"], other["loops"] = cell.data("cre"), cell.data("loops")
-    other.relate("cre > cre @ loops")
-    with pytest.raises(ValueError, match="a relation joins blocks of one cell"):
-        cell.cre & other.cre @ "loops"
-    with pytest.raises(ValueError, match="a relation joins blocks of one cell"):
-        cell.cre.having(other.cre)
-    assert len((cell.cre @ "loops") ^ cell.cre.where("start > 100")) == 1               # a mark on the left changes nothing
+    with pytest.raises(ValueError, match="a pairs block joins blocks of one cell"):
+        cell.cre & other.cre @ other.loops
+    with pytest.raises(ValueError, match="@ joins blocks of one cell"):
+        cell.cre @ cell.loops @ other.cre
+    with pytest.raises(ValueError, match="@ joins blocks of one cell"):
+        cell.cre @ other.cre
+    assert (cell.cre & other.cre).rows().tolist() == [0, 1, 2, 3, 4]
+
+
+# ── joins ────────────────────────────────────────────────────────────────
+
+def test_a_join_through_loops_needs_no_declaration(cell):
+    c = _fresh(cell)                                                             # the same blocks, nothing declared
+    for a, b in (("cre", "promoters"), ("cre", "cre")):
+        assert c.edges(a, b, "loops").equals(cell.edges(a, b, "loops"))
+        assert (c[a] @ c.loops @ c[b]).collect().equals((cell[a] @ cell.loops @ cell[b]).collect())
+    # open on the left or on the right: the rows of cre that a loop joins to a promoter
+    assert ((c.cre @ c.loops) & c.promoters).rows().tolist() == (c.cre & c.promoters @ c.loops).rows().tolist() \
+        == [0, 2, 4]
+    assert ((c.cre @ c.loops) - c.promoters).rows().tolist() == (c.cre - c.promoters @ c.loops).rows().tolist() \
+        == [1, 3]
+    # rs4 [3000, 3001) lies on no anchor: it has no loop at all, and - keeps it
+    assert ((c.snps @ c.loops) & c.cre).rows().tolist() == [0, 1, 2]
+    assert ((c.snps @ c.loops) - c.cre).rows().tolist() == (c.snps - c.cre @ c.loops).rows().tolist() == [3]
+
+
+def test_a_join_on_the_left_of_and_answers_with_the_rows_it_starts_from(cell):
+    j = cell.snps @ cell.cre                                                     # rs1, rs2 -> c0 (12); rs3 -> c2 (20)
+    hot = cell.cre.where("h3k27ac > 15")
+    assert (j & hot).block == "snps" and (j & hot).rows().tolist() == [2]
+    assert (j - hot).rows().tolist() == [0, 1, 3]                                # rs4 meets no region at all
+    assert repr(j & hot).splitlines()[0] == "Chain(toy: snps @ cre & (cre [h3k27ac > 15]))"
+    # a longer join answers with the rows of its first block too
+    assert ((cell.snps @ cell.cre @ cell.loops @ cell.promoters) & cell.promoters.where("start == 1050")).rows().tolist() \
+        == [0, 1]
+    # a join on the right is tested on the rows it ends on: c1 and c3, which overlap p0 and p1
+    assert (cell.promoters & (cell.snps @ cell.cre @ cell.loops @ cell.cre)).rows().tolist() == [0, 1]
+    assert (cell.promoters - (cell.snps @ cell.cre @ cell.loops @ cell.cre)).rows().tolist() == [2]
+
+
+def test_count_sum_and_top_reduce_a_join_to_the_rows_it_starts_from(cell):
+    j = cell.cre @ cell.loops @ cell.promoters                                   # c0-p0 (6), c0-p1 (5), c2-p1 (1), c4-p2 (3)
+    n = j.count()
+    assert n.block == "cre" and n.rows().tolist() == [0, 1, 2, 3, 4]
+    assert n.to_pandas()["count"].tolist() == [2, 0, 1, 0, 1]
+    s = j.sum("loops.score")
+    assert s.block == "cre" and s.to_pandas()["loops_score"].tolist() == [11.0, 0.0, 1.0, 0.0, 3.0]
+    assert s.top(2).rows().tolist() == [0, 4] and n.top(1).rows().tolist() == [0]
+    # a column of the block the join ends on, summed over the distinct rows reached
+    assert j.sum("start").to_pandas()["start"].tolist() == [1050.0 + 5000.0, 0.0, 5000.0, 0.0, 7000.0]
+    # an expression, summed per route
+    abc = j.sum("cre.h3k27ac * loops.score", name="abc")
+    assert abc.to_pandas()["abc"].tolist() == [12.0 * 6 + 12.0 * 5, 0.0, 20.0 * 1, 0.0, 1.0 * 3]
+    with pytest.raises(ValueError, match="the sum of an expression needs name="):
+        j.sum("cre.h3k27ac * loops.score")
+    # by= reduces to another block of the route: the regions reached from a SNP, per region
+    longer = cell.snps @ cell.cre @ cell.loops @ cell.promoters
+    per_cre = longer.count(by="cre")
+    assert per_cre.rows().tolist() == [0, 2] and per_cre.to_pandas()["count"].tolist() == [2, 1]
+    assert longer.count().to_pandas()["count"].tolist() == [2, 2, 1, 0]
+    assert longer.sum("loops.score").to_pandas()["loops_score"].tolist() == [11.0, 11.0, 1.0, 0.0]
+    with pytest.raises(ValueError, match="by='promoters' is the block the join ends on"):
+        longer.count(by="promoters")
+
+
+def test_a_join_is_the_table_of_its_pairs(cell):
+    j = cell.cre @ cell.loops @ cell.promoters
+    assert len(j) == 4 and j.shape == (4, 11) and np.asarray(j).shape == (4, 11)
+    assert j.columns == ["cre", "cre.chrom", "cre.start", "cre.end", "loops.score", "loops.n", "loops.d",
+                         "promoters", "promoters.chrom", "promoters.start", "promoters.end"]
+    t = j.to_pandas()
+    assert list(t.columns) == j.columns
+    assert t[["cre", "promoters"]].values.tolist() == [[0, 0], [0, 1], [2, 1], [4, 2]]
+    assert t["loops.score"].tolist() == [6.0, 5.0, 1.0, 3.0] and t["loops.n"].tolist() == [2, 1, 1, 1]
+    assert t["loops.d"].tolist() == [1000.0, 4950.0, 3050.0, 1950.0]            # between the midpoints of the two rows
+    assert t["promoters.start"].tolist() == [1050, 5000, 5000, 7000]
+    assert j.rows().tolist() == [0, 1, 2] and j.rows("cre").tolist() == [0, 2, 4]
+    assert j.to_pandas(at="cre")["row"].tolist() == [0, 2, 4]
+    # a block with a key gives its key, and a block without positions no coordinates
+    assert (cell.genes @ cell.promoters).columns == ["genes", "genes.name", "promoters", "promoters.chrom",
+                                                     "promoters.start", "promoters.end"]
+    # the two ends of a longer join, each pair once, and no pair columns: the ends are not joined directly
+    longer = cell.snps @ cell.cre @ cell.loops @ cell.promoters
+    assert len(longer) == 5 and "loops.score" not in longer.columns              # rs1, rs2 -> p0, p1; rs3 -> p1
+    assert longer.to_pandas()[["snps", "promoters"]].values.tolist() == [[0, 0], [0, 1], [1, 0], [1, 1], [2, 1]]
+
+
+def test_where_on_a_join_filters_its_pairs_or_the_rows_it_ends_on(cell):
+    j = cell.cre @ cell.loops @ cell.promoters
+    pairs = lambda q: q.to_pandas()[["cre", "promoters"]].values.tolist()    # noqa: E731
+    assert pairs(j.where("loops.score >= 5")) == [[0, 0], [0, 1]]
+    assert pairs(j.where("loops.n > 1 or loops.d < 2000")) == [[0, 0], [4, 2]]
+    assert pairs(j.where("loops.score >= 5").where("loops.d < 2000")) == [[0, 0]]      # two filters: both hold
+    # an expression over the block's own columns keeps rows of the block the join ends on
+    assert pairs(j.where("start >= 5000")) == [[0, 1], [2, 1], [4, 2]]
+    assert pairs(j.where("loops.score >= 5").where("start >= 5000")) == pairs(
+        j.where("start >= 5000").where("loops.score >= 5")) == [[0, 1]]
+    # one expression names the pairs or the block, not both
+    with pytest.raises(ValueError, match=r"names columns of the joined pairs \('loops.score'\) and columns of the "
+                                         r"block \('start'\); filter each in its own where\(\)"):
+        j.where("loops.score >= 5 and start >= 5000")
+    with pytest.raises(ValueError, match="the relation 'loops' of 'cre' and 'promoters' has no column 'nope'"):
+        j.where("loops.nope > 1")
+    # an open join keeps the filter for the pairs it is closed with
+    open_ = (cell.cre @ cell.loops).where("loops.score >= 5")
+    assert pairs(open_ @ cell.promoters) == pairs(j.where("loops.score >= 5"))
+    assert (open_ & cell.promoters).to_pandas()["start"].tolist() == [100]         # the one region such a loop leaves from
+
+
+# ── how two blocks meet ──────────────────────────────────────────────────
+
+def _keyed():
+    c = gb.Cell("keys", genome="hg19")
+    snps = gb.Loci.from_records([("chr1", 150, 151), ("chr1", 160, 161), ("chr1", 2050, 2051), ("chr1", 3000, 3001)])
+    snps["id"] = np.array(["rs1", "rs2", "rs3", "rs4"], object)
+    c.add("snps", snps, key="id")
+    c.add("eqtl", {"id": np.array(["rs1", "rs1", "rs3", "rs9"], object), "gene": np.array(["A", "B", "B", "C"], object)})
+    return c
+
+
+def test_a_table_with_a_key_meets_a_table_that_holds_that_column():
+    c = _keyed()                                                                 # eqtl.id holds the key of snps
+    assert (c.eqtl & c.snps).rows().tolist() == [0, 1, 2] and (c.eqtl - c.snps).rows().tolist() == [3]
+    assert (c.snps & c.eqtl).rows().tolist() == [0, 2] and (c.snps - c.eqtl).rows().tolist() == [1, 3]
+    assert (c.snps @ c.eqtl).count().to_pandas()["count"].tolist() == [2, 0, 1, 0]
+    assert c.edges("eqtl", "snps")[["eqtl", "snps"]].values.tolist() == [[0, 0], [1, 0], [2, 2]]
+    # the key works whichever table holds it: here genes has the key and eqtl the column
+    c.add("genes", {"gene": np.array(["A", "B", "C", "D"], object)}, key="gene")
+    assert (c.genes & c.eqtl).rows().tolist() == [0, 1, 2] and (c.genes - c.eqtl).rows().tolist() == [3]
+
+
+def test_two_tables_that_do_not_meet_or_meet_two_ways_say_so():
+    c = _keyed()
+    c.add("free", {"x": np.array([1, 2])})
+    with pytest.raises(ValueError, match=r"'free' \(records\) and 'snps' \(points\) do not meet by themselves.*"
+                                         r"cell.relate\('free', 'snps', by=\.\.\.\)"):
+        c.free & c.snps
+    with pytest.raises(ValueError, match="'free' .* and 'eqtl' .* do not meet by themselves"):
+        c.free @ c.eqtl
+    # t1 holds the key of genes and genes holds the key of t1: two ways to meet
+    c.add("genes", {"gene": np.array(["A", "B"], object), "id": np.array(["rs4", "rs1"], object)}, key="gene")
+    c.add("t1", {"id": np.array(["rs1", "rs4"], object), "gene": np.array(["A", "A"], object)}, key="id")
+    for op in (lambda: c.t1 & c.genes, lambda: c.t1 @ c.genes, lambda: c.edges("t1", "genes")):
+        with pytest.raises(ValueError, match=r"'t1' and 'genes' can meet by 'gene', 'id'; say which: "
+                                             r"cell.relate\('t1', 'genes', by=\.\.\.\)"):
+            op()
+    c.relate("t1", "genes", by="gene")
+    assert (c.t1 & c.genes).rows().tolist() == [0, 1] and (c.genes - c.t1).rows().tolist() == [1]
+
+
+def test_relate_by_a_column_of_each_table_and_one_own_relation_per_pair():
+    c = _keyed()
+    c.add("calls", {"variant": np.array(["rs3", "rs3", "rs4"], object), "alt": np.array(["T", "A", "G"], object)})
+    with pytest.raises(ValueError, match="do not meet by themselves"):
+        c.calls & c.snps
+    c.relate("calls", "snps", by=("variant", "id"))
+    assert (c.snps @ c.calls).count().to_pandas()["count"].tolist() == [0, 0, 2, 1]
+    assert (c.calls & c.snps.where("id == 'rs4'")).to_pandas()["alt"].tolist() == ["G"]
+    assert ("calls", "snps", "variant=id") in c.relations
+    # two blocks have one relation of their own
+    with pytest.raises(ValueError, match="'calls' and 'snps' are already related by 'variant=id'"):
+        c.relate("calls", "snps", by=("variant", "id"))
+    with pytest.raises(ValueError, match="'calls' and 'snps' already meet by 'variant=id': two blocks have one "
+                                         "relation of their own, and one more for each pairs block"):
+        c.relate("calls", "snps", by=("alt", "id"))
+    # a relation read from the blocks gives way to one declared
+    c.add("tags", {"id": np.array(["rs2", "rs3"], object), "other": np.array(["rs1", "rs1"], object)})
+    assert (c.tags & c.snps.where("id == 'rs1'")).rows().tolist() == []           # by the key: tags.id
+    c.relate("tags", "snps", by=("other", "id"))
+    assert (c.tags & c.snps.where("id == 'rs1'")).rows().tolist() == [0, 1]
+
+
+# ── gene records ─────────────────────────────────────────────────────────
+
+def _annot():
+    # Three genes on chr1 (0-based): A + [1000, 3000) and C + [1000, 1500) start at the same base;
+    # B - [6000, 8000) starts at 7999. Promoters 1000 bases each side of the start:
+    # q0 [0, 2001) for A and C, q1 [6999, 9000) for B.
+    rows = [("chr1", "gene", 1001, 3000, "+", "GA", None, "A"), ("chr1", "transcript", 1001, 3000, "+", "GA", "TA", "A"),
+            ("chr1", "gene", 1001, 1500, "+", "GC", None, "C"), ("chr1", "transcript", 1001, 1500, "+", "GC", "TC", "C"),
+            ("chr1", "gene", 6001, 8000, "-", "GB", None, "B"), ("chr1", "transcript", 6001, 8000, "-", "GB", "TB", "B")]
+    return gb.Genes.from_frame(pd.DataFrame(rows, columns=["chrom", "feature", "start", "end", "strand", "gene_id",
+                                                           "transcript_id", "gene_name"]))
+
+
+@pytest.fixture
+def gcell():
+    # regions r0 [1500, 1600) on q0, r1 [4000, 4100), r2 [12000, 12100);
+    # loops: q0's [1900, 2000) - r1 (2), q1's [8000, 8100) - r2 (7)
+    c = gb.Cell("genes", genome="hg19")
+    c.add("cre", gb.Loci.from_records([("chr1", 1500, 1600), ("chr1", 4000, 4100), ("chr1", 12000, 12100)]))
+    c.add("genes", _annot())
+    anchors = gb.Loci.from_records([("chr1", 1900, 2000), ("chr1", 4000, 4100), ("chr1", 8000, 8100),
+                                    ("chr1", 12000, 12100)])
+    c.add("loops", gb.Pairs(anchors, [0, 2], [1, 3], {"score": np.array([2.0, 7.0])}))
+    return c
+
+
+def test_genes_add_their_records_and_one_promoter_each(gcell):
+    assert gcell.blocks == {"cre": "intervals", "genes": "records", "promoters": "intervals", "loops": "pairs"}
+    assert gcell.relations == [("genes", "promoters", "promoter")]
+    assert gcell.genes.to_pandas()["gene_name"].tolist() == ["A", "C", "B"] and gcell.genes["B"].rows().tolist() == [2]
+    # A and C start at the same base and share one window
+    p = gcell.promoters.to_pandas()
+    assert p[["start", "end", "strand"]].values.tolist() == [[0, 2001, "+"], [6999, 9000, "-"]]
+    assert gcell.edges("genes", "promoters")[["genes", "promoters"]].values.tolist() == [[0, 0], [1, 0], [2, 1]]
+    # (upstream, downstream) follows the strand: B's upstream lies to its right
+    c = gb.Cell("w")
+    c.add("genes", _annot(), promoters=(500, 100))
+    assert c.promoters.to_pandas()[["start", "end"]].values.tolist() == [[500, 1101], [7899, 8500]]
+    # no promoters, another key, another name
+    c = gb.Cell("n")
+    c.add("genes", _annot(), promoters=None)
+    assert c.blocks == {"genes": "records"} and c.relations == []
+    c.add("annot", _annot(), key="gene_id", promoters=50)
+    assert c.blocks["annot_promoters"] == "intervals" and c.annot["GB"].rows().tolist() == [2]
+    assert c.annot_promoters.to_pandas()[["start", "end"]].values.tolist() == [[950, 1051], [7949, 8050]]
+    for bad, err in ((-1, ValueError), ((5, -1), ValueError), ("wide", TypeError)):
+        with pytest.raises(err, match="promoters="):
+            gb.Cell("b").add("genes", _annot(), promoters=bad)
+
+
+def test_gene_records_stand_at_their_promoter(gcell):
+    names = lambda q: q.to_pandas()["gene_name"].tolist()                    # noqa: E731
+    assert names(gcell.genes & gcell.cre) == ["A", "C"] and names(gcell.genes - gcell.cre) == ["B"]
+    assert (gcell.cre & gcell.genes).rows().tolist() == [0] and (gcell.cre - gcell.genes).rows().tolist() == [1, 2]
+    assert (gcell.cre & gcell.genes["A"]).rows().tolist() == [0] and (gcell.cre & gcell.genes["B"]).rows().tolist() == []
+    # through the loops
+    assert (gcell.cre & gcell.genes["A"] @ gcell.loops).rows().tolist() == [1]
+    assert (gcell.cre & gcell.genes["B"] @ gcell.loops).rows().tolist() == [2]
+    assert (gcell.cre - gcell.genes @ gcell.loops).rows().tolist() == [0]
+    assert names(gcell.genes & gcell.cre @ gcell.loops) == names((gcell.genes @ gcell.loops) & gcell.cre) == ["A", "C", "B"]
+    assert names(gcell.genes - gcell.cre @ gcell.loops) == []
+    # a join walks through the promoters
+    j = gcell.genes @ gcell.cre
+    assert j.to_pandas()[["genes", "cre"]].values.tolist() == [[0, 0], [1, 0]]
+    assert list(j.collect().columns) == ["genes", "genes.gene_name", "promoters", "cre"]
+    gc = gcell.genes @ gcell.loops @ gcell.cre
+    assert gc.to_pandas()[["genes", "cre"]].values.tolist() == [[0, 1], [1, 1], [2, 2]]
+    assert gc.count().to_pandas()["count"].tolist() == [1, 1, 1]
+    assert gc.sum("loops.score").to_pandas()["loops_score"].tolist() == [2.0, 2.0, 7.0]
+    back = (gcell.cre @ gcell.loops @ gcell.genes).collect()
+    assert list(back.columns)[-3:] == ["promoters", "genes", "genes.gene_name"] and back["genes"].tolist() == [0, 1, 2]
+
+
+def test_a_promoters_block_set_by_the_user_is_used(gcell):
+    c = gb.Cell("mine", genome="hg19")
+    c.add("cre", gcell.data("cre"))
+    mine = gb.Loci.from_records([("chr1", 4050, 4060), ("chr1", 11000, 13000)])  # A on r1, B on r2, C has none
+    mine["gene_name"] = np.array(["A", "B"], object)
+    c.add("promoters", mine)
+    c.add("genes", _annot())
+    assert c.blocks == {"cre": "intervals", "promoters": "intervals", "genes": "records"}
+    assert c.relations == [("genes", "promoters", "gene_name")]
+    names = lambda q: q.to_pandas()["gene_name"].tolist()                    # noqa: E731
+    assert names(c.genes & c.cre) == ["A", "B"] and names(c.genes - c.cre) == ["C"]
+    assert (c.cre & c.genes["B"]).rows().tolist() == [2]
+    # a block named promoters without the key cannot stand for them
+    d = gb.Cell("bare")
+    d.add("promoters", gb.Loci.from_records([("chr1", 0, 10)]))
+    with pytest.raises(ValueError, match="block 'promoters' is in the cell and cannot stand for the promoters of 'genes'"):
+        d.add("genes", _annot())
+    assert "genes" not in d
+
+
+# ── files ────────────────────────────────────────────────────────────────
+
+def test_add_reads_a_file_by_its_extension(tmp_path, bed_path, bedpe_path, gtf_path):
+    c = gb.Cell("files", genome="hg19")
+    assert c.add("cre", bed_path, keep=["name"]) is c
+    assert c.cre.to_pandas()["name"].tolist() == ["p1", "p2", "p3", "p4", "p5", "p6", "p7"]
+    (tmp_path / "expression.tsv").write_text("gene_name\ttpm\nGENE_A\t5.0\nGENE_B\t0.5\nGENE_C\t2.0\n")
+    c.add("expression", str(tmp_path / "expression.tsv"), key="gene_name")
+    (tmp_path / "calls.csv").write_text("# called\nsite,alt\nrs1,T\n")
+    c.add("calls", tmp_path / "calls.csv", comment="#")                          # a reader option, and a PathLike
+    c.add("loops", bedpe_path)
+    c.add("genes", gtf_path)
+    assert c.blocks == {"cre": "intervals", "expression": "records", "calls": "records", "loops": "pairs",
+                        "genes": "records", "promoters": "intervals"}
+    assert c.calls.to_pandas()[["site", "alt"]].values.tolist() == [["rs1", "T"]]
+    assert (c.genes & c.expression.where("tpm > 1")).to_pandas()["gene_name"].tolist() == ["GENE_A", "GENE_C"]
+    # reader options belong to a file
+    with pytest.raises(TypeError, match="add\\('more', ...\\): 'keep' is an option of a file reader, and the data "
+                                        "given is not a file the cell reads"):
+        c.add("more", gb.Loci.from_records([("chr1", 1, 5)]), keep=["name"])
+    with pytest.raises(TypeError, match="'keep', 'sep' are options of a file reader"):
+        c.add("more", {"a": np.arange(2)}, keep=True, sep=",")
+    assert "more" not in c
+
+
+def test_a_reader_option_sets_the_separator_of_a_text_table(tmp_path):
+    (tmp_path / "calls.csv").write_text("site;alt\nrs1;T\n")
+    c = gb.Cell("files").add("calls", str(tmp_path / "calls.csv"), sep=";")
+    assert c.calls.to_pandas()[["site", "alt"]].values.tolist() == [["rs1", "T"]]
+
+
+# ── the methods and what the operators refuse ────────────────────────────
+
+def test_the_methods_are_the_operators(cell):
+    strong, last = cell.cre.where("h3k27ac > 10"), cell.cre.where("start == 9000")
+    for op, fn in ((cell.cre & cell.snps, cell.cre.having(cell.snps)),
+                   (cell.cre - cell.snps, cell.cre.lacking(cell.snps)),
+                   (strong | last, strong.either(last)),
+                   (cell.promoters - cell.cre @ cell.loops, cell.promoters.lacking(cell.cre.join(cell.loops))),
+                   ((cell.cre - cell.promoters) & (cell.promoters @ cell.loops),
+                    cell.cre.lacking(cell.promoters).having(cell.promoters.join(cell.loops)))):
+        assert op.block == fn.block and op.rows().tolist() == fn.rows().tolist() and repr(op) == repr(fn)
+    for op, fn in ((cell.snps @ cell.cre, cell.snps.join(cell.cre)),
+                   (cell.cre @ cell.loops @ cell.promoters, cell.cre.join(cell.loops, cell.promoters)),
+                   (cell.cre @ cell.loops @ cell.promoters, cell.cre.join(cell.loops).join(cell.promoters)),
+                   (cell.snps @ cell.cre @ cell.loops @ cell.promoters @ cell.genes,
+                    cell.snps.join(cell.cre, cell.loops, cell.promoters, cell.genes))):
+        assert op.to_pandas().equals(fn.to_pandas()) and op.collect().equals(fn.collect()) and repr(op) == repr(fn)
+
+
+def test_what_the_operators_refuse(cell):
+    for op in (lambda: cell.cre & "snps", lambda: cell.cre - "snps", lambda: cell.cre @ "snps",
+               lambda: cell.cre.having("snps"), lambda: cell.cre.join("snps")):
+        with pytest.raises(TypeError, match="not its name: cell.snps"):
+            op()
+    with pytest.raises(TypeError, match="not the string 'snps @ overlap'"):
+        cell.cre & "snps @ overlap"
+    with pytest.raises(TypeError, match="no longer hop with >>"):
+        cell.snps >> cell.cre
+    with pytest.raises(TypeError, match="join\\(\\) takes the block to join"):
+        cell.cre.join()
+    cell["loops2"] = cell.data("loops")
+    with pytest.raises(ValueError, match=r"two pairs blocks in a row \('loops', 'loops2'\): name the block between them"):
+        cell.cre @ cell.loops @ cell.loops2 @ cell.cre
+    with pytest.raises(ValueError, match="the pairs block 'loops' joins as a whole; filter the joined pairs instead"):
+        cell.cre @ cell.loops.where("score > 3") @ cell.cre
+    with pytest.raises(ValueError, match="has no block after it on the right of @"):
+        cell.cre @ (cell.promoters @ cell.loops)
+    with pytest.raises(ValueError, match="a pairs block on both sides of the test"):
+        (cell.cre @ cell.loops) & cell.promoters @ cell.loops
+    with pytest.raises(TypeError, match="the pairs block 'loops' joins rows that have positions; 'genes' is records"):
+        cell.genes @ cell.loops
+    with pytest.raises(ValueError, match="the pairs block 'loops' joins two blocks and has no rows to test by itself"):
+        cell.cre & cell.loops                                                    # a pairs block stands between two blocks
+    # count and sum reduce a join
+    for op in (lambda: cell.cre.count(), lambda: cell.cre.sum("h3k27ac")):
+        with pytest.raises(ValueError, match="Rows of one block have nothing to count"):
+            op()
+    with pytest.raises(ValueError, match="the pairs block 'loops' has no block after it"):
+        (cell.cre @ cell.loops).count()
+    # | and ^ take no join
+    for op in (lambda: (cell.snps @ cell.cre) | cell.cre, lambda: cell.cre | cell.snps @ cell.cre,
+               lambda: cell.cre ^ (cell.snps @ cell.cre), lambda: cell.cre.either(cell.snps @ cell.cre)):
+        with pytest.raises(ValueError, match=r"combines the rows of two blocks; a join \(a @ b\) is tested with & or -"):
+            op()
+
+
+def test_asking_a_question_does_not_change_the_cell(cell):
+    asked, fresh = _fresh(cell), _fresh(cell)
+    asked.snps @ asked.cre                                                       # builds the overlap of snps and cre
+    asked.cre @ asked.loops @ asked.cre                                          # and the loops of cre with itself
+
+    def named(c):
+        try:
+            return c.edges("snps", "cre", "overlap").values.tolist()
+        except (KeyError, ValueError, TypeError) as e:
+            return type(e)
+    assert named(asked) == named(fresh)
+    assert asked.relations == fresh.relations == []
 
 
 # ── tables that are not blocks ───────────────────────────────────────────
@@ -650,15 +1017,15 @@ def test_a_loci_that_is_not_a_block_is_tested_by_overlap(cell):
     peaks, one = _peaks()
     by_hand = np.flatnonzero(cell.data("cre").overlap_any(peaks)).tolist()
     assert by_hand == [1, 3]
-    assert (cell.cre & peaks).rows().tolist() == cell.cre.having(peaks).rows().tolist() == cell.cre.both(peaks).rows().tolist() == by_hand
-    assert (cell.cre - peaks).rows().tolist() == cell.cre.lacking(peaks).rows().tolist() == cell.cre.minus(peaks).rows().tolist() == [0, 2, 4]
-    assert (cell.cre.where("h3k27ac > 10") & peaks & cell.cre.having("snps")).rows().tolist() == []
+    assert (cell.cre & peaks).rows().tolist() == cell.cre.having(peaks).rows().tolist() == by_hand
+    assert (cell.cre - peaks).rows().tolist() == cell.cre.lacking(peaks).rows().tolist() == [0, 2, 4]
+    assert (cell.cre.where("h3k27ac > 10") & peaks & (cell.cre & cell.snps)).rows().tolist() == []
     assert (cell.cre.where("h3k27ac > 10") & peaks).rows().tolist() == [3]
     assert (cell.cre & peaks & one).rows().tolist() == [] and (cell.cre - peaks - one).rows().tolist() == [2, 4]
-    # the result is a chain of the cell: it hops along the declared relations and combines with its chains
-    assert (cell.snps >> (cell.cre - peaks)).rows().tolist() == [0, 2]
-    assert ((cell.cre & peaks) >> "snps").rows().tolist() == []
-    assert ((cell.cre & one) >> "snps").to_pandas()["id"].tolist() == ["rs1", "rs2"]
+    # the result is a chain of the cell: it joins the blocks of the cell and combines with its chains
+    assert (cell.snps @ (cell.cre - peaks)).rows().tolist() == [0, 2]
+    assert ((cell.cre & peaks) @ cell.snps).rows().tolist() == []
+    assert ((cell.cre & one) @ cell.snps).to_pandas(at="snps")["id"].tolist() == ["rs1", "rs2"]
     assert ((cell.cre & peaks) | (cell.cre & one)).rows().tolist() == [0, 1, 3]
     assert ((cell.cre & peaks) & cell.cre.where("start > 2000")).rows().tolist() == [3]
     # | and ^ make the union of the two tables, as for two cells
@@ -666,62 +1033,71 @@ def test_a_loci_that_is_not_a_block_is_tested_by_overlap(cell):
     assert sorted((cell.cre ^ peaks).to_pandas()["start"].tolist()) == [100, 2000, 7000, 9000]
     # nothing is declared: the cell is as it was, and the plan says what was tested
     assert "loci" not in cell.blocks and len(cell.relations) == 5
-    assert repr(cell.cre - peaks).splitlines()[0] == "Chain(toy: cre [lacking loci @ overlap])"
+    assert repr(cell.cre - peaks).splitlines()[0] == "Chain(toy: cre [- loci])"
     # a table that is a block of the cell is used as that block
     assert (cell.cre & cell.data("promoters")).rows().tolist() == (cell.cre & cell.promoters).rows().tolist()
-    with pytest.raises(ValueError, match="pick one with via="):
-        cell.cre.having(cell.data("promoters"))                       # cre and promoters hold two relations
-    assert cell.cre.having(cell.data("promoters"), via="overlap").rows().tolist() == [1, 3]
+    assert cell.cre.having(cell.data("promoters")).rows().tolist() == [1, 3]       # their own relation: overlap
 
 
-def test_a_loci_reached_through_a_pairs_block(cell):
+def test_a_loci_joined_or_reached_through_a_pairs_block(cell):
     peaks, one = _peaks()
     extra = gb.Cell("with", genome="hg19")
     extra["cre"], extra["loops"], extra["peaks"], extra["one"] = cell.data("cre"), cell.data("loops"), peaks, one
-    extra.relate("cre > peaks @ loops", "cre > one @ loops", "cre & peaks")
-    declared = extra.cre.having("peaks", via="loops").rows().tolist()
-    assert declared and declared != extra.cre.having("peaks", via="overlap").rows().tolist()
-    assert (cell.cre & peaks @ "loops").rows().tolist() == cell.cre.having(peaks, via="loops").rows().tolist() == declared
-    assert (cell.cre - peaks @ "loops").rows().tolist() == extra.cre.lacking("peaks", via="loops").rows().tolist()
-    assert (cell.cre & one @ "loops").rows().tolist() == extra.cre.having("one").rows().tolist()
-    # an edge filter after @, and the same with where=
-    kept = extra.cre.having("peaks", via="loops", where="score >= 5").rows().tolist()
-    assert (cell.cre & peaks @ ("loops", "score >= 5")).rows().tolist() == kept
-    assert cell.cre.having(peaks, via="loops", where="score >= 5").rows().tolist() == kept
-    # a hop lands on the table, called loci on the route
-    hop = cell.cre.where("start == 100") >> peaks @ "loops"
-    assert hop.block == "loci" and hop.rows().tolist() == extra.cre.where("start == 100").to("peaks", via="loops").rows().tolist()
-    assert hop.to_pandas()[["chrom", "start", "end"]].values.tolist() == peaks.to_pandas().iloc[hop.rows()][["chrom", "start", "end"]].values.tolist()
-    assert (cell.cre >> peaks).rows().tolist() == [0, 1] and cell.cre.to(peaks).rows("cre").tolist() == [1, 3]
-    routes = (cell.snps >> "cre" >> peaks @ "loops").collect()
+    declared = (extra.cre & extra.peaks @ extra.loops).rows().tolist()
+    assert declared == [0, 2, 4] and declared != (extra.cre & extra.peaks).rows().tolist()
+    assert (cell.cre & peaks @ cell.loops).rows().tolist() == cell.cre.having(peaks @ cell.loops).rows().tolist() \
+        == ((cell.cre @ cell.loops) & peaks).rows().tolist() == declared
+    assert (cell.cre - peaks @ cell.loops).rows().tolist() == (extra.cre - extra.peaks @ extra.loops).rows().tolist()
+    assert (cell.cre & one @ cell.loops).rows().tolist() == (extra.cre & extra.one @ extra.loops).rows().tolist()
+    # a filter on the pairs of the join, as for a block
+    kept = (extra.cre @ extra.loops @ extra.peaks).where("loops.score >= 5").rows("cre").tolist()
+    assert (cell.cre @ cell.loops @ peaks).where("loops.score >= 5").rows("cre").tolist() == kept == [0]
+    # a join lands on the table, called loci on the route
+    hop = cell.cre.where("start == 100") @ cell.loops @ peaks
+    assert hop.block == "loci" and hop.rows().tolist() == \
+        (extra.cre.where("start == 100") @ extra.loops @ extra.peaks).rows().tolist()
+    assert hop.to_pandas(at="loci")[["chrom", "start", "end"]].values.tolist() == \
+        peaks.to_pandas().iloc[hop.rows()][["chrom", "start", "end"]].values.tolist()
+    assert (cell.cre @ peaks).rows().tolist() == [0, 1] and (cell.cre @ peaks).rows("cre").tolist() == [1, 3]
+    assert (peaks @ cell.cre).rows().tolist() == [1, 3] and (peaks @ cell.cre).rows("loci").tolist() == [0, 1]
+    assert (peaks @ cell.cre).to_pandas()[["loci", "cre"]].values.tolist() == [[0, 1], [1, 3]]
+    routes = (cell.snps @ cell.cre @ cell.loops @ peaks).collect()
     assert list(routes.columns) == ["snps", "cre", "loops.score", "loops.n", "loops.d", "loci"] and len(routes)
-    assert repr(hop).splitlines()[0] == "Chain(toy: cre [start == 100] -loops-> loci)"
+    assert repr(hop).splitlines()[0] == "Chain(toy: cre [start == 100] @ loops @ loci)"
     # two tables in one question get two names
-    two = cell.cre.where("start == 100").to(peaks @ "loops").to(one @ "loops")
+    two = cell.cre.where("start == 100").join(cell.loops, peaks, cell.loops, one)
     assert [p.block for p in two._pos] == ["cre", "loci", "loci_2"]
-    # the benchmark's shape: tests against tables that are not blocks, then a declared hop
-    q = (cell.promoters & peaks & (one | peaks) @ "loops") >> "genes"
-    assert q.rows().tolist() == cell.genes.having(cell.promoters.having(peaks).having((one | peaks) @ "loops")).rows().tolist()
+    # the benchmark's shape: tests against tables that are not blocks, then a declared join
+    q = (cell.promoters & peaks & (one | peaks) @ cell.loops) @ cell.genes
+    assert q.rows().tolist() == (cell.genes & (cell.promoters & peaks & (one | peaks) @ cell.loops)).rows().tolist()
+
+
+def test_a_loci_joins_through_a_pairs_block_from_the_left(cell):
+    peaks, _ = _peaks()
+    there = (cell.cre @ cell.loops @ peaks).collect()
+    back = (peaks @ cell.loops @ cell.cre).collect()
+    assert sorted(zip(back["loci"], back["cre"])) == sorted(zip(there["loci"], there["cre"]))
 
 
 def test_what_a_table_that_is_not_a_block_refuses(cell):
     peaks, _ = _peaks()
-    with pytest.raises(ValueError, match="only tests for a link: use & or -"):
-        cell.cre | peaks @ "loops"
-    with pytest.raises(ValueError, match="reached by overlap or through a pairs block of the cell; 'tss' is not one \\('loops'\\)"):
-        cell.cre & peaks @ "tss"
-    with pytest.raises(ValueError, match="'nope' is not one"):
-        cell.cre.having(peaks, via="nope")
-    with pytest.raises(ValueError, match="name two different pairs blocks"):
-        cell.cre.having(peaks @ "loops", via="overlap")
-    with pytest.raises(ValueError, match="where= filters the edges of a pairs block"):
-        cell.cre.having(peaks, where="score > 1")
-    with pytest.raises(TypeError, match="takes the name of a pairs block"):
-        peaks @ 3
-    with pytest.raises(TypeError, match="needs interval blocks; 'genes' is records"):
+    assert not hasattr(gb.Loci, "__matmul__")                                     # loci @ "loops" is gone
+    with pytest.raises(TypeError, match="unsupported operand"):
+        peaks @ "loops"
+    with pytest.raises(ValueError, match="combines the rows of two blocks"):
+        cell.cre | peaks @ cell.loops
+    with pytest.raises(TypeError, match="stands on the right of & or -; to join through the pairs block write "
+                                        "a @ cell.loops @ loci"):
+        cell.cre @ (peaks @ cell.loops)
+    with pytest.raises(ValueError, match="a pairs block on both sides of the test"):
+        (cell.cre @ cell.loops) & peaks @ cell.loops
+    with pytest.raises(ValueError, match="the pairs block 'loops' joins as a whole"):
+        peaks @ cell.loops.where("score > 1")
+    with pytest.raises(ValueError, match=r"'genes' \(records\) and 'loci' \(intervals\) do not meet by themselves"):
         cell.genes & peaks
     hg38 = gb.Loci.from_records([("chr1", 1, 2)], genome=gb.Genome(name="hg38"))
-    for op in (lambda: cell.cre & hg38, lambda: cell.cre | hg38, lambda: cell.cre >> hg38 @ "loops"):
+    for op in (lambda: cell.cre & hg38, lambda: cell.cre | hg38, lambda: cell.cre @ cell.loops @ hg38,
+               lambda: cell.cre @ hg38, lambda: hg38 @ cell.cre):
         with pytest.raises(ValueError, match="on genome 'hg38'; cell 'toy' is on 'hg19'"):
             op()
     bare = gb.Loci.from_records([("1", 1050, 1060)])

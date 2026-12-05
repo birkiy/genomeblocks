@@ -860,14 +860,6 @@ class Loci(TableMixin):
     __or__ = __add__
     union = __add__
 
-    def __matmul__(self, pairs):
-        """``loci @ "loops"`` stands in a :class:`~genomeblocks.Chain` expression for this table
-        reached through the pairs block ``loops`` of the cell: ``cell.cre & peaks @ "loops"`` keeps
-        the rows of ``cre`` that a loop joins to a peak. ``loci @ ("loops", "d < 1e6")`` adds a
-        filter on the edge columns."""
-        from .cell import _Through
-        return _Through(self, pairs)
-
     def __xor__(self, other: "Loci") -> "Loci":
         """Rows of either set that do not overlap the other."""
         o = self._check(other)
