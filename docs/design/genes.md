@@ -1,6 +1,6 @@
 ---
 title: Genes
-parent: Design
+parent: Concepts
 layout: default
 nav_order: 2
 ---

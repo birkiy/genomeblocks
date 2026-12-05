@@ -1,7 +1,8 @@
 ---
 title: Credits
+parent: Advanced
 layout: default
-nav_order: 90
+nav_order: 4
 description: "Third-party libraries that genomeblocks builds on, and how to cite them."
 permalink: /credits/
 ---

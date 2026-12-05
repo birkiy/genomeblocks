@@ -1,7 +1,8 @@
 ---
 title: Release Notes
+parent: Advanced
 layout: default
-nav_order: 80
+nav_order: 3
 permalink: /release-notes/
 ---
 

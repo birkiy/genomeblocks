@@ -1,7 +1,8 @@
 ---
 title: Interoperability
+parent: Advanced
 layout: default
-nav_order: 4.5
+nav_order: 1
 permalink: /interoperability/
 ---
 
@@ -358,7 +359,7 @@ the input, so a table you pass is never aliased: changing the frame afterwards
 does not change the `Loci`, and `L["score"] = ...` does not change your frame.
 Arrays shared within genomeblocks (slices, `head`, `copy`, the columns `slop`
 keeps) are safe to share because nothing can write into them; see
-[Design → Tables]({{ '/design/tables/' | relative_url }}).
+[Concepts → Tables]({{ '/design/tables/' | relative_url }}).
 
 | Converter | Copies? | Why |
 |---|---|---|
@@ -464,4 +465,4 @@ tidy.select("name", "tss_distance").rows()
 Related pages: [Loci guide]({{ '/guide/loci/' | relative_url }}),
 [Cell guide]({{ '/guide/cell/' | relative_url }}),
 [API → interop]({{ '/api/interop/' | relative_url }}),
-[Design → Tables]({{ '/design/tables/' | relative_url }}).
+[Concepts → Tables]({{ '/design/tables/' | relative_url }}).

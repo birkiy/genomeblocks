@@ -180,18 +180,17 @@ Where two sets of chromosome names meet, names in another style (`chr1` against 
 |---|---|
 | [Installation]({{ '/installation/' | relative_url }}) | The requirements and the extras. |
 | [Quickstart]({{ '/quickstart/' | relative_url }}) | One short path end to end on small files, with the outputs. |
-| [Concepts]({{ '/concepts/' | relative_url }}) | The row rule, blocks and the three operators, and the rules every call follows. |
+| [Concepts]({{ '/concepts/' | relative_url }}) | The model, the rules every call follows, and how each table works inside. |
 | [User Guide → Cell]({{ '/guide/cell/' | relative_url }}) | Blocks, the three operators, how blocks meet, aggregates and routes, in depth. |
 | [User Guide → Loci]({{ '/guide/loci/' | relative_url }}) | Interval tables and their algebra. |
 | [User Guide → Genes]({{ '/guide/genes/' | relative_url }}) | Gene records, promoters and isoform selection. |
 | [User Guide → Pairs]({{ '/guide/bedpe/' | relative_url }}) | Loops as pairs of rows. |
-| [Interoperability]({{ '/interoperability/' | relative_url }}) | Every constructor and every `to_*` exit, with round trips. |
-| [Backends]({{ '/backends/' | relative_url }}) | The library each family of operations runs on. |
 | [API Reference]({{ '/api/' | relative_url }}) | Full signatures. |
-| [Design]({{ '/design/' | relative_url }}) | How each module works inside. |
 | [Benchmarks]({{ '/benchmarks/' | relative_url }}) | Timings against other tools. |
-| [Release Notes]({{ '/release-notes/' | relative_url }}) | What changed in 3.0 for a user of 2.0, and the older releases. |
-| [Credits]({{ '/credits/' | relative_url }}) | Upstream libraries and how to cite them. |
+| [Advanced → Interoperability]({{ '/interoperability/' | relative_url }}) | Every constructor and every `to_*` exit, with round trips. |
+| [Advanced → Backends]({{ '/backends/' | relative_url }}) | The library each family of operations runs on. |
+| [Advanced → Release Notes]({{ '/release-notes/' | relative_url }}) | What changed in 3.0 for a user of 2.0, and the older releases. |
+| [Advanced → Credits]({{ '/credits/' | relative_url }}) | Upstream libraries and how to cite them. |
 
 ---
 

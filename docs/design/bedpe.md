@@ -1,6 +1,6 @@
 ---
 title: BEDPE & pairs
-parent: Design
+parent: Concepts
 layout: default
 nav_order: 5
 ---

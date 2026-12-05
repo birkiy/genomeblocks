@@ -1,6 +1,6 @@
 ---
 title: Tables
-parent: Design
+parent: Concepts
 layout: default
 nav_order: 9
 permalink: /design/tables/
