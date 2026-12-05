@@ -38,22 +38,22 @@ def row_label(d, y, title, sub=None, x=88):
 @fig
 def overview():
     d = Diagram("overview", 960, 602,
-                "Package map: a Cell holds tables as named blocks, relates their rows and runs chains over "
-                "them; Genes and Pairs are built on Genome, Loci and Locus; whole-set work runs on one library "
+                "Package map: a Cell holds tables as named blocks, reads how their rows meet and asks questions "
+                "of them with three operators; Genes and Pairs are built on Genome, Loci and Locus; whole-set work runs on one library "
                 "per family; readers turn each kind of input into a table once, and tables leave through to_* "
                 "methods and the Arrow and dataframe protocols.")
     X0, X1, LX = 110, 940, 98
-    # ── the Cell: blocks, relations, chains
+    # ── the Cell: blocks, how they meet, questions
     row_label(d, 52, "Cell", "questions", x=LX)
     d.rect(X0, 14, X1 - X0, 96, "bx navy")
     d.text(X0 + 16, 36, "Cell", "t", "start")
-    d.text(X0 + 56, 36, "named blocks on one genome · the relations between their rows · chains over both",
+    d.text(X0 + 56, 36, "named blocks on one genome · how their rows meet · questions over them",
            "s", "start")
     for k, (cap, s) in enumerate((
             ("blocks", "intervals · points (a Loci) · pairs (a Pairs) · records (columns) · signal (bigWig) · "
                        "contacts (.cool)"),
-            ("relations", "by overlap · by a Pairs block · on a shared column · by a column of row numbers"),
-            ("chains", "where · to · having · lacking · count · sum · top · both · minus · either (& - | ^)  →  "
+            ("meet", "by overlap · through a Pairs block · on a key column · by a column of row numbers"),
+            ("questions", "a & b · a - b · a @ b · where · count · sum · top · a | b · a ^ b  →  "
                        "a table · rows · collect"))):
         y = 58 + 18 * k
         d.text(X0 + 16, y, cap.upper(), "cap", "start")
@@ -496,7 +496,7 @@ def bedpe_reader():
     d.text(lx - 6, ry + 4 * rh + 48, "two read-only pointers", "s", "start")
     d.text(ax, 240, "is_cis, distance: once per anchor, indexed by P.a / P.b", "s", "start")
     # who reads it
-    for i, (t, s) in enumerate((("cell.relate(by=…)", "rows joined by a loop"),
+    for i, (t, s) in enumerate((("a @ cell.loops @ b", "rows joined by a loop"),
                                 ("P.anchors_overlap", "both ends against a Loci"),
                                 ("P.overlaps(region)", "loops touching the region"))):
         y = 30 + i * 85

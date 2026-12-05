@@ -433,8 +433,8 @@ import anndata, numpy as np
 adata = anndata.read_h5ad("atac.h5ad")             # var names like chr1:100-200
 peaks = gb.Loci.from_anndata(adata)                # var order kept
 cell = gb.Cell("scATAC")
-cell["peaks"] = peaks
-cell["h3k27ac"] = "k27ac.bw"
+cell.add("peaks", peaks)
+cell.add("h3k27ac", "k27ac.bw")
 cell.measure("peaks", "h3k27ac")                   # the mean signal over each peak
 adata.var["H3K27ac"] = cell["peaks"].to_pandas()["h3k27ac"].to_numpy()   # row i is var i
 adata.var

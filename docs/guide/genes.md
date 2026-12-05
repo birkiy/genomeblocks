@@ -363,28 +363,45 @@ n_peaks[genes.genes.tss]                                 # one count per gene
 
 ### Genes in a `Cell`
 
-A [`Cell`]({{ '/guide/cell/' | relative_url }}) takes the gene records and the
-start windows as two blocks. `genes.genes` is a records block and
-`genes.promoters(r)` an intervals block. The pointer column `tss` relates
-them with `rows="tss"`, so a chain walks from a gene to its window and on to
-the peaks. The same count per gene comes back by name.
+A [`Cell`]({{ '/guide/cell/' | relative_url }}) takes a `Genes` as it is and
+makes two blocks of it. `genes` holds the gene records, with `gene_name` as
+the key, and `promoters` holds one window per gene. A gene record stands at
+its promoter, so a question joins a gene to the peaks around its start with
+nothing declared. The same count per gene comes back by name.
 
 ```python
 cell = gb.Cell("demo")
-cell["cre"] = gb.Loci.make("peaks.bed")
-cell["promoters"] = genes.promoters(1000)
-cell.add("genes", genes.genes, key="gene_name")
-cell.relate("genes", "promoters", rows="tss")
-cell.relate("cre", "promoters", by="overlap")
-cell["genes"].to("promoters").to("cre").count().to_pandas()[["gene_name", "count"]]
+cell.add("cre", "peaks.bed")
+cell.add("genes", genes)
+(cell.genes @ cell.cre).count().to_pandas()[["gene_name", "count"]]
 # ->   gene_name  count
 #    0    GENE_A      2
 #    1    GENE_B      2
 #    2    GENE_C      0
 ```
 
-A `Genes` itself is not a block. `cell["genes"] = genes` raises a
-`TypeError` that names its two tables.
+The window is 1,000 bases on each side of the start by default.
+`promoters=(2000, 500)` takes 2,000 bases upstream and 500 downstream on the
+strand of the gene, and `promoters=None` adds the records alone. The start is
+that of the canonical transcript when isoforms were selected, and else that
+of the transcript with the longest body. `GENE_A` has two isoforms. After
+`select_isoforms` picks `T1b`, its window moves to the start of `T1b`.
+
+```python
+picked = genes.select_isoforms(gb.Loci.from_records([("chr1", 2500, 2600)]), verbose=False)
+picked.genes["canonical"]                 # -> array([1, 2, 3])   transcript rows
+cell = gb.Cell("demo")
+cell.add("genes", picked)
+cell.promoters.to_pandas()
+# ->    row chrom  start    end strand
+#    0    0  chr1   9999  12000      -
+#    1    1  chr2  19000  21001      +
+#    2    2  chr1   1000   3001      +
+```
+
+A gene record without a transcript uses its own start, and two genes that
+start at the same base share one window. The [Cell guide]({{ '/guide/cell/' | relative_url }}#genes-and-promoters)
+has the rest.
 
 ### Signal at promoters: `promoter_signal`
 

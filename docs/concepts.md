@@ -27,7 +27,7 @@ Almost every regulatory genomics dataset is a projection onto the genome. Peaks,
 
 Genomeblocks makes that shape the interface. It first abstracts the data into one row-based model. Each distinct interval is a row in a table along the linear genome, and its row number is its key. A 1D dataset is a set of rows or a matrix on those rows. A 3D dataset is a set of row pairs. Anything without a position is a record that points to a row. Every object in the library follows this rule, so a join is array indexing, and a new analysis is a few array operations instead of a pipeline of files. It then abstracts the analysis. Datasets become blocks, and the user relates them once, by overlap, through loops, or by a row pointer. Any question is then a path across related blocks, written as a chain of six verbs that start at a block, filter, hop, test for a link, aggregate, and combine sets. The verbs see only rows and relations, so the same chain works whatever assay sits behind a block.
 
-The rest of this page takes the two abstractions in turn. First the row rule that every table follows, then blocks, relations and chains.
+The rest of this page takes the two abstractions in turn. First the row rule that every table follows, then blocks and the operators that ask questions of them.
 
 ---
 
@@ -39,7 +39,7 @@ The rest of this page takes the two abstractions in turn. First the row rule tha
 | a set of intervals on the genome | rows of a table, each distinct interval once | `Loci` |
 | a measurement on those intervals | a column, or a matrix with one row per row | a column of a `Loci` or of a block |
 | pairs of positions | pairs of row numbers of one table | `Pairs` |
-| a contact map | a value on each related pair of rows | an edge column of a relation, measured from a contacts block |
+| a contact map | a value on each pair of rows that a pairs block joins | a column of those pairs, measured from a contacts block |
 | something without a position | a record with a column of row numbers | the tables of a `Genes`, a records block |
 
 ### An interval is a row
@@ -127,32 +127,28 @@ loops.anchors.starts[loops.b]             # -> array([ 50000,  50000,  70000, 15
 
 ---
 
-## Blocks, relations and chains
+## Blocks and questions
 {: .sec-purple }
 
 The row rule makes every dataset look the same. A `Cell` then makes every question look the same.
 
 ```python
 cell = gb.Cell("LNCaP", genome="hg38")
-cell["cre"]       = cre                             # a block is a table under a name
-cell["promoters"] = genes.promoters(1000)
-cell["snps"]      = sites
-cell.add("genes", genes.genes, key="gene_name")
-cell["loops"]     = loops
+cell.add("cre", cre)                                # a block is a table under a name
+cell.add("genes", genes)                            # gene records, and one promoter each
+cell.add("snps", sites, key="id")
+cell.add("loops", loops)
 
-cell.relate("snps", "cre", by="overlap")            # a relation is declared once
-cell.relate("cre", "promoters", by="loops")
-cell.relate("genes", "promoters", rows="tss")
-
-cell.genes["KLK3"].to("promoters").to("cre").to("snps").to_pandas()["id"].tolist()
+klk3 = cell.snps & (cell.cre & cell.genes["KLK3"] @ cell.loops)    # a question is an expression over blocks
+klk3.to_pandas()["id"].tolist()
 # -> ['rs1', 'rs2']
 ```
 
-- A **block** is one of six kinds. Intervals, points, records, pairs, signal and contacts.
-- A **relation** is the set of row pairs of two blocks. It comes from overlap, from a pairs block, from a shared column, or from a column of row numbers.
-- A **chain** starts at a block and applies six verbs. It filters with `where`, hops with `to`, tests for a link with `having` and `lacking`, aggregates with `count` and `sum`, and combines sets with `-`, `&` and `|` (`minus`, `both` and `either`). A chain is the table of the rows it reaches, and each verb computes its rows as it is written.
+- A **block** is one of six kinds. Intervals, points, records, pairs, signal and contacts. A `Genes` gives two blocks, the gene records and their promoters.
+- Two blocks **meet** row by row, and nothing has to be declared for it. Two blocks with positions meet by overlap. A pairs block named between two blocks joins the rows at its two ends. A table with a key meets a table that holds that column, and a gene record stands at its promoter. `cell.relate` declares the rest, such as a column of row numbers.
+- A **question** is an expression of three operators. `a & b` keeps the rows of `a` that meet a row of `b`, `a - b` keeps the rows of `a` that meet none, and `a @ b` is the pairs of rows that meet. `count` and `sum` reduce a join to one value per row, and `|` and `^` combine rows. A question is a table, and each step computes its rows as it is written.
 
-The verbs see rows and relations only. The chain above does not know that `cre` came from ATAC-seq or that `loops` came from HiChIP. The [Cell guide]({{ '/guide/cell/' | relative_url }}) covers every verb.
+The question above reads from the inside out. `cell.genes["KLK3"] @ cell.loops` is the gene seen through the loops at its promoter, `cell.cre & ...` keeps the regions those loops reach, and `cell.snps & ...` keeps the variants in those regions. The operators see rows only. The question does not know that `cre` came from ATAC-seq or that `loops` came from HiChIP. The [Cell guide]({{ '/guide/cell/' | relative_url }}) covers every operator.
 
 ---
 
@@ -285,7 +281,7 @@ Operators on two `Loci` are set operations by overlap, and each returns a table.
 (cre - genes.promoters(1000))["name"]           # -> array(['e1', 'e2', 'e3', 'e4'], dtype=object)
 ```
 
-The chains of a `Cell` take the same four operators. `a & b`, `a - b` and `a | b` are `both`, `minus` and `either`, and two interval blocks compare by overlap there too.
+The blocks of a `Cell` take the same four operators, with the methods `having`, `lacking` and `either` for `&`, `-` and `|`. Two interval blocks compare by overlap there too, and the answer is rows of the block on the left.
 
 ```python
 (cell.cre - cell.promoters).to_pandas()["name"].tolist()      # -> ['e1', 'e2', 'e3', 'e4']

@@ -337,10 +337,10 @@ from per-window values as `values[G.genes.tss]`. Two windows of distinct
 starts can collide only on a chromosome shorter than `2r + 1` bp; `promoters`
 then raises the `ValueError` of `Loci.slop`.
 
-The same pointer relates the two tables in a [`Cell`]({{ '/api/cell/' | relative_url }}).
-Add `G.genes` as a records block and `G.promoters(r)` as an intervals block,
-then `cell.relate("genes", "promoters", rows="tss")`. A `Genes` itself is not
-a block.
+A [`Cell`]({{ '/api/cell/' | relative_url }}) takes a `Genes` whole.
+`cell.add("genes", G)` adds the gene records as one block and one promoter
+window per gene as another, `promoters`, and joins each record to its window.
+`promoters=` sets the window, as `1000` or `(upstream, downstream)`.
 
 `promoter_signal` takes one bigWig or several: a path, an open pybigtools
 handle, a list of them, or a `{name: path}` dict (tracks in its order). Both

@@ -126,7 +126,7 @@
 <text class="s" x="560" y="218">two read-only pointers</text>
 <text class="s" x="352" y="240">is_cis, distance: once per anchor, indexed by P.a / P.b</text>
 <rect class="bx" x="762" y="30" width="170" height="54" rx="8"></rect>
-<text class="tm" x="847" y="54" text-anchor="middle">cell.relate(by=…)</text>
+<text class="tm" x="847" y="54" text-anchor="middle">a @ cell.loops @ b</text>
 <text class="s" x="847" y="70" text-anchor="middle">rows joined by a loop</text>
 <polyline class="ln" points="744,140 752,140 752,57 756,57"/>
 <polygon class="hd" points="760.0,57.0 753.8,60.3 753.8,53.7"/>

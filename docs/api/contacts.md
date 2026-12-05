@@ -8,7 +8,7 @@ nav_order: 8
 # `genomeblocks.contacts`
 {: .no_toc }
 
-Two functions on contact columns. They take plain arrays, so they work on an edge column of a relation and on a column of a block alike. A `Cell` measures the contacts of a `.cool` or `.mcool` file onto the edges of a relation (see [`Cell.measure`]({{ '/api/cell/' | relative_url }}#measure)), and these functions turn such a column into a ratio or a cutoff. The [Cell guide]({{ '/guide/cell/' | relative_url }}#contacts) uses both on an example.
+Two functions on contact columns. They take plain arrays, so they work on a column of joined pairs and on a column of a block alike. A `Cell` measures the contacts of a `.cool` or `.mcool` file onto the pairs of rows that a pairs block joins (see [`Cell.measure`]({{ '/api/cell/' | relative_url }}#measure)), and these functions turn such a column into a ratio or a cutoff. The [Cell guide]({{ '/guide/cell/' | relative_url }}#contacts) uses both on an example.
 {: .fs-5 .fw-300 }
 
 ```python
@@ -32,14 +32,15 @@ from genomeblocks.contacts import observed_over_expected, knee
 ## The pattern in a `Cell`
 {: .sec-navy }
 
-A relation gives its edges as a DataFrame, the function computes a column from two of them, and `cell.column` puts the result back as an edge column. A chain then filters or sums on it like on any other.
+`cell.edges` gives the pairs of rows that a pairs block joins as a DataFrame, the function computes a column from two of its columns, and `cell.column` puts the result back as a column of those pairs. A join then filters or sums on it like on any other.
 
 ```python
-e = cell.edges("cre", "cre")                                   # one row per edge: cre, cre_2, score, n, d, hic
-cell.column(("cre", "cre"), "oe", observed_over_expected(e["hic"], e["d"]))
-cell.cre.to("cre", where="oe > 1")                             # the edges above their expectation
+e = cell.edges("cre", "cre", "loops")                          # one row per pair: cre, cre_2, score, n, d, hic
+cell.column(("cre", "cre", "loops"), "oe", observed_over_expected(e["hic"], e["d"]))
+cc = cell.cre @ cell.loops @ cell.cre
+cc.where("loops.oe > 1")                                       # the pairs above their expectation
 
-strength = cell.cre.to("cre").sum("loops.hic").to_pandas()     # per row, the contacts of its edges
+strength = cc.sum("loops.hic").to_pandas()                     # per row, the contacts of its pairs
 cutoff, order = knee(strength["loops_hic"])
 hubs = strength["row"].to_numpy()[order[:cutoff]]
 ```

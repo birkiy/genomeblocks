@@ -40,7 +40,7 @@ docs/
 ├── credits.md
 ├── guide/
 │   ├── index.md         # user guide hub
-│   ├── cell.md          # blocks, relations and chains
+│   ├── cell.md          # blocks, how they meet, and the operators &, - and @
 │   ├── loci.md
 │   ├── genes.md
 │   └── bedpe.md         # Pairs and BEDPE files

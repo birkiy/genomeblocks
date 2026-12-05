@@ -117,14 +117,14 @@ P.take([0, 3]).anchors is P.anchors
 ## Who consumes a Pairs
 {: .sec-purple }
 
-- **A `Cell` relation.** `cell.relate(a, b, by="loops")` joins a row of `a`
-  to a row of `b` when one end of a loop overlaps each. The overlaps run once
+- **A `Cell` join.** `a @ cell.loops @ b` joins a row of `a` to a row of
+  `b` when one end of a loop overlaps each. The overlaps run once
   against `P.anchors`, and the loops are crossed through `P.a` and `P.b` in
   both orientations. A loop joins two rows once, and each pair of rows
   carries the sum of every numeric loop column, the loop count `n` and the
   distance `d` between the midpoints of the two rows. With `r=`, each
   distinct anchor midpoint becomes a window of `r` bases on each side before
-  the overlaps run. See the [Cell guide]({{ '/guide/cell/' | relative_url }}).
+  the overlaps run, as `cell.relate(a, b, by="loops", r=)` declares. See the [Cell guide]({{ '/guide/cell/' | relative_url }}).
 - **A `Cell` contacts block.** `cell.measure("loops", "hic")` reads, for each
   loop, the pixel of a contact matrix at the midpoints of its two anchors and
   keeps it as a column of the pairs block.
@@ -134,12 +134,12 @@ P.take([0, 3]).anchors is P.anchors
 
 ```python
 cell = gb.Cell("demo")
-cell["cre"] = cre
-cell["loops"] = P
-cell.relate("cre", "cre", by="loops")
-cell["cre"].having("cre").rows(), cell["cre"].lacking("cre").rows()
+cell.add("cre", cre)
+cell.add("loops", P)
+cc = cell.cre @ cell.loops @ cell.cre
+(cell.cre & cc).rows(), (cell.cre - cc).rows()
 # -> (array([0, 1, 2, 4, 5, 6]), array([3]))
-cell["cre"].to("cre").count(by="cre").to_pandas()["count"].tolist()
+cc.count().to_pandas()["count"].tolist()
 # -> [2, 1, 1, 0, 1, 2, 1]
 P.bin_size()
 # -> 200

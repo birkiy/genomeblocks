@@ -2,7 +2,7 @@
 title: Home
 layout: default
 nav_order: 1
-description: "A relational model for regulatory genomic data. Datasets are blocks of rows, relations join them, and a question is a chain of six verbs."
+description: "A relational model for regulatory genomic data. Datasets are blocks of rows, and a question is an expression of three operators over them."
 permalink: /
 ---
 
@@ -45,39 +45,37 @@ loops = gb.Pairs.make("loops.bedpe")                       # pairs of rows
 
 # tables become the blocks of one cell
 cell = gb.Cell("LNCaP", genome="hg38")
-cell["cre"]       = cre
-cell["promoters"] = genes.promoters(1000)
-cell["snps"]      = sites
-cell.add("genes", genes.genes, key="gene_name")
-cell["loops"]     = loops
-cell["h3k27ac"]   = "h3k27ac.bw"
-cell["hic"]       = "hic.cool"
-
-# blocks are related once
-cell.relate("snps", "cre", by="overlap")
-cell.relate("cre", "promoters", by="loops")
-cell.relate("cre", "cre", by="loops")
-cell.relate("genes", "promoters", rows="tss")
-# the same four in one call: cell.relate("snps & cre", "cre > promoters @ loops", "cre > cre @ loops", "genes ~ promoters @ tss")
+cell.add("cre", cre)
+cell.add("genes", genes)                                   # gene records, and one promoter each
+cell.add("snps", sites, key="id")
+cell.add("loops", loops)
+cell.add("h3k27ac", "h3k27ac.bw")
+cell.add("hic", "hic.cool")
 cell.measure("cre", "h3k27ac", stat="mean")
-cell.measure(("cre", "cre"), "hic", resolution=5000)
+cell.measure(("cre", "cre", "loops"), "hic", resolution=5000)
 
-# a question is a path across related blocks, in two spellings
-cell.snps >> cell.cre >> cell.promoters @ "loops" >> cell.genes["KLK3"]
-cell.genes["KLK3"].to("promoters").to("cre", via="loops").to("snps")
-# Chain(LNCaP: genes [gene_name='KLK3'] -tss-> promoters -loops-> cre -overlap-> snps)
+# blocks meet by overlap, by key, or through the pairs block named between them
+cell.snps & (cell.cre & cell.genes["KLK3"] @ cell.loops)
+cell.snps.having(cell.cre.having(cell.genes["KLK3"].join(cell.loops)))
+# Chain(LNCaP: snps [& (cre [& ((genes [gene_name='KLK3'] @ promoters)) @ loops])])
 # 2 rows of snps
 #  row chrom  start   end strand  id            P
 #    0 chr19  11300 11301      . rs1 3.000000e-12
 #    1 chr19  31200 31201      . rs2 4.000000e-09
 
-# contacts are a column of the edges, so a hop can filter on them
-cell.cre.where(name="p_klk3").to("cre", where="hic >= 10")
-# Chain(LNCaP: cre [name='p_klk3'] -loops[hic >= 10]-> cre)
-# 2 rows of cre
-#  row chrom  start   end strand name  h3k27ac
-#    0 chr19  11000 11600      .   e1     14.0
-#    1 chr19  31000 31600      .   e2     22.0
+# a join is the pairs of rows that meet, and count and sum reduce it per row
+(cell.genes @ cell.loops @ cell.cre).sum("loops.score").top(2)
+# Chain(LNCaP: genes + loops_score (genes @ promoters @ loops @ cre) [top 2])
+# 2 rows of genes
+#  row chrom  start   end strand  tss_start gene_id gene_name      gene_type  loops_score
+#    0 chr19  52000 58000      +      52000      G1      KLK3 protein_coding         13.0
+#    1 chr19  72000 77000      +      72000      G2      KLK2 protein_coding          3.0
+
+# contacts are a column of the joined pairs, so a join can filter on them
+(cell.cre.where(name="p_klk3") @ cell.loops @ cell.cre).where("loops.hic >= 10").collect(cre="name", cre_2="name")
+#    cre cre.name  loops.score  loops.n  loops.d  loops.hic  cre_2 cre_2.name
+# 0    2   p_klk3          8.0        1  40750.0       30.0      0         e1
+# 1    2   p_klk3          5.0        1  20750.0       20.0      1         e2
 ```
 
 <div class="gb-stage-rail">
@@ -87,11 +85,11 @@ cell.cre.where(name="p_klk3").to("cre", where="hic >= 10")
   </div>
   <div class="gb-stage purple">
     <span class="gb-stage-num">2</span>
-    <span><strong>Blocks and relations.</strong> Tables get names in a <code>Cell</code> and are related once.</span>
+    <span><strong>Blocks.</strong> Tables get names in a <code>Cell</code>, and the cell reads how their rows meet.</span>
   </div>
   <div class="gb-stage navy">
     <span class="gb-stage-num">3</span>
-    <span><strong>Chains.</strong> A question is a path across related blocks, written with six verbs.</span>
+    <span><strong>Questions.</strong> A question is an expression of three operators, <code>&amp;</code>, <code>-</code> and <code>@</code>.</span>
   </div>
 </div>
 
@@ -116,42 +114,48 @@ cell.cre.where(name="p_klk3").to("cre", where="hic >= 10")
 
 A `Cell` holds named blocks of six kinds.
 
-| Kind | What it is | Set it from |
+| Kind | What it is | Add it from |
 |---|---|---|
 | intervals | rows on the genome | a `Loci` |
 | points | one-base rows | a `Loci` whose rows are one base long |
-| records | rows with columns and no position | a dict of columns, a DataFrame or a `Genes` table |
+| records | rows with columns and no position | a DataFrame or a dict of columns |
 | pairs | pairs of rows | a `Pairs` |
 | signal | a value along the genome | a bigWig path, read into a column by `cell.measure` |
 | contacts | a value for each pair of positions | a `.cool` or `.mcool` path, read into a column of pairs of rows by `cell.measure` |
 
-### Relations
+A `Genes` gives two blocks, the gene records and one promoter window per gene. A path is read by its extension.
+
+### How blocks meet
 {: .no_toc }
 
-`cell.relate` declares a relation between the rows of two blocks. A chain walks it in either direction.
+Two blocks meet row by row, and the cell reads how from the blocks.
 
-| Relation | Spelling | Meaning |
+| Blocks | Meet by | Spelling |
 |---|---|---|
-| overlap | `by="overlap"` | rows that share a base |
-| pairs | `by="loops"` | rows joined by a pair of that pairs block, one end on each |
-| shared column | `on="rsid"` | rows with the same value in a column both blocks hold |
-| row pointer | `rows="tss"` | a column of one block holds row numbers of the other |
+| two blocks with positions | overlap, rows that share a base | `cell.cre & cell.snps` |
+| two blocks with positions and a pairs block | a pair with one end on each row | `cell.cre @ cell.loops @ cell.promoters` |
+| a table with a key, and a table that holds that column | equal values in the column | `cell.genes & cell.expression` |
+| gene records and a block with positions | the promoter of each gene | `cell.genes & cell.cpgs` |
+| anything else | what `cell.relate` declares | `cell.relate("gwas", "snps", by=("rsid", "id"))`, `rows="peak"`, `by="loops", r=2500` |
 
-The edges of a relation through a pairs block carry the sum of each numeric pair column, the number of pairs `n` and the distance `d` between the two rows. `cell.measure` adds the contacts of a matrix as one more edge column, and `to`, `having` and `lacking` filter on them with `where=`.
+The pairs of rows that a pairs block joins carry the sum of each numeric pair column, the number of pairs `n` and the distance `d` between the two rows. `cell.measure` adds the contacts of a matrix as one more column, and `where("loops.hic >= 10")` on a join filters on them.
 
-### Six verbs
+### Questions
 {: .no_toc }
 
-| Verb | Spelling | What it does |
-|---|---|---|
-| start | `cell["cre"]` or `cell.cre` | stands on a block |
-| filter | `where("h3k27ac > 10")` | keeps the rows a condition holds for |
-| hop | `to("promoters")` or `>>` | moves to the related rows of another block |
-| test for a link | `having(...)`, `lacking(...)` | keeps rows with or without a link, without moving |
-| aggregate | `count()`, `sum("loops.score")` | counts or sums what each starting row reaches |
-| combine sets | `a & b`, `a - b`, `a | b`, `a ^ b` | set algebra on the rows of two chains (`both`, `minus`, `either`) |
+A question is an expression over blocks, written with three operators and a few methods.
 
-A chain is the table of the rows it reaches. Each verb computes its rows as it is written, so a wrong name raises on its own line. It prints its rows and converts with `to_pandas`, `to_polars` and `to_arrow`. `rows` gives the row numbers, and `collect` gives the routes. The [Cell guide]({{ '/guide/cell/' | relative_url }}) walks through every verb.
+| Step | Spelling | What it does |
+|---|---|---|
+| start | `cell.cre` or `cell["cre"]` | stands for every row of a block |
+| filter | `where("h3k27ac > 10")`, `cell.genes["KLK3"]` | keeps the rows a condition holds for |
+| keep rows | `a & b` or `a.having(b)` | the rows of `a` that meet a row of `b` |
+| drop rows | `a - b` or `a.lacking(b)` | the rows of `a` that meet no row of `b` |
+| join | `a @ b`, `a @ cell.loops @ b` or `a.join(...)` | the pairs of rows that meet |
+| aggregate | `count()`, `sum("loops.score")`, `top(n)` | one value per row of the block a join starts from |
+| combine | `a | b`, `a ^ b` | the rows of either, or of either that the other does not match |
+
+The answer of `&`, `-`, `|` and `^` is always rows of the block on the left. Each step computes its rows as it is written, so a wrong name raises on its own line. A question prints its rows and converts with `to_pandas`, `to_polars` and `to_arrow`. A join is the table of its pairs, `rows` gives the row numbers, and `collect` gives the routes. The [Cell guide]({{ '/guide/cell/' | relative_url }}) walks through every operator.
 
 ### Files and frames
 {: .no_toc }
@@ -162,8 +166,8 @@ A chain is the table of the rows it reaches. Each verb computes its rows as it i
 | `Pairs.make` reads BEDPE | `to_bedpe(path)`, `save(path)` |
 | `Genes.make` reads GTF and GFF3, `Genes.make_ucsc` reads genePred tables | `to_gtf(path)`, `to_bed12(path)`, `save(path)` |
 | `Loci.from_frame` and `Pairs.from_frame` take pandas, polars and Arrow tables. `Loci` also reads bioframe, PyRanges, pybedtools and AnnData objects | `to_pandas()`, `to_polars()`, `to_arrow()` |
-| a bigWig path set as a signal block | a column of an interval block, through `cell.measure` |
-| a `.cool` or `.mcool` path set as a contacts block | a column of the edges of a relation or of a pairs block, through `cell.measure` |
+| a bigWig path added as a signal block | a column of an interval block, through `cell.measure` |
+| a `.cool` or `.mcool` path added as a contacts block | a column of the pairs of rows that a pairs block joins, or of the pairs block, through `cell.measure` |
 
 Where two sets of chromosome names meet, names in another style (`chr1` against `1`) raise `ValueError` naming `Loci.rename_chroms`. See [Interoperability]({{ '/interoperability/' | relative_url }}).
 
@@ -176,8 +180,8 @@ Where two sets of chromosome names meet, names in another style (`chr1` against 
 |---|---|
 | [Installation]({{ '/installation/' | relative_url }}) | The requirements and the extras. |
 | [Quickstart]({{ '/quickstart/' | relative_url }}) | One short path end to end on small files, with the outputs. |
-| [Concepts]({{ '/concepts/' | relative_url }}) | The row rule, blocks, relations and chains, and the rules every call follows. |
-| [User Guide → Cell]({{ '/guide/cell/' | relative_url }}) | Blocks, relations and the six verbs in depth. |
+| [Concepts]({{ '/concepts/' | relative_url }}) | The row rule, blocks and the three operators, and the rules every call follows. |
+| [User Guide → Cell]({{ '/guide/cell/' | relative_url }}) | Blocks, the three operators, how blocks meet, aggregates and routes, in depth. |
 | [User Guide → Loci]({{ '/guide/loci/' | relative_url }}) | Interval tables and their algebra. |
 | [User Guide → Genes]({{ '/guide/genes/' | relative_url }}) | Gene records, promoters and isoform selection. |
 | [User Guide → Pairs]({{ '/guide/bedpe/' | relative_url }}) | Loops as pairs of rows. |

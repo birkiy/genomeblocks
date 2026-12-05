@@ -634,7 +634,7 @@ Loci.from_records([("chr1", 0, 10), ("chr1", 2, 8)]).resize(4)
 | `a - b` | `a.difference(b)` | Rows of `a` overlapping no row of `b`. |
 | `a + b`, `a | b` | `a.union(b)` | Set union by uid: every row of `a`, then the rows of `b` whose interval is not in `a`. Only the extra columns both sides have are kept; for a row on both sides `a`'s values win. |
 | `a ^ b` | | `(a - b) | (b - a)`: rows of either side that overlap nothing on the other. |
-| `a @ "loops"` | | Used inside a [`Chain`]({{ '/api/cell/' | relative_url }}) expression: this table reached through the pairs block `loops` of the cell, as in `cell.cre & a @ "loops"`. On its own it computes nothing. |
+| `a @ cell.loops` | | Used inside a [`Chain`]({{ '/api/cell/' | relative_url }}) expression: this table seen through the pairs block `loops` of the cell, as in `cell.cre & a @ cell.loops`. The pairs block on the right handles it, and on its own it computes nothing. |
 
 The operators never clip intervals: `a & b` returns whole rows of `a`. The
 right-hand side is a `Loci`. Half-open rule: `[10, 20)` and `[20, 30)` share

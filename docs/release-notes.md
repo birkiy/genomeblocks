@@ -31,18 +31,20 @@ pip install "genomeblocks<3"       # stay on 2.0.1
 
 ### New
 
-- **`gb.Cell`** holds the datasets of one cell type as named blocks of six kinds (intervals, points, records, pairs, signal, contacts). `cell.relate` declares a relation between the rows of two blocks, by overlap, through a pairs block, on a shared column or by a column of row numbers. See the [Cell guide]({{ '/guide/cell/' | relative_url }}).
-- **`gb.Chain`** is a question over a cell. Its verbs are `where`, `to` (also `>>`), `having` and `lacking`, `count` and `sum` (with `top`), and `both`, `either` and `minus` (also `&`, `|` and `-`). `chain @ "loops"` names the relation of a hop, as in `cell.cre >> cell.promoters @ "loops"`, and of a link test, as in `cell.promoters - cell.cre @ "loops"`.
-- **Relations are also written as strings.** `cell.relate("snps & cre", "cre > promoters @ loops", "genes ~ promoters @ tss")` declares several in one call. `&` is overlap, `>` goes through a pairs block and `~` is a column.
-- **A chain is its table.** It is the rows of the block it stands on, each once. Printing a chain shows its route and its rows, and `len`, `columns`, `head`, `to_pandas`, `to_polars`, `to_arrow` and the dataframe protocols work on it. `rows` gives the row numbers.
-- **Chains compute as they are written.** Every verb works out its rows on its own line, so a wrong block, relation or column name raises there. A chain is a value. It holds the rows it had when it was written, and a column the cell gains or replaces later shows in a chain written after that.
+- **`gb.Cell`** holds the datasets of one cell type as named blocks of six kinds (intervals, points, records, pairs, signal, contacts). `cell.add(name, data)` adds a block, and a path is read by its extension. How the rows of two blocks meet is read from the blocks, by overlap for two blocks with positions, on a key column for tables, and through a pairs block named between two blocks. `cell.relate` declares the rest, by a column, by a column of each block, by a column of row numbers or through a pairs block with a window. See the [Cell guide]({{ '/guide/cell/' | relative_url }}).
+- **`gb.Chain`** is a question over a cell, written with three operators. `a & b` (`a.having(b)`) keeps the rows of `a` that meet a row of `b`, `a - b` (`a.lacking(b)`) keeps the rows of `a` that meet none, and `a @ b` (`a.join(b)`) is the pairs of rows that meet. `a @ cell.loops @ b` joins through a pairs block, and `cell.promoters - cell.cre @ cell.loops` is the promoters that no loop joins to a region. `a | b` (`a.either(b)`) and `a ^ b` combine rows. The answer of `&`, `-`, `|` and `^` is always rows of the block on the left.
+- **Genes bring their promoters.** `cell.add("genes", G)` adds the gene records, keyed by `gene_name`, and one promoter window per gene around the start of its canonical or longest transcript. `promoters=` sets the window. A gene record stands at its promoter, so `cell.cre & cell.genes["KLK3"] @ cell.loops` is the regions that loop to the promoter of KLK3.
+- **A join is a table of its pairs.** `count`, `sum` and `top` reduce it to one value per row of the block it starts from. `sum("cre.signalValue * loops.hic", name="abc")` sums an expression per route.
+- **A join is a matrix too.** `cell.loops.score` makes a column of a pairs block the weight of a join, and `(cell.cre @ cell.loops.score @ cell.cre).matrix()` hands the join to scipy as a CSR matrix with each loop counted once per pair of rows. `sum(1)` and `sum(0)` give its row and column sums as numpy arrays, and the rest is linear algebra.
+- **A chain is its table.** It is the rows of one block, each once, or the pairs of a join. Printing a chain shows the question and its rows, and `len`, `columns`, `head`, `to_pandas`, `to_polars`, `to_arrow` and the dataframe protocols work on it. `rows` gives the row numbers.
+- **Chains compute as they are written.** Every step works out its rows on its own line, so a wrong block or column name raises there. A chain is a value. It holds the rows it had when it was written, and a column the cell gains or replaces later shows in a chain written after that.
 - **Replacing a column is explicit.** `cell.column` and `cell.measure` raise when the block or the relation already has a column of that name. `overwrite=True` replaces it. A chain written before keeps its rows, which were chosen on the old values, and its table shows the new ones.
 - **The table of a block keeps its columns.** Once a `Loci`, a `Pairs` or a record table is a block, `table[name] = values` on a column it already has raises and names `cell.column(block, name, values, overwrite=True)`. Removing a column raises too. A new column can still be added, and a copy of the table is free of the cell.
 - **`collect` gives the routes.** `chain.collect()` has one row per route with every block walked. `chain.collect("snps", "genes")` gives each combination of rows of the named blocks once, and `chain.collect(snps="id", cre=["chrom", "start", "end"])` also chooses the columns.
-- **Signal and contacts are measured.** `cell.measure(block, signal)` reads a bigWig into a column of an interval block. `cell.measure((a, b), contacts, resolution=)` reads a `.cool` or `.mcool` file into an edge column of a relation. The value is the stored count of the pixel that holds the midpoints of the two rows.
-- **Relations carry edge columns, and a hop filters on them.** A relation through a pairs block holds the pairs' numeric columns, the number of pairs `n` and the distance `d` between the two rows. `chain.to("cre", via="loops", where="d < 1e6 and hic >= 10")` keeps the edges for which the expression holds. `relate(..., by="loops", r=2500)` meets rows within 2,500 bases of the midpoints of the ends.
-- **A table that is not a block can be passed in.** `cell.cre & peaks`, `cell.cre.having(peaks)` and `cell.cre >> peaks` take a `Loci` directly, by overlap, and `peaks @ "loops"` goes through a pairs block. Declaring stays the encouraged way, since a declared relation is built once.
-- **A relation leaves the cell as a table.** `cell.edges(a, b)` is a DataFrame with one row per edge, `cell.matrix(a, b, weight=)` is a scipy matrix, and `cell.column((a, b), name, values)` sets an edge column. `genomeblocks.contacts` has `observed_over_expected` and `knee` as functions on columns.
+- **Signal and contacts are measured.** `cell.measure(block, signal)` reads a bigWig into a column of an interval block. `cell.measure((a, b, "loops"), contacts, resolution=)` reads a `.cool` or `.mcool` file into a column of the pairs of rows that `loops` joins. The value is the stored count of the pixel that holds the midpoints of the two rows.
+- **Joined pairs carry columns, and a join filters on them.** A pair of rows that a pairs block joins holds the pairs' numeric columns, the number of pairs `n` and the distance `d` between the two rows. `(cell.cre @ cell.loops @ cell.cre).where("loops.d < 1e6 and loops.hic >= 10")` keeps the pairs for which the expression holds, and on an open join, as in `(cell.cre @ cell.loops).where("loops.d < 1e6") & cell.promoters`, it filters the pairs the join is closed with. `relate(a, b, by="loops", r=2500)` meets rows within 2,500 bases of the midpoints of the ends.
+- **A table that is not a block can be passed in.** `cell.cre & peaks`, `cell.cre.having(peaks)` and `cell.cre @ peaks` take a `Loci` directly, by overlap, and `cell.cre & peaks @ cell.loops` and `peaks @ cell.loops @ cell.cre` go through a pairs block. Adding the table stays the encouraged way, since a block keeps what it has built.
+- **Joined rows leave the cell as a table.** `cell.edges(a, b, "loops")` is a DataFrame with one row per pair of rows, `cell.matrix(a, b, "loops", weight=)` is a scipy matrix, and `cell.column((a, b, "loops"), name, values)` sets a column of those pairs. `genomeblocks.contacts` has `observed_over_expected` and `knee` as functions on columns.
 - **`Loci.make` reads bedGraph.** For `.bedGraph` and `.bdg` files, gzip too, column 4 is the float column `value`.
 - **`keep=` renames columns as a file is read.** A mapping keeps its keys and names each column by its value, as in `Loci.make("cre.narrowPeak", keep={"signalValue": "signal"})` and `Loci.make("gwas.vcf", keep={"id": "rsid", "P": "pvalue"})`. `Loci.from_frame` and the other frame readers take it too. A new name given twice and a new name that is `chrom`, `start`, `end` or `strand` raise `ValueError`.
 - **`keep=` raises on a name that is absent.** `Loci.make("cre.narrowPeak", keep=["signalValue", "nope"])` raises `ValueError`, names the column and lists the columns the file can keep. It used to drop the name silently. The frame readers do the same. A string keeps the one column of that name, so `keep="name"` reads like `keep=["name"]`.
@@ -58,7 +60,7 @@ Everything in this table is gone from 3.0. Stay on 2.0.1 if you need it.
 
 | 2.0.1 | 3.0.0 |
 |---|---|
-| `gb.Architecture`, the contact graph, hubs, `add_mcool` | Loops are a `Pairs` block and a contact matrix is a contacts block. The class is gone and most of its methods are a chain. See [Architecture as chains](#architecture-as-chains) |
+| `gb.Architecture`, the contact graph, hubs, `add_mcool` | Loops are a `Pairs` block and a contact matrix is a contacts block. The class is gone and most of its methods are a question over a cell. See [Architecture as chains](#architecture-as-chains) |
 | `Loci.signal`, `gb.tmm`, signal cubes, `plot_heatmap`, `plot_profiles`, `gb.compare_heatmap` | `cell.measure(block, signal, stat=)` gives one value per row. There are no cubes and no plots |
 | `gb.Atlas`, `Loci.enrich`, `Loci.enrich_mc` | none |
 | `genomeblocks.motifs`, `motifs_draw`, `gb.load_motifs`, `Loci.scan_motifs`, `Loci.scan_motifs_matrix` and its variants, `gb.plot_motif_heatmap` | none |
@@ -74,15 +76,16 @@ Work that sat on the development branch after 2.0.1 and never reached a release 
 
 ### Architecture as chains
 
-`Architecture` held one table of regions and a graph of contacts between them. In 3.0 the regions are a block, the loops are a pairs block, the contact matrix is a contacts block, and the graph is a relation of the block with itself.
+`Architecture` held one table of regions and a graph of contacts between them. In 3.0 the regions are a block, the loops are a pairs block, the contact matrix is a contacts block, and the graph is the join of the regions with themselves through the loops.
 
 ```python
 cell = gb.Cell("LNCaP", genome="hg38")
-cell["cre"]   = cre                                   # the regions
-cell["loops"] = gb.Pairs.make("loops.bedpe")
-cell["hic"]   = "hic.mcool"
-cell.relate("cre", "cre", by="loops", r=2500)                        # Architecture.make(cre, bedpe, r=2500)
-cell.measure(("cre", "cre"), "hic", resolution=5000, share=True)     # A.add_mcool(mcool, resolution=5000)
+cell.add("cre", cre)                                                         # the regions
+cell.add("loops", "loops.bedpe")
+cell.add("hic", "hic.mcool")
+cell.relate("cre", "cre", by="loops", r=2500)                                # Architecture.make(cre, bedpe, r=2500)
+cell.measure(("cre", "cre", "loops"), "hic", resolution=5000, share=True)    # A.add_mcool(mcool, resolution=5000)
+cc = cell.cre @ cell.loops @ cell.cre                                        # the graph
 ```
 
 The rows marked *same numbers* were compared with the last `Architecture` on one set of synthetic files (9,000 regions, 6,000 loops and a 5 kb matrix) and gave equal results.
@@ -90,28 +93,28 @@ The rows marked *same numbers* were compared with the last `Architecture` on one
 | `Architecture` | 3.0 | Checked |
 |---|---|---|
 | `make(loci, bedpe, r=)` | `cell.relate("cre", "cre", by="loops", r=)` | same numbers |
-| `make(..., dmax=, trans=)` | an edge filter such as `where="d <= 1e6"` or `where="d < inf"`. `d` is the distance between the two regions, where `dmax` was the distance between the two loop ends | no |
-| `ep.d` | the edge column `d` | same numbers |
-| `add_mcool(path, resolution=)` | `cell.measure(("cre", "cre"), "hic", resolution=, share=True)` | same numbers |
+| `make(..., dmax=, trans=)` | a filter on the joined pairs such as `cc.where("loops.d <= 1e6")` or `cc.where("loops.d < inf")`. `d` is the distance between the two regions, where `dmax` was the distance between the two loop ends | no |
+| `ep.d` | the column `loops.d` of the joined pairs | same numbers |
+| `add_mcool(path, resolution=)` | `cell.measure(("cre", "cre", "loops"), "hic", resolution=, share=True)` | same numbers |
 | `add_mcool(..., balance=)` | `balance=` of `measure` | no |
 | `add_mcool(..., weights=)`, `diagonal=True` | none | |
-| `normalize()` | `observed_over_expected(e["hic"], e["d"])` on `e = cell.edges("cre", "cre")`, stored with `cell.column(("cre", "cre"), "oe", ...)` | same numbers |
-| `prune()` | the edge filter `where="d > 0"` | same numbers |
-| `strength(key)` | `cell.cre.to("cre").sum("loops.hic")` | same numbers |
-| `degree` | `cell.cre.to("cre").count()` | same numbers |
+| `normalize()` | `observed_over_expected(e["hic"], e["d"])` on `e = cell.edges("cre", "cre", "loops")`, stored with `cell.column(("cre", "cre", "loops"), "oe", ...)` | same numbers |
+| `prune()` | the filter `cc.where("loops.d > 0")` | same numbers |
+| `strength(key)` | `cc.sum("loops.hic")` | same numbers |
+| `degree` | `cc.count()` | same numbers |
 | `elbow(key)`, `prime_hubs()` | `knee(values)` on the strength column | same numbers |
-| `neighbors(x)`, `A[uid]` | `cell.cre.where(...).to("cre")` | same numbers |
-| `near(region)` | `cell.cre.where("chrom == 'chr1' and start < 1200000 and end > 1000000").having("cre")` | same numbers |
-| `chrom(c)`, `cis()`, `trans()` | `where("chrom == ...")` on the rows, and `where="d < inf"` or `where="d == inf"` on a hop | no |
-| `subgraph(...)`, `region(...)` | a chain that filters the rows and then hops. There is no sub-cell object | no |
-| `edges_frame()`, `to_scipy(weight)` | `cell.edges("cre", "cre")`, `cell.matrix("cre", "cre", weight=)` | no |
-| `vertices_frame()` | `cell.cre.having("cre")` | no |
+| `neighbors(x)`, `A[uid]` | `cell.cre.where(...) @ cell.loops @ cell.cre` | same numbers |
+| `near(region)` | `cell.cre.where("chrom == 'chr1' and start < 1200000 and end > 1000000") & cell.cre @ cell.loops` | same numbers |
+| `chrom(c)`, `cis()`, `trans()` | `where("chrom == ...")` on the rows, and `cc.where("loops.d < inf")` or `cc.where("loops.d == inf")` on the pairs | no |
+| `subgraph(...)`, `region(...)` | a join of filtered rows, such as `cell.cre.where(...) @ cell.loops @ cell.cre.where(...)`. There is no sub-cell object | no |
+| `edges_frame()`, `to_scipy(weight)` | `cell.edges("cre", "cre", "loops")`, `cell.matrix("cre", "cre", "loops", weight=)` | no |
+| `vertices_frame()` | `cell.cre & cell.cre @ cell.loops` | no |
 | `components()`, `pagerank()`, `graph()` | none in the package. `cell.matrix` feeds `scipy.sparse.csgraph` or networkx | no |
-| `gene_anchors(genes, r=, mode="overlap")` | `cell.genes.to("promoters").to("cre", via="overlap").collect()` with `genes.promoters(r)` as the promoters block | no |
-| `gene_anchors(..., mode="center")` | none as one chain. It needs a block of region midpoints | |
-| `gene_links(genes, r=, activity=)` | the routes of `cell.genes.to("promoters").to("cre", via="overlap").to("cre", via="loops").collect()` and a pandas group-by for `contact`, `share` and `abc` | no |
-| `group_contact(groups, split=)` | `cell.edges` and a pandas group-by. A chain aggregates per row of a block and has no group-by on a column | |
-| `annotate(genes)` | `genes.labels(cre)` and `genes.nearest(cre)` give the label and the nearest gene. The gene of the strongest promoter neighbour is a pandas step on `cell.edges`, since a chain has `count` and `sum` and no `max` | |
+| `gene_anchors(genes, r=, mode="overlap")` | `(cell.genes @ cell.cre).collect()` after `cell.add("genes", genes, promoters=r)`. The window is around the start of each gene's canonical or longest transcript | no |
+| `gene_anchors(..., mode="center")` | none as one question. It needs a block of region midpoints | |
+| `gene_links(genes, r=, activity=)` | the routes of `(cell.genes @ cell.cre @ cell.loops @ cell.cre).collect()` and a pandas group-by for `contact`, `share` and `abc` | no |
+| `group_contact(groups, split=)` | `cell.edges` and a pandas group-by. A join aggregates per row of a block and has no group-by on a column | |
+| `annotate(genes)` | `genes.labels(cre)` and `genes.nearest(cre)` give the label and the nearest gene. The gene of the strongest promoter neighbour is a pandas step on `cell.edges`, since a join has `count` and `sum` and no `max` | |
 | `A \| B`, `A & B` on two graphs | none | |
 | `save`, `load` | none. A cell is rebuilt from its files | |
 | `draw`, `draw_tables` | none | |
