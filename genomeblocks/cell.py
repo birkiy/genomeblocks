@@ -171,7 +171,7 @@ class _Block:
                             f"a handle on a file (a bigWig path for signal, a .cool / .mcool path for contacts), "
                             f"not {type(data).__name__}{hint}")
         self.name, self.data, self.kind, self.extra = name, data, kind, {}
-        self.place = None                                   # gene records: the block their promoters are in
+        self.place = None                                   # records that stand elsewhere: the block of their positions
         if key is not None and (kind in _DENSE or key not in self.columns()):
             raise ValueError(f"block {name!r}: key {key!r} is not one of its columns ({_names(self.columns())})")
         self.key = key
@@ -403,6 +403,20 @@ def _by_column(va, vb):
     return i, j, np.arange(len(i)), {}
 
 
+def _positions(block: "_Block", columns):
+    """``(loci, row of each record)`` from the position columns of a table: each distinct position
+    once, in the order met, and for every record the row of its position."""
+    import pandas as pd
+    columns = [columns] if isinstance(columns, str) else list(columns)
+    missing = [c for c in columns if c not in block.columns()]
+    if len(columns) not in (3, 4) or missing:
+        raise ValueError(f"Block(at={tuple(columns)!r}): at names the chrom, start and end columns of the table, "
+                         f"and a strand column if it has one" + (f"; it has no column {_names(missing)}" if missing else ""))
+    frame = pd.DataFrame({k: block.column(c) for k, c in zip(("chrom", "start", "end", "strand"), columns)})
+    row = frame.groupby(list(frame.columns), sort=False, dropna=False).ngroup().to_numpy(np.int64)
+    return Loci.from_frame(frame.drop_duplicates(ignore_index=True)), row
+
+
 def _by_rows(pointer, flip: bool):
     p = np.asarray(pointer, np.int64)
     r = np.flatnonzero(p >= 0)
@@ -411,7 +425,7 @@ def _by_rows(pointer, flip: bool):
 
 
 class _Through:
-    """``loci @ cell.loops``: a table that is not a block of a cell, seen through a pairs block."""
+    """``loci @ cell.loops``: a ``Loci`` that is not a block of a cell, seen through a pairs block."""
 
     __slots__ = ("loci", "name", "filter")
 
@@ -440,6 +454,64 @@ class _Through:
             return NotImplemented
         cell, name = other._cell._with(self.loci)
         return cell[name]._on(cell, (self.name, self.filter))._joined(other._on(cell, other._via))
+
+
+class Block:
+    """A block of your own: what a dataset holds, and where it sits on the genome.
+
+    A ``Loci`` and a ``Pairs`` are already both. ``Block`` is for data that is not: records with
+    no position of their own, or several records at one position. ``data`` is the table of
+    records (a DataFrame, a dict of columns or a Props) and ``at`` says where they stand::
+
+        gb.Block(hits, at=peaks, rows="peak")                # a column of row numbers of ``peaks`` (-1: none)
+        gb.Block(hits, at="cre", rows="peak")                # the same, at a block the cell already has
+        gb.Block(calls, at=("chrom", "start", "end"))        # position columns of the table itself
+        gb.Block(scores, at=peaks)                           # one record per row of ``peaks``, in order
+
+    ``cell.add("hits", block)`` then gives the cell the records as a table block and, unless
+    ``at`` named a block it has, their positions as a block of loci called ``place``
+    (``<name>_loci`` by default). In a question the records stand at their positions, as gene
+    records stand at their promoter: ``cell.hits & cell.snps``, ``cell.cre & cell.hits @ cell.loops``.
+    ``key`` names the column that ``cell.hits[value]`` looks up and that other tables meet.
+
+    A class of your own becomes a block by returning one from ``__genomeblock__``::
+
+        class Hits:
+            def __genomeblock__(self):
+                return gb.Block(self.records, at=self.peaks, rows="peak", key="motif")
+
+        cell.add("hits", Hits(...))
+    """
+
+    __slots__ = ("data", "at", "rows", "key", "place", "_label", "_suffix")
+
+    def __init__(self, data, at=None, *, rows=None, key: Optional[str] = None, place: Optional[str] = None):
+        if isinstance(at, Pairs):
+            raise TypeError("Block(data, at=...): at is where records stand, as a Loci, the name of a block or "
+                            "position columns of the table. A Pairs carries its own columns: add them to it "
+                            "(pairs[name] = values) and add the Pairs")
+        if at is None and (rows is not None or place is not None):
+            raise TypeError("Block(data, rows=..., place=...): rows and place describe at=, which is missing")
+        self.data, self.at, self.rows, self.key, self.place = data, at, rows, key, place
+        self._label = "position"                            # the name of the relation to the positions
+        self._suffix = "loci"                               # their block is <name>_loci unless place= names it
+
+    def __repr__(self) -> str:
+        at = ("" if self.at is None else f", at={self.at!r}" if isinstance(self.at, (str, tuple, list))
+              else f", at={type(self.at).__name__}[{len(self.at):,}]")
+        return f"Block({type(self.data).__name__}{at}" + (f", key={self.key!r}" if self.key else "") + ")"
+
+
+def _gene_block(G, key: str, window, place: Optional[str]) -> Block:
+    """The block a ``Genes`` makes: the gene table, standing at one promoter per gene."""
+    frame = G.to_pandas("genes")
+    table = {c: frame[c].to_numpy() for c in frame.columns if c not in ("span", "tss")}
+    if window is None or window is False:
+        return Block(table, key=key)
+    windows, row = _promoters(G, window)
+    block = Block(table, at=windows, rows=row, key=key, place=place)
+    block._label, block._suffix = "promoter", "promoters"
+    return block
 
 
 def _read(path, options: dict):
@@ -526,7 +598,11 @@ class Cell:
         canonical one when isoforms were selected, else the longest. Gene records have no
         position of their own, so they stand at their promoter wherever a question meets them
         with positions. ``promoters=None`` adds the records alone. A block named ``promoters``
-        that is already in the cell is used as it is, when it holds the key column."""
+        that is already in the cell is used as it is, when it holds the key column.
+
+        A :class:`Block` is a block of your own: a table of records and the positions they
+        stand at, ``cell.add("hits", gb.Block(hits, at="cre", rows="peak"))``. An object whose
+        class has a ``__genomeblock__`` method is added as what that method returns."""
         self._free(name)
         if isinstance(data, (str, os.PathLike)) and not _is_bigwig(data) and not is_cooler(data):
             data = _read(data, read)
@@ -536,7 +612,81 @@ class Cell:
                             f"as it is, and a bigWig or .cool path is measured, not read)")
         if type(data).__name__ == "Genes":
             return self._add_genes(name, data, "gene_name" if key is None else key, promoters)
+        if not isinstance(data, Block) and hasattr(type(data), "__genomeblock__"):
+            made = data.__genomeblock__()                   # a class of the user's that says what block it is
+            if hasattr(type(made), "__genomeblock__") or isinstance(made, (str, os.PathLike)):
+                raise TypeError(f"add({name!r}, ...): {type(data).__name__}.__genomeblock__() gives a gb.Block, a Loci, "
+                                f"a Pairs or a table of columns, not {type(made).__name__}")
+            data = made
+        if isinstance(data, Block):
+            return self._add_block(name, data, key)
         self._put(_Block(name, data, key))
+        return self
+
+    def _add_block(self, name: str, B: "Block", key: Optional[str]) -> "Cell":
+        """Add the records of a ``Block`` and make them stand at their positions."""
+        key = B.key if key is None else key
+        if B.at is None:                                    # nothing to stand at: the data alone
+            if isinstance(B.data, Block) or type(B.data).__name__ == "Genes":
+                raise TypeError(f"add({name!r}, ...): Block(data) holds a table of columns, a Loci or a Pairs, not "
+                                f"{type(B.data).__name__}")
+            self._put(_Block(name, B.data, key))
+            return self
+        block = _Block(name, B.data, key)
+        if block.kind != "table":
+            raise TypeError(f"add({name!r}, ...): Block(data, at=...) takes a table of columns as data; "
+                            f"{type(B.data).__name__} already sits on the genome, so add it as it is")
+        n, at, rows, place = len(block), B.at, B.rows, B.place
+        if isinstance(at, Chain):
+            at = at.block
+        if isinstance(at, (tuple, list)):                   # position columns of the table itself
+            if rows is not None:
+                raise TypeError(f"add({name!r}, ...): Block(at=columns) finds the position of each record itself; "
+                                f"rows= goes with a Loci or the name of a block")
+            at, rows = _positions(block, at)
+        if isinstance(at, str):
+            if at not in self._blocks or self._blocks[at].kind not in _INTERVALS:
+                what = f"is {self._blocks[at].says}" if at in self._blocks else "is not a block of the cell"
+                raise ValueError(f"add({name!r}, ...): Block(at={at!r}) names a block of positions, and {at!r} {what}")
+            if place not in (None, at):
+                raise ValueError(f"add({name!r}, ...): Block(at={at!r}, place={place!r}): the positions are the block "
+                                 f"{at!r}, which keeps its name")
+            place = at
+        elif isinstance(at, Loci):
+            held = self._name_of(at)
+            if held is not None and place not in (None, held):
+                raise ValueError(f"add({name!r}, ...): Block(place={place!r}): the positions are the block {held!r} "
+                                 f"already, which keeps its name")
+            place = held if held is not None else f"{name}_{B._suffix}" if place is None else place
+        else:
+            raise TypeError(f"add({name!r}, ...): Block(at=...) is a Loci, the name of a block of positions or the "
+                            f"position columns of the table, not {type(at).__name__}")
+        size = len(self._blocks[place]) if place in self._blocks else len(at)
+        if rows is None:
+            if n != size:
+                raise ValueError(f"add({name!r}, ...): {n:,} records and {size:,} positions; without rows= each record "
+                                 f"stands at the position of the same row. Pass rows= (a column of row numbers of "
+                                 f"the positions, -1 for none)")
+            pointer = np.arange(n, dtype=np.int64)
+        else:
+            if isinstance(rows, str) and rows not in block.columns():
+                raise ValueError(f"add({name!r}, ...): Block(rows={rows!r}) is not a column of the table; it has "
+                                 f"{_names(block.columns())}")
+            pointer = np.asarray(block.column(rows) if isinstance(rows, str) else rows)
+            if pointer.dtype.kind not in "iu" or pointer.shape != (n,) or (n and (pointer.min() < -1
+                                                                                  or pointer.max() >= size)):
+                raise ValueError(f"add({name!r}, ...): Block(rows=...) holds one row number of the positions per "
+                                 f"record ({n:,} records, rows 0 to {size - 1:,}, -1 for none)")
+            pointer = pointer.astype(np.int64)
+        if place not in self._blocks:
+            self._free(place)
+            self._put(block)
+            self._put(_Block(place, at, None))
+        else:
+            self._put(block)
+        rel = _Relation(name, place, B._label, "rows", lambda: _by_rows(pointer, False), (n, size))
+        self._relations.setdefault(tuple(sorted((name, place))), {})[rel.name] = rel
+        block.place = place
         return self
 
     def _free(self, name: str) -> None:
@@ -558,28 +708,17 @@ class Cell:
         block.hold(self.name)
 
     def _add_genes(self, name: str, G, key: str, promoters) -> "Cell":
-        frame = G.to_pandas("genes")
-        table = {c: frame[c].to_numpy() for c in frame.columns if c not in ("span", "tss")}
-        block = _Block(name, table, key)
-        if promoters is None or promoters is False:
-            self._put(block)
-            return self
         place = "promoters" if name == "genes" else f"{name}_promoters"
-        if place in self._blocks:                           # promoters the user set stand as they are
-            P = self._blocks[place]
-            if P.kind not in _INTERVALS or key not in P.columns():
-                raise ValueError(f"block {place!r} is in the cell and cannot stand for the promoters of {name!r}: "
-                                 f"it needs positions and the column {key!r}. Add the genes with promoters=None, "
-                                 f"or add them before {place!r}")
-            self._put(block)
-            self.relate(name, place, by=key)
-        else:
-            self._free(place)
-            windows, row = _promoters(G, promoters)
-            self._put(block)
-            self._put(_Block(place, windows, None))
-            rel = _Relation(name, place, "promoter", "rows", lambda: _by_rows(row, False), (len(row), len(windows)))
-            self._relations.setdefault(tuple(sorted((name, place))), {})[rel.name] = rel
+        if promoters is None or promoters is False or place not in self._blocks:
+            return self._add_block(name, _gene_block(G, key, promoters, place), key)
+        P = self._blocks[place]                             # promoters the user set stand as they are
+        if P.kind not in _INTERVALS or key not in P.columns():
+            raise ValueError(f"block {place!r} is in the cell and cannot stand for the promoters of {name!r}: "
+                             f"it needs positions and the column {key!r}. Add the genes with promoters=None, "
+                             f"or add them before {place!r}")
+        block = _Block(name, _gene_block(G, key, None, None).data, key)
+        self._put(block)
+        self.relate(name, place, by=key)
         block.place = place
         return self
 
@@ -1149,10 +1288,10 @@ class Chain(FrameTable):
         return self._filtered(("eq", {b.key: value}))
 
     def _adopt(self, other):
-        """``(this chain, other as a chain)`` once a table that is not a block has become one.
+        """``(this chain, other as a chain)`` once a ``Loci`` that is not a block has become one.
 
-        A ``Loci``, or ``loci @ cell.loops``, moves the chain to a copy of the cell that holds the
-        table as the block ``loci``. A table that is a block of the cell already is used as that
+        A ``Loci``, or ``loci @ cell.loops``, moves the chain to a copy of the cell that holds it
+        as the block ``loci``. A ``Loci`` that is a block of the cell already is used as that
         block. Anything else is returned as it came."""
         if isinstance(other, _Through):
             loci, tag = other.loci, (other.name, other.filter)
@@ -1186,8 +1325,9 @@ class Chain(FrameTable):
                             label=f"({self._steps()})")._on(self._cell, self._via)
 
     def _placed(self, facing: Optional[_Block] = None) -> "Chain":
-        """The chain joined to the promoters of its gene records, when it stands on gene records
-        and what it faces has positions. A pairs block is faced with ``facing=None``."""
+        """The chain joined to the positions its records stand at (the promoters of gene records,
+        the ``at`` of a :class:`Block`), when what it faces has positions. A pairs block is faced
+        with ``facing=None``."""
         cell, A = self._cell, self._cell._block(self.block)
         if A.kind != "table" or A.place is None:
             return self
@@ -1269,8 +1409,8 @@ class Chain(FrameTable):
         if via is None:
             here = here._placed(B)
         A = cell._block(here.block)
-        if (B.kind == "table" and B.place is not None and A.name != B.place and A.kind in _INTERVALS
-                and not cell._direct(A, B)):                # gene records are reached through their promoters
+        if (B.kind == "table" and B.place is not None and A.kind in _INTERVALS     # records are reached through
+                and (via is not None or (A.name != B.place and not cell._direct(A, B)))):  # the positions they stand at
             head = other._head()
             mid = cell[B.place] if head._whole() else cell[B.place]._test(head, False)
             return here._joined(mid)._joined(other)
@@ -1840,7 +1980,7 @@ class Chain(FrameTable):
         if b.key is not None and ob.key is not None:
             return np.isin(b.column(b.key), ob.column(ob.key)[other.rows()])
         raise TypeError(f"cannot compare block {b.name!r} ({b.word}) with block {ob.name!r} ({ob.word}): two loci "
-                        f"blocks are compared by overlap, two other tables by their key columns (add(..., key=))")
+                        f"blocks are compared by overlap, two tables by their key columns (add(..., key=))")
 
     def _data(self):
         """The selected rows as a table of the block's own type (a Loci or a Props)."""

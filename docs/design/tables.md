@@ -37,7 +37,7 @@ cre.save("cre.parquet"); genes.save("genes/")           # parquet, readable from
 <figure class="gb-fig"><div class="gb-fig-body">
 {% include diagrams/columnar-rows.svg %}
 </div><figcaption>
-<strong>The row number is the join key.</strong> Row <em>i</em> of the CREs is row <em>i</em> of every label, nearest-gene and signal column, and a <code>Cell</code> relation stores pairs of row numbers, not uids. Joining a result back to its CREs is array indexing, with no dictionary in between. A <code>Genes</code> is six tables linked the same way. The record tables <code>genes</code>, <code>transcripts</code> and <code>links</code> point by row to each other and into the interval tables <code>spans</code>, <code>tss</code> and <code>features</code>.
+<strong>The row number is the join key.</strong> Row <em>i</em> of the CREs is row <em>i</em> of every label, nearest-gene and signal column, and a <code>Cell</code> join stores pairs of row numbers, not uids. Joining a result back to its CREs is array indexing, with no dictionary in between. A <code>Genes</code> is six tables linked the same way. The record tables <code>genes</code>, <code>transcripts</code> and <code>links</code> point by row to each other and into the interval tables <code>spans</code>, <code>tss</code> and <code>features</code>.
 </figcaption></figure>
 
 ### Columns and codes
@@ -211,18 +211,17 @@ P.a, P.b                       # -> (array([0, 2, 1, 5]), array([3, 4, 5, 6]))
 m = P.anchors.overlap_any(cre); m[P.a] & m[P.b]      # -> array([ True,  True,  True,  True])
 ```
 
-**A `Cell` relation** joins the rows of two blocks the same way. It holds
-the distinct pairs `(row of a, row of b)`, and a relation through a `Pairs`
-block also holds the loop columns summed per pair, the loop count `n` and the
-distance `d` between the two rows. It is built on first use and walked in
-either direction as a sparse matrix.
+**A `Cell` join** meets the rows of two blocks the same way. It holds the
+distinct pairs `(row of a, row of b)`, and a join through a `Pairs` block also
+holds the loop columns summed per pair, the loop count `n` and the distance
+`d` between the two rows. It is built on first use and walked in either
+direction as a sparse matrix.
 
 ```python
 cell = gb.Cell("demo")
-cell["cre"] = cre
-cell["loops"] = P
-cell.relate("cre", "cre", by="loops")
-cell["cre"].where("name == 'p1'").to("cre").collect()
+cell.add("cre", cre)
+cell.add("loops", P)
+(cell.cre.where("name == 'p1'") @ cell.loops @ cell.cre).collect()
 # ->    cre  loops.score  loops.n  loops.d  cre_2
 # -> 0    0          5.0        1   4000.0      2
 # -> 1    0          1.0        1      inf      5

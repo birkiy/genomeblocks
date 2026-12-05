@@ -34,7 +34,7 @@ the rules each one is held to, and how the objects you hand in are used.
 | contacts | reading the pixels of `.cool` and `.mcool` files | h5py (`>=3.0`), through `CoolerHandle` | `Cell.measure` on a relation or a pairs block |
 | FASTA | fetching sequence | genomeblocks' `.fai` + mmap reader (`IndexedSource`); in memory (`MemorySource`) for dicts and gzip files | `Genome.from_fasta`, `Locus.sequence`, `Loci.sequences`, `Loci.gc`, `Loci.to_fasta` |
 | text tables | parsing BED, narrowPeak, bedGraph, VCF, BEDPE, GTF / GFF3, UCSC genePred | polars | `Loci.make`, `Pairs.make`, `Genes.make`, `Genes.make_ucsc` |
-| relations | walking the relations of a `Cell` | scipy.sparse | `Chain.to`, `having`, `count`, `sum`, `collect`, `Cell.matrix` |
+| relations | walking the joins of a `Cell` | scipy.sparse | `&`, `-`, `@`, `count`, `sum`, `matrix`, `collect`, `Cell.matrix` |
 
 Every library above is a requirement and installs with genomeblocks (see
 [Installation]({{ '/installation/' | relative_url }})). Each library is
@@ -213,11 +213,11 @@ long session can open a file once and pass it to many calls.
 | bigWig | a path (`str` or `os.PathLike`), a `PyBigToolsHandle`, an open pybigtools reader | `TypeError` |
 | FASTA | a path, a `{chrom: str}` dict, a FASTA source (`IndexedSource`, `MemorySource`) | `TypeError` (pysam, pyfaidx and Biopython objects included; a dict holding bytes or `SeqRecord` values names the key) |
 
-A signal block of a `Cell` is narrower. It is a path that ends in `.bw` or
-`.bigWig`, or a list of such paths, and `cell.measure` opens and closes each
-file. A contacts block is a path that ends in `.cool` or `.mcool`, with or
-without a `::group` suffix, and `cell.measure` opens and closes it the same
-way.
+A handle of a `Cell` is narrower. A bigWig handle is a path that ends in
+`.bw` or `.bigWig`, or a list of such paths, and `cell.measure` opens and
+closes each file. A contact matrix handle is a path that ends in `.cool` or
+`.mcool`, with or without a `::group` suffix, and `cell.measure` opens and
+closes it the same way.
 
 ```python
 genes = gb.Genes.make("genes.gtf")

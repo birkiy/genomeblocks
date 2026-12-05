@@ -338,8 +338,8 @@ starts can collide only on a chromosome shorter than `2r + 1` bp; `promoters`
 then raises the `ValueError` of `Loci.slop`.
 
 A [`Cell`]({{ '/api/cell/' | relative_url }}) takes a `Genes` whole.
-`cell.add("genes", G)` adds the gene records as one block and one promoter
-window per gene as another, `promoters`, and joins each record to its window.
+`cell.add("genes", G)` adds the gene records as a table block and one promoter
+window per gene as a loci block, `promoters`, and joins each record to its window.
 `promoters=` sets the window, as `1000` or `(upstream, downstream)`.
 
 `promoter_signal` takes one bigWig or several: a path, an open pybigtools

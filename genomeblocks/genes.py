@@ -1136,6 +1136,13 @@ class Genes(FrameTable):
             f.write(text + "\n")
         return path
 
+    def __genomeblock__(self):
+        """The block a gene model is: its gene records, standing at one promoter each (1,000 bases
+        on each side of the start). ``cell.add("genes", genes)`` adds this, and its ``promoters=``
+        sets the window."""
+        from .cell import _gene_block
+        return _gene_block(self, "gene_name", 1000, None)
+
     def representative(self, *, canonical: bool = True) -> np.ndarray:
         """One transcript row per gene record (-1 = no transcript): the canonical one
         (when selected), else the longest body, ties to the lowest row."""

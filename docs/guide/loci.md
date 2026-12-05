@@ -771,9 +771,9 @@ cre.save("cre.parquet")
 ```
 
 The label column lines up with the rows. A
-[`Cell`]({{ '/guide/cell/' | relative_url }}) takes `cre` as an intervals
-block with `tier` among its columns. A chain can then filter on it
-(`cell["cre"].where("tier == 'active'")`), and `cell.measure` adds the
+[`Cell`]({{ '/guide/cell/' | relative_url }}) takes `cre` as a loci block
+with `tier` among its columns. A question can then filter on it
+(`cell.cre.where("tier == 'active'")`), and `cell.measure` adds the
 signal of a bigWig to the same rows.
 
 ---
@@ -785,5 +785,5 @@ signal of a bigWig to the same rows.
 - [Locus API]({{ '/api/locus/' | relative_url }}) — the one-interval class and region parsing.
 - [Design: Loci]({{ '/design/loci/' | relative_url }}) — how the kernels and the kept layers work.
 - [Concepts]({{ '/concepts/' | relative_url }}) — tables, the `Genome`, rows as the join key, coordinates.
-- [Cell]({{ '/guide/cell/' | relative_url }}) — a `Loci` as an intervals or points block, related to other blocks by row.
+- [Cell]({{ '/guide/cell/' | relative_url }}) — a `Loci` as a loci block, meeting other blocks by overlap.
 - [Interoperability]({{ '/interoperability/' | relative_url }}).

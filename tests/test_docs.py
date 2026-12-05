@@ -35,12 +35,10 @@ def test_the_code_blocks_of_a_page_run(page, example_dir, monkeypatch):
         exec(compile(block, f"{page}: block {k + 1}", "exec"), ns)
 
 
-def test_the_concept_is_stated_in_the_same_words_everywhere():
+def test_the_package_is_described_in_the_same_words_everywhere():
     readme = (ROOT / "README.md").read_text()
-    paragraphs = [p for p in readme.split("\n\n") if p.startswith(("Almost every regulatory", "Genomeblocks makes that"))]
-    assert len(paragraphs) == 2
+    paragraphs = [p for p in readme.split("\n\n") if p.startswith("genomeblocks puts the datasets")]
+    assert len(paragraphs) == 1
     import genomeblocks as gb
-    doc = " ".join(gb.__doc__.split())
-    for p in paragraphs:
-        assert p in (ROOT / "docs/index.md").read_text()
-        assert " ".join(p.split()) in doc
+    assert paragraphs[0] in (ROOT / "docs/index.md").read_text()
+    assert " ".join(paragraphs[0].split()) in " ".join(gb.__doc__.split())

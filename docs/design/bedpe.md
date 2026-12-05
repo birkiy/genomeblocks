@@ -125,7 +125,7 @@ P.take([0, 3]).anchors is P.anchors
   distance `d` between the midpoints of the two rows. With `r=`, each
   distinct anchor midpoint becomes a window of `r` bases on each side before
   the overlaps run, as `cell.relate(a, b, by="loops", r=)` declares. See the [Cell guide]({{ '/guide/cell/' | relative_url }}).
-- **A `Cell` contacts block.** `cell.measure("loops", "hic")` reads, for each
+- **A contact matrix handle of a `Cell`.** `cell.measure("loops", "hic")` reads, for each
   loop, the pixel of a contact matrix at the midpoints of its two anchors and
   keeps it as a column of the pairs block.
 - **`P.bin_size()`** reads the bin size of the matrix the loops were called

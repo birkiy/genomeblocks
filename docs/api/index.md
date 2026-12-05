@@ -16,9 +16,10 @@ import genomeblocks as gb
 
 | Top-level name | What it is | Page |
 |---|---|---|
-| `gb.Cell`, `gb.Chain` | Named blocks, the relations between their rows, and chains over both. | [cell]({{ '/api/cell/' | relative_url }}) |
-| `gb.Loci`, `gb.Locus` | Intervals as a table, and one interval. | [loci]({{ '/api/loci/' | relative_url }}), [locus]({{ '/api/locus/' | relative_url }}) |
-| `gb.Pairs` | Pairs of rows of one anchor table. | [bedpe]({{ '/api/bedpe/' | relative_url }}) |
+| `gb.Cell`, `gb.Chain` | Named blocks, how they meet, and questions over them. | [cell]({{ '/api/cell/' | relative_url }}) |
+| `gb.Block` | A block of your own: a table of records and the positions they stand at. | [cell]({{ '/api/cell/' | relative_url }}#gbblockdata-atnone--rowsnone-keynone-placenone) |
+| `gb.Loci`, `gb.Locus` | Positions on the genome as a table, and one position. | [loci]({{ '/api/loci/' | relative_url }}), [locus]({{ '/api/locus/' | relative_url }}) |
+| `gb.Pairs` | Two positions per row, as pairs of rows of one anchor table. | [bedpe]({{ '/api/bedpe/' | relative_url }}) |
 | `gb.Genes` | Gene, transcript and feature records that point to interval tables. | [genes]({{ '/api/genes/' | relative_url }}) |
 | `gb.Genome` | Chromosome names, integer codes and sizes. | [loci]({{ '/api/loci/' | relative_url }}) |
 | `gb.read_fasta` | A FASTA as `{chrom: sequence}`. | [backends]({{ '/api/backends/' | relative_url }}) |
@@ -29,7 +30,7 @@ These are the names of `gb.__all__`. Names are imported on first use, so `import
 
 | Module | Public names | Page |
 |---|---|---|
-| `genomeblocks.cell` | `Cell`, `Chain` | [cell]({{ '/api/cell/' | relative_url }}) |
+| `genomeblocks.cell` | `Cell`, `Chain`, `Block` | [cell]({{ '/api/cell/' | relative_url }}) |
 | `genomeblocks.contacts` | `observed_over_expected`, `knee` | [contacts]({{ '/api/contacts/' | relative_url }}) |
 | `genomeblocks.loci` | `Loci`, `LocusView`, `STRANDS` | [loci]({{ '/api/loci/' | relative_url }}) |
 | `genomeblocks.locus` | `Locus`, `parse_region` | [locus]({{ '/api/locus/' | relative_url }}) |

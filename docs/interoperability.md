@@ -182,8 +182,8 @@ mapping, (L & ens.rename_chroms(mapping)).uid.tolist()
 | GTF / GFF3 (`.gz`), GENCODE / Ensembl / RefSeq | `Genes.make(path)` | 1-based starts become 0-based |
 | UCSC genePred (refGene, refFlat, knownGene) | `Genes.make_ucsc(path)` | already 0-based |
 | FASTA (`.fai` built when missing; `.gz` / `.bgz` read into memory) | `Loci.sequences`, `Loci.gc`, `gb.read_fasta`, `Genome.from_fasta` | a path or a `{chrom: str}` dict |
-| bigWig | a `Cell` signal block (`cell.measure`), `Genes.promoter_signal`, `Genes.select_isoforms` | a path for a `Cell`; paths, a `{name: path}` dict or open pybigtools handles for `Genes` |
-| `.cool`, `.mcool` | a `Cell` contacts block (`cell.measure` on a relation or a pairs block) | a path. `"file.mcool::resolutions/5000"` names one matrix of the file |
+| bigWig | a `Cell` handle (`cell.measure`), `Genes.promoter_signal`, `Genes.select_isoforms` | a path for a `Cell`; paths, a `{name: path}` dict or open pybigtools handles for `Genes` |
+| `.cool`, `.mcool` | a `Cell` handle (`cell.measure` on a relation or a pairs block) | a path. `"file.mcool::resolutions/5000"` names one matrix of the file |
 | `.chrom.sizes` | `Genome.from_sizes`, `Loci.tile_genome` | also a dict, a Series or a `Genome` |
 | UCSC chain | `Loci.liftover` | needs pyliftover |
 
@@ -266,7 +266,7 @@ cis loops of a `Pairs`.
 
 | Library / object | In | Out |
 |---|---|---|
-| **pandas** DataFrame | `Loci.from_frame(df)`, `Genes.from_frame(gtf_df)`, `Pairs.from_frame(bedpe_df)`, a records block of a `Cell` | `to_pandas()` on every container; `Loci.to_pandas(uid=True)` adds the uid; `chain.to_pandas()`, `chain.collect()` |
+| **pandas** DataFrame | `Loci.from_frame(df)`, `Genes.from_frame(gtf_df)`, `Pairs.from_frame(bedpe_df)`, a table block of a `Cell` | `to_pandas()` on every container; `Loci.to_pandas(uid=True)` adds the uid; `chain.to_pandas()`, `chain.collect()` |
 | **polars** DataFrame / LazyFrame | the same readers (a LazyFrame is collected once) | `to_polars()` (through Arrow; numeric columns are not copied) |
 | **pyarrow** Table | the same readers, `Loci.from_arrow` | `to_arrow()`, `save()` (parquet) |
 | **bioframe** | `Loci.from_bioframe(df)` | `L.to_pandas()`: bioframe's column names (`chrom`, `start`, `end`), read by every `bioframe` function |
@@ -274,7 +274,7 @@ cis loops of a `Pairs`.
 | **pybedtools** `BedTool` | `Loci.from_bedtool(bt)`: a BedTool on a BED-like file is read from the file (header lines skipped, file order kept, extra columns kept); others through their frame | `pybedtools.BedTool(L.to_bed(path))` |
 | **AnnData** (scATAC) | `Loci.from_anndata(adata, axis='var')`: chrom / start / end columns, else names `chr1:100-200`, `chr1-100-200`, `chr1_100_200` | `AnnData(X, var=L.to_pandas().set_index(L.names))` |
 | **pybigtools** | the bigWig reader; open handles in `Genes.promoter_signal` and `Genes.select_isoforms` | — |
-| **h5py** | the reader of a `.cool` / `.mcool` contacts block | — |
+| **h5py** | the reader of a `.cool` / `.mcool` handle | — |
 | **duckdb, seaborn, plotly, altair, marimo** | — | take any container as is through the protocols |
 | **R / anything that reads parquet** | — | `save()` on `Loci`, `Genes`, `Pairs` |
 
@@ -347,7 +347,7 @@ cre.sequences(gb.read_fasta("genome.fa")) == cre.sequences("genome.fa")    # a {
 A bigWig is a path, a `{name: path}` dict or an open pybigtools handle; a
 FASTA is a path or a `{chrom: str}` dict. A source that genomeblocks opens from
 a path is closed before the call returns; one you pass in is left open. A
-signal block of a `Cell` is a path, which `cell.measure` opens and closes.
+bigWig handle of a `Cell` is a path, which `cell.measure` opens and closes.
 
 ---
 

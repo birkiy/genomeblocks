@@ -364,8 +364,9 @@ n_peaks[genes.genes.tss]                                 # one count per gene
 ### Genes in a `Cell`
 
 A [`Cell`]({{ '/guide/cell/' | relative_url }}) takes a `Genes` as it is and
-makes two blocks of it. `genes` holds the gene records, with `gene_name` as
-the key, and `promoters` holds one window per gene. A gene record stands at
+makes two blocks of it. `genes` is a table of the gene records, with
+`gene_name` as the key, and `promoters` is a loci block with one window per
+gene. A gene record stands at
 its promoter, so a question joins a gene to the peaks around its start with
 nothing declared. The same count per gene comes back by name.
 

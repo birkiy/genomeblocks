@@ -8,9 +8,10 @@ nav_order: 7
 # BEDPE
 {: .no_toc }
 
-Paired intervals as one table. Read loop files into `Pairs`, filter them,
-intersect their anchors with `Loci` (bedtools `pairtobed`), and hand them to
-a `Cell` to join the rows of two interval blocks.
+Two positions per row as one table. A `Pairs` maps two sets of loci onto
+each other, and chromatin loops are one case. Read loop files into `Pairs`,
+filter them, intersect their anchors with `Loci` (bedtools `pairtobed`), and
+hand them to a `Cell` to join the rows of two loci blocks.
 {: .fs-5 .fw-300 }
 
 ## Table of contents
@@ -365,5 +366,5 @@ a column; `P.cols["name"] = arr` writes one).
 
 - [BEDPE API]({{ '/api/bedpe/' | relative_url }}) — every method and argument of `Pairs`.
 - [Design: BEDPE]({{ '/design/bedpe/' | relative_url }}) — anchors held once, loops by row.
-- [Cell]({{ '/guide/cell/' | relative_url }}) — loops as a pairs block that joins the rows of two interval blocks.
+- [Cell]({{ '/guide/cell/' | relative_url }}) — loops as a pairs block that joins the rows of two loci blocks.
 - [Loci]({{ '/guide/loci/' | relative_url }}) — the anchor table.

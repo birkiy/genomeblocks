@@ -125,7 +125,7 @@ open_bigwig(object())
 ## `backends.cooler`
 {: .sec-green }
 
-The reader behind a contacts block of a `Cell`. It reads `.cool` and `.mcool`
+The reader behind a contact matrix handle of a `Cell`. It reads `.cool` and `.mcool`
 files with h5py. A cooler stores one matrix as its non-zero pixels
 `(bin1, bin2, count)` sorted by bin, the bins numbering the genome
 chromosome by chromosome. `cell.measure` opens the file, finds the bin of
@@ -195,7 +195,7 @@ returns `path`.
 
 `True` for a path (`str` or `os.PathLike`) that ends in `.cool` or `.mcool`,
 any case, with or without a `::group` suffix. This is how a `Cell` tells a
-contacts block from other paths. The file is not opened.
+contact matrix handle from other paths. The file is not opened.
 
 ```python
 sizes = {"chr1": 20_000, "chr2": 8_000}                    # 10 + 4 bins of 2 kb

@@ -8,7 +8,7 @@ nav_order: 1
 # `genomeblocks.cell`
 {: .no_toc }
 
-A `Cell` holds the tables of one cell type under names, its **blocks**. A **question** over them is an expression of three operators. `a & b` keeps the rows of `a` that meet a row of `b`, `a - b` keeps the rows of `a` that meet none, and `a @ b` is the pairs of rows that meet. Nothing is joined by name or by coordinate string. How two blocks meet is read from the blocks, and `relate` declares the rest. The [Cell guide]({{ '/guide/cell/' | relative_url }}) works through every member on an example.
+A `Cell` holds the datasets of one cell type under names, its **blocks**. A block is any dataset that sits on the genome, together with whatever else it holds. A **question** over them is an expression of three operators. `a & b` keeps the rows of `a` that meet a row of `b`, `a - b` keeps the rows of `a` that meet none, and `a @ b` is the pairs of rows that meet. Nothing is joined by name or by coordinate string. How two blocks meet is read from the blocks, and `relate` declares the rest. The [Cell guide]({{ '/guide/cell/' | relative_url }}) works through every member on an example.
 {: .fs-5 .fw-300 }
 
 ## Table of contents
@@ -29,13 +29,13 @@ Cell(name, genome=None)
 ```python
 cell = gb.Cell("LNCaP", genome="hg19")
 
-cell.add("cre", peaks)                             # a Loci: intervals
-cell.add("snps", sites, key="id")                  # a Loci of 1-base rows: points
+cell.add("cre", peaks)                             # a Loci: positions, with any columns
+cell.add("snps", sites, key="id")                  # a Loci again, here of single bases
 cell.add("genes", annot)                           # a Genes: gene records, and their promoters
-cell.add("eqtl", table)                            # a DataFrame: records
-cell.add("loops", hichip)                          # a Pairs: pairs of intervals
-cell.add("h3k27ac", "h3k27ac.bw")                  # a bigWig path (or a list of them): signal
-cell.add("hic", "LNCaP.mcool")                     # a .cool / .mcool path: contacts
+cell.add("eqtl", table)                            # a DataFrame: a table, no position of its own
+cell.add("loops", hichip)                          # a Pairs: two positions per row
+cell.add("h3k27ac", "h3k27ac.bw")                  # a bigWig path (or a list of them): a handle
+cell.add("hic", "LNCaP.mcool")                     # a .cool / .mcool path: a handle
 cell.add("tfbs", "tfbs.bed", keep=["name"])        # any other path is read by its extension
 
 cell.measure("cre", "h3k27ac", stat="mean")                          # a column of cre
@@ -46,14 +46,32 @@ cell.measure(("cre", "promoters", "loops"), "hic", resolution=5000)  # a column 
 
 ### Blocks
 
-| Kind | Stored object | Rows |
+`cell.blocks` says how each block sits on the genome.
+
+| `cell.blocks` says | Stored object | Rows |
 |---|---|---|
-| `intervals` | a `Loci` | one per interval |
-| `points` | a `Loci` whose rows are all one base long | one per site |
-| `records` | a `Props`, a dict of equal-length columns or a DataFrame | one per record, with no position |
-| `pairs` | a `Pairs` | one per pair of intervals |
-| `signal` | a bigWig path, or a list of paths (averaged) | none. It is measured on an interval block |
-| `contacts` | a `.cool` or `.mcool` path, with or without a `::group` suffix | none. It is measured on joined pairs of rows or on a pairs block |
+| `loci` | a `Loci`, of single bases or longer intervals | one per position. A loci block also has the columns `chrom`, `start`, `end`, `strand` and `length` |
+| `pairs` | a `Pairs` | one per pair of positions |
+| `table` | a `Props`, a dict of equal-length columns or a DataFrame | one per record, with no position of its own |
+| `handle` | a bigWig path or a list of them (averaged), or a `.cool` or `.mcool` path with or without a `::group` suffix | none. `cell.measure` reads a bigWig onto a loci block, and a contact matrix onto joined pairs of rows or a pairs block. The printed cell says `signal` or `contacts` after the kind |
+
+Every block keeps the columns it came with.
+
+#### `gb.Block(data, at=None, *, rows=None, key=None, place=None)`
+
+A block of your own, as [A block of your own]({{ '/guide/cell/' | relative_url }}#a-block-of-your-own) shows. `cell.add(name, block)` adds `data` as a `table` block whose records stand at the positions `at` gives.
+
+| Argument | Meaning |
+|---|---|
+| `data` | the records, as a DataFrame, a dict of equal-length columns or a `Props` |
+| `at` | where the records stand. A `Loci`, the name of a loci block of the cell or the block itself, or the names of the `chrom`, `start` and `end` columns of `data` (and a strand column). Without `at` the block is `data` as it is |
+| `rows` | the row of `at` each record stands at, as a column of `data` or an integer array, with `-1` for none. Without it each record stands at the row with its own number |
+| `key` | the column that `cell[name][value]` looks up. `cell.add(..., key=)` takes its place |
+| `place` | the name of the loci block the positions are added as. The default is `<name>_loci`. A `Loci` that is a block of the cell already keeps its name |
+
+The relation between the records and their positions is named `position`. `TypeError` is raised for `at` that is a `Pairs`, for `rows` or `place` without `at`, and for `data` that already sits on the genome. `ValueError` is raised for row numbers out of range, for lengths that differ without `rows`, and for a name in `at` that is not a loci block.
+
+An object whose class has a `__genomeblock__()` method is added as what the method returns, a `gb.Block`, a `Loci`, a `Pairs` or a table. `Genes.__genomeblock__()` returns the gene records standing at one promoter each.
 
 ```python
 cell.add(name, data, *, key=None, promoters=1000, **read)
@@ -62,24 +80,24 @@ cell.add(name, data, *, key=None, promoters=1000, **read)
 | Argument | Meaning |
 |---|---|
 | `name` | The block name. A name the cell already has raises `ValueError`, since a block is added once. |
-| `data` | A `Loci`, a `Pairs`, a table of columns, a bigWig path, a `.cool` or `.mcool` path, or a `Genes`. Another path is read first by its extension. `.gtf`, `.gff` and `.gff3` go to `Genes.make`, `.bedpe` to `Pairs.make`, `.tsv`, `.txt` and `.csv` to `pandas.read_csv`, and anything else to `Loci.make`. A `.gz` suffix is looked through. |
+| `data` | A `Loci`, a `Pairs`, a table of columns, a `Genes`, or a bigWig, `.cool` or `.mcool` path for a handle. Another path is read first by its extension. `.gtf`, `.gff` and `.gff3` go to `Genes.make`, `.bedpe` to `Pairs.make`, `.tsv`, `.txt` and `.csv` to `pandas.read_csv`, and anything else to `Loci.make`. A `.gz` suffix is looked through. |
 | `key` | The column that `cell[name][value]` looks values up in, and the column other tables meet this one by. A name that is not a column raises `ValueError`. |
 | `promoters` | For a `Genes` only. The window of each gene's promoter, as a number of bases on each side of the start or `(upstream, downstream)`. `None` adds the gene records alone. |
 | `read` | Options of the reader, as in `cell.add("cre", "atac.narrowPeak", keep=["signalValue"])`. With data that is not a path they raise `TypeError`. |
 
 A name with `.`, a space or any of `@ > ~ & |` raises `ValueError`, and so do the name `overlap`, a name that starts with `_` and an attribute of `Cell`.
 
-A `Genes` gives two blocks. `name` holds the gene records, with `gene_name` as the key unless `key` names another column. `promoters`, or `<name>_promoters` for a name other than `"genes"`, holds one window per gene around the start of its transcript. The transcript is the canonical one when isoforms were selected, else the one with the longest body. A gene record without a transcript uses its own start, and two genes that start at the same base share one window. A block named `promoters` that is already in the cell is used as it is when it holds the key column, and raises `ValueError` when it does not. `add` returns the cell.
+A `Genes` gives two blocks. `name` is a table of the gene records, with `gene_name` as the key unless `key` names another column. `promoters`, or `<name>_promoters` for a name other than `"genes"`, is a loci block with one window per gene around the start of its transcript. The transcript is the canonical one when isoforms were selected, else the one with the longest body. A gene record without a transcript uses its own start, and two genes that start at the same base share one window. A block named `promoters` that is already in the cell is used as it is when it holds the key column, and raises `ValueError` when it does not. `add` returns the cell.
 
 | Member | Does |
 |---|---|
 | `cell[name] = data` | `cell.add(name, data)`. |
-| `cell[name]`, `cell.name` | A [`Chain`](#chain) of every row of the block. A signal or contacts block has no rows and raises `TypeError`. |
+| `cell[name]`, `cell.name` | A [`Chain`](#chain) of every row of the block. A handle has no rows and raises `TypeError`. |
 | `name in cell` | Whether the cell has a block of that name. |
 | `cell.data(name)` | The stored object. While it is a block, the table refuses to replace or remove one of its columns in place (`ValueError` naming `cell.column(..., overwrite=True)`). A new column can be added to it, and a copy is free of the cell. |
-| `cell.blocks` | `{name: kind}` in the order added. |
+| `cell.blocks` | `{name: kind}` in the order added. The kind is `loci`, `pairs`, `table` or `handle`. |
 | `cell.column(block, name, values, *, overwrite=False)` | Add a column of a block, one value per row. The column is kept in the cell, and the stored object is not changed. `block` may be a relation, `(a, b)` or `(a, b, pairs)`. The column is then a column of the joined pairs, one value per pair, in the order of `cell.edges`. A name the block or the relation already has raises `ValueError`. `overwrite=True` replaces the column. A question written before keeps its rows, which were chosen on the old values, and its table shows the new ones. |
-| `cell.measure(block, signal, *, stat=None, name=None, resolution=None, balance=False, share=False, overwrite=False)` | Turn a block without rows into a column, named after the measured block unless `name` is given. See [Measure](#measure). |
+| `cell.measure(block, signal, *, stat=None, name=None, resolution=None, balance=False, share=False, overwrite=False)` | Read a handle into a column, named after the handle unless `name` is given. See [Measure](#measure). |
 
 ### Measure
 
@@ -89,23 +107,23 @@ cell.measure(block, signal, *, stat=None, name=None, resolution=None, balance=Fa
 
 A name the block or the relation already has raises `ValueError` before any file is read. `overwrite=True` replaces the column, as in `cell.column`. The same name on two relations is two columns.
 
-| Measured block | `block` | Result |
+| Handle | `block` | Result |
 |---|---|---|
-| signal | an interval block | A column of that block. `stat` is a statistic of the bigWig handle (`mean`, `min`, `max`, `sum`, `std`, `coverage`, default `mean`) over the bases of the row. Rows without data get NaN. Several files are averaged. |
-| contacts | a relation of two blocks with positions, `(a, b, pairs)` for the rows a pairs block joins or `(a, b)` for two blocks that meet without one | A column of those pairs of rows. |
-| contacts | a pairs block | A column of that block. The two rows of a pair are its two ends. |
+| a bigWig (signal) | a loci block | A column of that block. `stat` is a statistic of the bigWig handle (`mean`, `min`, `max`, `sum`, `std`, `coverage`, default `mean`) over the bases of the row. Rows without data get NaN. Several files are averaged. |
+| a contact matrix (contacts) | a relation of two blocks with positions, `(a, b, pairs)` for the rows a pairs block joins or `(a, b)` for two blocks that meet without one | A column of those pairs of rows. |
+| a contact matrix (contacts) | a pairs block | A column of that block. The two rows of a pair are its two ends. |
 
 The value read from contacts is the pixel (bin of one row's midpoint, bin of the other's) of the matrix at `resolution`, as the file stores it, and 0 where no pixel is stored.
 
-| Argument | Block | Meaning |
+| Argument | Handle | Meaning |
 |---|---|---|
 | `stat` | signal | The statistic, `mean` by default. |
-| `name` | both | The name of the new column. The default is the name of the measured block. |
+| `name` | both | The name of the new column. The default is the name of the handle. |
 | `resolution` | contacts | The bin size of the matrix to read. It may be left out for a file with one resolution. An `.mcool` with several raises `ValueError` naming them. |
 | `balance` | contacts | `True` multiplies the count by the `weight` of the two bins. A string names another column of the bin table, as [`CoolerHandle.pixels`]({{ '/api/backends/' | relative_url }}#coolerhandle) reads it. A bin without a valid weight gives NaN. |
 | `share` | contacts | `True` divides each pixel equally among the pairs of rows that fall in it, and gives 0 to one whose two rows fall in one bin. |
 
-`stat` on a contacts block raises `TypeError`, and so do `resolution`, `balance` and `share` on a signal block, a relation measured with a signal block and an interval block measured with a contacts block. A file whose chromosomes are named in another style raises `ValueError` naming `Loci.rename_chroms`, and so does a bigWig that shares no chromosome with the block. Rows on chromosomes the file lacks get NaN, with one `UserWarning` that counts them. `measure` returns the cell.
+`stat` on a contacts handle raises `TypeError`, and so do `resolution`, `balance` and `share` on a signal handle, a relation measured with a signal handle and a loci block measured with a contacts handle. A file whose chromosomes are named in another style raises `ValueError` naming `Loci.rename_chroms`, and so does a bigWig that shares no chromosome with the block. Rows on chromosomes the file lacks get NaN, with one `UserWarning` that counts them. `measure` returns the cell.
 
 ### How blocks meet
 
@@ -113,7 +131,7 @@ Nothing is declared for these.
 
 | Blocks | Meet by |
 |---|---|
-| two blocks with positions (intervals or points) | overlap, rows that share a base |
+| two loci blocks | overlap, rows that share a base |
 | two blocks with positions and a pairs block named between them, `a @ cell.loops @ b` | a pair with one end overlapping a row of `a` and the other a row of `b` |
 | a table with a `key`, and a table that holds that column | equal values in the column |
 | gene records and a block with positions | the promoter of each gene |
@@ -166,7 +184,7 @@ A chain is the rows of one block, or the pairs of rows of two blocks that meet. 
 
 | Operator or method | Does |
 |---|---|
-| `.where(expr)`, `.where(column=value)` | Keep the rows for which an expression over the block's columns holds (`"h3k27ac > 10 and chrom == 'chr8'"`). An interval block also has `chrom`, `start`, `end`, `strand` and `length`. A keyword tests equality, and a list tests membership. On a join the rows are those of the block it ends on. An expression over the columns of the joined pairs, each written after the name of the pairs block (`"loops.d < 5e5 and loops.score > 3"`), filters the pairs instead. On an open join, `a @ cell.loops`, it filters the pairs the join is closed with, as in `(a @ cell.loops).where("loops.d < 1e6") & b`. One expression over both raises `ValueError`. |
+| `.where(expr)`, `.where(column=value)` | Keep the rows for which an expression over the block's columns holds (`"h3k27ac > 10 and chrom == 'chr8'"`). A loci block also has `chrom`, `start`, `end`, `strand` and `length`. A keyword tests equality, and a list tests membership. On a join the rows are those of the block it ends on. An expression over the columns of the joined pairs, each written after the name of the pairs block (`"loops.d < 5e5 and loops.score > 3"`), filters the pairs instead. On an open join, `a @ cell.loops`, it filters the pairs the join is closed with, as in `(a @ cell.loops).where("loops.d < 1e6") & b`. One expression over both raises `ValueError`. |
 | `chain[value]` | Keep the rows whose key column holds `value`, or one of a list. A block without a key raises `ValueError`. |
 | `a & b`, `.having(b)` | The rows of `a` that meet a row of `b`. |
 | `a - b`, `.lacking(b)` | The rows of `a` that meet no row of `b`. |
@@ -182,11 +200,11 @@ A chain is the rows of one block, or the pairs of rows of two blocks that meet. 
 | `.matrix(weight=None)` | The join as a scipy CSR matrix, one row per row of the block it starts from and one column per row of the block it ends on. Without a weight an entry is 1 (int8) where two rows are joined. `weight` names a column of the pairs (`"loops.hic"`), and an entry is then its sum over the pairs that join the two rows, each pair once (float64). A join through a weighted pairs block uses that weight when none is named. A column of a block raises `ValueError`. Past the matrix it is linear algebra, as in `m @ vector` and `m.T`. |
 | `.sum()`, `.sum(1)`, `.sum(0)` | On a join through a weighted pairs block, `sum()` sums the weight per row of the block the join starts from, as `sum("loops.score")` does. `sum(1)` and `sum(0)` are the row sums and the column sums of `matrix()` as numpy arrays, one value per row of the block the join starts from or ends on. Another number raises `ValueError`, and `sum()` on a join without a weight raises `TypeError`. |
 
-The answer of `&`, `-`, `|` and `^` is always rows of the block on the left. A join on the left of `&` or `-` answers with the rows of the block it starts from, so `(a @ b) & c` is the rows of `a` that meet a row of `b` that meets `c`. A join on the right is tested on the rows it ends on. `|` and `^` combine rows, and a join on either side of them raises `ValueError`. `@` joins blocks of one cell, and `&` and `-` also compare two cells, by overlap for interval blocks and by key for records. `count`, `sum` and `matrix` on the rows of one block, or on a join left open after a pairs block, raise `ValueError`.
+The answer of `&`, `-`, `|` and `^` is always rows of the block on the left. A join on the left of `&` or `-` answers with the rows of the block it starts from, so `(a @ b) & c` is the rows of `a` that meet a row of `b` that meets `c`. A join on the right is tested on the rows it ends on. `|` and `^` combine rows, and a join on either side of them raises `ValueError`. `@` joins blocks of one cell, and `&` and `-` also compare two cells, by overlap for loci blocks and by key for tables. `count`, `sum` and `matrix` on the rows of one block, or on a join left open after a pairs block, raise `ValueError`.
 
 Rows meet as [How blocks meet](#how-blocks-meet) says. A block meets itself only through a pairs block, and a row is never joined to itself. Gene records stand at their promoter, so `cell.genes @ cell.loops @ cell.cre` walks `genes`, `promoters`, `loops` and `cre`.
 
-A `Loci` that is not a block of the cell stands where a block stands, as in `a & loci`, `a - loci` and `a @ loci`. On the right of `&` or `-`, `loci @ cell.loops` stands for the rows a pairs block joins to it, and `loci @ cell.loops @ b` joins the table through the pairs block to a block of the cell. The test or the join is by overlap. The table is called `loci` in a join. Nothing is added to the cell and the match is made again each time, so a table several questions share is better added. A table on another genome raises `ValueError`. `a | loci` and `a ^ loci` make the union of the two tables.
+A `Loci` that is not a block of the cell stands where a block stands, as in `a & loci`, `a - loci` and `a @ loci`. On the right of `&` or `-`, `loci @ cell.loops` stands for the rows a pairs block joins to it, and `loci @ cell.loops @ b` joins it through the pairs block to a block of the cell. The test or the join is by overlap. It is called `loci` in a join. Nothing is added to the cell and the match is made again each time, so a `Loci` several questions share is better added. A `Loci` on another genome raises `ValueError`. `a | loci` and `a ^ loci` make the union of the block and the `Loci`.
 
 Python sets the order of the operators. `@` binds tighter than `-`, and `-` binds tighter than `&`, so `a - b @ cell.loops` is `a - (b @ cell.loops)` and `a & b - c` is `a & (b - c)`.
 

@@ -1,9 +1,7 @@
 genomeblocks: a relational model for regulatory genomic data
 ============================================================
 
-Almost every regulatory genomics dataset is a projection onto the genome. Peaks, signals, motifs, and variants land on the linear sequence in 1D. Loops and contact maps land on pairs of positions in 3D. Gene records and expression have no position of their own and reach the genome through a start site. A real question crosses several of these projections, and underneath the formats it always has the same shape. It selects some elements, follows how they relate to elements of another dataset, and counts what it finds. Yet each dataset arrives in its own format with its own tool, package, and table. As a result, this shared genomic shape is buried in hand-written joins on names and coordinate strings, rewritten for every analysis.
-
-Genomeblocks makes that shape the interface. It first abstracts the data into one row-based model. Each distinct interval is a row in a table along the linear genome, and its row number is its key. A 1D dataset is a set of rows or a matrix on those rows. A 3D dataset is a set of row pairs. Anything without a position is a record that points to a row. Every object in the library follows this rule, so a join is array indexing, and a new analysis is a few array operations instead of a pipeline of files. It then abstracts the analysis. Datasets become blocks. Blocks meet by overlap, by a shared key, or through loops, and any other relation is declared once. Any question is then an expression over blocks, written with three operators that keep the rows that meet another block, drop them, or join the two, with filters and aggregates beside them. The operators see only rows and relations, so the same expression works whatever assay sits behind a block.
+genomeblocks puts the datasets of regulatory genomics into one algebra. A genomic block is any dataset that sits on the genome, together with whatever else it holds. A Loci is a set of positions, a Pairs maps two sets of positions onto each other, and a Genes is a gene model. A table without positions is a block too, and it reaches the genome through a key. Blocks that are put in one Cell work together. Three operators keep the rows that meet another block, drop them, or join the two, and every column a block carries can filter the answer or be summed over it.
 
 📖 **Documentation** is at [birkiy.github.io/genomeblocks](https://birkiy.github.io/genomeblocks/). Start with the [quickstart](https://birkiy.github.io/genomeblocks/quickstart/).
 
@@ -15,13 +13,13 @@ Which GWAS variants sit in a regulatory element that loops to the promoter of KL
 ```python
 import genomeblocks as gb
 
-# datasets become tables of rows
-cre   = gb.Loci.make("atac.narrowPeak", keep=["name"])     # intervals
-genes = gb.Genes.make("genes.gtf")                         # gene records that point to intervals
-sites = gb.Loci.make("gwas.vcf", keep=["id", "P"])         # one-base rows
-loops = gb.Pairs.make("loops.bedpe")                       # pairs of rows
+# each dataset becomes a block
+cre   = gb.Loci.make("atac.narrowPeak", keep=["name"])     # positions, with a name each
+genes = gb.Genes.make("genes.gtf")                         # a gene model
+sites = gb.Loci.make("gwas.vcf", keep=["id", "P"])         # positions again, one base each
+loops = gb.Pairs.make("loops.bedpe")                       # two positions per loop
 
-# tables become the blocks of one cell
+# blocks go into one cell
 cell = gb.Cell("LNCaP", genome="hg38")
 cell.add("cre", cre)
 cell.add("genes", genes)                                   # gene records, and one promoter each
@@ -61,18 +59,18 @@ cell.snps.having(cell.cre.having(cell.genes["KLK3"].join(cell.loops)))
 The model
 ---------
 
-A `Cell` holds named blocks of six kinds.
+A genomic block is any dataset that sits on the genome, together with whatever else it holds. A `Cell` holds named blocks, and what makes something a block is how it reaches the genome.
 
-| Kind | What it is | Add it from |
+| A block that | Is added from | `cell.blocks` says |
 |---|---|---|
-| intervals | rows on the genome | a `Loci` |
-| points | one-base rows | a `Loci` whose rows are one base long |
-| records | rows with columns and no position | a DataFrame or a dict of columns |
-| pairs | pairs of rows | a `Pairs` |
-| signal | a value along the genome | a bigWig path, read into a column by `cell.measure` |
-| contacts | a value for each pair of positions | a `.cool` or `.mcool` path, read into a column of pairs of rows by `cell.measure` |
+| sits on positions | a `Loci`, or the path of a BED, narrowPeak, bedGraph or VCF file | `loci` |
+| sits on two positions | a `Pairs`, or the path of a BEDPE file | `pairs` |
+| has no position of its own | a DataFrame, a dict of columns, or the path of a TSV or CSV file. It reaches the genome through a key | `table` |
+| is a gene model | a `Genes`, or the path of a GTF file. It gives the gene table and one promoter per gene | `table` and `loci` |
+| is of your own making | a `gb.Block(records, at=positions)`, or an object of your own class that has a `__genomeblock__` method | `table` and `loci` |
+| has a value everywhere | a bigWig path or a `.cool` / `.mcool` path. It is a handle, and `cell.measure` reads it onto the rows of other blocks | `handle` |
 
-A `Genes` gives two blocks, the gene records and one promoter window per gene. A path is read by its extension.
+A block keeps every column it came with. A table of your own with `chrom`, `start` and `end` columns becomes a block of positions through `Loci.from_frame`, and the same holds for `Pairs.from_frame`. Records that share positions, or that point into another block, become a block through `gb.Block`.
 
 Two blocks meet row by row, and the cell reads how from the blocks.
 

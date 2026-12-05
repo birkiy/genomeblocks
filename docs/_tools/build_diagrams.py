@@ -38,20 +38,20 @@ def row_label(d, y, title, sub=None, x=88):
 @fig
 def overview():
     d = Diagram("overview", 960, 602,
-                "Package map: a Cell holds tables as named blocks, reads how their rows meet and asks questions "
-                "of them with three operators; Genes and Pairs are built on Genome, Loci and Locus; whole-set work runs on one library "
-                "per family; readers turn each kind of input into a table once, and tables leave through to_* "
-                "methods and the Arrow and dataframe protocols.")
+                "Package map. A Cell holds datasets as named blocks, reads how they meet and asks questions of "
+                "them with three operators. Genes and Pairs are built on Genome, Loci and Locus. Whole-set work "
+                "runs on one library per family. Readers turn each kind of input into a table once, and tables "
+                "leave through to_* methods and the Arrow and dataframe protocols.")
     X0, X1, LX = 110, 940, 98
     # ── the Cell: blocks, how they meet, questions
     row_label(d, 52, "Cell", "questions", x=LX)
     d.rect(X0, 14, X1 - X0, 96, "bx navy")
     d.text(X0 + 16, 36, "Cell", "t", "start")
-    d.text(X0 + 56, 36, "named blocks on one genome · how their rows meet · questions over them",
+    d.text(X0 + 56, 36, "named blocks on one genome · how they meet · questions over them",
            "s", "start")
     for k, (cap, s) in enumerate((
-            ("blocks", "intervals · points (a Loci) · pairs (a Pairs) · records (columns) · signal (bigWig) · "
-                       "contacts (.cool)"),
+            ("blocks", "loci (a Loci) · pairs (a Pairs) · table (columns and a key) · "
+                       "handle (bigWig or .cool, measured onto the others)"),
             ("meet", "by overlap · through a Pairs block · on a key column · by a column of row numbers"),
             ("questions", "a & b · a - b · a @ b · where · count · sum · top · a | b · a ^ b  →  "
                        "a table · rows · collect"))):
@@ -59,14 +59,14 @@ def overview():
         d.text(X0 + 16, y, cap.upper(), "cap", "start")
         d.text(X0 + 96, y, s, "ms", "start")
     d.arrow([(525, 112), (525, 138)])
-    d.text(533, 130, "holds their tables as blocks", "lbl", "start")
-    # ── tables row
-    row_label(d, 172, "Tables", "records → rows", x=LX)
+    d.text(533, 130, "holds them as blocks", "lbl", "start")
+    # ── objects built on the core
+    row_label(d, 172, "Objects", "built on the core", x=LX)
     half = (X1 - X0 - 10) / 2
     tabs = (("Genes", "genes · transcripts · links  →  spans · tss · features",
-             "three record tables point by row into three interval tables", "navy"),
-            ("Pairs", "loops  →  rows a, b of one anchor table",
-             "each anchor interval held once", "purple"))
+             "a gene model, record tables that point by row into tables of positions", "navy"),
+            ("Pairs", "two positions per row  →  rows a, b of one anchor table",
+             "each anchor position held once", "purple"))
     for i, (t, s, s2, k) in enumerate(tabs):
         x = X0 + i * (half + 10)
         d.node(x, 140, half, 62, t, s, kind=k, sub2=s2)
@@ -85,7 +85,7 @@ def overview():
     lx = X0 + 204
     d.rect(lx, cy, 430, 100, "bx green")
     d.text(lx + 16, cy + 24, "Loci", "t", "start")
-    d.text(lx + 56, cy + 24, "each interval once · row number = the join key", "s", "start")
+    d.text(lx + 56, cy + 24, "each position once · row number = the join key", "s", "start")
     cx = lx + 16
     for w, s in ((80, "codes int32"), (86, "starts int64"), (74, "ends int64"), (86, "strands int8"),
                  (44, "cols")):
@@ -96,7 +96,7 @@ def overview():
     ux = lx + 444
     d.rect(ux, cy, X1 - ux, 100, "bx green")
     d.text((ux + X1) / 2, cy + 24, "Locus", "t")
-    d.text((ux + X1) / 2, cy + 40, "one interval", "s")
+    d.text((ux + X1) / 2, cy + 40, "one position", "s")
     d.chip(ux + 16, cy + 50, X1 - ux - 32, 22, "L[i] → LocusView", "white", "ms")
     d.text((ux + X1) / 2, cy + 88, "read-only view of row i", "s")
     # ── engines band

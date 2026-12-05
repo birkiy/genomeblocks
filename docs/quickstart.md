@@ -7,7 +7,7 @@ nav_order: 3
 # Quickstart
 {: .no_toc }
 
-One short path through `genomeblocks`. Read each dataset as a table of rows, add the tables to a `Cell` as blocks, and ask questions with three operators.
+One short path through `genomeblocks`. Read each dataset as a block, put the blocks in a `Cell`, and ask questions with three operators.
 {: .fs-5 .fw-300 }
 
 The outputs after `# ->` come from the small files that the first block writes. Swap in your own files and nothing else changes.
@@ -72,10 +72,10 @@ write_cool("hic.cool", {"chr19": 200_000}, 5_000,                               
 
 ---
 
-## 1. Datasets become rows
+## 1. Positions are a Loci
 {: .sec-green }
 
-Every reader returns a table whose row number is the key.
+A dataset that sits on positions is a `Loci`. It keeps every column it came with, and its row number is the key.
 
 ```python
 import genomeblocks as gb
@@ -130,7 +130,7 @@ See the [Loci guide]({{ '/guide/loci/' | relative_url }}).
 
 ---
 
-## 2. Records point to rows
+## 2. A gene model is a Genes
 {: .sec-green }
 
 A gene has no single position. A `Genes` keeps gene records that point by row number into tables of distinct intervals.
@@ -166,10 +166,10 @@ See the [Genes guide]({{ '/guide/genes/' | relative_url }}).
 
 ---
 
-## 3. Loops are pairs of rows
+## 3. Two positions are a Pairs
 {: .sec-purple }
 
-A `Pairs` holds each anchor once in one `Loci`. A loop is two row numbers of that table, plus its own columns.
+A `Pairs` maps two sets of positions onto each other, and loops are one case. It holds each anchor once in one `Loci`. A loop is two row numbers of that table, plus its own columns.
 
 ```python
 loops = gb.Pairs.make("loops.bedpe")
@@ -184,38 +184,38 @@ See the [Pairs guide]({{ '/guide/bedpe/' | relative_url }}).
 
 ---
 
-## 4. Tables become blocks
+## 4. Blocks go into a cell
 {: .sec-purple }
 
-A `Cell` gives each table a name. The kind of a block follows from what is added.
+A `Cell` gives each block a name, and the printed cell says how each one sits on the genome.
 
 ```python
 cell = gb.Cell("LNCaP", genome="hg38")
 
-cell.add("cre", cre)                                        # intervals
+cell.add("cre", cre)                                        # loci
 cell.add("genes", genes)                                    # gene records, and their promoters
-cell.add("snps", sites, key="id")                           # points
-cell.add("cpgs", cpgs)                                      # points
+cell.add("snps", sites, key="id")                           # loci of one base each
+cell.add("cpgs", cpgs)                                      # loci
 cell.add("loops", loops)                                    # pairs
-cell.add("expression", "expression.tsv", key="gene_name")   # records, read from the file
-cell.add("h3k27ac", "h3k27ac.bw")                           # signal
-cell.add("hic", "hic.cool")                                 # contacts
+cell.add("expression", "expression.tsv", key="gene_name")   # a table, read from the file
+cell.add("h3k27ac", "h3k27ac.bw")                           # a handle on a bigWig
+cell.add("hic", "hic.cool")                                 # a handle on a contact matrix
 
 cell
 # -> Cell 'LNCaP' (hg38): 9 blocks, 1 declared relation
-# ->   cre            intervals  6 rows
-# ->   genes          records    3 rows  key=gene_name
-# ->   promoters      intervals  3 rows
-# ->   snps           points     4 rows  key=id
-# ->   cpgs           points     3 rows
+# ->   cre            loci       6 rows
+# ->   genes          table      3 rows  key=gene_name
+# ->   promoters      loci       3 rows
+# ->   snps           loci       4 rows  key=id
+# ->   cpgs           loci       3 rows
 # ->   loops          pairs      4 rows
-# ->   expression     records    3 rows  key=gene_name
-# ->   h3k27ac        signal     1 file(s)
-# ->   hic            contacts   hic.cool
+# ->   expression     table      3 rows  key=gene_name
+# ->   h3k27ac        handle     signal, 1 file(s)
+# ->   hic            handle     contacts, hic.cool
 # ->   genes -- promoters  by promoter
 ```
 
-A `Genes` gives two blocks. `genes` holds the gene records with `gene_name` as the key, and `promoters` holds one window per gene, 1 kb on each side of its start. Expression has no position, so it is a table of records. Its path is read by the extension. The `key` names the column that `cell.genes["KLK3"]` looks a value up in, and the column that other tables meet this one by. A signal block and a contacts block have no rows. They are measured onto the rows of other blocks.
+A `Genes` gives two blocks. `genes` holds the gene records with `gene_name` as the key, and `promoters` holds one window per gene, 1 kb on each side of its start. Expression has no position of its own, so it is a table. It reaches the genome through its key, `gene_name`, which the gene records hold. Its path is read by the extension. The `key` names the column that `cell.genes["KLK3"]` looks a value up in, and the column that other tables meet this one by. A bigWig and a contact matrix are handles. They have no rows, and `cell.measure` reads them onto the rows of other blocks.
 
 ---
 
@@ -224,7 +224,7 @@ A `Genes` gives two blocks. `genes` holds the gene records with `gene_name` as t
 
 Nothing has to be declared. Two blocks with positions meet by overlap. A table with a key meets a table that holds that column, so `expression` meets `genes` on `gene_name`. A gene record stands at its promoter. A pairs block joins the rows at its two ends, and it is named where it is used, as in `cell.cre @ cell.loops @ cell.promoters`.
 
-Signal and contacts become columns.
+`cell.measure` reads the two handles into columns.
 
 ```python
 cell.measure("cre", "h3k27ac", stat="mean")                          # a column of cre
@@ -408,9 +408,9 @@ See [Interoperability]({{ '/interoperability/' | relative_url }}).
 
 | Page | What it covers |
 |---|---|
-| [Concepts]({{ '/concepts/' | relative_url }}) | The row rule, blocks and the three operators |
+| [Concepts]({{ '/concepts/' | relative_url }}) | Genomic blocks, how they are stored, and the three operators |
 | [Cell guide]({{ '/guide/cell/' | relative_url }}) | Every operator with its rules |
-| [Loci guide]({{ '/guide/loci/' | relative_url }}) | Interval tables and their algebra |
+| [Loci guide]({{ '/guide/loci/' | relative_url }}) | Positions on the genome and their algebra |
 | [Genes guide]({{ '/guide/genes/' | relative_url }}) | Gene records, promoters and isoform selection |
-| [Pairs guide]({{ '/guide/bedpe/' | relative_url }}) | Loops as pairs of rows |
+| [Pairs guide]({{ '/guide/bedpe/' | relative_url }}) | Links between two sets of loci, such as loops |
 | [API Reference]({{ '/api/' | relative_url }}) | Full signatures |

@@ -266,10 +266,11 @@ pl.DataFrame(P).shape                           # the Arrow protocol
 ```
 
 {: .note }
-A [`Cell`]({{ '/api/cell/' | relative_url }}) takes a `Pairs` as a pairs
-block (`cell["loops"] = P`), not a path. `cell.relate(a, b, by="loops")`
-relates a row of interval block `a` to a row of interval block `b` when one
-end of a loop overlaps each. The edge carries the numeric loop columns,
-summed over the loops that join the two rows, their number in `n` and the
-distance `d` between the midpoints of the two rows. `cell.measure` reads a
-contact matrix onto those edges, or onto the loops of the pairs block.
+A [`Cell`]({{ '/api/cell/' | relative_url }}) takes a `Pairs`, or the path
+of a BEDPE file, as a pairs block (`cell.add("loops", P)`).
+`a @ cell.loops @ b` joins a row of loci block `a` to a row of loci block `b`
+when one end of a loop overlaps each. Each pair of rows carries the numeric
+loop columns, summed over the loops that join the two rows, their number in
+`n` and the distance `d` between the midpoints of the two rows.
+`cell.measure` reads a contact matrix onto those pairs of rows, or onto the
+loops of the pairs block.

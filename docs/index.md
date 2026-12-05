@@ -2,7 +2,7 @@
 title: Home
 layout: default
 nav_order: 1
-description: "A relational model for regulatory genomic data. Datasets are blocks of rows, and a question is an expression of three operators over them."
+description: "A relational model for regulatory genomic data. Any dataset that sits on the genome is a block, and three operators ask questions across blocks."
 permalink: /
 ---
 
@@ -20,9 +20,7 @@ permalink: /
 A relational model for regulatory genomic data
 {: .fs-6 .fw-300 }
 
-Almost every regulatory genomics dataset is a projection onto the genome. Peaks, signals, motifs, and variants land on the linear sequence in 1D. Loops and contact maps land on pairs of positions in 3D. Gene records and expression have no position of their own and reach the genome through a start site. A real question crosses several of these projections, and underneath the formats it always has the same shape. It selects some elements, follows how they relate to elements of another dataset, and counts what it finds. Yet each dataset arrives in its own format with its own tool, package, and table. As a result, this shared genomic shape is buried in hand-written joins on names and coordinate strings, rewritten for every analysis.
-
-Genomeblocks makes that shape the interface. It first abstracts the data into one row-based model. Each distinct interval is a row in a table along the linear genome, and its row number is its key. A 1D dataset is a set of rows or a matrix on those rows. A 3D dataset is a set of row pairs. Anything without a position is a record that points to a row. Every object in the library follows this rule, so a join is array indexing, and a new analysis is a few array operations instead of a pipeline of files. It then abstracts the analysis. Datasets become blocks. Blocks meet by overlap, by a shared key, or through loops, and any other relation is declared once. Any question is then an expression over blocks, written with three operators that keep the rows that meet another block, drop them, or join the two, with filters and aggregates beside them. The operators see only rows and relations, so the same expression works whatever assay sits behind a block.
+genomeblocks puts the datasets of regulatory genomics into one algebra. A genomic block is any dataset that sits on the genome, together with whatever else it holds. A Loci is a set of positions, a Pairs maps two sets of positions onto each other, and a Genes is a gene model. A table without positions is a block too, and it reaches the genome through a key. Blocks that are put in one Cell work together. Three operators keep the rows that meet another block, drop them, or join the two, and every column a block carries can filter the answer or be summed over it.
 
 [Quickstart →]({{ '/quickstart/' | relative_url }}){: .btn .btn-primary .fs-5 .mb-4 .mb-md-0 .mr-2 }
 [View on GitHub](https://github.com/birkiy/genomeblocks){: .btn .fs-5 .mb-4 .mb-md-0 }
@@ -37,13 +35,13 @@ Which GWAS variants sit in a regulatory element that loops to the promoter of KL
 ```python
 import genomeblocks as gb
 
-# datasets become tables of rows
-cre   = gb.Loci.make("atac.narrowPeak", keep=["name"])     # intervals
-genes = gb.Genes.make("genes.gtf")                         # gene records that point to intervals
-sites = gb.Loci.make("gwas.vcf", keep=["id", "P"])         # one-base rows
-loops = gb.Pairs.make("loops.bedpe")                       # pairs of rows
+# each dataset becomes a block
+cre   = gb.Loci.make("atac.narrowPeak", keep=["name"])     # positions, with a name each
+genes = gb.Genes.make("genes.gtf")                         # a gene model
+sites = gb.Loci.make("gwas.vcf", keep=["id", "P"])         # positions again, one base each
+loops = gb.Pairs.make("loops.bedpe")                       # two positions per loop
 
-# tables become the blocks of one cell
+# blocks go into one cell
 cell = gb.Cell("LNCaP", genome="hg38")
 cell.add("cre", cre)
 cell.add("genes", genes)                                   # gene records, and one promoter each
@@ -81,15 +79,15 @@ cell.snps.having(cell.cre.having(cell.genes["KLK3"].join(cell.loops)))
 <div class="gb-stage-rail">
   <div class="gb-stage green">
     <span class="gb-stage-num">1</span>
-    <span><strong>Rows.</strong> Each dataset becomes a table whose row number is the key.</span>
+    <span><strong>Blocks.</strong> Each dataset becomes a block. It sits on the genome and keeps whatever else it holds.</span>
   </div>
   <div class="gb-stage purple">
     <span class="gb-stage-num">2</span>
-    <span><strong>Blocks.</strong> Tables get names in a <code>Cell</code>, and the cell reads how their rows meet.</span>
+    <span><strong>Cell.</strong> Blocks get names in a <code>Cell</code>, and the cell reads how they meet.</span>
   </div>
   <div class="gb-stage navy">
     <span class="gb-stage-num">3</span>
-    <span><strong>Questions.</strong> A question is an expression of three operators, <code>&amp;</code>, <code>-</code> and <code>@</code>.</span>
+    <span><strong>Algebra.</strong> A question is an expression of three operators, <code>&amp;</code>, <code>-</code> and <code>@</code>.</span>
   </div>
 </div>
 
@@ -98,32 +96,34 @@ cell.snps.having(cell.cre.having(cell.genes["KLK3"].join(cell.loops)))
 ## The model
 {: .sec-navy }
 
-### Rows
+### Genomic blocks
 {: .no_toc }
 
-| Object | Rows | What it holds | Guide |
+A genomic block is any dataset that sits on the genome, together with whatever else it holds. Three objects cover the ways a dataset can sit there.
+
+| Object | Sits on the genome as | Carries | Guide |
 |---|---|---|---|
-| `Loci` | one distinct interval | chromosome, start, end and strand as numpy columns, plus any named column. The row number is the key | [Loci]({{ '/guide/loci/' | relative_url }}) |
-| `Pairs` | one pair of intervals | two row pointers `a` and `b` into one `Loci` of anchors, plus columns such as `score` | [Pairs]({{ '/guide/bedpe/' | relative_url }}) |
-| `Genes` | one gene record | gene, transcript and feature records that point by row into three `Loci` (`spans`, `tss`, `features`) | [Genes]({{ '/guide/genes/' | relative_url }}) |
-| `Genome` | one chromosome | names, integer codes and sizes that the tables of one analysis share | [Concepts]({{ '/concepts/' | relative_url }}) |
-| `Locus` | none | one interval, written `chr1:1,000-2,000` | [Locus API]({{ '/api/locus/' | relative_url }}) |
+| `Loci` | positions, one base or many | any column, such as a name, a score or a p-value | [Loci]({{ '/guide/loci/' | relative_url }}) |
+| `Pairs` | two positions | any column, such as a loop score or an effect size. It maps two sets of loci onto each other, so loops are one case and a link from a variant to a gene is another | [Pairs]({{ '/guide/bedpe/' | relative_url }}) |
+| `Genes` | start sites, gene bodies and exons | gene and transcript records | [Genes]({{ '/guide/genes/' | relative_url }}) |
 
-### Blocks
+Two more objects support them. A `Genome` holds the chromosome names and sizes that positions are written in, and a `Locus` is one position, written `chr1:1,000-2,000`.
+
+### Anything can be a block
 {: .no_toc }
 
-A `Cell` holds named blocks of six kinds.
+A `Cell` holds named blocks. What makes something a block is how it reaches the genome.
 
-| Kind | What it is | Add it from |
+| A block that | Is added from | `cell.blocks` says |
 |---|---|---|
-| intervals | rows on the genome | a `Loci` |
-| points | one-base rows | a `Loci` whose rows are one base long |
-| records | rows with columns and no position | a DataFrame or a dict of columns |
-| pairs | pairs of rows | a `Pairs` |
-| signal | a value along the genome | a bigWig path, read into a column by `cell.measure` |
-| contacts | a value for each pair of positions | a `.cool` or `.mcool` path, read into a column of pairs of rows by `cell.measure` |
+| sits on positions | a `Loci`, or the path of a BED, narrowPeak, bedGraph or VCF file | `loci` |
+| sits on two positions | a `Pairs`, or the path of a BEDPE file | `pairs` |
+| has no position of its own | a DataFrame, a dict of columns, or the path of a TSV or CSV file. It reaches the genome through a key | `table` |
+| is a gene model | a `Genes`, or the path of a GTF file. It gives the gene table and one promoter per gene | `table` and `loci` |
+| is of your own making | a `gb.Block(records, at=positions)`, or an object of your own class that has a `__genomeblock__` method. The records stand at their positions, as gene records stand at their promoter | `table` and `loci` |
+| has a value everywhere | a bigWig path or a `.cool` / `.mcool` path. It is a handle, and `cell.measure` reads it onto the rows of other blocks | `handle` |
 
-A `Genes` gives two blocks, the gene records and one promoter window per gene. A path is read by its extension.
+A block keeps every column it came with. A table of your own with `chrom`, `start` and `end` columns becomes a block of positions through `Loci.from_frame`, and the same holds for `Pairs.from_frame`. Records that share positions, or that point into another block, become a block through `gb.Block`. [A block of your own]({{ '/guide/cell/' | relative_url }}#a-block-of-your-own) shows how.
 
 ### How blocks meet
 {: .no_toc }
@@ -166,8 +166,8 @@ The answer of `&`, `-`, `|` and `^` is always rows of the block on the left. Eac
 | `Pairs.make` reads BEDPE | `to_bedpe(path)`, `save(path)` |
 | `Genes.make` reads GTF and GFF3, `Genes.make_ucsc` reads genePred tables | `to_gtf(path)`, `to_bed12(path)`, `save(path)` |
 | `Loci.from_frame` and `Pairs.from_frame` take pandas, polars and Arrow tables. `Loci` also reads bioframe, PyRanges, pybedtools and AnnData objects | `to_pandas()`, `to_polars()`, `to_arrow()` |
-| a bigWig path added as a signal block | a column of an interval block, through `cell.measure` |
-| a `.cool` or `.mcool` path added as a contacts block | a column of the pairs of rows that a pairs block joins, or of the pairs block, through `cell.measure` |
+| a bigWig path added as a handle | a column of a loci block, through `cell.measure` |
+| a `.cool` or `.mcool` path added as a handle | a column of the pairs of rows that a pairs block joins, or of the pairs block, through `cell.measure` |
 
 Where two sets of chromosome names meet, names in another style (`chr1` against `1`) raise `ValueError` naming `Loci.rename_chroms`. See [Interoperability]({{ '/interoperability/' | relative_url }}).
 
@@ -182,9 +182,9 @@ Where two sets of chromosome names meet, names in another style (`chr1` against 
 | [Quickstart]({{ '/quickstart/' | relative_url }}) | One short path end to end on small files, with the outputs. |
 | [Concepts]({{ '/concepts/' | relative_url }}) | The model, the rules every call follows, and how each table works inside. |
 | [User Guide → Cell]({{ '/guide/cell/' | relative_url }}) | Blocks, the three operators, how blocks meet, aggregates and routes, in depth. |
-| [User Guide → Loci]({{ '/guide/loci/' | relative_url }}) | Interval tables and their algebra. |
+| [User Guide → Loci]({{ '/guide/loci/' | relative_url }}) | Positions on the genome and their algebra. |
 | [User Guide → Genes]({{ '/guide/genes/' | relative_url }}) | Gene records, promoters and isoform selection. |
-| [User Guide → Pairs]({{ '/guide/bedpe/' | relative_url }}) | Loops as pairs of rows. |
+| [User Guide → Pairs]({{ '/guide/bedpe/' | relative_url }}) | Links between two sets of loci, such as loops. |
 | [API Reference]({{ '/api/' | relative_url }}) | Full signatures. |
 | [Benchmarks]({{ '/benchmarks/' | relative_url }}) | Timings against other tools. |
 | [Advanced → Interoperability]({{ '/interoperability/' | relative_url }}) | Every constructor and every `to_*` exit, with round trips. |
