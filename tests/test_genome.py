@@ -188,7 +188,7 @@ def test_from_sizes_series_genome_and_chromsizes_object():
 
 
 def test_from_sizes_cooler(tmp_path):
-    import cooler
+    cooler = pytest.importorskip("cooler")                 # not a requirement: contact files are read with h5py
     import pandas as pd
     bins = pd.DataFrame({"chrom": ["chr2", "chr2", "chr1"], "start": [0, 500, 0], "end": [500, 1000, 300]})
     pixels = pd.DataFrame({"bin1_id": [0], "bin2_id": [1], "count": [1]})
