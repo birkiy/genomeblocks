@@ -123,15 +123,16 @@ def test_init_repeated_loop_raises_naming_loop_and_fix():
 
 
 def test_init_repeated_loop_count_is_rows_repeating_an_earlier_loop():
-    # loop (0, 1) on three rows (2 repeats), loop (2, 3) on four rows (3 repeats), (1, 0) once
+    # loop (0, 1) on three rows (2 repeats), loop (2, 3) on four rows (3 repeats), and (1, 0) repeats (0, 1)
     with pytest.raises(ValueError) as e:
         Pairs(anchors4(), [0, 0, 0, 2, 2, 2, 2, 1], [1, 1, 1, 3, 3, 3, 3, 0])
-    assert re.search(r"\b5\b", str(e.value))
+    assert re.search(r"\b6\b", str(e.value))
 
 
-def test_init_loop_is_ordered_both_orientations_are_two_loops():
-    P = Pairs(anchors4(), [0, 1], [1, 0])
-    assert loops(P) == [("chr1:100-200(.)", "chr1:500-600(+)"), ("chr1:500-600(+)", "chr1:100-200(.)")]
+def test_init_a_loop_has_no_direction_but_keeps_the_order_it_was_given():
+    with pytest.raises(ValueError, match="1 loop\\(s\\) repeat an earlier loop; the first is row 1"):
+        Pairs(anchors4(), [0, 1], [1, 0])
+    assert loops(Pairs(anchors4(), [1], [0])) == [("chr1:500-600(+)", "chr1:100-200(.)")]
 
 
 def test_init_requires_a_loci():
@@ -331,7 +332,7 @@ def test_make_extra_columns_and_unknown_strand_symbols(tmp_path):
 DUP_ROWS = [("chr1", 0, 10, "chr1", 100, 110, "d1", 1, "+", "+"),
             ("chr1", 0, 10, "chr2", 0, 10, "d2", 2, "+", "+"),
             ("chr1", 0, 10, "chr1", 100, 110, "d3", 9, "+", "+"),       # repeats d1
-            ("chr1", 100, 110, "chr1", 0, 10, "d4", 4, "+", "+"),       # d1 the other way round
+            ("chr1", 100, 110, "chr1", 0, 10, "d4", 4, "+", "+"),       # repeats d1, the other way round
             ("chr1", 0, 10, "chr1", 100, 110, "d5", 5, "-", "+"),       # d1 with another strand
             ("chr1", 0, 10, "chr2", 0, 10, "d6", 6, "+", "+")]          # repeats d2
 
@@ -349,16 +350,16 @@ def test_make_repeated_loop_count_is_rows_repeating_an_earlier_loop(tmp_path):
     path = write(tmp_path, "rep.bedpe", bedpe(*rows, ("chr1", 100, 110, "chr1", 0, 10)))
     with pytest.raises(ValueError) as e:
         Pairs.make(path)
-    # 2 + 3 rows repeat an earlier loop; the reversed last row is a loop of its own
-    assert re.search(r"\b5\b", str(e.value).replace(path, ""))
+    # 2 + 3 rows repeat an earlier loop, and so does the reversed last row: a loop has no direction
+    assert re.search(r"\b6\b", str(e.value).replace(path, ""))
 
 
 def test_make_on_duplicate_first_keeps_first_row_of_each_loop(tmp_path):
     P = Pairs.make(write(tmp_path, "dup.bedpe", bedpe(*DUP_ROWS)), on_duplicate="first")
-    assert P.cols["name"].tolist() == ["d1", "d2", "d4", "d5"]
-    assert P.cols["score"].tolist() == [1.0, 2.0, 4.0, 5.0]
+    assert P.cols["name"].tolist() == ["d1", "d2", "d5"]
+    assert P.cols["score"].tolist() == [1.0, 2.0, 5.0]
     assert loops(P) == [("chr1:0-10(+)", "chr1:100-110(+)"), ("chr1:0-10(+)", "chr2:0-10(+)"),
-                        ("chr1:100-110(+)", "chr1:0-10(+)"), ("chr1:0-10(-)", "chr1:100-110(+)")]
+                        ("chr1:0-10(-)", "chr1:100-110(+)")]
 
 
 def test_make_unknown_on_duplicate_raises(bedpe_path):
@@ -423,12 +424,12 @@ def test_from_frame_reads_polars_and_arrow_frames():
 
 
 def test_from_frame_falls_back_to_first_six_columns():
-    df = pd.DataFrame([[1, 100, 200, 2, 300, 400, "z"], [2, 300, 400, 1, 100, 200, "w"]],
+    df = pd.DataFrame([[1, 100, 200, 2, 300, 400, "z"], [2, 300, 400, 1, 500, 600, "w"]],
                       columns=["c", "s", "e", "c2", "s2", "e2", "lab"])
     P = Pairs.from_frame(df)
     # chromosomes go through str; no strand columns: every anchor is "."
-    assert uids(P.anchors) == ["1:100-200(.)", "2:300-400(.)"]
-    assert P.a.tolist() == [0, 1] and P.b.tolist() == [1, 0]
+    assert uids(P.anchors) == ["1:100-200(.)", "1:500-600(.)", "2:300-400(.)"]
+    assert P.a.tolist() == [0, 2] and P.b.tolist() == [2, 1]
     assert list(P.cols) == ["lab"] and P.cols["lab"].tolist() == ["z", "w"]
     assert P.anchors.starts.dtype == np.int64
 

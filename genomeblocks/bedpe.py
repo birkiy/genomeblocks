@@ -47,11 +47,13 @@ def _anchors_of(genome: Genome, codes, starts, ends, strands):
 
 
 def _repeats(a: np.ndarray, b: np.ndarray) -> np.ndarray:
-    """Rows that repeat an earlier loop ``(a[i], b[i])``, ascending: one (stable) lexsort over (a, b)."""
+    """Rows that repeat an earlier loop, ascending: one (stable) lexsort over the two anchors,
+    lower row first. A loop has no direction, so ``(b, a)`` repeats ``(a, b)``."""
     if len(a) < 2:
         return np.zeros(0, np.int64)
-    order = np.lexsort((b, a))
-    sa, sb = a[order], b[order]
+    lo, hi = np.minimum(a, b), np.maximum(a, b)
+    order = np.lexsort((hi, lo))
+    sa, sb = lo[order], hi[order]
     same = (sa[1:] == sa[:-1]) & (sb[1:] == sb[:-1])
     return np.sort(order[1:][same])
 
@@ -182,8 +184,8 @@ class Pairs(TableMixin):
 
         Leading blank, ``#``, ``track``, ``browser`` and column-name lines are skipped; an empty file
         gives an empty Pairs. Non-integer coordinates are truncated (``meta["truncated"]`` holds the
-        count, and one ``UserWarning`` says it unless ``verbose=False``). A repeated loop raises, or
-        with ``on_duplicate="first"`` only its first row is kept."""
+        count, and one ``UserWarning`` says it unless ``verbose=False``). A repeated loop (the same
+        two anchors, in either order) raises, or with ``on_duplicate="first"`` only its first row is kept."""
         _check_on_duplicate(on_duplicate)
         g = genome if genome is not None else Genome()
         skip, first = _first_data_line(filename, None, is_header=_names_line, eol="\r\n")

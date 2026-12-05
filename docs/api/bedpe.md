@@ -109,9 +109,10 @@ coordinate that is not a number, raises `ValueError` naming the file and the
 BEDPE column.
 
 `on_duplicate` decides what happens to a loop (both anchors, strands
-included) that repeats an earlier row: `"raise"` (the default) raises
-`ValueError` with the number of repeated rows, the first repeat and the fix;
-`"first"` keeps the first row of each loop.
+included) that repeats an earlier row. A loop has no direction, so a row
+from `v` to `u` repeats an earlier row from `u` to `v`. `"raise"` (the default)
+raises `ValueError` with the number of repeated rows, the first repeat and the
+fix; `"first"` keeps the first row of each loop.
 
 ```python
 Pairs.make("loops.bedpe", min_score=2, max_distance=5000)

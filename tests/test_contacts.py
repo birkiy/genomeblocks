@@ -103,7 +103,7 @@ def cell(cool):
                                + [("chr2", int(s) // 2, int(s) // 2 + 60) for s in starts[45:]]).sort()
     mid, chrom = cre.centers, cre.chroms
     rows = set()
-    for i, j in rng.integers(0, len(cre), (150, 2)):
+    for i, j in np.sort(rng.integers(0, len(cre), (150, 2)), axis=1):    # a loop has no direction: one order
         if i != j:
             rows.add((chrom[i], int(mid[i]) // 1000 * 1000, int(mid[i]) // 1000 * 1000 + 1000,
                       chrom[j], int(mid[j]) // 1000 * 1000, int(mid[j]) // 1000 * 1000 + 1000))

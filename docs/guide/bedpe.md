@@ -93,7 +93,7 @@ P
 | `min_score` | `None` | drop loops with `score` below this (needs a score column) |
 | `max_distance` | `None` | drop cis loops whose anchor midpoints are farther apart, and every trans loop, whose distance is `inf` |
 | `genome` | `None` | a `Genome` to share with other tables |
-| `on_duplicate` | `"raise"` | a loop that repeats an earlier row raises `ValueError`; `"first"` keeps the first row of each loop |
+| `on_duplicate` | `"raise"` | a loop that repeats an earlier row, in either order of its two anchors, raises `ValueError`; `"first"` keeps the first row of each loop |
 
 The six anchor columns are required (fewer raises); `name`, `score`,
 `strand1`, `strand2` are read when present; columns beyond 10 are kept as

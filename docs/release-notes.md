@@ -50,7 +50,7 @@ pip install "genomeblocks<3"       # stay on 2.0.1
 - **`Loci.make` reads VCF.** For `.vcf` files, gzip and bgzip too, each record is the one base at POS, whatever the length of REF. `keep=` names `id`, `ref`, `alt`, `qual`, `filter` and INFO keys as the file spells them, and INFO keys are typed by the header. FORMAT and the sample columns are not read.
 - `Loci.count_overlaps`, `Loci.coverage`, `Loci.subtract`, `Loci.complement` and `Loci.rename_chroms`. Every `Loci` constructor takes `on_duplicate=`.
 - `Genes.take`, `Genes.overlaps`, `Genes.promoters`, `Genes.promoter_signal` and `Genes.nearest`. Gene keys resolve without case or version, as in `G["tp53"]` and `G["ENSG00000141510.5"]`.
-- `Pairs.overlaps` and `Pairs.bin_size`.
+- `Pairs.overlaps` and `Pairs.bin_size`. A loop has no direction: a row from `v` to `u` repeats an earlier row from `u` to `v`, and `on_duplicate=` decides what happens to it, so a file that lists a loop both ways no longer gives its pair of rows the weight twice.
 - `gb.__all__` lists the whole public surface, which is `Cell`, `Chain`, `Genes`, `Genome`, `Loci`, `Locus`, `Pairs` and `read_fasta`.
 
 ### Removed

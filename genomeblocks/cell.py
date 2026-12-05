@@ -1687,7 +1687,10 @@ class Chain(FrameTable):
             if col not in (0, 1):
                 raise ValueError(f"sum(axis) of a join is sum(1), per row of the block it starts from, or sum(0), "
                                  f"per row of the block it ends on; got {col}")
-            return np.asarray(self.matrix().sum(axis=int(col))).ravel()
+            m = self.matrix()
+            if col == 0:
+                m = m.T.tocsr()                              # rows of the transpose: a symmetric join gives
+            return np.asarray(m.sum(axis=1)).ravel()         # sum(0) equal to sum(1), bit for bit
         if col is None:
             col = self._weight
             if col is None:
@@ -1710,8 +1713,9 @@ class Chain(FrameTable):
         touch = sp.csr_matrix((np.ones(len(edge), np.int64), (side, edge)),
                               shape=(len(res.alive[at]), r.n_edges))
         reach = (self._compose(p, at) @ touch).tocsr()
-        reach.data[:] = 1                                    # an edge counts once per row of `by`
-        return self._aggregated(p, name, reach @ np.nan_to_num(np.asarray(r.cols[column], float)))
+        reach.sort_indices()                                 # edges in order, each once per row of `by`
+        reach.data = np.nan_to_num(np.asarray(r.cols[column], float))[reach.indices]
+        return self._aggregated(p, name, np.asarray(reach.sum(axis=1)).ravel())   # as matrix().sum(1) adds them
 
     def _sum_of(self, expr: str, p: int, name: Optional[str]) -> "Chain":
         """``sum`` of an expression: one value per distinct route through the blocks it names."""

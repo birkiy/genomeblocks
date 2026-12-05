@@ -118,3 +118,106 @@ def test_a_weighted_join_shows_its_weight_and_an_open_one_takes_a_pair_filter(ce
         (sites @ cell.loops).where("start > 600")
     with pytest.raises(AttributeError, match="Only a column of a pairs block weighs a join, as cell.loops.score"):
         cell.promoters.start
+
+
+# ── how @ counts loops: each loop once for a pair of rows ──────────────────
+
+def _oracle(X, Y, P, w, same):
+    """M[x, y] = sum of w over the loops with one end on x and the other on y, each loop once;
+    the diagonal is empty when X and Y are one block. Written out loop by loop."""
+    A = P.anchors
+
+    def meets(L):                                            # (rows, anchors): the row overlaps the anchor
+        return ((L.chroms[:, None] == A.chroms[None, :]) & (L.starts[:, None] < A.ends[None, :])
+                & (A.starts[None, :] < L.ends[:, None]))
+    mx, my = meets(X), meets(Y)
+    M = np.zeros((len(X), len(Y)))
+    for k, (a, b) in enumerate(zip(P.a, P.b)):
+        joins = np.outer(mx[:, a], my[:, b]) | np.outer(mx[:, b], my[:, a])
+        if same:
+            np.fill_diagonal(joins, False)
+        M[joins] += w[k]
+    return M
+
+
+def _random_cell(seed):
+    """Rows of two blocks and loops among them: long and short loops, loops whose two ends are one
+    interval, and loops whose two ends lie under one row."""
+    rng = np.random.default_rng(seed)
+
+    def loci(n, lo, hi):
+        s = rng.integers(0, 20_000, n)
+        return gb.Loci.from_frame(frame([("chr1", int(a), int(a + w)) for a, w in zip(s, rng.integers(lo, hi, n))]),
+                                  on_duplicate="first")
+    s1, s2 = rng.integers(0, 20_000, 120), rng.integers(0, 20_000, 120)
+    rows = [("chr1", int(a), int(a) + 100, "chr1", int(b), int(b) + 100) for a, b in zip(s1, s2)]
+    rows += [("chr1", int(a), int(a) + 40, "chr1", int(a) + 40, int(a) + 80) for a in rng.integers(0, 20_000, 30)]
+    rows += [("chr1", int(a), int(a) + 60, "chr1", int(a), int(a) + 60) for a in rng.integers(0, 20_000, 10)]
+    loops = frame(rows, ("chrom1", "start1", "end1", "chrom2", "start2", "end2"))
+    loops["w"] = rng.uniform(0.1, 10.0, len(loops))
+    c = gb.Cell("random")
+    c.add("x", loci(40, 50, 2_000))
+    c.add("y", loci(30, 50, 2_000))
+    c.add("loops", gb.Pairs.from_frame(loops, on_duplicate="first"))
+    return c
+
+
+def test_a_short_loop_under_two_wide_rows_counts_once():
+    c = gb.Cell("short")
+    c.add("wide", gb.Loci.from_frame(frame([("chr1", 0, 1_000), ("chr1", 100, 900)])))
+    c.add("other", gb.Loci.from_frame(frame([("chr1", 50, 950)])))
+    c.add("loops", gb.Pairs.from_frame(frame([("chr1", 200, 300, "chr1", 400, 500, 2.5)],
+                                             ("chrom1", "start1", "end1", "chrom2", "start2", "end2", "w"))))
+    assert np.array_equal((c.wide @ c.loops.w @ c.other).matrix().toarray(), [[2.5], [2.5]])
+    assert np.array_equal((c.wide @ c.loops.w @ c.wide).matrix().toarray(), [[0, 2.5], [2.5, 0]])
+    assert c.edges("wide", "other", "loops")["n"].tolist() == [1, 1]
+
+
+def test_a_loop_whose_two_ends_are_one_interval_counts_once():
+    c = gb.Cell("self")
+    c.add("a", gb.Loci.from_frame(frame([("chr1", 0, 150), ("chr1", 120, 300)])))
+    c.add("b", gb.Loci.from_frame(frame([("chr1", 180, 400)])))
+    P = gb.Pairs.from_frame(frame([("chr1", 100, 200, "chr1", 100, 200, 7.0)],
+                                  ("chrom1", "start1", "end1", "chrom2", "start2", "end2", "w")))
+    assert len(P.anchors) == 1 and P.a.tolist() == P.b.tolist() == [0]
+    c.add("loops", P)
+    assert np.array_equal((c.a @ c.loops.w @ c.b).matrix().toarray(), [[7.0], [7.0]])
+    assert np.array_equal((c.a @ c.loops.w @ c.a).matrix().toarray(), [[0, 7.0], [7.0, 0]])   # no row with itself
+
+
+def test_one_block_on_both_sides_is_symmetric_with_an_empty_diagonal():
+    c = _random_cell(1)
+    m = (c.x @ c.loops.w @ c.x).matrix().toarray()
+    assert not m.diagonal().any() and np.array_equal(m, m.T)
+    np.testing.assert_allclose(m, _oracle(c.data("x"), c.data("x"), c.data("loops"), c.data("loops")["w"], True),
+                               rtol=1e-12)
+    j = c.x @ c.loops.w @ c.x
+    assert np.array_equal(j.sum(1), j.sum(0))
+
+
+def test_a_loop_given_in_both_orders_is_one_loop(tmp_path):
+    path = tmp_path / "both.bedpe"
+    path.write_text("chr1\t100\t200\tchr1\t5000\t5100\tl1\t3\nchr1\t5000\t5100\tchr1\t100\t200\tl1r\t5\n")
+    with pytest.raises(ValueError, match="1 loop\\(s\\) repeat an earlier loop; the first is row 1"):
+        gb.Pairs.make(str(path))
+    c = gb.Cell("both")
+    c.add("a", gb.Loci.from_frame(frame([("chr1", 150, 160)])))
+    c.add("b", gb.Loci.from_frame(frame([("chr1", 5050, 5060)])))
+    c.add("loops", gb.Pairs.make(str(path), on_duplicate="first"))
+    assert np.array_equal((c.a @ c.loops.score @ c.b).matrix().toarray(), [[3.0]])     # the first row, not 3 + 5
+    assert c.edges("a", "b", "loops")["n"].tolist() == [1]
+
+
+def test_the_sum_is_the_product_loop_by_loop_and_the_same_bits_every_time():
+    c, again = _random_cell(2), _random_cell(2)
+    P = c.data("loops")
+    m = (c.x @ c.loops.w @ c.y).matrix()
+    np.testing.assert_allclose(m.toarray(), _oracle(c.data("x"), c.data("y"), P, P["w"], False), rtol=1e-12)
+    other = (again.x @ again.loops.w @ again.y).matrix()
+    assert np.array_equal(m.indptr, other.indptr) and np.array_equal(m.indices, other.indices)
+    assert m.data.tobytes() == other.data.tobytes()
+    t = (c.x @ c.loops.w @ c.y).sum().to_pandas()
+    rowsum = np.asarray(c.matrix("x", "y", "loops", weight="w").sum(axis=1)).ravel()
+    assert t["loops_w"].to_numpy().tobytes() == rowsum[t["row"].to_numpy()].tobytes()
+    assert (again.x @ again.loops.w @ again.y).sum().to_pandas()["loops_w"].to_numpy().tobytes() == \
+        t["loops_w"].to_numpy().tobytes()
