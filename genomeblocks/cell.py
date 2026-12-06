@@ -1330,7 +1330,7 @@ class Chain(FrameTable):
             out._weight = name
             return out
         pairs = next((k for k, x in self._cell._blocks.items() if x.kind == "pairs"), "loops")
-        hint = (f"; the column {name!r} of {b.name!r} is read with where(), sum() or to_pandas(). Only a column of "
+        hint = (f"; the column {name!r} of {b.name!r} is read with column({name!r}), where() or sum(). Only a column of "
                 f"a pairs block weighs a join, as cell.{pairs}.score" if name in b.columns() else "")
         raise AttributeError(f"{type(self).__name__!r} has no attribute {name!r}{hint}")
 
@@ -1784,6 +1784,21 @@ class Chain(FrameTable):
         """Row numbers selected at block ``at`` of the route (default: the block the chain stands
         on, which for a join is the one it ends on): the rows that lie on a complete route."""
         return self._ordered(self._at(at))
+
+    def column(self, name: str, at: Optional[str] = None) -> np.ndarray:
+        """The values of a column as a new numpy array, one per row of :meth:`rows` and in its
+        order: ``cell.cre.column("h3k27ac")``. ``name`` is a column of the block, or one that
+        ``count`` or ``sum`` computed, as in ``(cell.genes @ cell.cre).count().column("count")``.
+        ``at`` names another block of the route, as in :meth:`rows`."""
+        p = self._at(at)
+        extra = self._extra[p]
+        values = extra[name] if name in extra else self._cell._block(self._pos[p].block).column(name)
+        return np.asarray(values)[self._ordered(p)]
+
+    def mask(self, at: Optional[str] = None) -> np.ndarray:
+        """The rows of :meth:`rows` as a new boolean array over every row of the block, True on
+        the rows the chain holds: ``(cell.cre & cell.snps).mask()``."""
+        return self._run().alive[self._at(at)].copy()
 
     def to_pandas(self, at: Optional[str] = None):
         """The chain as a DataFrame. Rows of a block give ``row``, the block's columns and the

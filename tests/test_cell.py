@@ -490,6 +490,27 @@ def test_a_block_on_another_named_genome_is_refused():
     gb.Cell("v")["cre"] = gb.Loci.from_records([("chr1", 1, 5)], genome=hg38)    # an unlabelled cell takes any
 
 
+def test_a_column_comes_back_as_an_array_and_a_chain_as_a_mask(cell):
+    assert cell.cre.column("h3k27ac").tolist() == [12.0, 3.0, 20.0, 15.0, 1.0]       # a column added through the cell
+    top = cell.cre.top(2, "h3k27ac")
+    assert top.rows().tolist() == [2, 3] and top.column("h3k27ac").tolist() == [20.0, 15.0]   # in the order of rows()
+    assert cell.cre.column("start").tolist() == [100, 1000, 2000, 5000, 9000]
+    counts = (cell.cre @ cell.snps).count()
+    assert counts.column("count").tolist() == [2, 0, 1, 0, 0]                          # one per row of cre
+    assert counts.where("count > 0").column("start").tolist() == [100, 2000]
+    hit = cell.cre & cell.snps
+    assert hit.mask().tolist() == [True, False, True, False, False]
+    j = cell.snps @ cell.cre
+    assert j.mask(at="snps").tolist() == [True, True, True, False] and j.column("p", at="snps").tolist() == [1e-9, 1e-3, 1e-12]
+    m = hit.mask()
+    m[:] = False                                                                    # a new array each time
+    assert hit.mask().sum() == 2
+    with pytest.raises(ValueError, match="block 'cre' has no column 'nope'"):
+        cell.cre.column("nope")
+    frame = cell.data("genes").to_pandas()
+    assert list(frame.columns) == ["gene_id", "name", "tss", "tpm"] and frame["tpm"].tolist() == [10.0, 0.5, 3.0]
+
+
 def test_chain_is_exported():
     assert gb.Chain is type(gb.Cell("t").add("a", {"x": np.arange(2)})["a"])
 

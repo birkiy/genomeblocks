@@ -85,6 +85,11 @@ class Props(dict):
         """Keys that cannot be rebound or removed (a ``frozenset``)."""
         return self._frozen
 
+    def to_pandas(self):
+        """The columns as a pandas DataFrame, in their order (a table block: ``cell.data("eqtl")``)."""
+        import pandas as pd
+        return pd.DataFrame(dict(self))
+
     def __getattr__(self, k):
         try:
             return self[k]

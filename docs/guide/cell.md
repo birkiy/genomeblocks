@@ -144,6 +144,8 @@ cell.cre.where(name="e2").rows()                              # -> array([1])   
 cell.cre.where(name=["e1", "e3"]).rows()                      # -> array([0, 4])  a list tests membership
 cell.genes["KLK3"].rows()                                     # -> array([0])     the key column
 cell.genes[["KLK3", "KLK4"]].rows()                           # -> array([0, 2])
+cell.cre.where(name=["e1", "e3"]).column("name")              # -> array(['e1', 'e3'], dtype=object)
+cell.cre.where("h3k27ac > 15 and start < 60_000").mask()      # -> array([False,  True,  True, False, False, False])
 ```
 
 A loci block also has `chrom`, `start`, `end`, `strand` and `length`. Every step returns a new value and computes its rows as it is written, so a wrong block or column name raises on the line that names it.
