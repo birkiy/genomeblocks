@@ -4,7 +4,7 @@
     h.chroms()                                     # {chrom: size}
     h.summary()                                    # header mean, max, bases covered, zoom levels
     h.stats_array(chrom, start, end, n_bins=100, stat="mean", missing=0.0)
-    h.stats_windows(chroms, starts, ends, n_bins=1, stat="mean", missing=0.0, workers=1)
+    h.stats_windows(chroms, starts, ends, n_bins=1, stat="mean", missing=0.0, workers=None)
     h.values(chrom, start, end)                    # per base, NaN where no data
     h.close()
 
@@ -46,6 +46,12 @@ def _cpus() -> int:
         n = os.cpu_count() or 1
     slurm = os.environ.get("SLURM_CPUS_PER_TASK", "")
     return min(n, int(slurm)) if slurm.isdigit() and int(slurm) > 0 else n
+
+
+def _daemonic() -> bool:
+    """This process may not start processes: a worker of a ``multiprocessing.Pool`` is daemonic."""
+    import multiprocessing
+    return bool(multiprocessing.current_process().daemon)
 
 
 def _check(n_bins, stat) -> int:
@@ -225,7 +231,8 @@ class PyBigToolsHandle:
         default) chooses: one process below 5,000 reads (a run of tiles is one read), else one
         process per 1,000 reads, up to the cpus this process may use (its scheduler affinity, and
         ``SLURM_CPUS_PER_TASK`` when set) and at most 8; one for a handle on an open pybigtools
-        reader, which reads in this process only."""
+        reader, which reads in this process only, and one inside a daemonic process (a worker of a
+        ``multiprocessing.Pool``), which may not start processes of its own."""
         n_bins = _check(n_bins, stat)
         if workers is not None:
             workers = int(workers)
@@ -234,6 +241,9 @@ class PyBigToolsHandle:
             if workers > 1 and self._path is None:
                 raise ValueError("workers > 1 reads in other processes, which open the file by its path; this "
                                  "handle reads an open pybigtools reader: pass the path, or workers=1")
+            if workers > 1 and _daemonic():
+                raise ValueError("workers > 1 reads in other processes, and this process is a daemonic worker (of a "
+                                 "multiprocessing.Pool), which may not start any: pass workers=1, or leave workers out")
         from ..genome import _factorize
         starts, ends = np.asarray(starts, np.int64), np.asarray(ends, np.int64)
         n = len(starts)
@@ -250,7 +260,7 @@ class PyBigToolsHandle:
         c, s, e = codes[rows], starts[rows], ends[rows]
         if workers is None:                                 # the reads, not the windows, are what costs
             n_reads = len(_plan(c, s, e, size[rows], n_bins, stat, _RUN)[0])
-            workers = (1 if self._path is None or n_reads < _MIN_READS
+            workers = (1 if self._path is None or n_reads < _MIN_READS or _daemonic()
                        else max(1, min(_cpus(), _AUTO, n_reads // _PER_WORKER)))
         n_tasks = 1 if workers == 1 else min(len(rows), 4 * workers)
         cap = min(_RUN, -(-len(rows) // n_tasks))

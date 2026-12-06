@@ -9,6 +9,7 @@ against a brute-force reduction of the per-base vector built here.
 """
 from __future__ import annotations
 
+import sys
 import warnings
 from pathlib import Path
 
@@ -582,6 +583,35 @@ def test_stats_windows_chooses_its_processes_from_the_read_and_the_cpus(bw2_path
         assert used == [3]
     finally:
         h.close()
+
+
+def _auto_then_three(path):
+    """In a pool worker: the automatic read of a large enough request, then workers=3."""
+    from genomeblocks.backends import bigwig
+    bigwig._MIN_READS = bigwig._PER_WORKER = 1                                 # every read is large enough
+    rows = _windows()
+    chroms, starts, ends = (np.array([r[k] for r in rows], dtype=object if k == 0 else np.int64) for k in range(3))
+    h = PyBigToolsHandle(path)
+    try:
+        auto = h.stats_windows(chroms, starts, ends)
+        same = np.array_equal(auto, h.stats_windows(chroms, starts, ends, workers=1), equal_nan=True)
+        try:
+            h.stats_windows(chroms, starts, ends, workers=3)
+            return same, None
+        except ValueError as e:
+            return same, str(e)
+    finally:
+        h.close()
+
+
+def test_stats_windows_inside_a_pool_worker_reads_in_that_worker(bw2_path):
+    """A multiprocessing.Pool worker is daemonic and may not start processes: the automatic read
+    stays in it (it raised AssertionError), and workers > 1 says why it cannot be had."""
+    import multiprocessing
+    with multiprocessing.get_context("fork" if sys.platform == "linux" else None).Pool(1) as pool:
+        same, refused = pool.apply(_auto_then_three, (bw2_path,))
+    assert same
+    assert refused is not None and "daemonic worker" in refused and "workers=1" in refused
 
 
 # ── close ─────────────────────────────────────────────────────────────────────
