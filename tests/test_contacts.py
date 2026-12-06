@@ -433,14 +433,14 @@ def test_ties_say_what_happens_to_equal_values_at_the_cut():
     values = np.r_[np.linspace(1, 2, 15), [8, 8, 8], [40, 80, 160]]
     shuffled = values[np.random.default_rng(1).permutation(len(values))]
     eights = np.flatnonzero(shuffled == 8)
-    cutoff, order = rank_cutoff(shuffled)
-    assert cutoff == 4 and order[:cutoff].tolist()[-1] == eights[0]       # split: the first 8 by row order
-    keep, order_k = rank_cutoff(shuffled, ties="keep")
+    cutoff, order = rank_cutoff(shuffled)                                  # the default keeps the group whole
+    assert cutoff == 6 and sorted(order[:cutoff]) == np.flatnonzero(shuffled >= 8).tolist()
+    split, order_s = rank_cutoff(shuffled, ties="split")
     drop, order_d = rank_cutoff(shuffled, ties="drop")
-    assert order_k.tolist() == order_d.tolist() == order.tolist()
-    assert sorted(order_k[:keep]) == np.flatnonzero(shuffled >= 8).tolist()   # every 8: a threshold
+    assert order_s.tolist() == order_d.tolist() == order.tolist()
+    assert split == 4 and order_s[:split].tolist()[-1] == eights[0]       # split: the first 8 by row order
     assert sorted(order_d[:drop]) == np.flatnonzero(shuffled > 8).tolist()    # no 8: a threshold
-    assert rank_cutoff(values, ties="keep")[0] == rank_cutoff(values, ties="split")[0] + 2
+    assert rank_cutoff(values)[0] == rank_cutoff(values, ties="keep")[0] == 6
 
 
 def test_declaring_a_relation_does_not_drop_what_was_set_on_it():

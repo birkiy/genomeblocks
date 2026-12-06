@@ -70,7 +70,7 @@ def observed_over_expected(value, distance, *, fit: bool = False):
     return (ratio, found) if fit else ratio
 
 
-def rank_cutoff(values, *, slope: float = 1.0, descending: bool = True, ties: str = "split", verbose: bool = True):
+def rank_cutoff(values, *, slope: float = 1.0, descending: bool = True, ties: str = "keep", verbose: bool = True):
     """The ROSE inflection point of a ranked curve, as ``(cutoff, order)``.
 
     ``order`` holds the positions of the positive values sorted by value (descending, or ascending
@@ -82,10 +82,11 @@ def rank_cutoff(values, *, slope: float = 1.0, descending: bool = True, ties: st
     the slope reaches ``slope``: the rule ROSE uses for super-enhancers. ``descending=False`` runs
     the same rule on the reflected values.
 
-    ``ties`` says what happens to equal values on both sides of the cut-off: ``"split"`` cuts
-    them by their order, ``"keep"`` keeps all of them and ``"drop"`` none, so that with either of
-    the two the rows kept are those beyond a value. A ``UserWarning`` says why when the curve
-    has no clear cut-off; ``verbose=False`` leaves it out."""
+    ``ties`` says what happens to equal values on both sides of the cut-off: ``"keep"`` (the
+    default) keeps all of them, so the values kept are every value at or beyond the value at the
+    cut, whatever their order; ``"drop"`` keeps none of them, the values strictly beyond it;
+    ``"split"`` cuts them by their order. A ``UserWarning`` says why when the curve has no clear
+    cut-off; ``verbose=False`` leaves it out."""
     if ties not in _TIES:
         raise ValueError(f"ties must be 'split', 'keep' or 'drop', not {ties!r}")
     if isinstance(slope, bool) or not isinstance(slope, (int, float, np.integer, np.floating)) or not slope > 0:

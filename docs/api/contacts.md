@@ -19,7 +19,7 @@ from genomeblocks.contacts import observed_over_expected, rank_cutoff
 | Name | Does |
 |---|---|
 | `observed_over_expected(value, distance, *, fit=False)` | Each value divided by the value expected at its distance. |
-| `rank_cutoff(values, *, slope=1.0, descending=True, ties="split", verbose=True)` | The ROSE inflection point of a ranked curve, as `(cutoff, order)`. |
+| `rank_cutoff(values, *, slope=1.0, descending=True, ties="keep", verbose=True)` | The ROSE inflection point of a ranked curve, as `(cutoff, order)`. |
 
 ## Table of contents
 {: .no_toc .text-delta }
@@ -83,7 +83,7 @@ In the first call the two trans edges are divided by their mean, 3.
 {: .sec-green }
 
 ```python
-rank_cutoff(values, *, slope=1.0, descending=True, ties="split", verbose=True) -> (int, ndarray)
+rank_cutoff(values, *, slope=1.0, descending=True, ties="keep", verbose=True) -> (int, ndarray)
 ```
 
 | Argument | Type, default | Meaning |
@@ -91,12 +91,12 @@ rank_cutoff(values, *, slope=1.0, descending=True, ties="split", verbose=True) -
 | `values` | array-like | The values to rank, such as a column of contact strength per row. Values of 0 or less are left out. |
 | `slope` | `float`, `1.0` | The slope of the scaled curve that marks the cut-off. A steeper slope keeps fewer values. |
 | `descending` | `bool`, `True` | Rank from the highest. `False` ranks from the lowest and runs the same rule on the reflected values. |
-| `ties` | `str`, `"split"` | What happens to equal values on both sides of the cut-off. `"split"` cuts them by their order, `"keep"` keeps all of them and `"drop"` keeps none. |
+| `ties` | `str`, `"keep"` | What happens to equal values on both sides of the cut-off. `"keep"` keeps all of them, `"drop"` keeps none and `"split"` cuts them by their order. |
 | `verbose` | `bool`, `True` | `False` leaves out the warning of a curve without a clear cut-off. |
 
 `order` holds the positions of the positive values sorted by value, equal values in their order. The first `cutoff` of them lie beyond the cut-off. The ranked curve is scaled to [0, 1] on both axes, and a curve of 50 or more points is smoothed with a uniform filter of `max(11, m // 200)` points. The cut-off is the first point where the slope reaches `slope`. With `slope=1` this is the rule ROSE uses to call super-enhancers, which that literature calls the inflection point.
 
-With `ties="split"` the values kept depend on the order of equal values, so the rows kept are not always those at or above a value. `"keep"` and `"drop"` make them so: the first `cutoff` values are then those at or above the value at the cut, or those above it.
+With the default `ties="keep"` the values kept are exactly every value at or above the value at the cut (at or below it with `descending=False`), so they do not depend on the order of equal values. `"drop"` keeps only the values strictly beyond it. With `ties="split"` the cut falls between equal values by their order, as in the first point where the slope is reached, so which of them are kept depends on the row order.
 
 A curve without a clear cut-off gives a `UserWarning` that says why, unless `verbose=False`. Fewer than 3 positive values keep every one, and a flat curve keeps none. `ties` other than the three names raises `ValueError`, and so does a `slope` that is not a positive number.
 
@@ -116,5 +116,5 @@ Three equal values at the cut:
 
 ```python
 tied = np.r_[np.linspace(1, 2, 15), [8, 8, 8], [40, 80, 160]]
-rank_cutoff(tied)[0], rank_cutoff(tied, ties="keep")[0], rank_cutoff(tied, ties="drop")[0]   # -> (4, 6, 3)
+rank_cutoff(tied)[0], rank_cutoff(tied, ties="split")[0], rank_cutoff(tied, ties="drop")[0]   # -> (6, 4, 3)
 ```

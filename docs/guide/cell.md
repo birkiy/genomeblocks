@@ -859,7 +859,7 @@ cc.where("loops.oe > 1").rows()        # -> array([0, 1, 2])
 
 `e1` and `p_klk3` are 40.75 kb apart and hold the most contacts, about twice what their distance predicts.
 
-`rank_cutoff(values)` ranks the positive values from the highest and returns `(cutoff, order)`. `order` holds their positions in rank order, and the first `cutoff` of them lie beyond the ROSE inflection point of the ranked curve, the first point where its slope reaches 1. `descending=False` ranks from the lowest, `slope=` sets another slope, and `ties="keep"` or `ties="drop"` keeps or drops all the equal values at the cut, so that the rows kept are those beyond a value.
+`rank_cutoff(values)` ranks the positive values from the highest and returns `(cutoff, order)`. `order` holds their positions in rank order, and the first `cutoff` of them lie beyond the ROSE inflection point of the ranked curve, the first point where its slope reaches 1: every value at or above the value there, so equal values are kept together whatever their order. `descending=False` ranks from the lowest, `slope=` sets another slope, and `ties="drop"` leaves out the equal values at the cut (`ties="split"` cuts them by their order).
 
 ```python
 strength = cc.sum("loops.hic").to_pandas()
