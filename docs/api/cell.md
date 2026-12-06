@@ -112,6 +112,7 @@ A name the block or the relation already has raises `ValueError` before any file
 | Handle | `block` | Result |
 |---|---|---|
 | a bigWig (signal) | a loci block | A column of that block. `stat` is a statistic of the bigWig handle (`mean`, `min`, `max`, `sum`, `std`, `coverage`, default `mean`) over the bases of the row, or of the window of `r` bases on each side of its midpoint. A row without data in a file gets `missing`. Several files are averaged, NaN left out. |
+| a bigWig (signal) | records that stand at positions: gene records at their promoter, the records of a `gb.Block(..., at=)` | A column of the records, read through their positions: each record takes the value of its position, so two genes that share a start each get it, and a record that stands at none gets `missing`. A record that stands at several positions (genes added after a `promoters` block of your own that holds a gene twice) raises `ValueError` naming the positions block to measure instead. |
 | a contact matrix (contacts) | a relation of two blocks with positions, `(a, b, pairs)` for the rows a pairs block joins or `(a, b)` for two blocks that meet without one | A column of those pairs of rows. |
 | a contact matrix (contacts) | a pairs block | A column of that block. The two rows of a pair are its two ends. |
 

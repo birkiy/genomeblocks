@@ -854,9 +854,8 @@ class Cell:
         if isinstance(block, tuple):
             raise TypeError(f"measure({block!r}, {signal!r}): a relation is measured with a contacts handle "
                             f"(a .cool / .mcool path); {signal!r} is {s.says}")
-        self._signal_rows(block, s, "measure")
         self._block(block).new(name or signal, overwrite)
-        values = self._read_signal(block, s, 1, r, stat, missing, workers, verbose)[:, 0]
+        values = self._signal(block, s, "measure", 1, r, stat, missing, workers, verbose)[0][:, 0]
         return self.column(block, name or signal, values, overwrite=overwrite)
 
     def profile(self, block, signal: str, *, bins: int, r: Optional[int] = None, stat: str = "mean",
@@ -866,37 +865,66 @@ class Cell:
         The bins split the row, or with ``r`` the window of ``r`` bases on each side of the row's
         midpoint, as :meth:`PyBigToolsHandle.stats_array` splits a window. A row on the ``-``
         strand reads 5' to 3': its bin 0 is the window's right end. ``stat``, ``missing``,
-        ``workers``, ``verbose`` and the rule for several files are those of :meth:`measure`,
-        so ``profile(block, signal, bins=1)[:, 0]`` is the column ``measure`` gives.
+        ``workers``, ``verbose``, the rule for several files and the records read through their
+        positions are those of :meth:`measure`, so ``profile(block, signal, bins=1)[:, 0]`` is the
+        column ``measure`` gives.
 
         A profile is not kept in the cell: a column holds one value per row."""
         s = self._block(signal)
         if s.kind != "signal":
             raise TypeError(f"profile(block, signal): {signal!r} is {s.says}; a profile is read from a signal "
                             f"handle (a bigWig path)")
-        self._signal_rows(block, s, "profile")
         if isinstance(bins, bool) or not isinstance(bins, (int, np.integer)) or bins < 1:
             raise ValueError(f"bins= is a positive number of bins, got {bins!r}")
-        values = self._read_signal(block, s, int(bins), r, stat, missing, workers, verbose)
-        minus = np.asarray(self._block(block).data.strands) == 2
+        values, strands = self._signal(block, s, "profile", int(bins), r, stat, missing, workers, verbose)
+        minus = strands == 2
         values[minus] = values[minus, ::-1]
         return values
 
-    def _signal_rows(self, block, s: _Block, what: str) -> None:
-        b = self._block(block)
-        if b.kind not in _INTERVALS or s.kind != "signal":
-            raise TypeError(f"{what}(block, signal): a loci block and a signal handle, "
-                            f"got {block!r} ({b.word}) and {s.name!r} ({s.word})")
+    def _signal(self, block, s: _Block, what: str, n_bins: int, r, stat, missing, workers, verbose):
+        """``(values, strands)``, one row per row of ``block``: the bins of each row read from the
+        signal handle ``s``, and its strand code.
 
-    def _read_signal(self, block, s: _Block, n_bins: int, r, stat, missing, workers, verbose) -> np.ndarray:
-        """(rows, n_bins): the bins of every row of ``block`` (or of its window of ``r`` bases on
-        each side of the midpoint) in each file of ``s``, averaged over the files without NaN."""
+        A loci block is read row by row. Records that stand at positions (gene records at their
+        promoter, the records of a :class:`Block`) are read through their positions: each record
+        takes the values of its position, so two records at one position each get them, and a
+        record that stands at none gets ``missing``. A record that stands at several positions
+        raises, since no rule says which of them it takes."""
+        b = self._block(block)
+        if s.kind != "signal" or not (b.kind in _INTERVALS or (b.kind == "table" and b.place is not None)):
+            raise TypeError(f"{what}(block, signal): a loci block, or records that stand at positions (gene records, "
+                            f"a gb.Block with at=), and a signal handle; got {block!r} ({b.word}) and {s.name!r} "
+                            f"({s.word})")
+        if b.kind in _INTERVALS:
+            values = self._read_signal(b.data, block, s, n_bins, r, stat, missing, workers, verbose)
+            return values, np.asarray(b.data.strands)
+        rel, back = self._hop(block, b.place)
+        rec, pos = rel.ends()[::-1] if back else rel.ends()
+        many = np.bincount(rec, minlength=len(b)) > 1
+        if many.any():
+            raise ValueError(f"{what}({block!r}, {s.name!r}): {int(many.sum()):,} records of {block!r} stand at several "
+                             f"positions of {b.place!r} (the first is row {int(np.flatnonzero(many)[0])}), and no rule "
+                             f"says which a record takes. Measure the positions, cell.{what}({b.place!r}, "
+                             f"{s.name!r}), and choose for each record")
+        at = self._block(b.place).data
+        used = np.unique(pos)
+        read = self._read_signal(at.take(used), b.place, s, n_bins, r, stat, missing, workers, verbose)
+        values = np.full((len(b), n_bins), np.nan if missing is None else float(missing))
+        strands = np.zeros(len(b), np.int8)
+        values[rec] = read[np.searchsorted(used, pos)]
+        strands[rec] = np.asarray(at.strands)[pos]
+        return values, strands
+
+    def _read_signal(self, loci: Loci, block: str, s: _Block, n_bins: int, r, stat, missing, workers,
+                     verbose) -> np.ndarray:
+        """(rows, n_bins): the bins of every row of ``loci``, the rows of ``block`` (or of its window
+        of ``r`` bases on each side of the midpoint) in each file of ``s``, averaged over the files
+        without NaN."""
         from .backends.bigwig import open_bigwig
         if r is not None and (isinstance(r, bool) or not isinstance(r, (int, np.integer)) or r < 1):
             raise ValueError(f"r= is a positive number of bases, got {r!r}")
         stat = "mean" if stat is None else stat
         missing = np.nan if missing is None else float(missing)
-        loci = self._block(block).data
         starts, ends = (loci.starts, loci.ends) if r is None else (loci.centers - r, loci.centers + r)
         chroms = loci.chroms
         on = np.bincount(loci.codes, minlength=len(loci.genome.names)) if len(loci) else np.zeros(0, np.int64)

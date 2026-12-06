@@ -978,6 +978,34 @@ def test_a_cell_of_every_kind_of_block_pickles_and_answers_the_same(bw_path):
         back.data("snps")["id"] = np.zeros(3)                                     # the tables are held again
 
 
+def test_records_are_measured_through_their_positions(bw_path):
+    c = gb.Cell("g")
+    c.add("genes", _annot())                                  # A and C start at promoter 0, B (-) at promoter 1
+    c.add("signal", bw_path)
+    c.measure("genes", "signal", r=200)
+    c.measure("promoters", "signal", r=200)
+    p = c.promoters.column("signal")
+    assert c.genes.column("signal").tolist() == [p[0], p[0], p[1]] and not np.isnan(p).any()
+    np.testing.assert_array_equal(c.profile("genes", "signal", bins=4),
+                                  c.profile("promoters", "signal", bins=4)[[0, 0, 1]])     # B read 5' to 3'
+    c.add("cre", gb.Loci.from_records([("chr1", 1500, 1600), ("chr1", 4000, 4100), ("chr1", 7500, 7600)]))
+    c.add("hits", gb.Block(pd.DataFrame({"motif": ["AR", "FOXA1", "AR"]}), at="cre", rows=np.array([2, -1, 2])))
+    c.measure("hits", "signal", missing=0)                    # a record at no position gets missing
+    c.measure("cre", "signal", missing=0)
+    assert c.hits.column("signal").tolist() == [c.cre.column("signal")[2], 0.0, c.cre.column("signal")[2]]
+    two = gb.Cell("two")                                      # promoters of the user's, A at two of them
+    prom = gb.Loci.from_records([("chr1", 900, 1100), ("chr1", 1900, 2100), ("chr1", 7900, 8100)])
+    prom["gene_name"] = np.array(["A", "A", "B"], object)
+    two.add("promoters", prom)
+    two.add("genes", _annot())
+    two.add("signal", bw_path)
+    with pytest.raises(ValueError, match=r"1 records of 'genes' stand at several positions of 'promoters' .*"
+                                         r"cell.measure\('promoters', 'signal'\)"):
+        two.measure("genes", "signal")
+    with pytest.raises(TypeError, match="a loci block, or records that stand at positions"):
+        two.measure("signal", "signal")
+
+
 def test_genes_add_their_records_and_one_promoter_each(gcell):
     assert gcell.blocks == {"cre": "loci", "genes": "table", "promoters": "loci", "loops": "pairs"}
     assert gcell.relations == [("genes", "promoters", "promoter")]

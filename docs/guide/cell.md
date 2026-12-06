@@ -123,6 +123,8 @@ The stored table follows the same rule. Once `cre` is a block, `cre["signalValue
 
 The columns live in the cell. The stored `Loci` is not changed. `stat` is `mean`, `min`, `max`, `sum`, `std` or `coverage` over the bases of each row, and a row without data gets NaN, or the value `missing=` gives. Several bigWig paths in one handle are averaged with NaN left out, so `missing=0` counts a file without data as 0. `r=500` reads the 500 bases on each side of each row's midpoint in place of the row, and two rows that share a midpoint each get that window. A large read runs in several processes, up to 8 and no more than the cpus this process may use, and `workers=16` asks for sixteen. The values are the same, bit for bit, for any number. `verbose=False` leaves out the warning for rows on chromosomes a file lacks.
 
+Records that stand at positions are measured through them. `cell.measure("genes", "h3k27ac", r=2500)` reads the 2.5 kb around each gene's promoter midpoint and puts the value on the gene record, so two genes that share a start each get it and no gene-to-promoter map is kept by hand. The records of a `gb.Block(..., at=)` are measured the same way.
+
 `cell.profile` reads the signal of every row in bins, as an array of rows by bins. A row on the `-` strand reads 5' to 3'. The array is not kept in the cell, since a column holds one value per row.
 
 ```python
