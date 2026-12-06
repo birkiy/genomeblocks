@@ -441,6 +441,81 @@ def test_a_profile_is_bins_of_each_row_read_5_to_3(bw_path):
     assert c.cre.columns == ["row", "chrom", "start", "end", "strand", "signal"]   # a profile is not kept
 
 
+def test_a_minus_strand_profile_is_the_mirror_image_about_the_base(bw_path):
+    """A 1-base row on each strand at base 49, the last base of the record [0, 50): with r=3 the
+    `+` row reads bases 46..51 left to right, the `-` row bases 52..47 right to left, its mirror
+    image about base 49 (it read 51..46, one base off)."""
+    c = gb.Cell("t")
+    c["tss"] = gb.Loci.from_records([("chr1", 49, 50, "+"), ("chr1", 49, 50, "-")])
+    c["signal"] = bw_path
+    p = c.profile("tss", "signal", bins=6, r=3)
+    base = {b: _stats(bw_path, "chr1", b, b + 1)[0] for b in range(46, 53)}
+    np.testing.assert_array_equal(p[0], [base[49 - 3 + k] for k in range(6)])
+    np.testing.assert_array_equal(p[1], [base[49 + 3 - k] for k in range(6)])
+
+
+def test_a_minus_strand_profile_reads_each_bin_mirrored(tmp_path):
+    """Random rows of odd and even widths, with and without r, bins dividing the window and not:
+    bin b of a `-` row is stats_array of [end - floor(n(b+1)/bins), end - floor(nb/bins)) of its
+    window [start, end) of n bases, with r centred on (start + end + 1) // 2; a `+` or `.` row is
+    stats_array of its window in bins. A bin of no bases is missing on either strand."""
+    import pybigtools
+    rng = np.random.default_rng(7)
+    at = np.cumsum(rng.integers(1, 4, 1_500))                   # records of 1-3 bases with gaps between
+    at = at[at < 2_990]
+    recs = [("chr1", int(s), int(s) + int(w), float(v))
+            for s, w, v in zip(at[::2], rng.integers(1, 3, len(at[::2])), rng.uniform(1, 10, len(at[::2])))]
+    path = str(tmp_path / "s.bw")
+    pybigtools.open(path, "w").write({"chr1": 3_000}, iter(recs))
+    starts = rng.integers(0, 2_900, 300)
+    rows = sorted({(int(s), int(s) + int(w), str(x))
+                   for s, w, x in zip(starts, rng.integers(1, 40, 300), rng.choice(["+", "-", "."], 300))})
+    c = gb.Cell("t")
+    c["rows"] = gb.Loci.from_records([("chr1", s, e, x) for s, e, x in rows])
+    c["signal"] = path
+    empty = 0
+    for r in (None, 6, 7):
+        for bins in (1, 3, 4, 5, 7):
+            for stat in ("mean", "coverage"):
+                p = c.profile("rows", "signal", bins=bins, r=r, stat=stat)
+                for i, (s, e, x) in enumerate(rows):
+                    if r is not None:
+                        mid = (s + e + 1) // 2 if x == "-" else (s + e) // 2
+                        s, e = mid - r, mid + r
+                    n = e - s
+                    if x == "-":
+                        want = [_stats(path, "chr1", e - n * (b + 1) // bins, e - n * b // bins, stat=stat)[0]
+                                for b in range(bins)]
+                    else:
+                        want = _stats(path, "chr1", s, e, bins, stat=stat)
+                    np.testing.assert_array_equal(p[i], want, err_msg=f"row {i} {rows[i]} r={r} bins={bins}")
+                    if n < bins:                                    # bins of no bases
+                        empty += 1
+                        assert np.isnan(p[i]).sum() >= bins - n
+    assert empty
+
+
+def test_measure_over_a_window_is_unstranded(bw_path):
+    c = gb.Cell("t")                                            # odd start + end on the - strand
+    c["cre"] = gb.Loci.from_records([("chr1", 49, 50, "-"), ("chr1", 900, 1101, "-"), ("chr1", 900, 1101, "+")])
+    c["signal"] = bw_path
+    c.measure("cre", "signal", r=30, stat="sum")
+    want = [_stats(bw_path, "chr1", c0 - 30, c0 + 30, stat="sum")[0] for c0 in (49, 1000, 1000)]
+    np.testing.assert_array_equal(c.cre.column("signal"), want)
+
+
+def test_the_warning_of_a_lacking_chromosome_points_at_the_call(bw_path):
+    c = gb.Cell("t")
+    c["cre"] = gb.Loci.from_records([("chr1", 100, 200), ("chr2", 100, 200)])
+    c["signal"] = bw_path
+    c.add("hits", gb.Block(pd.DataFrame({"motif": ["AR", "FOXA1"]}), at="cre", rows=np.array([0, 1])))
+    for call in (lambda: c.measure("cre", "signal"), lambda: c.profile("cre", "signal", bins=2),
+                 lambda: c.measure("hits", "signal")):
+        with pytest.warns(UserWarning, match="lie on chromosomes") as got:
+            call()
+        assert [w.filename for w in got if "lie on chromosomes" in str(w.message)] == [__file__]
+
+
 def test_missing_says_whether_a_file_without_data_counts(bw_path, bw2_path):
     c = gb.Cell("t")                                                              # signal.bw: no data on chr2
     c["cre"] = gb.Loci.from_records([("chr1", 0, 50), ("chr1", 60, 90), ("chr2", 0, 20)])

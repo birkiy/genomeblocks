@@ -890,7 +890,7 @@ class Cell:
             raise TypeError(f"measure({block!r}, {signal!r}): a relation is measured with a contacts handle "
                             f"(a .cool / .mcool path); {signal!r} is {s.says}")
         self._block(block).new(name or signal, overwrite)
-        values = self._signal(block, s, "measure", 1, r, stat, missing, workers, verbose)[0][:, 0]
+        values = self._signal(block, s, "measure", 1, r, stat, missing, workers, verbose)[:, 0]
         return self.column(block, name or signal, values, overwrite=overwrite)
 
     def profile(self, block, signal: str, *, bins: int, r: Optional[int] = None, stat: str = "mean",
@@ -899,10 +899,14 @@ class Cell:
 
         The bins split the row, or with ``r`` the window of ``r`` bases on each side of the row's
         midpoint, as :meth:`PyBigToolsHandle.stats_array` splits a window. A row on the ``-``
-        strand reads 5' to 3': its bin 0 is the window's right end. ``stat``, ``missing``,
-        ``workers``, ``verbose``, the rule for several files and the records read through their
-        positions are those of :meth:`measure`, so ``profile(block, signal, bins=1)[:, 0]`` is the
-        column ``measure`` gives.
+        strand reads 5' to 3', as the mirror image of a ``+`` row: with ``r`` its window is
+        centred on ``(start + end + 1) // 2``, and its bin ``b`` covers the bases
+        ``[end - floor(n*(b+1)/bins), end - floor(n*b/bins))`` of its window ``[start, end)`` of
+        ``n`` bases, so bin 0 is the window's right end. ``stat``, ``missing``, ``workers``,
+        ``verbose``, the rule for several files and the records read through their positions are
+        those of :meth:`measure`, which reads every row unstranded, so ``profile(block, signal,
+        bins=1)[:, 0]`` is the column ``measure`` gives for rows read without ``r``, and with ``r``
+        for every row not on the ``-`` strand or with an even ``start + end``.
 
         A profile is not kept in the cell: a column holds one value per row."""
         s = self._block(signal)
@@ -911,14 +915,12 @@ class Cell:
                             f"handle (a bigWig path)")
         if isinstance(bins, bool) or not isinstance(bins, (int, np.integer)) or bins < 1:
             raise ValueError(f"bins= is a positive number of bins, got {bins!r}")
-        values, strands = self._signal(block, s, "profile", int(bins), r, stat, missing, workers, verbose)
-        minus = strands == 2
-        values[minus] = values[minus, ::-1]
-        return values
+        return self._signal(block, s, "profile", int(bins), r, stat, missing, workers, verbose, stranded=True)
 
-    def _signal(self, block, s: _Block, what: str, n_bins: int, r, stat, missing, workers, verbose):
-        """``(values, strands)``, one row per row of ``block``: the bins of each row read from the
-        signal handle ``s``, and its strand code.
+    def _signal(self, block, s: _Block, what: str, n_bins: int, r, stat, missing, workers, verbose,
+                stranded: bool = False) -> np.ndarray:
+        """(rows, n_bins): the bins of each row of ``block`` read from the signal handle ``s``, a row
+        on the ``-`` strand read as :meth:`profile` reads it when ``stranded``.
 
         A loci block is read row by row. Records that stand at positions (gene records at their
         promoter, the records of a :class:`Block`) are read through their positions: each record
@@ -931,8 +933,7 @@ class Cell:
                             f"a gb.Block with at=), and a signal handle; got {block!r} ({b.word}) and {s.name!r} "
                             f"({s.word})")
         if b.kind in _INTERVALS:
-            values = self._read_signal(b.data, block, s, n_bins, r, stat, missing, workers, verbose)
-            return values, np.asarray(b.data.strands)
+            return self._read_signal(b.data, block, s, n_bins, r, stat, missing, workers, verbose, stranded)
         rel, back = self._hop(block, b.place)
         rec, pos = rel.ends()[::-1] if back else rel.ends()
         many = np.bincount(rec, minlength=len(b)) > 1
@@ -943,18 +944,16 @@ class Cell:
                              f"{s.name!r}), and choose for each record")
         at = self._block(b.place).data
         used = np.unique(pos)
-        read = self._read_signal(at.take(used), b.place, s, n_bins, r, stat, missing, workers, verbose)
+        read = self._read_signal(at.take(used), b.place, s, n_bins, r, stat, missing, workers, verbose, stranded)
         values = np.full((len(b), n_bins), np.nan if missing is None else float(missing))
-        strands = np.zeros(len(b), np.int8)
         values[rec] = read[np.searchsorted(used, pos)]
-        strands[rec] = np.asarray(at.strands)[pos]
-        return values, strands
+        return values
 
     def _read_signal(self, loci: Loci, block: str, s: _Block, n_bins: int, r, stat, missing, workers,
-                     verbose) -> np.ndarray:
+                     verbose, stranded: bool) -> np.ndarray:
         """(rows, n_bins): the bins of every row of ``loci``, the rows of ``block`` (or of its window
         of ``r`` bases on each side of the midpoint) in each file of ``s``, averaged over the files
-        without NaN."""
+        without NaN. ``stranded`` reads a ``-`` row as the mirror image of a ``+`` row."""
         from .backends.bigwig import open_bigwig
         if r is not None and (isinstance(r, bool) or not isinstance(r, (int, np.integer)) or r < 1):
             raise ValueError(f"r= is a positive number of bases, got {r!r}")
@@ -962,6 +961,19 @@ class Cell:
         missing = np.nan if missing is None else float(missing)
         starts, ends = (loci.starts, loci.ends) if r is None else (loci.centers - r, loci.centers + r)
         chroms = loci.chroms
+        minus = np.flatnonzero(np.asarray(loci.strands) == 2) if stranded else np.empty(0, np.int64)
+        if r is not None:                                   # a - row centred on (start + end + 1) // 2
+            odd = minus[(loci.starts[minus] + loci.ends[minus]) % 2 == 1]
+            starts[odd] += 1
+            ends[odd] += 1
+        width = ends[minus] - starts[minus]
+        whole = minus[width % n_bins == 0]                  # bins of one width: the bins of a + row, reversed
+        split = minus[width % n_bins != 0]                  # else each bin read as a window of its own
+        if len(split):
+            k, w, end = np.arange(n_bins), (ends[split] - starts[split])[:, None], ends[split][:, None]
+            lo, hi = (end - w * (k + 1) // n_bins).ravel(), (end - w * k // n_bins).ravel()
+            rest = np.ones(len(loci), bool)
+            rest[split] = False
         on = np.bincount(loci.codes, minlength=len(loci.genome.names)) if len(loci) else np.zeros(0, np.int64)
         used = loci._used_names()
         per_file = np.empty((len(s.data), len(loci), n_bins))
@@ -974,13 +986,21 @@ class Cell:
                     raise ValueError(f"{path}: none of the chromosomes of {block!r} "
                                      f"({_names(sorted(used)[:3])}, ...) is in the file "
                                      f"({_names(sorted(known)[:3])}, ...); rename one side (Loci.rename_chroms)")
-                if lack and verbose:
+                if lack and verbose:                        # stacklevel 4: the call of measure or profile
                     rows = int(sum(on[loci.genome.code[c]] for c in lack))
                     warnings.warn(f"{rows:,} rows of {block!r} lie on chromosomes {path} lacks "
                                   f"({', '.join(lack[:3])}{', ...' if len(lack) > 3 else ''}): they get "
-                                  f"{'NaN' if np.isnan(missing) else missing}", UserWarning, stacklevel=3)
-                per_file[f] = h.stats_windows(chroms, starts, ends, n_bins=n_bins, stat=stat, missing=missing,
-                                              workers=workers)
+                                  f"{'NaN' if np.isnan(missing) else missing}", UserWarning, stacklevel=4)
+                out = per_file[f]
+                if len(split):
+                    out[rest] = h.stats_windows(chroms[rest], starts[rest], ends[rest], n_bins=n_bins, stat=stat,
+                                                missing=missing, workers=workers)
+                    out[split] = h.stats_windows(np.repeat(chroms[split], n_bins), lo, hi, stat=stat,
+                                                 missing=missing, workers=workers).reshape(-1, n_bins)
+                else:
+                    out[:] = h.stats_windows(chroms, starts, ends, n_bins=n_bins, stat=stat, missing=missing,
+                                             workers=workers)
+                out[whole] = out[whole, ::-1]
             finally:
                 h.close()
         if len(per_file) == 1:
