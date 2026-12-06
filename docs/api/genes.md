@@ -348,7 +348,7 @@ returned arrays have shape `(len(G), n_tracks)` and are aligned to the gene
 records. `values` (float64) is the window value, kept at float32 precision. `transcript` (int64) is the
 transcript row whose start window gave it, `-1` where the window is the gene
 record's own start. `workers` reads the bigWigs in that many processes, and
-the default chooses the number from the size of the read, as
+the default chooses the number from the number of windows read, as
 [`cell.measure`]({{ '/api/cell/' | relative_url }}#measure) does, with the same values for every number of
 workers; a handle on an open pybigtools reader reads in one process only.
 
@@ -493,7 +493,7 @@ one.
 | `min_signal`, `min_frac` | `0.0`, `0.5` | The support rule with `bw`. |
 | `rank` | `"longest"` | `"longest"` or `"signal"`; anything else raises `ValueError`. |
 | `collapse` | `True` | Also point each gene's `span` at its winner's body. |
-| `workers` | `None` | Read the bigWigs in that many processes, as `promoter_signal` does; `None` chooses from the size of the read. The result does not depend on it. |
+| `workers` | `None` | Read the bigWigs in that many processes, as `promoter_signal` does; `None` chooses from the number of windows read. The result does not depend on it. |
 | `verbose` | `True` | Print one `[INFO]` summary line. |
 
 The result shares `spans`, `tss`, `features` and `links` with `G` and has new

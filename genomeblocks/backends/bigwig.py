@@ -21,10 +21,13 @@ chromosome and in order, reads a run of adjacent windows of one width (the
 tiles of ``Loci.tile_genome``) with one binned call, and with ``workers > 1``
 reads in that many processes. Each bin is computed by pybigtools from the
 records under it alone, so neither the runs nor the processes change a bit.
+Calls from several threads that read in processes take turns.
 """
 from __future__ import annotations
 
 import os
+import threading
+from contextlib import contextmanager
 
 import numpy as np
 
@@ -33,9 +36,20 @@ _NATIVE = {"mean": "mean", "min": "min", "max": "max", "sum": "sum",
 _STATS = set(_NATIVE) | {"std"}                                # pybigtools' std is not the population std
 _RUN = 256      # windows per binned call at most: runs of 64 to 1,024 5 kb tiles read a dense bigWig 5-8%
                 # faster than one call per chromosome, and a sparse one as fast (measured on mm10 H3K27ac tracks)
-_AUTO = 8           # workers=None: at most this many processes,
-_MIN_READS = 5_000  # none below this many reads (4,000 reads: 0.05 s in one process, 0.11 s in 8),
-_PER_WORKER = 1_000  # else one per this many reads (8,000 reads: 0.34 s in one, 0.13 s in 8)
+_AUTO = 8             # workers=None: at most this many processes,
+_MIN_WINDOWS = 5_000  # none below this many windows (4,000 windows: 0.05 s in one process, 0.11 s in 8),
+_PER_WORKER = 1_000   # else one per this many (8,000 windows: 0.34 s in one, 0.13 s in 8); a tile of a run
+                      # costs about what a window read alone costs (39 us per 5 kb tile on a dense track)
+_FORK = threading.Lock()    # held while a pool lives: one pool at a time (see _pool)
+
+
+def _new_lock():
+    global _FORK
+    _FORK = threading.Lock()
+
+
+if hasattr(os, "register_at_fork"):            # a child forked while another thread holds the lock gets
+    os.register_at_fork(after_in_child=_new_lock)   # a free one (Windows has no fork)
 
 
 def _cpus() -> int:
@@ -107,30 +121,29 @@ def _read_in_process(path, chroms, starts, ends, counts, native, n_bins, stat, m
         h.close()
 
 
-class _pool:
-    """A process pool of ``n`` workers. On Linux the workers are forked: they start in a tenth
-    of a second, where a spawned worker spends seconds importing numpy. A worker only opens a
-    file with pybigtools and bins it with numpy, so the locks of the parent's idle threads
-    (BLAS, polars), which Python 3.12 warns about at a fork, are never taken in it."""
+@contextmanager
+def _pool(n: int):
+    """A process pool of ``n`` workers, shut down on leaving. On Linux the workers are forked:
+    they start in a tenth of a second, where a spawned worker spends seconds importing numpy. A
+    worker opens a file with pybigtools, bins it with numpy and exits.
 
-    def __init__(self, n: int):
-        import multiprocessing
-        import sys
-        from concurrent.futures import ProcessPoolExecutor
-        ctx = multiprocessing.get_context("fork" if sys.platform == "linux" else None)
-        self._ex = ProcessPoolExecutor(n, mp_context=ctx)
-
-    def __enter__(self):
-        return self
-
-    def __exit__(self, *exc):
-        self._ex.shutdown()
-
-    def map(self, fn, *args):
-        import warnings
-        with warnings.catch_warnings():                     # the workers fork as map submits
-            warnings.filterwarnings("ignore", message=r".*use of fork\(\) may lead to deadlocks", category=DeprecationWarning)
-            return list(self._ex.map(fn, *args))
+    A forked worker holds a copy of every process pool of the parent, and at exit it wakes each
+    one, through a pipe guarded by a lock that the pool's thread in the parent may have held at
+    the fork: a worker forked while another pool lived in another thread waited there forever,
+    and the parent with it. So one lock is held from before the pool is made until its shutdown
+    has returned, and calls from several threads take turns; a child forked meanwhile gets a
+    lock of its own. The hazard that remains is a process pool of the caller's own, alive in
+    another thread while this one forks. The fork warning of Python 3.12 is silenced inside the
+    lock, since the filter is process-wide."""
+    import multiprocessing
+    import sys
+    import warnings
+    from concurrent.futures import ProcessPoolExecutor
+    ctx = multiprocessing.get_context("fork" if sys.platform == "linux" else None)
+    with _FORK, warnings.catch_warnings():                  # the workers fork as map submits
+        warnings.filterwarnings("ignore", message=r".*use of fork\(\) may lead to deadlocks", category=DeprecationWarning)
+        with ProcessPoolExecutor(n, mp_context=ctx) as ex:
+            yield ex
 
 
 def _reduce(vals, n_bins, stat, missing):
@@ -228,11 +241,12 @@ class PyBigToolsHandle:
         for bit, whatever ``workers``. A window on a chromosome the file lacks is ``missing``.
 
         ``workers`` reads in that many processes, each opening the file by its path. ``None`` (the
-        default) chooses: one process below 5,000 reads (a run of tiles is one read), else one
-        process per 1,000 reads, up to the cpus this process may use (its scheduler affinity, and
-        ``SLURM_CPUS_PER_TASK`` when set) and at most 8; one for a handle on an open pybigtools
-        reader, which reads in this process only, and one inside a daemonic process (a worker of a
-        ``multiprocessing.Pool``), which may not start processes of its own."""
+        default) chooses: one process below 5,000 windows (on chromosomes the file has; a tile of a
+        run counts), else one process per 1,000 windows, up to the cpus this process may use (its
+        scheduler affinity, and ``SLURM_CPUS_PER_TASK`` when set) and at most 8; one for a handle on
+        an open pybigtools reader, which reads in this process only, and one inside a daemonic
+        process (a worker of a ``multiprocessing.Pool``), which may not start processes of its own.
+        Calls from several threads that read in processes take turns: one pool runs at a time."""
         n_bins = _check(n_bins, stat)
         if workers is not None:
             workers = int(workers)
@@ -258,10 +272,9 @@ class PyBigToolsHandle:
         if not len(rows):
             return out
         c, s, e = codes[rows], starts[rows], ends[rows]
-        if workers is None:                                 # the reads, not the windows, are what costs
-            n_reads = len(_plan(c, s, e, size[rows], n_bins, stat, _RUN)[0])
-            workers = (1 if self._path is None or n_reads < _MIN_READS or _daemonic()
-                       else max(1, min(_cpus(), _AUTO, n_reads // _PER_WORKER)))
+        if workers is None:                                 # a tile of a run costs what a lone window does
+            workers = (1 if self._path is None or len(rows) < _MIN_WINDOWS or _daemonic()
+                       else max(1, min(_cpus(), _AUTO, len(rows) // _PER_WORKER)))
         n_tasks = 1 if workers == 1 else min(len(rows), 4 * workers)
         cap = min(_RUN, -(-len(rows) // n_tasks))
         first, count, native = _plan(c, s, e, size[rows], n_bins, stat, cap)

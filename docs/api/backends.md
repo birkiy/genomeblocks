@@ -106,7 +106,8 @@ with `workers > 1` reads in that many processes, each opening the file by its
 path. `workers=None` (the default) chooses the number as
 [`cell.measure`]({{ '/api/cell/' | relative_url }}#measure) describes, and one process for a handle
 of an open pybigtools reader. Every bin is computed by pybigtools from the records under it alone, so
-the result does not depend on the runs or on `workers`. A window on a
+the result does not depend on the runs or on `workers`. Calls from several threads that read in
+processes take turns, one pool of processes at a time. A window on a
 chromosome the file lacks is `missing`. `workers > 1` on a handle of an open
 pybigtools reader raises `ValueError`, and so does `workers < 1`.
 

@@ -858,8 +858,8 @@ class Cell:
         row, or with ``r`` over the window of ``r`` bases on each side of the row's midpoint. A
         row without data in a file gets ``missing`` (NaN unless given), and several files are
         averaged: NaN stays out of the average, so with ``missing=0`` a file without data counts
-        as 0. ``workers`` reads in that many processes; the default chooses from the size of the read
-        and the cpus this process may use (at most 8). The values do not depend on it.
+        as 0. ``workers`` reads in that many processes; the default chooses from the number of
+        rows and the cpus this process may use (at most 8). The values do not depend on it.
 
         **Contacts** on a relation, ``(a, b)`` or ``(a, b, via)``, give an edge column of that
         relation. On a pairs block they give a column of that block. The value is the pixel

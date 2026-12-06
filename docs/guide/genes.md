@@ -588,7 +588,7 @@ selected.to_pandas("genes")[["gene_name", "start", "end", "tss_start", "canonica
 | `min_frac` | 0.5 | ... and at least this fraction of its gene's best start score |
 | `rank` | `'longest'` | the winner among supported isoforms: the longest, or `'signal'` for the strongest (the other breaks ties, then the transcript id) |
 | `collapse` | `True` | also point the gene body at the winner |
-| `workers` | `None` | read the bigWigs in that many processes, chosen from the size of the read unless given; the same scores for any number |
+| `workers` | `None` | read the bigWigs in that many processes, chosen from the number of windows read unless given; the same scores for any number |
 | `verbose` | `True` | the `[INFO]` line |
 
 Either evidence argument works alone: peaks gate first, then the signal cut.

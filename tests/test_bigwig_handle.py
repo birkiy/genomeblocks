@@ -562,25 +562,35 @@ def test_stats_windows_in_processes_needs_a_path(bw_path):
         reader.close()
 
 
-def test_stats_windows_chooses_its_processes_from_the_read_and_the_cpus(bw2_path, monkeypatch):
-    """workers=None: one process for a small read, more for a large one, never more than the cpus
-    SLURM_CPUS_PER_TASK allows; the same bits as one process."""
+def test_the_cpus_are_the_affinity_capped_by_slurm(monkeypatch):
+    from genomeblocks.backends import bigwig
+    monkeypatch.setattr(bigwig.os, "sched_getaffinity", lambda pid: set(range(16)), raising=False)
+    monkeypatch.delenv("SLURM_CPUS_PER_TASK", raising=False)
+    assert bigwig._cpus() == 16
+    monkeypatch.setenv("SLURM_CPUS_PER_TASK", "3")
+    assert bigwig._cpus() == 3
+
+
+def test_stats_windows_chooses_its_processes_from_the_windows_and_the_cpus(bw2_path, monkeypatch):
+    """workers=None: one process below _MIN_WINDOWS windows, else one per _PER_WORKER windows up to
+    the cpus; the same bits as one process. Genome tiles count as windows, though a run of them is
+    one binned call (112 tiles are 2 calls here)."""
     from genomeblocks.backends import bigwig
     used = []
     real = bigwig._pool
     monkeypatch.setattr(bigwig, "_pool", lambda n: used.append(n) or real(n))
-    rows = _windows()
-    chroms, starts, ends = (np.array([r[k] for r in rows], dtype=object if k == 0 else np.int64) for k in range(3))
+    monkeypatch.setattr(bigwig, "_cpus", lambda: 3)
+    tiles = [("chr1", s, s + 250) for s in range(0, 20_000, 250)] + [("chr2", s, s + 250) for s in range(0, 8_000, 250)]
+    chroms, starts, ends = (np.array([r[k] for r in tiles], dtype=object if k == 0 else np.int64) for k in range(3))
     h = PyBigToolsHandle(bw2_path)
     try:
         want = h.stats_windows(chroms, starts, ends, workers=1)
         np.testing.assert_array_equal(h.stats_windows(chroms, starts, ends), want)
-        assert used == []                                                     # a small read: this process
-        monkeypatch.setattr(bigwig, "_MIN_READS", 1)
-        monkeypatch.setattr(bigwig, "_PER_WORKER", 1)
-        monkeypatch.setenv("SLURM_CPUS_PER_TASK", "3")
+        assert used == []                                                     # 112 windows: this process
+        monkeypatch.setattr(bigwig, "_MIN_WINDOWS", 100)
+        monkeypatch.setattr(bigwig, "_PER_WORKER", 10)
         np.testing.assert_array_equal(h.stats_windows(chroms, starts, ends), want)
-        assert used == [3]
+        assert used == [3]                                                    # 11 by the windows, 3 by the cpus
     finally:
         h.close()
 
@@ -588,7 +598,8 @@ def test_stats_windows_chooses_its_processes_from_the_read_and_the_cpus(bw2_path
 def _auto_then_three(path):
     """In a pool worker: the automatic read of a large enough request, then workers=3."""
     from genomeblocks.backends import bigwig
-    bigwig._MIN_READS = bigwig._PER_WORKER = 1                                 # every read is large enough
+    bigwig._MIN_WINDOWS = bigwig._PER_WORKER = 1                               # every read is large enough
+    bigwig._cpus = lambda: 8                                                   # on a machine of any size
     rows = _windows()
     chroms, starts, ends = (np.array([r[k] for r in rows], dtype=object if k == 0 else np.int64) for k in range(3))
     h = PyBigToolsHandle(path)
@@ -612,6 +623,36 @@ def test_stats_windows_inside_a_pool_worker_reads_in_that_worker(bw2_path):
         same, refused = pool.apply(_auto_then_three, (bw2_path,))
     assert same
     assert refused is not None and "daemonic worker" in refused and "workers=1" in refused
+
+
+_THREADS = """
+import sys
+from concurrent.futures import ThreadPoolExecutor
+import numpy as np
+from genomeblocks.backends.bigwig import PyBigToolsHandle
+starts = np.arange(0, 19_750, 250)
+chroms, ends = np.full(len(starts), "chr1", dtype=object), starts + 250
+h = PyBigToolsHandle(sys.argv[1])
+want = h.stats_windows(chroms, starts, ends, workers=1)
+def three(_):
+    return [h.stats_windows(chroms, starts, ends, workers=3) for _ in range(3)]
+with ThreadPoolExecutor(4) as ex:
+    got = [x for part in ex.map(three, range(4)) for x in part]
+print(len(got), all(np.array_equal(x, want, equal_nan=True) for x in got))
+"""
+
+
+def test_stats_windows_in_processes_from_several_threads(bw2_path):
+    """Four threads, each reading three times in three processes, finish with the bits of one
+    process (they hung: a worker forked while another thread's pool was alive waited on it at
+    exit). Run in a process of its own, so that a hang fails the test instead of the run."""
+    import subprocess
+    import genomeblocks
+    root = Path(genomeblocks.__file__).parents[1]
+    done = subprocess.run([sys.executable, "-c", _THREADS, bw2_path], cwd=root, capture_output=True, text=True,
+                          timeout=60)
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.split() == ["12", "True"]
 
 
 # ── close ─────────────────────────────────────────────────────────────────────
