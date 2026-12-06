@@ -93,6 +93,28 @@ class Genome:
             if src is not fasta:
                 src.close()
 
+    @classmethod
+    def from_bigwig(cls, bigwig, name: Optional[str] = None) -> "Genome":
+        """Chromosome names and sizes of a bigWig header: a path, an open pybigtools reader, a
+        ``PyBigToolsHandle``, or several of them (a signal handle of a ``Cell``,
+        ``cell.data("h3k27ac")``), whose chromosomes are joined. A chromosome two files give
+        different sizes raises. No data block is read."""
+        import os
+        from .backends.bigwig import open_bigwig
+        many = isinstance(bigwig, (list, tuple))
+        sizes = {}
+        for src in (bigwig if many else [bigwig]):
+            h = open_bigwig(src)
+            try:
+                for chrom, n in h.chroms().items():
+                    if sizes.setdefault(chrom, n) != n:
+                        raise ValueError(f"{os.fspath(src) if isinstance(src, (str, os.PathLike)) else src!r}: "
+                                         f"{chrom} is {n:,} bp here and {sizes[chrom]:,} bp in an earlier file")
+            finally:
+                if h is not src:
+                    h.close()
+        return cls(sizes=sizes, name=name)
+
     @property
     def sizes(self) -> Dict[str, int]:
         """{chrom: length} for the chromosomes whose size is known (a copy)."""

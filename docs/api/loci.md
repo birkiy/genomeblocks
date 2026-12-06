@@ -439,6 +439,7 @@ cre.take(cre.codes == cre.genome["chr2"]).uid.tolist()
 Genome(names=(), sizes=None, name=None)
 Genome.from_sizes(sizes, name=None)      # {chrom: length}, a .chrom.sizes path, a Series, a Genome
 Genome.from_fasta(fasta, name=None)      # names and lengths from a FASTA path or a {chrom: str} dict
+Genome.from_bigwig(bigwig, name=None)    # names and lengths from a bigWig header, or several (cell.data("h3k27ac"))
 ```
 
 Chromosome names ↔ integer codes, plus sizes when known. Codes are

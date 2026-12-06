@@ -471,3 +471,21 @@ def test_getitem_contains_len():
     with pytest.raises(KeyError):
         g["chr3"]
     assert "chr3" not in g and len(g) == 2                      # lookup does not add
+
+
+def test_from_bigwig_reads_the_header_sizes_and_joins_several_files(bw_path, bw2_path, tmp_path):
+    import pybigtools
+    import genomeblocks as gb
+    assert Genome.from_bigwig(bw_path, name="toy").sizes == {"chr1": 20_000}      # signal.bw holds chr1 only
+    c = gb.Cell("t")
+    c.add("signal", [bw_path, bw2_path])
+    g = Genome.from_bigwig(c.data("signal"))                      # a signal handle of a cell
+    assert g.sizes == {"chr1": 20_000, "chr2": 8_000}
+    assert len(gb.Loci.tile_genome(g, 5_000)) == 4 + 2
+    reader = pybigtools.open(bw_path, "r")
+    assert Genome.from_bigwig(reader).sizes == {"chr1": 20_000}  # an open reader stays open
+    reader.close()
+    other = tmp_path / "other.bw"
+    pybigtools.open(str(other), "w").write({"chr1": 30_000}, [("chr1", 0, 10, 1.0)])
+    with pytest.raises(ValueError, match="chr1 is 30,000 bp here and 20,000 bp in an earlier file"):
+        Genome.from_bigwig([bw_path, str(other)])

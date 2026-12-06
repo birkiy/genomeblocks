@@ -82,7 +82,7 @@ L.to_polars().shape  # -> (3, 6)   the same rows, chrom and strand as categorica
 | an AnnData | `Loci.from_anndata(adata, axis="var")`: chrom / start / end columns, else parsed from the names |
 | `Locus` objects, `(chrom, start, end[, strand])` tuples, region strings, uids | `Loci.from_records(items)`, `Loci.from_uids(uids)` |
 | numpy arrays of codes, starts and ends | `Loci(codes, starts, ends, strands, genome=g)` |
-| a `.chrom.sizes` file, a FASTA | `Genome.from_sizes(path)`, `Genome.from_fasta(path)`, then `Loci.tile_genome(...)` |
+| a `.chrom.sizes` file, a FASTA, a bigWig | `Genome.from_sizes(path)`, `Genome.from_fasta(path)`, `Genome.from_bigwig(path)` (or the paths of a signal handle, `cell.data("h3k27ac")`), then `Loci.tile_genome(...)` |
 
 Every reader takes `genome=` (to code chromosomes on a shared `Genome`) and,
 except `tile` / `tile_genome`, `on_duplicate=` (`"raise"`, the default, or
