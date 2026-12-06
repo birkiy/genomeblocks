@@ -771,6 +771,38 @@ def test_names_with_spaces_are_blocks_and_columns_quoted_in_expressions(bw_path)
     assert c["edges"].rows().tolist() == [0, 1, 2] and callable(c.edges)
 
 
+def test_a_string_in_an_expression_is_kept_as_it_is():
+    c = gb.Cell("t")
+    c["cre"] = gb.Loci.from_records([("chr1", 0, 100), ("chr1", 1000, 1100), ("chr1", 5000, 5100)])
+    c["loops"] = gb.Pairs(c.data("cre"), [0, 0], [1, 2], {"score": np.array([1.0, 2.0])})
+    c.column("cre", "lab", np.array(["`x`", "_gbq0_", "y"], object))
+    c.column("cre", "peak score", np.array([1.0, 2.0, 3.0]))
+    assert c.cre.where("lab == '`x`'").rows().tolist() == [0]
+    assert c.cre.where('lab == "`x`"').rows().tolist() == [0]
+    assert c.cre.where("lab == '_gbq0_'").rows().tolist() == [1]
+    assert c.cre.where(r"`peak score` > 1 and lab != 'y\'s'").rows().tolist() == [1, 2]
+    j = c.cre @ c.loops @ c.cre                                 # a filter on the pairs is written back
+    assert j.where("loops.score > 1 and '`x`' != '_gbq0_'").collect()["cre_2"].tolist() == [2, 0]
+
+
+def test_a_quoted_name_that_python_reads_otherwise():
+    """Columns named class, None and nan: written in backticks they name the column, in a where()
+    on the joined pairs and in sum()."""
+    c = gb.Cell("t")
+    c["cre"] = gb.Loci.from_records([("chr1", 0, 100), ("chr1", 1000, 1100), ("chr1", 5000, 5100)])
+    c["loops"] = gb.Pairs(c.data("cre"), [0, 0], [1, 2], {"class": np.array([1, 2]), "None": np.array([3, 4]),
+                                                          "nan": np.array([5.0, 6.0])})
+    c.column("cre", "class", np.array([10.0, 20.0, 30.0]))
+    j = c.cre @ c.loops @ c.cre
+    assert j.where("loops.`class` == 2").collect()["cre_2"].tolist() == [2, 0]
+    assert j.where("loops.`None` == 3").collect()["cre_2"].tolist() == [1, 0]
+    assert j.where("loops.`nan` > 5").collect()["cre_2"].tolist() == [2, 0]
+    assert c.cre.where("`class` > 10").rows().tolist() == [1, 2]
+    assert j.sum("`class`").column("class").tolist() == [50.0, 10.0, 10.0]
+    assert j.sum("loops.`class`").column("loops_class").tolist() == [3.0, 1.0, 2.0]
+    assert j.sum("`class` * loops.`nan`", name="w").column("w").tolist() == [20 * 5.0 + 30 * 6.0, 50.0, 60.0]
+
+
 def test_the_plan_line_states_the_whole_question(cell):
     def plan(q):
         return repr(q).splitlines()[0]

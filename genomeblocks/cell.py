@@ -45,6 +45,7 @@ is kept: the test is built each time, so add what several questions share.
 from __future__ import annotations
 
 import ast
+import keyword
 import operator
 import os
 import re
@@ -67,8 +68,9 @@ _INTERVALS = ("loci",)                                      # blocks whose rows 
 _DENSE = ("signal", "contacts")                             # the two handles: no rows, they are measured
 _SYMBOLS = "@>~&|`"                                         # operators and the quote of a name, kept out of block names
 _NAME = re.compile(r"^[A-Za-z_]\w*(\.[A-Za-z_]\w*)?$")     # a column, block.column or relation.column
-_QUOTED = re.compile(r"`([^`]*)`")                         # a name with spaces in an expression: `H3K27ac ChIP`
-_HELD = re.compile(r"\b_gbq(\d+)_\b")                      # the identifier a quoted name stands as while parsed
+_STRING = r"""'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*\""""   # a string literal in an expression, kept as it is
+_QUOTED = re.compile(rf"({_STRING})|`([^`]*)`")             # a name with spaces in an expression: `H3K27ac ChIP`
+_HELD = re.compile(rf"({_STRING})|\b_gbq\d+_\b")           # the identifier a quoted name stands as while parsed
 _CORE = ("chrom", "start", "end", "strand", "length")
 
 
@@ -84,21 +86,29 @@ def _bad_column(name) -> Optional[str]:
 
 def _unquote(expr: str):
     """``(text, names)``: the expression with each `quoted name` replaced by an identifier, and
-    that identifier's name, so that ``ast`` and pandas read names with spaces."""
+    that identifier's name, so that ``ast`` and pandas read names with spaces. A backtick inside
+    a string literal is part of the string."""
     names = {}
 
     def hold(m):
+        if m.group(1) is not None:
+            return m.group(1)
         key = f"_gbq{len(names)}_"
-        names[key] = m.group(1)
+        names[key] = m.group(2)
         return key
     return _QUOTED.sub(hold, expr), names
 
 
 def _requote(text: str, names: dict) -> str:
-    """The inverse of :func:`_unquote` on an expression it produced, a name with spaces quoted again."""
+    """The inverse of :func:`_unquote` on an expression it produced: a name written back bare when
+    Python reads it as that name, else in backticks (a space, a keyword such as ``class``, or
+    ``inf`` / ``nan``, which read as numbers)."""
     def back(m):
+        if m.group(1) is not None:
+            return m.group(1)
         name = names[m.group(0)]
-        return name if name.isidentifier() else f"`{name}`"
+        bare = name.isidentifier() and not keyword.iskeyword(name) and name not in ("inf", "nan")
+        return name if bare else f"`{name}`"
     return _HELD.sub(back, text)
 
 
@@ -1787,6 +1797,9 @@ class Chain(FrameTable):
                 raise TypeError("sum() needs a column, or a join through a weighted pairs block: "
                                 "(a @ cell.loops.score @ b).sum()")
         p = self._by(by)
+        text, held = _unquote(col)
+        if held and _NAME.match(text):                       # `class`, `my loops`.score: a path in backticks
+            col = ".".join(held.get(x, x) for x in text.split("."))
         if not (_NAME.match(col) or self._is_path(col)):
             return self._sum_of(col, p, name)
         hop, q, column = self._column(col)
