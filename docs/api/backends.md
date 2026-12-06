@@ -78,7 +78,7 @@ The calls that read through a handle run it (`Cell.measure`,
 | `h.chroms()` | `{chrom: size}` for every chromosome of the file header, with or without records. Built once and cached: the same dict on every call. |
 | `h.summary()` | A new dict from the file header: `mean` and `max` of the values over every base with data, `n_bases_covered` and `n_zoom_levels`. No data block is read. |
 | `h.stats_array(chrom, start, end, *, n_bins=1, stat="mean", missing=0.0)` | A new float64 array of `n_bins` values. |
-| `h.stats_windows(chroms, starts, ends, *, n_bins=1, stat="mean", missing=0.0, workers=1)` | A new float64 array of windows by `n_bins`: row `i` is `stats_array` of window `i`, bit for bit. |
+| `h.stats_windows(chroms, starts, ends, *, n_bins=1, stat="mean", missing=0.0, workers=None)` | A new float64 array of windows by `n_bins`: row `i` is `stats_array` of window `i`, bit for bit. |
 | `h.values(chrom, start, end)` | A new float64 array of one value per base, NaN where there is no data, outside the chromosome, or on an unknown chromosome. |
 | `h.close()` | Closes the file when the handle owns it; calling it twice is safe. Queries that need the file raise afterwards. |
 
@@ -103,7 +103,9 @@ by the same bin rule. `ValueError` for an unknown `stat` and for
 arguments of `stats_array`. It reads the windows grouped by chromosome and in
 order, reads a run of adjacent windows of one width with one binned call, and
 with `workers > 1` reads in that many processes, each opening the file by its
-path. Every bin is computed by pybigtools from the records under it alone, so
+path. `workers=None` (the default) chooses the number as
+[`cell.measure`]({{ '/api/cell/' | relative_url }}#measure) describes, and one process for a handle
+of an open pybigtools reader. Every bin is computed by pybigtools from the records under it alone, so
 the result does not depend on the runs or on `workers`. A window on a
 chromosome the file lacks is `missing`. `workers > 1` on a handle of an open
 pybigtools reader raises `ValueError`, and so does `workers < 1`.

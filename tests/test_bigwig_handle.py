@@ -561,6 +561,29 @@ def test_stats_windows_in_processes_needs_a_path(bw_path):
         reader.close()
 
 
+def test_stats_windows_chooses_its_processes_from_the_read_and_the_cpus(bw2_path, monkeypatch):
+    """workers=None: one process for a small read, more for a large one, never more than the cpus
+    SLURM_CPUS_PER_TASK allows; the same bits as one process."""
+    from genomeblocks.backends import bigwig
+    used = []
+    real = bigwig._pool
+    monkeypatch.setattr(bigwig, "_pool", lambda n: used.append(n) or real(n))
+    rows = _windows()
+    chroms, starts, ends = (np.array([r[k] for r in rows], dtype=object if k == 0 else np.int64) for k in range(3))
+    h = PyBigToolsHandle(bw2_path)
+    try:
+        want = h.stats_windows(chroms, starts, ends, workers=1)
+        np.testing.assert_array_equal(h.stats_windows(chroms, starts, ends), want)
+        assert used == []                                                     # a small read: this process
+        monkeypatch.setattr(bigwig, "_MIN_READS", 1)
+        monkeypatch.setattr(bigwig, "_PER_WORKER", 1)
+        monkeypatch.setenv("SLURM_CPUS_PER_TASK", "3")
+        np.testing.assert_array_equal(h.stats_windows(chroms, starts, ends), want)
+        assert used == [3]
+    finally:
+        h.close()
+
+
 # ── close ─────────────────────────────────────────────────────────────────────
 
 def test_close_twice_keeps_owned_handle_closed(bw_path):

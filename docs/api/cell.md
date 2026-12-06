@@ -97,14 +97,14 @@ A `Genes` gives two blocks. `name` is a table of the gene records, with `gene_na
 | `cell.data(name)` | The stored object. While it is a block, the table refuses to replace or remove one of its columns in place (`ValueError` naming `cell.column(..., overwrite=True)`). A new column can be added to it, and a copy is free of the cell. |
 | `cell.blocks` | `{name: kind}` in the order added. The kind is `loci`, `pairs`, `table` or `handle`. |
 | `cell.column(block, name, values, *, overwrite=False)` | Add a column of a block, one value per row. The column is kept in the cell, and the stored object is not changed. `block` may be a relation, `(a, b)` or `(a, b, pairs)`. The column is then a column of the joined pairs, one value per pair, in the order of `cell.edges`. A name the block or the relation already has raises `ValueError`. `overwrite=True` replaces the column. A question written before keeps its rows, which were chosen on the old values, and its table shows the new ones. |
-| `cell.measure(block, signal, *, stat=None, name=None, r=None, missing=None, workers=1, resolution=None, balance=False, share=False, overwrite=False, verbose=True)` | Read a handle into a column, named after the handle unless `name` is given. See [Measure](#measure). |
-| `cell.profile(block, signal, *, bins, r=None, stat="mean", missing=None, workers=1, verbose=True)` | The signal of every row of a loci block in `bins` bins, as a new array of rows by bins. See [Measure](#measure). |
+| `cell.measure(block, signal, *, stat=None, name=None, r=None, missing=None, workers=None, resolution=None, balance=False, share=False, overwrite=False, verbose=True)` | Read a handle into a column, named after the handle unless `name` is given. See [Measure](#measure). |
+| `cell.profile(block, signal, *, bins, r=None, stat="mean", missing=None, workers=None, verbose=True)` | The signal of every row of a loci block in `bins` bins, as a new array of rows by bins. See [Measure](#measure). |
 
 ### Measure
 
 ```python
-cell.measure(block, signal, *, stat=None, name=None, r=None, missing=None, workers=1, resolution=None, balance=False, share=False, overwrite=False, verbose=True)
-cell.profile(block, signal, *, bins, r=None, stat="mean", missing=None, workers=1, verbose=True)
+cell.measure(block, signal, *, stat=None, name=None, r=None, missing=None, workers=None, resolution=None, balance=False, share=False, overwrite=False, verbose=True)
+cell.profile(block, signal, *, bins, r=None, stat="mean", missing=None, workers=None, verbose=True)
 ```
 
 A name the block or the relation already has raises `ValueError` before any file is read. `overwrite=True` replaces the column, as in `cell.column`. The same name on two relations is two columns.
@@ -123,7 +123,7 @@ The value read from contacts is the pixel (bin of one row's midpoint, bin of the
 | `name` | both | The name of the new column. The default is the name of the handle. |
 | `r` | signal | Read the window of `r` bases on each side of the row's midpoint, `(start + end) // 2`, in place of the row. Two rows that share a midpoint each get the window. The window is not clipped: bases past the end of a chromosome have no data. |
 | `missing` | signal | The value of a row without data in a file, NaN unless given. A row on a chromosome the file lacks has no data. Several files are averaged with NaN left out, so the default averages the files with data, and `missing=0` counts a file without data as 0. |
-| `workers` | signal | Read in that many processes. The values are the same, bit for bit, for every number of workers. |
+| `workers` | signal | Read in that many processes. The default, `None`, reads in one process below 5,000 reads (a run of adjacent tiles is one read) and otherwise in one process per 1,000 reads, up to the cpus this process may use (its scheduler affinity, and `SLURM_CPUS_PER_TASK` when set) and at most 8. A number given wins. The values are the same, bit for bit, for every number of workers. |
 | `resolution` | contacts | The bin size of the matrix to read. It may be left out for a file with one resolution. An `.mcool` with several raises `ValueError` naming them. |
 | `balance` | contacts | `True` multiplies the count by the `weight` of the two bins. A string names another column of the bin table, as [`CoolerHandle.pixels`]({{ '/api/backends/' | relative_url }}#coolerhandle) reads it. A bin without a valid weight gives NaN. |
 | `share` | contacts | `True` divides each pixel equally among the pairs of rows that fall in it, and gives 0 to one whose two rows fall in one bin. |
@@ -137,7 +137,7 @@ The rows are read grouped by chromosome and in order, and a run of adjacent rows
 
 ```python
 cell.measure("cre", "h3k27ac", r=500, name="h3k27ac_1kb")            # the 1 kb around each midpoint
-cell.measure("bins", "h3k27ac", workers=8)                            # 5 kb tiles, eight processes
+cell.measure("bins", "h3k27ac", workers=16)                           # 5 kb tiles, sixteen processes
 p = cell.profile("cre", "h3k27ac", bins=200, r=3000)                  # rows x 200 bins over 6 kb
 ```
 

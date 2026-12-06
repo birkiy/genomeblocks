@@ -33,6 +33,19 @@ _NATIVE = {"mean": "mean", "min": "min", "max": "max", "sum": "sum",
 _STATS = set(_NATIVE) | {"std"}                                # pybigtools' std is not the population std
 _RUN = 256      # windows per binned call at most: runs of 64 to 1,024 5 kb tiles read a dense bigWig 5-8%
                 # faster than one call per chromosome, and a sparse one as fast (measured on mm10 H3K27ac tracks)
+_AUTO = 8           # workers=None: at most this many processes,
+_MIN_READS = 5_000  # none below this many reads (4,000 reads: 0.05 s in one process, 0.11 s in 8),
+_PER_WORKER = 1_000  # else one per this many reads (8,000 reads: 0.34 s in one, 0.13 s in 8)
+
+
+def _cpus() -> int:
+    """The cpus this process may use: its scheduler affinity, and ``SLURM_CPUS_PER_TASK`` when set."""
+    try:
+        n = len(os.sched_getaffinity(0))
+    except AttributeError:                                  # no affinity outside Linux
+        n = os.cpu_count() or 1
+    slurm = os.environ.get("SLURM_CPUS_PER_TASK", "")
+    return min(n, int(slurm)) if slurm.isdigit() and int(slurm) > 0 else n
 
 
 def _check(n_bins, stat) -> int:
@@ -203,20 +216,24 @@ class PyBigToolsHandle:
             return out
         return _reduce(self.values(chrom, start, end), n_bins, stat, missing)
 
-    def stats_windows(self, chroms, starts, ends, *, n_bins=1, stat="mean", missing=0.0, workers=1):
+    def stats_windows(self, chroms, starts, ends, *, n_bins=1, stat="mean", missing=0.0, workers=None):
         """``stats_array`` of every window ``(chroms[i], starts[i], ends[i])``: a new
         ``(windows, n_bins)`` array whose row ``i`` equals ``stats_array`` of window ``i``, bit
         for bit, whatever ``workers``. A window on a chromosome the file lacks is ``missing``.
 
-        ``workers > 1`` reads in that many processes, each opening the file by its path; a
-        handle on an open pybigtools reader reads in this process only."""
+        ``workers`` reads in that many processes, each opening the file by its path. ``None`` (the
+        default) chooses: one process below 5,000 reads (a run of tiles is one read), else one
+        process per 1,000 reads, up to the cpus this process may use (its scheduler affinity, and
+        ``SLURM_CPUS_PER_TASK`` when set) and at most 8; one for a handle on an open pybigtools
+        reader, which reads in this process only."""
         n_bins = _check(n_bins, stat)
-        workers = int(workers)
-        if workers < 1:
-            raise ValueError(f"workers must be at least 1, got {workers}")
-        if workers > 1 and self._path is None:
-            raise ValueError("workers > 1 reads in other processes, which open the file by its path; this "
-                             "handle reads an open pybigtools reader: pass the path, or workers=1")
+        if workers is not None:
+            workers = int(workers)
+            if workers < 1:
+                raise ValueError(f"workers must be at least 1, got {workers}")
+            if workers > 1 and self._path is None:
+                raise ValueError("workers > 1 reads in other processes, which open the file by its path; this "
+                                 "handle reads an open pybigtools reader: pass the path, or workers=1")
         from ..genome import _factorize
         starts, ends = np.asarray(starts, np.int64), np.asarray(ends, np.int64)
         n = len(starts)
@@ -231,6 +248,10 @@ class PyBigToolsHandle:
         if not len(rows):
             return out
         c, s, e = codes[rows], starts[rows], ends[rows]
+        if workers is None:                                 # the reads, not the windows, are what costs
+            n_reads = len(_plan(c, s, e, size[rows], n_bins, stat, _RUN)[0])
+            workers = (1 if self._path is None or n_reads < _MIN_READS
+                       else max(1, min(_cpus(), _AUTO, n_reads // _PER_WORKER)))
         n_tasks = 1 if workers == 1 else min(len(rows), 4 * workers)
         cap = min(_RUN, -(-len(rows) // n_tasks))
         first, count, native = _plan(c, s, e, size[rows], n_bins, stat, cap)

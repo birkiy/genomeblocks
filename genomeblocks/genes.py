@@ -607,7 +607,7 @@ class Genes(FrameTable):
 
     # ── isoform selection ─────────────────────────────────────────────────
     def select_isoforms(self, cre=None, bw=None, *, r: int = 1000, agg="max", min_signal=0.0, min_frac=0.5,
-                        rank="longest", collapse=True, workers: int = 1, verbose=True) -> "Genes":
+                        rank="longest", collapse=True, workers=None, verbose=True) -> "Genes":
         """A new Genes whose genes point at the isoform their cells use.
 
         A transcript is *supported* when its start window (``promoters(r)``)
@@ -619,8 +619,8 @@ class Genes(FrameTable):
         fall back to all of theirs. The result re-points ``genes.tss`` (and, with
         ``collapse``, ``genes.span``) to the winner's rows and adds
         ``genes['canonical']``, ``transcripts['tss_score']`` / ``['tss_support']``;
-        ``self`` is unchanged. ``workers`` reads the bigWigs in that many processes, as
-        ``cell.measure`` does; the result does not depend on it."""
+        ``self`` is unchanged. ``workers`` reads the bigWigs in that many processes, chosen as in
+        ``cell.measure`` by default; the result does not depend on it."""
         if rank not in ("longest", "signal"):
             raise ValueError(f"rank must be 'longest' or 'signal', got {rank!r}")
         peaks = self._peaks(cre)
@@ -697,7 +697,7 @@ class Genes(FrameTable):
         raise TypeError(f"cre must be a Loci or a list / tuple of Loci, got {type(cre).__name__}; "
                         f"{_NOT_LOCI}")
 
-    def _window_values(self, rows, bigwigs, r, agg, workers=1) -> np.ndarray:
+    def _window_values(self, rows, bigwigs, r, agg, workers=None) -> np.ndarray:
         """(len(rows), n_tracks) values of the start windows ``promoters(r)`` rows ``rows``: one
         base-exact read per window and track (``PyBigToolsHandle.stats_windows``, in ``workers``
         processes), kept at float32 precision. A window without data reads 0, and so does a window
@@ -917,12 +917,13 @@ class Genes(FrameTable):
         ends), aligned to ``G.tss`` rows: a gene's is row ``G.genes.tss[g]``."""
         return self.tss.slop(r)
 
-    def promoter_signal(self, bigwigs, *, r: int = 1000, agg: str = "mean", pick: str = "max", workers: int = 1):
+    def promoter_signal(self, bigwigs, *, r: int = 1000, agg: str = "mean", pick: str = "max", workers=None):
         """Per gene and track the value of one start window and the transcript row it
         belongs to (``-1`` = the gene record's own start): ``(values, transcript)``,
         both ``(len(G), n_tracks)``. ``pick='max'`` takes the gene's transcript whose
         window is highest (ties: lowest row); ``'gene'`` reads ``G.genes.tss``. ``workers``
-        reads the bigWigs in that many processes; the result does not depend on it."""
+        reads the bigWigs in that many processes, chosen as in ``cell.measure`` by default; the
+        result does not depend on it."""
         if pick not in ("max", "gene"):
             raise ValueError(f"pick must be 'max' or 'gene', got {pick!r}")
         tracks = _tracks(bigwigs)

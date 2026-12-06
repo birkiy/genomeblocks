@@ -813,7 +813,7 @@ class Cell:
         return self
 
     def measure(self, block, signal: str, *, stat: Optional[str] = None, name: Optional[str] = None,
-                r: Optional[int] = None, missing: Optional[float] = None, workers: int = 1,
+                r: Optional[int] = None, missing: Optional[float] = None, workers: Optional[int] = None,
                 resolution: Optional[int] = None, balance=False, share: bool = False,
                 overwrite: bool = False, verbose: bool = True) -> "Cell":
         """Turn a handle into a column: signal on rows, contacts on pairs of rows.
@@ -823,7 +823,8 @@ class Cell:
         row, or with ``r`` over the window of ``r`` bases on each side of the row's midpoint. A
         row without data in a file gets ``missing`` (NaN unless given), and several files are
         averaged: NaN stays out of the average, so with ``missing=0`` a file without data counts
-        as 0. ``workers`` reads in that many processes; the values do not depend on it.
+        as 0. ``workers`` reads in that many processes; the default chooses from the size of the read
+        and the cpus this process may use (at most 8). The values do not depend on it.
 
         **Contacts** on a relation, ``(a, b)`` or ``(a, b, via)``, give an edge column of that
         relation. On a pairs block they give a column of that block. The value is the pixel
@@ -841,7 +842,7 @@ class Cell:
         s = self._block(signal)
         if s.kind == "contacts":
             given = [f"{k}=" for k, v in (("stat", stat), ("r", r), ("missing", missing)) if v is not None]
-            given += ["workers="] if workers != 1 else []
+            given += ["workers="] if workers is not None else []
             if given:
                 raise TypeError(f"{', '.join(given)} {'is an option' if len(given) == 1 else 'are options'} of a "
                                 f"signal handle; {signal!r} is a contacts handle (its options are resolution=, "
@@ -859,7 +860,7 @@ class Cell:
         return self.column(block, name or signal, values, overwrite=overwrite)
 
     def profile(self, block, signal: str, *, bins: int, r: Optional[int] = None, stat: str = "mean",
-                missing: Optional[float] = None, workers: int = 1, verbose: bool = True) -> np.ndarray:
+                missing: Optional[float] = None, workers: Optional[int] = None, verbose: bool = True) -> np.ndarray:
         """The signal of every row of a loci block in ``bins`` bins: a new array of (rows, bins).
 
         The bins split the row, or with ``r`` the window of ``r`` bases on each side of the row's
