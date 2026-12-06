@@ -607,7 +607,7 @@ class Genes(FrameTable):
 
     # ── isoform selection ─────────────────────────────────────────────────
     def select_isoforms(self, cre=None, bw=None, *, r: int = 1000, agg="max", min_signal=0.0, min_frac=0.5,
-                        rank="longest", collapse=True, verbose=True) -> "Genes":
+                        rank="longest", collapse=True, workers: int = 1, verbose=True) -> "Genes":
         """A new Genes whose genes point at the isoform their cells use.
 
         A transcript is *supported* when its start window (``promoters(r)``)
@@ -619,7 +619,8 @@ class Genes(FrameTable):
         fall back to all of theirs. The result re-points ``genes.tss`` (and, with
         ``collapse``, ``genes.span``) to the winner's rows and adds
         ``genes['canonical']``, ``transcripts['tss_score']`` / ``['tss_support']``;
-        ``self`` is unchanged."""
+        ``self`` is unchanged. ``workers`` reads the bigWigs in that many processes, as
+        ``cell.measure`` does; the result does not depend on it."""
         if rank not in ("longest", "signal"):
             raise ValueError(f"rank must be 'longest' or 'signal', got {rank!r}")
         peaks = self._peaks(cre)
@@ -637,7 +638,7 @@ class Genes(FrameTable):
         score = np.full(n, np.nan)
         if bigwigs and cand.any():
             rows = np.unique(t_tss[cand])
-            best_track = self._window_values(rows, bigwigs, r, agg).max(axis=1)
+            best_track = self._window_values(rows, bigwigs, r, agg, workers).max(axis=1)
             score[cand] = best_track[np.searchsorted(rows, t_tss[cand])]
         support = cand.copy()
         if bigwigs:
@@ -696,31 +697,31 @@ class Genes(FrameTable):
         raise TypeError(f"cre must be a Loci or a list / tuple of Loci, got {type(cre).__name__}; "
                         f"{_NOT_LOCI}")
 
-    def _window_values(self, rows, bigwigs, r, agg) -> np.ndarray:
+    def _window_values(self, rows, bigwigs, r, agg, workers=1) -> np.ndarray:
         """(len(rows), n_tracks) values of the start windows ``promoters(r)`` rows ``rows``: one
-        base-exact read per window and track, kept at float32 precision. A window without data
-        reads 0, and so does a window on a chromosome a bigWig lacks (one warning with the count)."""
+        base-exact read per window and track (``PyBigToolsHandle.stats_windows``, in ``workers``
+        processes), kept at float32 precision. A window without data reads 0, and so does a window
+        on a chromosome a bigWig lacks (one warning with the count)."""
         from .backends.bigwig import open_bigwig
         from .genome import _check_names
         out = np.zeros((len(rows), len(bigwigs)))
         if not len(rows):
             return out
         W = self.tss.take(rows).slop(r)
-        chroms, starts, ends = W.chroms.tolist(), W.starts.tolist(), W.ends.tolist()
+        chroms = W.chroms
         on = {}
-        for c in chroms:
+        for c in chroms.tolist():
             on[c] = on.get(c, 0) + 1
         lacking = []
         for t, src in enumerate(bigwigs):
             h = open_bigwig(src)
             try:
-                sizes = h.chroms()
-                miss = _check_names(list(on), sizes)
+                miss = _check_names(list(on), h.chroms())
                 if miss:
                     lacking.append(f"{sum(on[m] for m in miss)} on track {t} "
                                    f"({', '.join(miss[:3])}{', ...' if len(miss) > 3 else ''})")
-                out[:, t] = [np.float32(h.stats_array(c, a, e, n_bins=1, stat=agg, missing=0.0)[0])
-                             if c in sizes and e > a else 0.0 for c, a, e in zip(chroms, starts, ends)]
+                out[:, t] = h.stats_windows(chroms, W.starts, np.maximum(W.ends, W.starts), stat=agg, missing=0.0,
+                                            workers=workers)[:, 0].astype(np.float32)    # an empty window: 0
             finally:
                 if h is not src:
                     h.close()
@@ -916,11 +917,12 @@ class Genes(FrameTable):
         ends), aligned to ``G.tss`` rows: a gene's is row ``G.genes.tss[g]``."""
         return self.tss.slop(r)
 
-    def promoter_signal(self, bigwigs, *, r: int = 1000, agg: str = "mean", pick: str = "max"):
+    def promoter_signal(self, bigwigs, *, r: int = 1000, agg: str = "mean", pick: str = "max", workers: int = 1):
         """Per gene and track the value of one start window and the transcript row it
         belongs to (``-1`` = the gene record's own start): ``(values, transcript)``,
         both ``(len(G), n_tracks)``. ``pick='max'`` takes the gene's transcript whose
-        window is highest (ties: lowest row); ``'gene'`` reads ``G.genes.tss``."""
+        window is highest (ties: lowest row); ``'gene'`` reads ``G.genes.tss``. ``workers``
+        reads the bigWigs in that many processes; the result does not depend on it."""
         if pick not in ("max", "gene"):
             raise ValueError(f"pick must be 'max' or 'gene', got {pick!r}")
         tracks = _tracks(bigwigs)
@@ -928,13 +930,13 @@ class Genes(FrameTable):
         ng, nt = len(self), len(T["gene"])
         if pick == "gene":
             need = np.unique(G["tss"])
-            v = self._window_values(need, tracks, r, agg)
+            v = self._window_values(need, tracks, r, agg, workers)
             values = v[np.searchsorted(need, G["tss"])]
             tr = G["canonical"] if "canonical" in G else np.full(ng, -1, np.int64)
             return values, np.repeat(tr[:, None], values.shape[1], axis=1)
         own = np.flatnonzero(np.bincount(T["gene"], minlength=ng) == 0)
         need = np.unique(np.concatenate([T["tss"], G["tss"][own]]))
-        v = self._window_values(need, tracks, r, agg)
+        v = self._window_values(need, tracks, r, agg, workers)
         k = v.shape[1]
         values = np.full((ng, k), np.nan)
         transcript = np.full((ng, k), -1, np.int64)

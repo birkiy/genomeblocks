@@ -327,7 +327,7 @@ G.overlaps(gb.Loci.make("peaks.bed")).genes.gene_name
 | Method | Signature | Returns |
 |---|---|---|
 | `promoters` | `promoters(r=1000) -> Loci` | `G.tss.slop(r)`: one window `[t - r, t + r + 1)` per `tss` row, in `tss` row order, strand kept, end clipped at the chromosome size when the `Genome` has sizes. |
-| `promoter_signal` | `promoter_signal(bigwigs, *, r=1000, agg="mean", pick="max") -> (values, transcript)` | Per gene and track the value of one start window, and the transcript row that window belongs to. |
+| `promoter_signal` | `promoter_signal(bigwigs, *, r=1000, agg="mean", pick="max", workers=1) -> (values, transcript)` | Per gene and track the value of one start window, and the transcript row that window belongs to. |
 
 No promoter window is stored on a `Genes`: every call that uses one takes `r`
 (default 1,000 bp). A gene's window is row `G.genes.tss[g]` of
@@ -347,7 +347,9 @@ handle, a list of them, or a `{name: path}` dict (tracks in its order). Both
 returned arrays have shape `(len(G), n_tracks)` and are aligned to the gene
 records. `values` (float64) is the window value, kept at float32 precision. `transcript` (int64) is the
 transcript row whose start window gave it, `-1` where the window is the gene
-record's own start.
+record's own start. `workers` reads the bigWigs in that many processes, as
+[`cell.measure`]({{ '/api/cell/' | relative_url }}#measure) does, with the same values for every number of
+workers; a handle on an open pybigtools reader reads in one process only.
 
 | `pick` | Window read per gene |
 |---|---|
@@ -465,7 +467,7 @@ G.labels(cre.to_pandas())
 
 ```python
 G.select_isoforms(cre=None, bw=None, *, r=1000, agg="max", min_signal=0.0, min_frac=0.5,
-                  rank="longest", collapse=True, verbose=True) -> Genes
+                  rank="longest", collapse=True, workers=1, verbose=True) -> Genes
 ```
 
 Returns a new `Genes` whose genes point at the isoform the cells use; `G`
@@ -490,6 +492,7 @@ one.
 | `min_signal`, `min_frac` | `0.0`, `0.5` | The support rule with `bw`. |
 | `rank` | `"longest"` | `"longest"` or `"signal"`; anything else raises `ValueError`. |
 | `collapse` | `True` | Also point each gene's `span` at its winner's body. |
+| `workers` | `1` | Read the bigWigs in that many processes, as `promoter_signal` does. The result does not depend on it. |
 | `verbose` | `True` | Print one `[INFO]` summary line. |
 
 The result shares `spans`, `tss`, `features` and `links` with `G` and has new

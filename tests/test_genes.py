@@ -1032,6 +1032,16 @@ def test_select_isoforms_bigwig_without_peaks(G, bw_a):
     assert M.transcripts["tss_score"] == pytest.approx([1.0, 5.0, 3.0, 4.0, 2.0, 7.0, 1.5], rel=1e-6)
 
 
+def test_select_isoforms_and_promoter_signal_read_in_processes_with_the_same_bits(G, bw_a, bw_b):
+    one = G.select_isoforms(None, [bw_a, bw_b], r=R, agg="mean", rank="signal", verbose=False)
+    two = G.select_isoforms(None, [bw_a, bw_b], r=R, agg="mean", rank="signal", workers=2, verbose=False)
+    assert one.genes["canonical"].tolist() == two.genes["canonical"].tolist()
+    assert one.transcripts["tss_score"].tobytes() == two.transcripts["tss_score"].tobytes()
+    for pick in ("max", "gene"):
+        (v1, t1), (v2, t2) = (G.promoter_signal([bw_a, bw_b], r=R, pick=pick, workers=w) for w in (1, 2))
+        assert v1.tobytes() == v2.tobytes() and np.array_equal(t1, t2)
+
+
 def test_select_isoforms_errors_and_warnings(G, tmp_path):
     cre = loci(*TA2_PEAK)
     with pytest.raises(ValueError):
