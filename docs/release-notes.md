@@ -106,7 +106,7 @@ The rows marked *same numbers* were compared with the last `Architecture` on one
 | `prune()` | the filter `cc.where("loops.d > 0")` | same numbers |
 | `strength(key)` | `cc.sum("loops.hic")` | same numbers |
 | `degree` | `cc.count()` | same numbers |
-| `elbow(key)`, `prime_hubs()` | `rank_cutoff(values)` on the strength column | same numbers |
+| `elbow(key)`, `prime_hubs()` | `rank_cutoff(values, ties="split")` on the strength column. The default, `ties="keep"`, also keeps the values equal to the one at the cut, so it differs where values tie there | same numbers with `ties="split"` |
 | `neighbors(x)`, `A[uid]` | `cell.cre.where(...) @ cell.loops @ cell.cre` | same numbers |
 | `near(region)` | `cell.cre.where("chrom == 'chr1' and start < 1200000 and end > 1000000") & cell.cre @ cell.loops` | same numbers |
 | `chrom(c)`, `cis()`, `trans()` | `where("chrom == ...")` on the rows, and `cc.where("loops.d < inf")` or `cc.where("loops.d == inf")` on the pairs | no |
@@ -149,6 +149,7 @@ Each line says what differs from 2.0.1 for the same input.
 - **bigWig statistics are base-exact.** A statistic over a window reads every base of it. 2.0.1 passed some windows to the binning of pybigtools, which dropped boundary bases.
 - **The gene tables.** A `Genes` holds gene, transcript and feature records (`genes`, `transcripts`, `links`) that point into three `Loci` of distinct intervals (`spans`, `tss`, `features`). `G.features` is the distinct feature intervals, and the records of each transcript are `G.links`. A `Genes` is immutable, so `select_isoforms` returns a new one. The promoter window is an argument of each call (`r=`), not an attribute.
 - **Anchors held once.** `P.anchors` holds each anchor once, and `P.a` and `P.b` are int64 rows into it. In 2.0.1 they were two `Loci` with one row per loop. A repeated loop raises.
+- **A loop listed both ways raises.** A loop has no direction, so a row from `v` to `u` after a row from `u` to `v` repeats it: `Pairs` constructors and readers raise `ValueError` on it, and `on_duplicate="first"` keeps the first row. 2.0.1 kept both and gave that pair of anchors its weight twice.
 
 ### Migration for the objects that stay
 

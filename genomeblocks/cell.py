@@ -1818,7 +1818,9 @@ class Chain(FrameTable):
         reach = (self._compose(p, at) @ touch).tocsr()
         reach.sort_indices()                                 # edges in order, each once per row of `by`
         reach.data = np.nan_to_num(np.asarray(r.cols[column], float))[reach.indices]
-        return self._aggregated(p, name, np.asarray(reach.sum(axis=1)).ravel())   # as matrix().sum(1) adds them
+        # the bits of matrix().sum(1) on a join a @ loops @ b; on a longer route that adds a pair once for
+        # every row of the last block it leads to, and this once
+        return self._aggregated(p, name, np.asarray(reach.sum(axis=1)).ravel())
 
     def _sum_of(self, expr: str, p: int, name: Optional[str]) -> "Chain":
         """``sum`` of an expression: one value per distinct route through the blocks it names."""
