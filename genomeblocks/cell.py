@@ -65,9 +65,41 @@ from .loci import STRANDS, Loci
 
 _INTERVALS = ("loci",)                                      # blocks whose rows are positions
 _DENSE = ("signal", "contacts")                             # the two handles: no rows, they are measured
-_SYMBOLS = "@>~&|"                                          # operators, kept out of block names
+_SYMBOLS = "@>~&|`"                                         # operators and the quote of a name, kept out of block names
 _NAME = re.compile(r"^[A-Za-z_]\w*(\.[A-Za-z_]\w*)?$")     # a column, block.column or relation.column
+_QUOTED = re.compile(r"`([^`]*)`")                         # a name with spaces in an expression: `H3K27ac ChIP`
+_HELD = re.compile(r"\b_gbq(\d+)_\b")                      # the identifier a quoted name stands as while parsed
 _CORE = ("chrom", "start", "end", "strand", "length")
+
+
+def _bad_column(name) -> Optional[str]:
+    """Why ``name`` cannot be a column added through the cell, or None. A name with a space is
+    written in backticks in an expression; a dot would read as ``block.column``."""
+    if not isinstance(name, str) or not name.strip() or name != name.strip():
+        return "a non-empty string without spaces at either end"
+    if "." in name or "`" in name:
+        return "a name without '.' or '`', so that where() and sum() can name it"
+    return None
+
+
+def _unquote(expr: str):
+    """``(text, names)``: the expression with each `quoted name` replaced by an identifier, and
+    that identifier's name, so that ``ast`` and pandas read names with spaces."""
+    names = {}
+
+    def hold(m):
+        key = f"_gbq{len(names)}_"
+        names[key] = m.group(1)
+        return key
+    return _QUOTED.sub(hold, expr), names
+
+
+def _requote(text: str, names: dict) -> str:
+    """The inverse of :func:`_unquote` on an expression it produced, a name with spaces quoted again."""
+    def back(m):
+        name = names[m.group(0)]
+        return name if name.isidentifier() else f"`{name}`"
+    return _HELD.sub(back, text)
 
 
 # ── small array helpers ──────────────────────────────────────────────────
@@ -304,8 +336,9 @@ class _Relation:
         v = freeze(np.asarray(values))
         if v.shape != (self.n_edges,):
             raise ValueError(f"column {name!r} of the {self}: one value per edge ({self.n_edges}), got shape {v.shape}")
-        if not isinstance(name, str) or not name.isidentifier():
-            raise ValueError(f"column name {name!r} must be an identifier, so that where() can name it")
+        why = _bad_column(name)
+        if why:
+            raise ValueError(f"column name {name!r}: {why}")
         self.new(name, overwrite)
         self.cols[name] = v
         if name not in self.added:
@@ -696,13 +729,14 @@ class Cell:
         return self
 
     def _free(self, name: str) -> None:
-        """Refuse a block name that cannot be used or is taken."""
-        if (not isinstance(name, str) or not name or "." in name or name == "overlap"
-                or any(c.isspace() or c in _SYMBOLS for c in name)):
-            raise ValueError(f"block name {name!r}: a non-empty string without '.', spaces or any of {_SYMBOLS}, "
-                             f"and not 'overlap' (the name of the relation by coordinates)")
-        if name in ("name", "genome") or name.startswith("_") or hasattr(type(self), name):
-            raise ValueError(f"block name {name!r} is an attribute of Cell; choose another")
+        """Refuse a block name that cannot be used or is taken. A name with spaces, or one that is
+        an attribute of Cell (``edges``), is a block reached as ``cell["H3K27ac ChIP"]``."""
+        if (not isinstance(name, str) or not name.strip() or name != name.strip() or "." in name
+                or name == "overlap" or any(c in _SYMBOLS or (c.isspace() and c != " ") for c in name)):
+            raise ValueError(f"block name {name!r}: a non-empty string without '.' or any of {_SYMBOLS}, with spaces "
+                             f"only between words, and not 'overlap' (the name of the relation by coordinates)")
+        if name.startswith("_"):
+            raise ValueError(f"block name {name!r}: a name that starts with '_' is kept for Cell itself; choose another")
         if name in self._blocks:
             raise ValueError(f"block {name!r} exists; blocks are set once (relations and chains rest on them)")
 
@@ -806,8 +840,9 @@ class Cell:
         v = freeze(np.asarray(values))
         if v.shape != (len(b),):
             raise ValueError(f"column {name!r} of {block!r}: one value per row ({len(b)}), got shape {v.shape}")
-        if not isinstance(name, str) or not name.isidentifier():
-            raise ValueError(f"column name {name!r} must be an identifier, so that where() can name it")
+        why = _bad_column(name)
+        if why:
+            raise ValueError(f"column name {name!r}: {why}")
         b.new(name, overwrite)
         b.extra[name] = v
         return self
@@ -1732,7 +1767,7 @@ class Chain(FrameTable):
                 raise TypeError("sum() needs a column, or a join through a weighted pairs block: "
                                 "(a @ cell.loops.score @ b).sum()")
         p = self._by(by)
-        if not _NAME.match(col):
+        if not (_NAME.match(col) or self._is_path(col)):
             return self._sum_of(col, p, name)
         hop, q, column = self._column(col)
 
@@ -1759,20 +1794,23 @@ class Chain(FrameTable):
         labels, via = self._labels(), [hop[0].name for hop in self._hops]
         want = {}
 
+        text, held = _unquote(expr)                          # `my loops`.w and `H3K27ac ChIP`
+
         class Names(ast.NodeTransformer):
             def visit_Attribute(self, node):
                 if not isinstance(node.value, ast.Name):
                     return self.generic_visit(node)
-                alias = want.setdefault((node.value.id, node.attr), f"_{len(want)}")
+                key = (held.get(node.value.id, node.value.id), held.get(node.attr, node.attr))
+                alias = want.setdefault(key, f"_{len(want)}")
                 return ast.copy_location(ast.Name(id=alias, ctx=ast.Load()), node)
 
             def visit_Name(self, node):
                 if node.id in ("inf", "nan"):
                     return node
-                alias = want.setdefault((labels[-1], node.id), f"_{len(want)}")
+                alias = want.setdefault((labels[-1], held.get(node.id, node.id)), f"_{len(want)}")
                 return ast.copy_location(ast.Name(id=alias, ctx=ast.Load()), node)
 
-        text = ast.unparse(Names().visit(ast.parse(expr, mode="eval")))
+        text = ast.unparse(Names().visit(ast.parse(text, mode="eval")))
         chosen = {labels[p]: []}
         for head, column in want:
             if head in labels:
@@ -1990,9 +2028,19 @@ class Chain(FrameTable):
         raise ValueError(f"{col!r}: {head!r} is neither a block of the route ({_names(labels)}) nor a relation "
                          f"of it with that column ({_names(via)})")
 
+    def _is_path(self, col: str) -> bool:
+        """Whether ``col`` names a column, ``block.column`` or ``relation.column`` of the route as
+        written, names with spaces included (``"my loops.w"``), rather than an expression."""
+        try:
+            self._column(col)
+        except ValueError:
+            return False
+        return True
+
     def _aggregated(self, p: int, name: str, values) -> "Chain":
-        if not name.isidentifier():
-            raise ValueError(f"column name {name!r} must be an identifier, so that where() and top() can name it")
+        why = _bad_column(name)
+        if why:
+            raise ValueError(f"column name {name!r}: {why}")
         block = self._pos[p].block
         return Chain._start(self._cell, block, self._fwd[p], {name: freeze(np.asarray(values))},
                             label=f"{block} + {name} ({self._steps()})")
@@ -2164,24 +2212,25 @@ def _pair_filter(expr: str, name: str) -> Optional[str]:
     """``expr`` over the columns of the pairs joined through ``name``, with that name before each
     column removed; None when the expression names no such column (it is about the block then)."""
     found, other = [], []
+    text, held = _unquote(expr)
 
     class Columns(ast.NodeTransformer):
         def visit_Attribute(self, node):
-            if isinstance(node.value, ast.Name) and node.value.id == name:
-                found.append(node.attr)
+            if isinstance(node.value, ast.Name) and held.get(node.value.id, node.value.id) == name:
+                found.append(held.get(node.attr, node.attr))
                 return ast.copy_location(ast.Name(id=node.attr, ctx=ast.Load()), node)
             return self.generic_visit(node)
 
         def visit_Name(self, node):
             if node.id not in ("inf", "nan"):
-                other.append(node.id)
+                other.append(held.get(node.id, node.id))
             return node
 
-    tree = Columns().visit(ast.parse(expr, mode="eval"))
+    tree = Columns().visit(ast.parse(text, mode="eval"))
     if found and other:
         raise ValueError(f"where({expr!r}) names columns of the joined pairs ({_names(name + '.' + c for c in found)}) "
                          f"and columns of the block ({_names(other)}); filter each in its own where()")
-    return ast.unparse(tree) if found else None
+    return _requote(ast.unparse(tree), held) if found else None
 
 
 def _show(x) -> str:
@@ -2195,14 +2244,17 @@ def _show(x) -> str:
 
 
 def _evaluate(owner: str, names: list, column, n: int, expr: str, unit: str = "row", verb: str = "where") -> np.ndarray:
-    """A boolean per row of a block (or per edge of a relation) from an expression over its columns."""
+    """A boolean per row of a block (or per edge of a relation) from an expression over its columns.
+    A name with spaces is written in backticks: ``"`H3K27ac ChIP` > 5"``."""
     import pandas as pd
-    used = {x.id for x in ast.walk(ast.parse(expr, mode="eval")) if isinstance(x, ast.Name)}
+    text, held = _unquote(expr)
+    ids = {x.id for x in ast.walk(ast.parse(text, mode="eval")) if isinstance(x, ast.Name)}
+    used = {held.get(i, i) for i in ids}
     unknown = sorted(used - set(names) - {"True", "False", "None", "inf", "nan"})
     if unknown:
         raise ValueError(f"{verb}({expr!r}): {owner} has no column {_names(unknown)}; it has {_names(names)}")
-    frame = pd.DataFrame({c: column(c) for c in used & set(names)}, index=range(n))
-    out = np.asarray(frame.eval(expr, engine="python", local_dict={"inf": np.inf, "nan": np.nan}))
+    frame = pd.DataFrame({i: column(held.get(i, i)) for i in ids if held.get(i, i) in names}, index=range(n))
+    out = np.asarray(frame.eval(text, engine="python", local_dict={"inf": np.inf, "nan": np.nan}))
     if out.shape != (n,) or out.dtype != bool:
         raise ValueError(f"{verb}({expr!r}) must give one True / False per {unit} of {owner}; "
                          f"it gave {out.dtype} of shape {out.shape}")

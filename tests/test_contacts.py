@@ -374,17 +374,16 @@ def test_a_relation_is_an_edge_table_and_a_matrix(cell):
     assert len(cc.where("loops.half > 20").collect()) == 0
     with pytest.raises(ValueError, match="one value per edge"):
         cell.column(("cre", "cre", "loops"), "half", [1.0])
-    with pytest.raises(ValueError, match="must be an identifier"):
-        cell.column(("cre", "cre", "loops"), "a b", np.zeros(len(e)))
+    with pytest.raises(ValueError, match="without '.' or '`', so that where"):
+        cell.column(("cre", "cre", "loops"), "a.b", np.zeros(len(e)))
     # two blocks: the columns follow the order asked for, the rows stay in edge order; overlap needs no declaration
     cell["points"] = gb.Loci.from_records([("chr1", int(s), int(s) + 1) for s in cell.data("cre").starts[:5]])
     ab, ba = cell.edges("points", "cre"), cell.edges("cre", "points")
     assert list(ab.columns) == ["points", "cre"] and list(ba.columns) == ["cre", "points"]
     assert ab["cre"].tolist() == ba["cre"].tolist() and len(ab) == 5
     assert cell.matrix("cre", "points").shape == (n, 5) and cell.matrix("points", "cre").shape == (5, n)
-    for name in ("edges", "matrix"):
-        with pytest.raises(ValueError, match="is an attribute of Cell"):
-            cell[name] = cell.data("cre")
+    cell["edges"] = cell.data("cre")                         # a name Cell uses: reached as cell["edges"]
+    assert len(cell["edges"]) == n and callable(cell.edges)
 
 
 # ── functions on contact columns ─────────────────────────────────────────

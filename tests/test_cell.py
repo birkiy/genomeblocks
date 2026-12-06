@@ -669,9 +669,31 @@ def test_what_relate_refuses(cell):
     with pytest.raises(ValueError, match="already related by 'tss'"):
         c.relate("genes", "promoters", rows="tss")
     assert c.relations == [("genes", "promoters", "tss")]
-    for name in ("a b", "a@b", "a>b", "a~b", "a&b", "a|b", "a.b"):
-        with pytest.raises(ValueError, match=r"without '\.', spaces or any of @>~&\|"):
+    for name in ("a@b", "a>b", "a~b", "a&b", "a|b", "a.b", "a`b", " a", "a\tb", "_a"):
+        with pytest.raises(ValueError, match=r"without '\.' or any of @>~&\|`|starts with '_'"):
             c[name] = cell.data("cre")
+
+
+def test_names_with_spaces_are_blocks_and_columns_quoted_in_expressions(bw_path):
+    c = gb.Cell("spaces")
+    c["open chromatin"] = gb.Loci.from_records([("chr1", 0, 100), ("chr1", 1000, 1100), ("chr1", 5000, 5100)])
+    anchors = gb.Loci.from_records([("chr1", 0, 100), ("chr1", 1000, 1100), ("chr1", 5000, 5100)])
+    c["HiChIP loops"] = gb.Pairs(anchors, [0, 0], [1, 2], {"score": np.array([2.0, 5.0])})
+    c["H3K27ac ChIP"] = bw_path
+    c.measure("open chromatin", "H3K27ac ChIP")                # a column named after the handle
+    cre, loops = c["open chromatin"], c["HiChIP loops"]
+    v = cre.column("H3K27ac ChIP")
+    assert cre.where(f"`H3K27ac ChIP` > {v[1]}").rows().tolist() == np.flatnonzero(v > v[1]).tolist()
+    j = cre @ loops @ cre
+    assert j.where("`HiChIP loops`.score > 3").collect()["HiChIP loops.score"].tolist() == [5.0, 5.0]
+    assert j.sum("HiChIP loops.score").column("HiChIP loops_score").tolist() == [7.0, 2.0, 5.0]
+    s = j.sum("`open chromatin_2`.start * `HiChIP loops`.score", name="far")
+    assert s.column("far").tolist() == [2.0 * 1000 + 5.0 * 5000, 2.0 * 0, 5.0 * 0]
+    assert (cre @ c["HiChIP loops"].score @ cre).matrix().toarray()[0].tolist() == [0.0, 2.0, 5.0]
+    c.column("open chromatin", "peak score", np.array([1.0, 2.0, 3.0]))
+    assert cre.where("`peak score` >= 2").rows().tolist() == [1, 2]
+    c["edges"] = c.data("open chromatin")                     # a name Cell uses is a block of c["edges"]
+    assert c["edges"].rows().tolist() == [0, 1, 2] and callable(c.edges)
 
 
 def test_the_plan_line_states_the_whole_question(cell):

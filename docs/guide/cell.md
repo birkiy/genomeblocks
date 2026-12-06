@@ -137,7 +137,7 @@ p.shape                                                            # -> (6, 4)
 ## Three operators
 {: .sec-navy }
 
-`cell.cre` and `cell["cre"]` stand for every row of a block. `where` keeps the rows for which an expression over the columns holds, and `chain[value]` looks a value up in the key column.
+`cell.cre` and `cell["cre"]` stand for every row of a block. A block whose name holds spaces, as `cell["H3K27ac ChIP"]`, is reached only the second way, and an expression writes such a name in backticks, as in `` where("`H3K27ac ChIP` > 5") ``. `where` keeps the rows for which an expression over the columns holds, and `chain[value]` looks a value up in the key column.
 
 ```python
 cell.cre.where("h3k27ac > 15 and start < 60_000").rows()      # -> array([1, 2])
