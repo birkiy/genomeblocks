@@ -9,8 +9,8 @@ nav_order: 11
 {: .no_toc }
 
 The parts of the engine layer that a user can hold or call. They are the
-bigWig handle (pybigtools), the contact matrix handle (h5py), the FASTA
-sources and the VCF reader (polars).
+bigWig handle (pybigtools), the contact matrix handle (h5py), the read-pairs
+handle (pyarrow), the FASTA sources and the VCF reader (polars).
 Each family has one engine and no call takes an engine argument. The library
 opens these objects itself when you pass a path; you open them yourself to
 read a file directly, or to pass one open object to many calls. See [Backends]({{ '/backends/' | relative_url }}) for
@@ -22,6 +22,7 @@ import numpy as np
 import genomeblocks as gb
 from genomeblocks.backends.bigwig import open_bigwig, PyBigToolsHandle
 from genomeblocks.backends.cooler import open_cooler, CoolerHandle, write_cool, is_cooler
+from genomeblocks.backends.readpairs import open_read_pairs, ReadPairsHandle, is_read_pairs
 from genomeblocks.backends.fasta import open_fasta, read_fasta, IndexedSource, MemorySource
 from genomeblocks.backends.tables import read_vcf
 ```
@@ -30,11 +31,12 @@ from genomeblocks.backends.tables import read_vcf
 |---|---|---|
 | `backends.bigwig` | `open_bigwig`, `PyBigToolsHandle` | |
 | `backends.cooler` | `open_cooler`, `CoolerHandle`, `write_cool`, `is_cooler` | |
+| `backends.readpairs` | `open_read_pairs`, `ReadPairsHandle`, `is_read_pairs` | |
 | `backends.fasta` | `open_fasta`, `read_fasta`, `IndexedSource`, `MemorySource` | `gb.read_fasta` |
 | `backends.tables` | `read_vcf` | |
 
-A `CoolerHandle` is a context manager. The other objects are not, so call
-`close()` on what you opened.
+A `CoolerHandle` is a context manager, and a `ReadPairsHandle` holds no open
+file. The other objects are neither, so call `close()` on what you opened.
 
 The examples use the small files of the test suite: `peaks.bed` (seven
 intervals on chr1 and chr2), `signal.bw` (50-bp records every 100 bp on
@@ -241,6 +243,107 @@ with open_cooler("toy.mcool::resolutions/4000") as h:
     print(h.resolution, h.n_bins, h.pixels([0, 1], [1, 0]))
 # -> 4000 7 [9. 9.]
 is_cooler("toy.mcool::resolutions/4000"), is_cooler("TOY.COOL"), is_cooler("signal.bw")
+# -> (True, True, False)
+```
+
+---
+
+## `backends.readpairs`
+{: .sec-green }
+
+The reader behind a read-pairs handle of a `Cell`: the valid pairs of a Hi-C
+or HiChIP run, as `.pairs` and `.allValidPairs` files, gzipped or not.
+`cell.measure` counts the read pairs between two rows straight from the
+file, at base-pair resolution, with no bins. The text is streamed once, in
+blocks, with pyarrow's CSV reader, reading only the chromosome and position
+columns, and every end is placed with one bisect on one flat genome axis.
+
+### `open_read_pairs(path, columns=None)`
+
+```python
+open_read_pairs(path, columns=None) -> ReadPairsHandle
+```
+
+Reads the header and the first data line, and decides the layout. Lines
+that start with `#` at the top are header.
+
+| The file | Its columns |
+|---|---|
+| a `#columns:` header line, as 4DN `.pairs` files have | the columns it names `chr1` (or `chrom1`), `pos1`, `chr2` and `pos2`. A header without them raises `ValueError`. |
+| no `#columns:` line | the one layout among three that fits the strand and integer fields of the first data line: HiC-Pro allValidPairs (`read chr1 pos1 strand1 chr2 pos2 strand2 ...`), Juicer medium (`read strand1 chr1 pos1 frag1 strand2 chr2 pos2 frag2 ...`, the strands `+`/`-` or `0`/`16`) or 4DN pairs (`readID chr1 pos1 chr2 pos2 strand1 strand2 ...`). A line that fits none, or more than one, raises `ValueError`. |
+| `columns=(chrom1, pos1, chrom2, pos2)` | those 0-based column numbers, for any other layout. |
+
+Every data line must then hold as many fields as the first and an integer
+in each position column, or the count raises `ValueError`, so a wrong
+layout raises and does not miscount. A missing file raises
+`FileNotFoundError`, and a file without a data line raises `ValueError`.
+
+### `ReadPairsHandle`
+
+| Member | Returns |
+|---|---|
+| `h.path`, `h.layout`, `h.columns` | The file, the layout (`"HiC-Pro"`, `"juicer"`, `"4DN"`, `"#columns"` or `"given"`) and the 0-based columns of chrom1, pos1, chrom2 and pos2. |
+| `h.count(a, i, j, *, flank, min_distance=1000, b=None, block_size=16777216)` | `(counts, lacking)`. A new float64 array with the number of read pairs between row `i[k]` of `a` and row `j[k]` of `b` (`a` unless given) for every `k`, and the chromosome names of the rows on which no read lies. |
+
+`count` follows these rules.
+
+- **Ends.** A read pair has two ends of one base each. Position `pos` of the
+  file is the 0-based base `pos - 1`.
+- **Rows.** An end belongs to the row that holds it, else to the nearest
+  row within `flank` bases, else to no row. The distance is how far the
+  row must grow to hold the end, `start - p` for a row to the right of base
+  `p` and `p - end + 1` for a row to its left, and a tie goes to the left
+  row. `flank` has no default, and `flank=0` counts inside the rows only.
+- **Every row competes.** Rows in no pair take ends too, so rows that
+  overlap have no single owner for an end and raise `ValueError` naming the
+  first two. Book-ended rows are fine.
+- **One block.** The count of rows `i` and `j` is the number of read pairs
+  with one end belonging to `i` and the other to `j`. A read pair counts for
+  at most one pair of rows, nothing is shared or split, and a row paired
+  with itself gets 0. A pair listed twice, or turned round, gets the count
+  each time.
+- **Two blocks.** With `b`, an end is placed among the rows of `a` and,
+  apart from that, among the rows of `b`. A read pair counts for `(i, j)`
+  when one end belongs to row `i` of `a` and the other to row `j` of `b`, in
+  either order, and once when both orders hold.
+- **Short range.** A cis read pair whose ends are fewer than
+  `min_distance` bases apart is left out. Trans read pairs count.
+- **Raw.** A count is a number of read pairs. Nothing divides it.
+- **Chromosomes.** Names in another style than the file's (`chr1` against
+  `1`) raise `ValueError` naming `Loci.rename_chroms`; the check runs
+  against the `#chromsize:` header lines when there are some, and against
+  the names the reads carry as they are read. Rows on chromosomes no read
+  lies on get 0, and their names are `lacking`.
+- **One pass.** The file is read once per call, `block_size` bytes of text
+  at a time. The counts do not depend on `block_size`. Ends on chromosomes
+  without rows, and ends far from every row, are dropped before the
+  bisects.
+
+### `is_read_pairs(x)`
+
+`True` for a path (`str` or `os.PathLike`) that ends in `.pairs` or
+`.allValidPairs`, any case, with `.gz` or not. This is how a `Cell` tells a
+read-pairs handle from other paths. The file is not opened.
+
+```python
+from pathlib import Path
+Path("toy.allValidPairs").write_text(                     # HiC-Pro: read chrom1 pos1 strand1 chrom2 pos2 strand2
+    "r1\tchr1\t1001\t+\tchr1\t5001\t-\n"                  # the first bases of rows 0 and 1
+    "r2\tchr1\t1150\t+\tchr1\t5100\t-\n"                  # 50 bases right of row 0, inside row 1
+    "r3\tchr1\t1050\t-\tchr1\t9050\t+\n"                  # rows 0 and 2
+    "r4\tchr1\t1050\t+\tchr1\t1500\t-\n"                  # 450 bases apart: short range
+    "r5\tchr1\t5100\t+\tchr2\t100\t+\n")                  # trans, to a chromosome without rows
+rows = gb.Loci.from_records([("chr1", 1000, 1100), ("chr1", 5000, 5200), ("chr1", 9000, 9100)])
+h = open_read_pairs("toy.allValidPairs")
+h
+# -> ReadPairsHandle('toy.allValidPairs', layout='HiC-Pro', columns=(1, 2, 4, 5))
+h.count(rows, [0, 0, 1], [1, 2, 2], flank=100)
+# -> (array([2., 1., 0.]), [])
+h.count(rows, [0, 0, 1], [1, 2, 2], flank=0)               # inside the rows only
+# -> (array([1., 1., 0.]), [])
+h.count(gb.Loci.from_records([("chr1", 1000, 1100), ("chr1", 1050, 1200)]), [0], [1], flank=0)
+# -> ValueError: rows 0 and 1 overlap (chr1:1000-1100 and chr1:1050-1200): an end in both has no single owner, so read pairs are counted on rows that do not overlap; merge them first
+is_read_pairs("CM.allValidPairs"), is_read_pairs("CM.pairs.gz"), is_read_pairs("CM.mcool")
 # -> (True, True, False)
 ```
 

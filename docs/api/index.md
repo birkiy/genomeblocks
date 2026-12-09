@@ -41,6 +41,7 @@ These are the names of `gb.__all__`. Names are imported on first use, so `import
 | `genomeblocks.backends.tables` | `read_columns`, `read_vcf`, `sniff`, `first_fields` | [backends]({{ '/api/backends/' | relative_url }}) |
 | `genomeblocks.backends.bigwig` | `open_bigwig`, `PyBigToolsHandle` | [backends]({{ '/api/backends/' | relative_url }}) |
 | `genomeblocks.backends.cooler` | `open_cooler`, `CoolerHandle`, `write_cool`, `is_cooler` | [backends]({{ '/api/backends/' | relative_url }}) |
+| `genomeblocks.backends.readpairs` | `open_read_pairs`, `ReadPairsHandle`, `is_read_pairs` | [backends]({{ '/api/backends/' | relative_url }}) |
 | `genomeblocks.backends.fasta` | `read_fasta`, `open_fasta`, `IndexedSource`, `MemorySource` | [backends]({{ '/api/backends/' | relative_url }}) |
 
 ## Conventions
@@ -52,6 +53,6 @@ These are the names of `gb.__all__`. Names are imported on first use, so `import
 - **The naming check.** Where two sets of chromosome names meet, another naming style (`chr1` against `1`) raises `ValueError` naming `Loci.rename_chroms`. Rows on names the other side lacks give one `UserWarning` with their count.
 - **Read-only arrays.** Every array a table holds is read-only. Replace a column with `L["x"] = arr`. Arrays that a call returns are new and writable.
 - **Outputs.** Every table has `shape`, `columns`, `head()`, `tail()`, `describe()`, `to_pandas()`, `to_polars()`, `to_arrow()`, `_repr_html_()` and the Arrow C stream, dataframe interchange and narwhals protocols. polars, pyarrow, DuckDB, seaborn, plotly and altair take a table as it is. A `Chain` is a table of its rows too. It has all of these but `describe()`, and `collect()` gives its routes.
-- **Contacts are read where they are used.** A `.cool` or `.mcool` file is a block of a `Cell` and is read onto pairs of rows by `cell.measure`. A pixel is the bin of one row's midpoint against the bin of the other's, at one resolution.
+- **Contacts are read where they are used.** A `.cool` or `.mcool` file is a block of a `Cell` and is read onto pairs of rows by `cell.measure`. A pixel is the bin of one row's midpoint against the bin of the other's, at one resolution. A `.pairs` or `.allValidPairs` file is read the same way, and its value is the number of read pairs between the two rows, counted at base-pair resolution.
 - **One engine per family.** No call takes an engine argument. There is no global `Genome` and no global setting. See [Backends]({{ '/backends/' | relative_url }}).
 - **Signatures** on these pages are copied from the source. Keyword-only arguments follow the `*`.

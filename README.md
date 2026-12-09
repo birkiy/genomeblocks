@@ -68,7 +68,7 @@ A genomic block is any dataset that sits on the genome, together with whatever e
 | has no position of its own | a DataFrame, a dict of columns, or the path of a TSV or CSV file. It reaches the genome through a key | `table` |
 | is a gene model | a `Genes`, or the path of a GTF file. It gives the gene table and one promoter per gene | `table` and `loci` |
 | is of your own making | a `gb.Block(records, at=positions)`, or an object of your own class that has a `__genomeblock__` method | `table` and `loci` |
-| has a value everywhere | a bigWig path or a `.cool` / `.mcool` path. It is a handle, and `cell.measure` reads it onto the rows of other blocks | `handle` |
+| has a value everywhere | a bigWig path, a `.cool` / `.mcool` path or a `.pairs` / `.allValidPairs` path. It is a handle, and `cell.measure` reads it onto the rows of other blocks | `handle` |
 
 A block keeps every column it came with. A table of your own with `chrom`, `start` and `end` columns becomes a block of positions through `Loci.from_frame`, and the same holds for `Pairs.from_frame`. Records that share positions, or that point into another block, become a block through `gb.Block`.
 

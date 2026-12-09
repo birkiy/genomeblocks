@@ -35,11 +35,13 @@ cell.add("genes", annot)                           # a Genes: gene records, and 
 cell.add("eqtl", table)                            # a DataFrame: a table, no position of its own
 cell.add("loops", hichip)                          # a Pairs: two positions per row
 cell.add("h3k27ac", "h3k27ac.bw")                  # a bigWig path (or a list of them): a handle
-cell.add("hic", "LNCaP.mcool")                     # a .cool / .mcool path: a handle
+cell.add("hic", "LNCaP.mcool")                     # a .cool / .mcool path: a handle on a contact matrix
+cell.add("hichip", "LNCaP.allValidPairs")          # a .pairs / .allValidPairs path: a handle on read pairs
 cell.add("tfbs", "tfbs.bed", keep=["name"])        # any other path is read by its extension
 
 cell.measure("cre", "h3k27ac", stat="mean")                          # a column of cre
 cell.measure(("cre", "promoters", "loops"), "hic", resolution=5000)  # a column of the pairs loops joins
+cell.measure(("cre", "promoters", "loops"), "hichip", flank=2500)    # the read pairs between each pair of rows
 ```
 
 `genome` is the name of the assembly. A block whose `Genome` carries another name raises `ValueError`, and so does a set operation between two cells whose names differ.
@@ -53,7 +55,7 @@ cell.measure(("cre", "promoters", "loops"), "hic", resolution=5000)  # a column 
 | `loci` | a `Loci`, of single bases or longer intervals | one per position. A loci block also has the columns `chrom`, `start`, `end`, `strand` and `length` |
 | `pairs` | a `Pairs` | one per pair of positions |
 | `table` | a `Props`, a dict of equal-length columns or a DataFrame | one per record, with no position of its own |
-| `handle` | a bigWig path or a list of them (averaged), or a `.cool` or `.mcool` path with or without a `::group` suffix | none. `cell.measure` reads a bigWig onto a loci block, and a contact matrix onto joined pairs of rows or a pairs block. The printed cell says `signal` or `contacts` after the kind |
+| `handle` | a bigWig path or a list of them (averaged), a `.cool` or `.mcool` path with or without a `::group` suffix, or a `.pairs` or `.allValidPairs` path, gzipped or not | none. `cell.measure` reads a bigWig onto a loci block, and a contact matrix or read pairs onto joined pairs of rows or a pairs block. The printed cell says `signal`, `contacts (matrix)` or `contacts (read pairs)` after the kind |
 
 Every block keeps the columns it came with.
 
@@ -97,13 +99,13 @@ A `Genes` gives two blocks. `name` is a table of the gene records, with `gene_na
 | `cell.data(name)` | The stored object. While it is a block, the table refuses to replace or remove one of its columns in place (`ValueError` naming `cell.column(..., overwrite=True)`). A new column can be added to it, and a copy is free of the cell. A table comes back as a `Props`, and `cell.data(name).to_pandas()` reads it as a DataFrame. |
 | `cell.blocks` | `{name: kind}` in the order added. The kind is `loci`, `pairs`, `table` or `handle`. |
 | `cell.column(block, name, values, *, overwrite=False)` | Add a column of a block, one value per row. The column is kept in the cell, and the stored object is not changed. `block` may be a relation, `(a, b)` or `(a, b, pairs)`. The column is then a column of the joined pairs, one value per pair, in the order of `cell.edges`. A name the block or the relation already has raises `ValueError`. `overwrite=True` replaces the column. A question written before keeps its rows, which were chosen on the old values, and its table shows the new ones. |
-| `cell.measure(block, signal, *, stat=None, name=None, r=None, missing=None, workers=None, resolution=None, balance=False, share=False, overwrite=False, verbose=True)` | Read a handle into a column, named after the handle unless `name` is given. See [Measure](#measure). |
+| `cell.measure(block, signal, *, stat=None, name=None, r=None, missing=None, workers=None, resolution=None, balance=False, share=False, flank=None, min_distance=1000, overwrite=False, verbose=True)` | Read a handle into a column, named after the handle unless `name` is given. See [Measure](#measure). |
 | `cell.profile(block, signal, *, bins, r=None, stat="mean", missing=None, workers=None, verbose=True)` | The signal of every row of a loci block in `bins` bins, as a new array of rows by bins. See [Measure](#measure). |
 
 ### Measure
 
 ```python
-cell.measure(block, signal, *, stat=None, name=None, r=None, missing=None, workers=None, resolution=None, balance=False, share=False, overwrite=False, verbose=True)
+cell.measure(block, signal, *, stat=None, name=None, r=None, missing=None, workers=None, resolution=None, balance=False, share=False, flank=None, min_distance=1000, overwrite=False, verbose=True)
 cell.profile(block, signal, *, bins, r=None, stat="mean", missing=None, workers=None, verbose=True)
 ```
 
@@ -113,26 +115,30 @@ A name the block or the relation already has raises `ValueError` before any file
 |---|---|---|
 | a bigWig (signal) | a loci block | A column of that block. `stat` is a statistic of the bigWig handle (`mean`, `min`, `max`, `sum`, `std`, `coverage`, default `mean`) over the bases of the row, or of the window of `r` bases on each side of its midpoint. A row without data in a file gets `missing`. Several files are averaged, NaN left out. |
 | a bigWig (signal) | records that stand at positions: gene records at their promoter, the records of a `gb.Block(..., at=)` | A column of the records, read through their positions: each record takes the value of its position, so two genes that share a start each get it, and a record that stands at none gets `missing`. A record that stands at several positions (genes added after a `promoters` block of your own that holds a gene twice) raises `ValueError` naming the positions block to measure instead. |
-| a contact matrix (contacts) | a relation of two blocks with positions, `(a, b, pairs)` for the rows a pairs block joins or `(a, b)` for two blocks that meet without one | A column of those pairs of rows. |
-| a contact matrix (contacts) | a pairs block | A column of that block. The two rows of a pair are its two ends. |
+| a contact matrix or read pairs (contacts) | a relation of two blocks with positions, `(a, b, pairs)` for the rows a pairs block joins or `(a, b)` for two blocks that meet without one | A column of those pairs of rows. |
+| a contact matrix or read pairs (contacts) | a pairs block | A column of that block. The two rows of a pair are its two ends. |
 
-The value read from contacts is the pixel (bin of one row's midpoint, bin of the other's) of the matrix at `resolution`, as the file stores it, and 0 where no pixel is stored.
+The value read from a contact matrix is the pixel (bin of one row's midpoint, bin of the other's) of the matrix at `resolution`, as the file stores it, and 0 where no pixel is stored.
+
+The value read from read pairs is the number of read pairs between the two rows, counted from the file at base-pair resolution, with no bins. A read pair has two ends of one base each, and position `pos` of the file is the 0-based base `pos - 1`. An end belongs to the row that holds it, else to the nearest row within `flank` bases, else to no row. The distance is how far the row must grow to hold the end, and a tie goes to the left row. Every row of the block competes, also rows in no pair, so rows that overlap raise `ValueError` naming the first two. On one block the count of rows `i` and `j` is the number of read pairs with one end belonging to `i` and the other to `j`, so a read pair counts for at most one pair of rows and a row paired with itself gets 0. For a relation of two blocks an end is placed among the rows of each block apart, and a read pair counts for a pair of rows when one end belongs to its row of `a` and the other to its row of `b`, in either order, and once when both orders hold. The counts are raw. Rows on chromosomes no read lies on get 0. See [`ReadPairsHandle.count`]({{ '/api/backends/' | relative_url }}#readpairshandle) for the layouts read.
 
 | Argument | Handle | Meaning |
 |---|---|---|
 | `stat` | signal | The statistic, `mean` by default. |
-| `name` | both | The name of the new column. The default is the name of the handle. |
+| `name` | all | The name of the new column. The default is the name of the handle. |
 | `r` | signal | Read the window of `r` bases on each side of the row's midpoint, `(start + end) // 2`, in place of the row (`profile` centres a `-` row on `(start + end + 1) // 2`). Two rows that share a midpoint each get the window. The window is not clipped: bases past the end of a chromosome have no data. |
 | `missing` | signal | The value of a row without data in a file, NaN unless given. A row on a chromosome the file lacks has no data. Several files are averaged with NaN left out, so the default averages the files with data, and `missing=0` counts a file without data as 0. |
 | `workers` | signal | Read in that many processes. The default, `None`, reads in one process below 5,000 rows and otherwise in one process per 1,000 rows, up to the cpus this process may use (its scheduler affinity, and `SLURM_CPUS_PER_TASK` when set) and at most 8. Inside a worker of a `multiprocessing.Pool`, which may not start processes, it reads in that worker. A number given wins. The values are the same, bit for bit, for every number of workers. Calls from several threads that read in processes take turns, one pool of processes at a time. |
-| `resolution` | contacts | The bin size of the matrix to read. It may be left out for a file with one resolution. An `.mcool` with several raises `ValueError` naming them. |
-| `balance` | contacts | `True` multiplies the count by the `weight` of the two bins. A string names another column of the bin table, as [`CoolerHandle.pixels`]({{ '/api/backends/' | relative_url }}#coolerhandle) reads it. A bin without a valid weight gives NaN. |
-| `share` | contacts | `True` divides each pixel equally among the pairs of rows that fall in it, and gives 0 to one whose two rows fall in one bin. |
-| `verbose` | both | `False` leaves out the warning for rows on chromosomes a file lacks. |
+| `resolution` | contact matrix | The bin size of the matrix to read. It may be left out for a file with one resolution. An `.mcool` with several raises `ValueError` naming them. |
+| `balance` | contact matrix | `True` multiplies the count by the `weight` of the two bins. A string names another column of the bin table, as [`CoolerHandle.pixels`]({{ '/api/backends/' | relative_url }}#coolerhandle) reads it. A bin without a valid weight gives NaN. |
+| `share` | contact matrix | `True` divides each pixel equally among the pairs of rows that fall in it, and gives 0 to one whose two rows fall in one bin. |
+| `flank` | read pairs | How far, in bases, an end outside every row may lie from the row it belongs to. It has no default: a missing `flank` raises `TypeError` stating the rule. `flank=0` counts inside the rows only. |
+| `min_distance` | read pairs | A cis read pair whose ends are fewer than `min_distance` bases apart is left out, as the short-range signal. 1,000 by default; trans read pairs count. |
+| `verbose` | all | `False` leaves out the warning for rows on chromosomes a file lacks. |
 
 The rows are read grouped by chromosome and in order, and a run of adjacent rows of one width, as `Loci.tile_genome` gives, is read with one binned call. Each value equals [`PyBigToolsHandle.stats_array`]({{ '/api/backends/' | relative_url }}#pybigtoolshandle) over its row.
 
-`stat`, `r`, `missing` and `workers` on a contacts handle raise `TypeError`, and so do `resolution`, `balance` and `share` on a signal handle, a relation measured with a signal handle and a loci block measured with a contacts handle. A file whose chromosomes are named in another style raises `ValueError` naming `Loci.rename_chroms`, and so does a bigWig that shares no chromosome with the block. Rows on chromosomes the file lacks get NaN (`missing` for signal), with one `UserWarning` that counts them unless `verbose=False`. `measure` returns the cell.
+`stat`, `r`, `missing` and `workers` on a contacts handle raise `TypeError`, and so do `resolution`, `balance` and `share` on read pairs, `flank` and `min_distance` on a contact matrix, the options of either on a signal handle, a relation measured with a signal handle and a loci block measured with a contacts handle. Each message names the options of the handle given. A file whose chromosomes are named in another style raises `ValueError` naming `Loci.rename_chroms`, and so does a bigWig that shares no chromosome with the block. Rows on chromosomes the file lacks get NaN (`missing` for signal; 0 for read pairs, on chromosomes no read lies on), with one `UserWarning` that counts them unless `verbose=False`. `measure` returns the cell.
 
 `cell.profile` reads a signal handle as `measure` does, in `bins` bins per row: a new float64 array of rows by bins, in the order of the block's rows. The bins split the row, or the window of `r` bases, as `stats_array` splits a window. A row on the `-` strand reads 5' to 3', as the mirror image of a `+` row: with `r` its window is centred on `(start + end + 1) // 2`, and its bin `b` covers the bases `[end - floor(n*(b+1)/bins), end - floor(n*b/bins))` of its window `[start, end)` of `n` bases, so its bin 0 is the window's right end. A `+` row and a `-` row that mirror each other over mirrored signal give the same profile. `measure` reads every row unstranded, so `profile(block, signal, bins=1)[:, 0]` is the column `measure` gives for rows read without `r`, and with `r` for every row not on the `-` strand or with an even `start + end`. A profile is not kept in the cell, since a column holds one value per row. It feeds a heatmap (`plt.imshow(p)`), a mean profile (`np.nanmean(p, axis=0)`), or a column of the cell through `cell.column`.
 

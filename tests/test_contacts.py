@@ -128,7 +128,7 @@ def _edges(cell):
 
 def test_a_cooler_path_is_a_contacts_block(cell, cool):
     assert cell.blocks == {"cre": "loci", "loops": "pairs", "hic": "handle"}
-    assert "handle     contacts, t.mcool" in repr(cell)
+    assert "handle     contacts (matrix), t.mcool" in repr(cell)
     with pytest.raises(TypeError, match="'hic' is a contacts handle: it has no rows"):
         cell["hic"]
     with pytest.raises(ValueError, match="key"):
@@ -241,8 +241,10 @@ def test_measure_names_what_it_cannot_do(cell, bw_path):
     cell["k27"] = bw_path
     with pytest.raises(TypeError, match="stat= is an option of a signal handle"):
         cell.measure(("cre", "cre", "loops"), "hic", stat="max")
-    with pytest.raises(TypeError, match="options of a contacts handle; 'k27' is a signal handle"):
+    with pytest.raises(TypeError, match="resolution= is an option of a contacts handle; 'k27' is a signal handle"):
         cell.measure("cre", "k27", resolution=RES)
+    with pytest.raises(TypeError, match="flank=, min_distance= are options of a contacts handle; 'k27' is a signal"):
+        cell.measure("cre", "k27", flank=0, min_distance=0)
     with pytest.raises(TypeError, match="a relation is measured with a contacts handle"):
         cell.measure(("cre", "cre", "loops"), "k27")
     with pytest.raises(TypeError, match=r"a relation \(a, b\) or a pairs block, got 'cre' \(loci\); name a relation"):

@@ -827,7 +827,8 @@ def test_the_plan_line_states_the_whole_question(cell):
     assert plan(a - other.cre) == "Chain(toy: cre [h3k27ac > 10] [- (other: cre)])"
     files = gb.Cell("files")
     files["a"], files["b"] = "x/y/m.cool", "m.mcool::resolutions/5000"
-    assert "handle     contacts, m.cool\n" in repr(files) + "\n" and "contacts, m.mcool::resolutions/5000" in repr(files)
+    assert "handle     contacts (matrix), m.cool\n" in repr(files) + "\n" and \
+        "contacts (matrix), m.mcool::resolutions/5000" in repr(files)
 
 
 def test_and_and_minus_meet_through_the_pairs_block_named(cell):

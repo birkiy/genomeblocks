@@ -74,13 +74,13 @@ cell.blocks
 | has no position of its own | a DataFrame, a dict of columns or a `Props` | `table` | one per record. It reaches the genome through a key |
 | is a gene model | a `Genes` | `table` and `loci` | one block of gene records and one block of promoters. See [Genes and promoters](#genes-and-promoters) |
 | is of your own making | a `gb.Block`, or an object with a `__genomeblock__` method | `table` and `loci` | one block of records and one block of the positions they stand at. See [A block of your own](#a-block-of-your-own) |
-| has a value everywhere | a bigWig path or a list of them, or a `.cool` or `.mcool` path | `handle` | none. `cell.measure` reads a bigWig onto the rows of a loci block, and a contact matrix onto the pairs of rows that a pairs block joins |
+| has a value everywhere | a bigWig path or a list of them, a `.cool` or `.mcool` path, or a `.pairs` or `.allValidPairs` path | `handle` | none. `cell.measure` reads a bigWig onto the rows of a loci block, and a contact matrix or read pairs onto the pairs of rows that a pairs block joins |
 
 A few rules keep a cell consistent.
 
 - A block is added once. Questions rest on its rows, so adding an existing name raises `ValueError`.
 - `key` names the column that `cell.genes["KLK3"]` looks a value up in. It is also the column that other tables meet this one by.
-- A path is read by its extension. `.gtf`, `.gff` and `.gff3` go to `Genes.make`, `.bedpe` to `Pairs.make`, `.tsv`, `.txt` and `.csv` to a table, and any other path to `Loci.make`. A bigWig path and a `.cool` or `.mcool` path are kept as they are, as handles.
+- A path is read by its extension. `.gtf`, `.gff` and `.gff3` go to `Genes.make`, `.bedpe` to `Pairs.make`, `.tsv`, `.txt` and `.csv` to a table, and any other path to `Loci.make`. A bigWig path, a `.cool` or `.mcool` path and a `.pairs` or `.allValidPairs` path (gzipped or not) are kept as they are, as handles.
 - Options of the reader go after the data, as in `cell.add("cre", "atac.narrowPeak", keep=["name"])`. Reader options with data that is not a path raise `TypeError`.
 - `cell[name] = data` is a short form of `cell.add(name, data)`.
 - `cell.data(name)` returns the object that was stored.
@@ -88,7 +88,7 @@ A few rules keep a cell consistent.
 
 ### Columns added through the cell
 
-`cell.measure` reads a bigWig handle over every row of a loci block and keeps the result as a column of that block. `cell.column` adds any array with one value per row. A contact matrix is measured on pairs of rows instead, as [Contacts](#contacts) shows.
+`cell.measure` reads a bigWig handle over every row of a loci block and keeps the result as a column of that block. `cell.column` adds any array with one value per row. A contact matrix and read pairs are measured on pairs of rows instead, as [Contacts](#contacts) shows.
 
 ```python
 cell.measure("cre", "h3k27ac", stat="mean")                        # column "h3k27ac"
@@ -744,7 +744,7 @@ A question is a value. It holds the rows it had when it was written. When the ce
 ## Contacts
 {: .sec-purple }
 
-A contact matrix gives a value to a pair of positions. In a cell it is a handle, like a bigWig. It has no rows of its own, and `cell.measure` reads it onto pairs of rows, either the pairs of rows that a pairs block joins or the pairs of the pairs block itself.
+A contact matrix gives a value to a pair of positions, and so do the read pairs of a Hi-C or HiChIP run. In a cell each is a handle, like a bigWig. It has no rows of its own, and `cell.measure` reads it onto pairs of rows, either the pairs of rows that a pairs block joins or the pairs of the pairs block itself.
 
 ### The contact matrix
 
@@ -802,6 +802,30 @@ cell.loops.where("hic >= 10").to_pandas()[["name", "score", "hic"]]
 # -> 0   l1    8.0  30.0
 # -> 1   l2    5.0  20.0
 ```
+
+### Read pairs
+
+A `.pairs` or `.allValidPairs` path, gzipped or not, is a handle on read pairs, the valid pairs of a Hi-C or HiChIP run. `cell.measure` counts the read pairs between two rows straight from the file, at base-pair resolution and with no bins. An end of a read pair belongs to the row that holds it, else to the nearest row within `flank` bases, else to no row. The value of two rows is the number of read pairs with one end belonging to each. The quickstart's `hichip.allValidPairs` holds thirteen read pairs.
+
+```python
+cell.add("hichip", "hichip.allValidPairs")
+cell.measure(("cre", "promoters", "loops"), "hichip", flank=500)
+cell.edges("cre", "promoters", "loops")[["cre", "promoters", "hic", "hichip"]]
+# ->    cre  promoters   hic  hichip
+# -> 0    0          0  30.0     6.0
+# -> 1    1          0  20.0     4.0
+# -> 2    1          1   5.0     2.0
+```
+
+`e2` and the promoter of KLK2 hold two read pairs. One of them has an end at base 30,800, 200 bases left of `e2`, which belongs to `e2` within 500 bases. The read pair with both ends in `e1`, 200 bases apart, is left out.
+
+| Argument | Effect |
+|---|---|
+| `flank` | how far, in bases, an end outside every row may lie from the row it belongs to. A tie goes to the left row. It has no default, and `flank=0` counts inside the rows only |
+| `min_distance` | leaves out a cis read pair whose ends are fewer bases apart, the short-range signal. 1,000 by default. Trans read pairs count |
+| `name` | names the column. The default is the name of the handle |
+
+The counts are raw: a read pair counts for at most one pair of rows of a block, and nothing is shared, split or divided. Every row of a block competes for the ends, also rows in no pair, so rows that overlap raise `ValueError`. For a relation of two blocks, as here, an end is placed among the regions and, apart from that, among the promoters. `resolution`, `balance` and `share` belong to a contact matrix and raise `TypeError` on read pairs. HiC-Pro allValidPairs, Juicer medium and 4DN `.pairs` files are read as they are, told apart by their header or their first line.
 
 ### The anchor window
 
@@ -914,5 +938,7 @@ Errors name the fix.
 | reader options with data that is not a path | that the options belong to a file reader |
 | a contact matrix measured on a loci block | to measure a relation of that block, `cell.measure((a, b, ...), ...)` |
 | an `.mcool` with several resolutions and no `resolution=` | the resolutions the file holds |
+| read pairs measured without `flank=` | the rule an end follows, and that `flank=0` counts inside the rows only |
+| an option of a contact matrix on read pairs, or the other way round | the options of the handle given |
 
 See the [Cell API]({{ '/api/cell/' | relative_url }}) for every signature.

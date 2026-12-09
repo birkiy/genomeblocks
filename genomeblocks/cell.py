@@ -60,6 +60,7 @@ import scipy.sparse as sp
 from ._props import Props, freeze
 from ._table import FrameTable
 from .backends.cooler import is_cooler
+from .backends.readpairs import is_read_pairs
 from .bedpe import Pairs
 from .genome import _check_names
 from .loci import STRANDS, Loci
@@ -161,10 +162,20 @@ def _taken(name: str, where: str) -> str:
             f"keep their rows, which were chosen on the old values")
 
 
+def _options(names: list) -> str:
+    """``"r= is an option"`` or ``"r=, stat= are options"``, the start of a message."""
+    return f"{', '.join(n + '=' for n in names)} {'is an option' if len(names) == 1 else 'are options'}"
+
+
 # ── blocks ───────────────────────────────────────────────────────────────
 
 def _is_bigwig(x) -> bool:
     return isinstance(x, (str, os.PathLike)) and str(x).lower().endswith((".bw", ".bigwig"))
+
+
+def _is_contacts(x) -> bool:
+    """A path to contacts: a matrix (``.cool``, ``.mcool``) or read pairs (``.pairs``, ``.allValidPairs``)."""
+    return is_cooler(x) or is_read_pairs(x)
 
 
 class _Block:
@@ -195,7 +206,7 @@ class _Block:
         elif _is_bigwig(data) or (isinstance(data, (list, tuple)) and data and all(_is_bigwig(p) for p in data)):
             data = (str(data),) if _is_bigwig(data) else tuple(str(p) for p in data)
             kind = "signal"
-        elif is_cooler(data):
+        elif _is_contacts(data):
             data, kind = os.fspath(data), "contacts"
         elif isinstance(data, Mapping) or (hasattr(data, "columns") and hasattr(data, "to_numpy")):
             if not isinstance(data, Props):
@@ -211,8 +222,8 @@ class _Block:
             elif isinstance(data, (str, os.PathLike)):
                 hint = "; a file is read through the cell: cell.add(name, path)"
             raise TypeError(f"block {name!r}: a Loci, a Pairs, a table of columns (a Props, dict or DataFrame), or "
-                            f"a handle on a file (a bigWig path for signal, a .cool / .mcool path for contacts), "
-                            f"not {type(data).__name__}{hint}")
+                            f"a handle on a file (a bigWig path for signal, a .cool / .mcool or a .pairs / "
+                            f".allValidPairs path for contacts), not {type(data).__name__}{hint}")
         self.name, self.data, self.kind, self.extra = name, data, kind, {}
         self.place = None                                   # records that stand elsewhere: the block of their positions
         if key is not None and (kind in _DENSE or key not in self.columns()):
@@ -635,9 +646,10 @@ class Cell:
 
         ``data`` is a ``Loci`` (rows are positions), a ``Pairs`` (rows are two positions), a table
         of columns (a DataFrame, dict or Props, with no position of its own), a ``Genes``, or a
-        handle on a file whose values are measured onto the others: a bigWig path (signal) or a
-        ``.cool`` / ``.mcool`` path (contacts). The path of another file is read first, by the reader its
-        extension names, and ``read`` holds that reader's options:
+        handle on a file whose values are measured onto the others: a bigWig path (signal), or
+        for contacts a ``.cool`` / ``.mcool`` path (a contact matrix) or a ``.pairs`` /
+        ``.allValidPairs`` path, gzipped or not (read pairs). The path of another file is read
+        first, by the reader its extension names, and ``read`` holds that reader's options:
         ``cell.add("cre", "atac.narrowPeak", keep=["signalValue"])``.
 
         A ``Genes`` gives two blocks. ``name`` holds the gene records, with ``gene_name`` as the
@@ -653,12 +665,12 @@ class Cell:
         stand at, ``cell.add("hits", gb.Block(hits, at="cre", rows="peak"))``. An object whose
         class has a ``__genomeblock__`` method is added as what that method returns."""
         self._free(name)
-        if isinstance(data, (str, os.PathLike)) and not _is_bigwig(data) and not is_cooler(data):
+        if isinstance(data, (str, os.PathLike)) and not _is_bigwig(data) and not _is_contacts(data):
             data = _read(data, read)
         elif read:
             raise TypeError(f"add({name!r}, ...): {_names(read)} {'is an option' if len(read) == 1 else 'are options'} "
                             f"of a file reader, and the data given is not a file the cell reads (a table is added "
-                            f"as it is, and a bigWig or .cool path is measured, not read)")
+                            f"as it is, and a bigWig or contacts path is measured, not read)")
         if type(data).__name__ == "Genes":
             return self._add_genes(name, data, "gene_name" if key is None else key, promoters)
         if not isinstance(data, Block) and hasattr(type(data), "__genomeblock__"):
@@ -860,6 +872,7 @@ class Cell:
     def measure(self, block, signal: str, *, stat: Optional[str] = None, name: Optional[str] = None,
                 r: Optional[int] = None, missing: Optional[float] = None, workers: Optional[int] = None,
                 resolution: Optional[int] = None, balance=False, share: bool = False,
+                flank: Optional[int] = None, min_distance: int = 1000,
                 overwrite: bool = False, verbose: bool = True) -> "Cell":
         """Turn a handle into a column: signal on rows, contacts on pairs of rows.
 
@@ -872,33 +885,50 @@ class Cell:
         rows and the cpus this process may use (at most 8). The values do not depend on it.
 
         **Contacts** on a relation, ``(a, b)`` or ``(a, b, via)``, give an edge column of that
-        relation. On a pairs block they give a column of that block. The value is the pixel
-        (bin of one row's midpoint, bin of the other's) of the matrix at ``resolution``, as stored:
-        0 where no pixel is stored. ``balance=True`` multiplies by the bins' ``weight`` (or the
-        bin-table column named), and a bin without a valid weight gives NaN. ``share=True`` hands
-        each pixel out once: its value is divided equally among the edges that fall in it, and an
-        edge whose two rows fall in one bin gets 0.
+        relation. On a pairs block they give a column of that block. From a contact matrix the
+        value is the pixel (bin of one row's midpoint, bin of the other's) of the matrix at
+        ``resolution``, as stored: 0 where no pixel is stored. ``balance=True`` multiplies by the
+        bins' ``weight`` (or the bin-table column named), and a bin without a valid weight gives
+        NaN. ``share=True`` hands each pixel out once: its value is divided equally among the
+        edges that fall in it, and an edge whose two rows fall in one bin gets 0.
+
+        From read pairs the value is the number of read pairs between the two rows, as
+        :meth:`ReadPairsHandle.count <genomeblocks.backends.readpairs.ReadPairsHandle.count>`
+        counts them. An end of a read pair belongs to the row that holds it, else to the nearest
+        row within ``flank`` bases, else to no row; ``flank`` has no default, and ``flank=0``
+        counts inside the rows only. A cis read pair whose ends are fewer than ``min_distance``
+        bases apart is left out. The rows of a block must not overlap, and the counts are raw.
 
         The column is named after the measured block unless ``name`` is given. A name the block
         (or the relation) already has raises before any file is read; ``overwrite=True`` replaces
         the column, as in :meth:`column`. A file whose chromosomes are named in another style
-        raises; rows on chromosomes a file lacks get NaN (``missing`` for signal), with one
-        warning that ``verbose=False`` leaves out."""
+        raises. Rows on chromosomes a file lacks get NaN (``missing`` for signal), and 0 from read
+        pairs, with one warning that ``verbose=False`` leaves out."""
         s = self._block(signal)
+        matrix = [k for k, v in (("resolution", resolution is not None), ("balance", balance is not False),
+                                 ("share", bool(share))) if v]
+        reads = [k for k, v in (("flank", flank is not None), ("min_distance", min_distance != 1000)) if v]
         if s.kind == "contacts":
-            given = [f"{k}=" for k, v in (("stat", stat), ("r", r), ("missing", missing)) if v is not None]
-            given += ["workers="] if workers is not None else []
-            if given:
-                raise TypeError(f"{', '.join(given)} {'is an option' if len(given) == 1 else 'are options'} of a "
-                                f"signal handle; {signal!r} is a contacts handle (its options are resolution=, "
-                                f"balance= and share=)")
-            return self._measure_contacts(block, s, name or signal, resolution, balance, share, overwrite, verbose)
-        if resolution is not None or balance is not False or share:
-            raise TypeError(f"resolution=, balance= and share= are options of a contacts handle; "
-                            f"{signal!r} is {s.says}")
+            pairs = is_read_pairs(s.data)
+            given = [k for k, v in (("stat", stat), ("r", r), ("missing", missing), ("workers", workers))
+                     if v is not None]
+            wrong = given or (matrix if pairs else reads)
+            if wrong:
+                of = "a signal handle" if given else "a contact matrix" if pairs else "read pairs"
+                own = ("read pairs (its options are flank= and min_distance=)" if pairs else
+                       "a contact matrix (its options are resolution=, balance= and share=)")
+                raise TypeError(f"{_options(wrong)} of {of}; {signal!r} is a contacts handle on {own}")
+            if pairs and flank is None:
+                raise TypeError(f"measure({block!r}, {signal!r}): read pairs need flank=, since an end of a read "
+                                f"pair belongs to the row that holds it, else to the nearest row within flank bases, "
+                                f"else to no row; flank=0 counts inside the rows only")
+            return self._measure_contacts(block, s, name or signal, overwrite, verbose, resolution, balance, share,
+                                          flank, min_distance)
+        if matrix or reads:
+            raise TypeError(f"{_options(matrix + reads)} of a contacts handle; {signal!r} is {s.says}")
         if isinstance(block, tuple):
             raise TypeError(f"measure({block!r}, {signal!r}): a relation is measured with a contacts handle "
-                            f"(a .cool / .mcool path); {signal!r} is {s.says}")
+                            f"(a .cool / .mcool or a .pairs / .allValidPairs path); {signal!r} is {s.says}")
         self._block(block).new(name or signal, overwrite)
         values = self._signal(block, s, "measure", 1, r, stat, missing, workers, verbose)[:, 0]
         return self.column(block, name or signal, values, overwrite=overwrite)
@@ -1019,9 +1049,10 @@ class Cell:
             warnings.simplefilter("ignore", RuntimeWarning)  # a row without data in any file stays NaN
             return np.nanmean(per_file, axis=0)
 
-    def _measure_contacts(self, block, s: _Block, name: str, resolution, balance, share, overwrite,
-                          verbose) -> "Cell":
+    def _measure_contacts(self, block, s: _Block, name: str, overwrite, verbose, resolution, balance, share,
+                          flank, min_distance) -> "Cell":
         from .backends.cooler import open_cooler
+        from .backends.readpairs import open_read_pairs
         if isinstance(block, tuple):
             r = self._relation(block)
             A, B = self._block(r.a), self._block(r.b)
@@ -1041,26 +1072,35 @@ class Cell:
             P.new(name, overwrite)
             la = lb = P.data.anchors
             i, j, what = np.asarray(P.data.a), np.asarray(P.data.b), f"rows of {block!r}"
-        with open_cooler(s.data, resolution) as h:
-            ba, lacking = h.bins(la)
-            bb = ba
-            if lb is not la:
-                bb, more = h.bins(lb)
-                lacking = list(dict.fromkeys(lacking + more))
-            b1, b2 = ba[i], bb[j]
-            off = (b1 < 0) | (b2 < 0)
-            if off.any() and verbose:
-                warnings.warn(f"{int(off.sum()):,} {what} have an end on chromosomes {h.path} lacks "
-                              f"({', '.join(lacking[:3])}{', ...' if len(lacking) > 3 else ''}): they get NaN",
-                              UserWarning, stacklevel=3)
-            values = h.pixels(b1, b2, balance=balance)
-            n_bins = h.n_bins
-        if share:
-            apart = ~off & (b1 != b2)
-            key = np.minimum(b1[apart], b2[apart]) * n_bins + np.maximum(b1[apart], b2[apart])
-            _, inverse, sharing = np.unique(key, return_inverse=True, return_counts=True)
-            values[apart] /= sharing[inverse]
-            values[~off & (b1 == b2)] = 0.0
+        if is_read_pairs(s.data):
+            h = open_read_pairs(s.data)
+            values, lacking = h.count(la, i, j, flank=flank, min_distance=min_distance, b=None if lb is la else lb)
+            if lacking and verbose:
+                none = [np.isin(x.chroms, lacking) for x in (la, lb)]
+                warnings.warn(f"{int((none[0][i] | none[1][j]).sum()):,} {what} have an end on chromosomes no read "
+                              f"of {h.path} lies on ({', '.join(lacking[:3])}{', ...' if len(lacking) > 3 else ''}): "
+                              f"they get 0", UserWarning, stacklevel=3)
+        else:
+            with open_cooler(s.data, resolution) as h:
+                ba, lacking = h.bins(la)
+                bb = ba
+                if lb is not la:
+                    bb, more = h.bins(lb)
+                    lacking = list(dict.fromkeys(lacking + more))
+                b1, b2 = ba[i], bb[j]
+                off = (b1 < 0) | (b2 < 0)
+                if off.any() and verbose:
+                    warnings.warn(f"{int(off.sum()):,} {what} have an end on chromosomes {h.path} lacks "
+                                  f"({', '.join(lacking[:3])}{', ...' if len(lacking) > 3 else ''}): they get NaN",
+                                  UserWarning, stacklevel=3)
+                values = h.pixels(b1, b2, balance=balance)
+                n_bins = h.n_bins
+            if share:
+                apart = ~off & (b1 != b2)
+                key = np.minimum(b1[apart], b2[apart]) * n_bins + np.maximum(b1[apart], b2[apart])
+                _, inverse, sharing = np.unique(key, return_inverse=True, return_counts=True)
+                values[apart] /= sharing[inverse]
+                values[~off & (b1 == b2)] = 0.0
         if isinstance(block, tuple):
             r.set(name, values, overwrite)
             return self
@@ -1294,7 +1334,8 @@ class Cell:
                                                            if self.relations else "")]
         for k, b in self._blocks.items():
             file, sep, group = b.data.partition("::") if b.kind == "contacts" else ("", "", "")
-            rows = (f"signal, {len(b.data)} file(s)" if b.kind == "signal" else "contacts, " + os.path.basename(file)
+            kind = "contacts (read pairs), " if is_read_pairs(file) else "contacts (matrix), "
+            rows = (f"signal, {len(b.data)} file(s)" if b.kind == "signal" else kind + os.path.basename(file)
                     + sep + group if b.kind == "contacts" else f"{len(b):,} rows")
             lines.append(f"  {k:<14} {b.word:<10} {rows}" + (f"  key={b.key}" if b.key else ""))
         lines += [f"  {a} -- {b}  by {n}" for a, b, n in self.relations]

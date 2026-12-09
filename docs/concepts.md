@@ -34,7 +34,7 @@ A genomic block is any dataset that sits on the genome, together with whatever e
 | `Pairs` | two positions, a mapping between two sets of loci | any column. Loops are one case. A link from a variant to a gene is another |
 | `Genes` | start sites, gene bodies and exons | gene and transcript records |
 | a table | nothing of its own. It reaches the genome through a key into another block | any column |
-| a handle | every position. It is a bigWig or a contact matrix on disk | a value that `cell.measure` reads onto the rows of other blocks |
+| a handle | every position. It is a bigWig, a contact matrix or a file of read pairs on disk | a value that `cell.measure` reads onto the rows of other blocks |
 
 The list is open. `gb.Block(records, at=positions)` makes a block of any records that stand somewhere on the genome, and a class of your own becomes one through a `__genomeblock__` method. A `Genes` is added to a cell by that same route. [A block of your own]({{ '/guide/cell/' | relative_url }}#a-block-of-your-own) shows both.
 
@@ -319,7 +319,7 @@ The blocks of a `Cell` take the same four operators, with the methods `having`, 
 
 ### One engine per family, and no global state
 
-Intervals run on the numpy kernels of genomeblocks, text files on polars, bigWig on pybigtools and contact matrices on h5py. No call takes an engine argument, and no result depends on what else is installed. Nothing has to be configured before the first call. See [Backends]({{ '/backends/' | relative_url }}). FASTA is read through an indexed reader (`.fai` and mmap), and the relations of a `Cell` are scipy sparse matrices.
+Intervals run on the numpy kernels of genomeblocks, text files on polars, bigWig on pybigtools, contact matrices on h5py and read pairs on pyarrow's CSV reader. No call takes an engine argument, and no result depends on what else is installed. Nothing has to be configured before the first call. See [Backends]({{ '/backends/' | relative_url }}). FASTA is read through an indexed reader (`.fai` and mmap), and the relations of a `Cell` are scipy sparse matrices.
 
 `import genomeblocks` is light. Public names load on first use, and pandas, polars and scipy are imported inside the calls that need them.
 

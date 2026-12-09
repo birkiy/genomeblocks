@@ -184,6 +184,7 @@ mapping, (L & ens.rename_chroms(mapping)).uid.tolist()
 | FASTA (`.fai` built when missing; `.gz` / `.bgz` read into memory) | `Loci.sequences`, `Loci.gc`, `gb.read_fasta`, `Genome.from_fasta` | a path or a `{chrom: str}` dict |
 | bigWig | a `Cell` handle (`cell.measure`), `Genes.promoter_signal`, `Genes.select_isoforms` | a path for a `Cell`; paths, a `{name: path}` dict or open pybigtools handles for `Genes` |
 | `.cool`, `.mcool` | a `Cell` handle (`cell.measure` on a relation or a pairs block) | a path. `"file.mcool::resolutions/5000"` names one matrix of the file |
+| `.pairs`, `.allValidPairs`, gzip too | a `Cell` handle (`cell.measure` on a relation or a pairs block) | a path. HiC-Pro, Juicer medium and 4DN layouts are read as they are |
 | `.chrom.sizes` | `Genome.from_sizes`, `Loci.tile_genome` | also a dict, a Series or a `Genome` |
 | UCSC chain | `Loci.liftover` | needs pyliftover |
 

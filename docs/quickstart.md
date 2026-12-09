@@ -22,7 +22,7 @@ The outputs after `# ->` come from the small files that the first block writes. 
 
 ## 0. The example files
 
-The files describe a toy locus on chr19 with three genes, six accessible regions, four loops, four GWAS variants, three CpGs, an H3K27ac track, a contact matrix and an expression table.
+The files describe a toy locus on chr19 with three genes, six accessible regions, four loops, four GWAS variants, three CpGs, an H3K27ac track, a contact matrix, the read pairs of a HiChIP run and an expression table.
 
 <details markdown="block">
 <summary>A block that writes the example files into the working directory</summary>
@@ -66,6 +66,9 @@ pybigtools.open("h3k27ac.bw", "w").write({"chr19": 200_000}, [                  
     ("chr19", 71_800, 72_300, 16.0), ("chr19", 121_000, 121_500, 1.5), ("chr19", 151_000, 151_600, 3.0)])
 write_cool("hic.cool", {"chr19": 200_000}, 5_000,                                # 40 bins of 5 kb
            bin1=[2, 6, 6, 24], bin2=[10, 10, 14, 30], count=[30, 20, 5, 8])      # one pixel per loop
+Path("hichip.allValidPairs").write_text("".join(              # HiC-Pro: read chrom1 pos1 strand1 chrom2 pos2 strand2
+    f"r{k}\tchr19\t{p1}\t+\tchr19\t{p2}\t-\n" for k, (p1, p2) in enumerate(
+        [(11101, 52101)] * 6 + [(31201, 52301)] * 4 + [(31301, 72001), (30801, 72101), (11201, 11401)])))
 ```
 
 </details>
@@ -211,7 +214,7 @@ cell
 # ->   loops          pairs      4 rows
 # ->   expression     table      3 rows  key=gene_name
 # ->   h3k27ac        handle     signal, 1 file(s)
-# ->   hic            handle     contacts, hic.cool
+# ->   hic            handle     contacts (matrix), hic.cool
 # ->   genes -- promoters  by promoter
 ```
 
