@@ -1075,11 +1075,14 @@ class Cell:
         if is_read_pairs(s.data):
             h = open_read_pairs(s.data)
             values, lacking = h.count(la, i, j, flank=flank, min_distance=min_distance, b=None if lb is la else lb)
+            gone = np.zeros(0, bool)
             if lacking and verbose:
-                none = [np.isin(x.chroms, lacking) for x in (la, lb)]
-                warnings.warn(f"{int((none[0][i] | none[1][j]).sum()):,} {what} have an end on chromosomes no read "
-                              f"of {h.path} lies on ({', '.join(lacking[:3])}{', ...' if len(lacking) > 3 else ''}): "
-                              f"they get 0", UserWarning, stacklevel=3)
+                gone = np.isin(la.chroms[i], lacking) | np.isin(lb.chroms[j], lacking)
+            if gone.any():                                  # rows in no pair may lie there too: nothing to say
+                on = [n for n in lacking if n in set(la.chroms[i][gone]) | set(lb.chroms[j][gone])]
+                warnings.warn(f"{int(gone.sum()):,} {what} have an end on chromosomes no read of {h.path} lies on "
+                              f"({', '.join(on[:3])}{', ...' if len(on) > 3 else ''}): they get 0",
+                              UserWarning, stacklevel=3)
         else:
             with open_cooler(s.data, resolution) as h:
                 ba, lacking = h.bins(la)
@@ -1332,12 +1335,13 @@ class Cell:
         lines = [f"{head}: {len(self._blocks)} blocks" + (f", {len(self.relations)} declared relation"
                                                            f"{'' if len(self.relations) == 1 else 's'}"
                                                            if self.relations else "")]
+        width = max([14, *map(len, self._blocks)])          # the names in one column, however long
         for k, b in self._blocks.items():
             file, sep, group = b.data.partition("::") if b.kind == "contacts" else ("", "", "")
             kind = "contacts (read pairs), " if is_read_pairs(file) else "contacts (matrix), "
             rows = (f"signal, {len(b.data)} file(s)" if b.kind == "signal" else kind + os.path.basename(file)
                     + sep + group if b.kind == "contacts" else f"{len(b):,} rows")
-            lines.append(f"  {k:<14} {b.word:<10} {rows}" + (f"  key={b.key}" if b.key else ""))
+            lines.append(f"  {k:<{width}} {b.word:<10} {rows}" + (f"  key={b.key}" if b.key else ""))
         lines += [f"  {a} -- {b}  by {n}" for a, b, n in self.relations]
         return "\n".join(lines)
 

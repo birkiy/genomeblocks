@@ -220,6 +220,21 @@ def test_measure_on_a_pairs_block_and_on_a_relation(cell):
     assert got == dict(zip(PAIRS, [3.0, 1, 1, 0, 1, 1, 0]))
 
 
+def test_rows_in_no_pair_on_a_chromosome_without_reads_give_no_warning(rows, pairs_file):
+    """chrX holds a row, no read, and no pair once (5, 7) is left out: nothing is measured there."""
+    c = gb.Cell("toy")
+    c["cre"] = rows
+    i, j = np.array(PAIRS[:-1]).T
+    c["loops"] = gb.Pairs(rows, i, j)
+    c.add("H3K27ac HiChIP read pairs", pairs_file)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        c.measure("loops", "H3K27ac HiChIP read pairs", flank=100, name="n")
+    assert c.loops.to_pandas()["n"].tolist() == [3, 1, 1, 0, 1, 1]
+    lines = repr(c).splitlines()[1:]
+    assert len({line.index(word) for line, word in zip(lines, ("loci", "pairs", "handle"))}) == 1   # one column
+
+
 def test_measure_on_a_relation_of_two_blocks(tmp_path):
     c = gb.Cell("two")
     c["a"] = gb.Loci.from_records([("chr1", 1000, 3000), ("chr1", 10000, 10100)])
