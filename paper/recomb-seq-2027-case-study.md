@@ -245,10 +245,10 @@ times its acetylation, and the sum is taken per gene.
 genome.contact.where("loops.contact >= 5 and loops.pixel == 0")
 ```
 
-**B9. How many elements does each AR binding site reach through loops?**
+**B9. How many elements does each AR-bound element reach through loops?**
 
 ```python
-(ar @ genome.cre @ genome.loops @ genome.cre).count()
+((genome.cre & ar) @ genome.loops @ genome.cre).count()
 ```
 
 ## C. Expression
@@ -331,6 +331,12 @@ t[t["eqtl.gene_name"] == t["genes.gene_name"]]
 ```
 
 ## E. Tumour mutations in a cohort
+
+`genome.patients` is the sample sheet: one row per patient, with clinical columns. Every call
+carries its patient in the column `sample`, which is the key of the sheet. `@ genome.patients`
+therefore means "per patient": `count()` counts patients, and `matrix()` has one column per
+patient, where a patient who carries nothing still has a column, of zeros. `&` with the sheet
+keeps patients, and `genome.patients.where(...)` chooses them by a clinical column.
 
 **E1. Which tumour mutations fall in an AR binding site?**
 
