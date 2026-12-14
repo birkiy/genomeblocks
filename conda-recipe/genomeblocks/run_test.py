@@ -25,8 +25,8 @@ genome.add("genes", {"gene_name": np.array(["A", "B"], object), "tss": np.array(
 genome.relate("cre", "promoters", by="loops")
 genome.relate("genes", "promoters", rows="tss")
 
-assert genome.genes["A"].to("promoters").to("cre").rows().tolist() == [0, 1]
-per_gene = genome.genes.to("promoters").to("cre").sum("loops.score").to_pandas()
+assert (genome.genes["A"] @ genome.promoters @ genome.loops @ genome.cre).rows().tolist() == [0, 1]
+per_gene = (genome.genes @ genome.promoters @ genome.loops @ genome.cre).sum("loops.score").to_pandas()
 assert per_gene["loops_score"].tolist() == [7.0, 0.0], per_gene
-assert genome.cre.lacking("promoters").rows().tolist() == [2]
+assert (genome.cre - genome.promoters @ genome.loops).rows().tolist() == [2]
 print("genomeblocks", gb.__version__, "ok")

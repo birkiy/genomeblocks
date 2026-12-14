@@ -102,8 +102,8 @@ def test_what_cannot_be_a_matrix_or_a_weight_raises(genome):
         (genome.promoters @ genome.loops @ genome.ar).sum()
     with pytest.raises(AttributeError, match="no attribute 'nope'"):
         genome.loops.nope
-    with pytest.raises(AttributeError, match="weighs a join"):
-        genome.promoters.start
+    with pytest.raises(AttributeError, match="weighs a join written on the block itself, genome.loops.w"):
+        genome.loops.where("w > 3").w
 
 
 def test_a_weighted_join_shows_its_weight_and_an_open_one_takes_a_pair_filter(genome):
@@ -116,8 +116,8 @@ def test_a_weighted_join_shows_its_weight_and_an_open_one_takes_a_pair_filter(ge
     assert len(strong @ genome.promoters) == 2
     with pytest.raises(ValueError, match="names no column of the pairs"):
         (sites @ genome.loops).where("start > 600")
-    with pytest.raises(AttributeError, match="Only a column of a pairs block weighs a join, as genome.loops.score"):
-        genome.promoters.start
+    with pytest.raises(AttributeError, match=r"named in matrix\('ar.start'\)"):
+        (genome.promoters @ genome.loops @ genome.ar).start
 
 
 # ── how @ counts loops: each loop once for a pair of rows ──────────────────

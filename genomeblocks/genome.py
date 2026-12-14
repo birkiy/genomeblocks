@@ -563,7 +563,7 @@ class Block:
         return f"Block({type(self.data).__name__}{at}" + (f", key={self.key!r}" if self.key else "") + ")"
 
     @classmethod
-    def make(cls, source, *, samples=None, keep=False, fields=None, within=None) -> "Block":
+    def make(cls, source, *, samples=None, keep=False, fields=None, within=None, genotypes="alt") -> "Block":
         """The alleles of a VCF (``.vcf``, ``.vcf.gz``, ``.vcf.bgz``) as a block of records: one
         record per alternate allele that a sample carries, standing at the reference bases it
         changes, with ``sample`` as the key. ``Loci.make`` reads the sites of a VCF, one row per
@@ -576,8 +576,14 @@ class Block:
         records carry ``sample``, ``chrom``, ``start``, ``end``, ``pos``, ``ref``, ``alt``,
         ``type``, ``dosage`` and ``phased`` (the last two not for sites), then what ``keep=`` and
         ``fields=`` ask for; :func:`~genomeblocks.backends.tables.read_vcf_records` gives the rules,
-        and ``samples=``, ``keep=``, ``fields=`` and ``within=`` (a ``Loci``: only records that
-        overlap one of its rows) are its options."""
+        and ``samples=``, ``keep=``, ``fields=``, ``within=`` (a ``Loci``: only records that
+        overlap one of its rows) and ``genotypes=`` are its options.
+
+        ``genotypes="missing"`` reads the genotypes that hold no called allele instead (``./.``,
+        ``.``): one record per line and sample, with ``sample``, ``chrom``, ``start``, ``end``,
+        ``pos`` and ``ref``, standing at the bases of REF. A missing genotype is not an allele, so
+        it is a block of its own: added as ``uncalled`` next to the calls,
+        ``genome.patients & (genome.uncalled & genome.cre)`` is who was not called there."""
         from .backends.tables import read_vcf_records
         files = source if isinstance(source, Mapping) else {None: source}
         if not files:
@@ -593,7 +599,8 @@ class Block:
                           "genome.add(name, path), which reads a file by its extension,")
                 raise ValueError(f"Block.make reads VCF (.vcf, .vcf.gz, .vcf.bgz); {path} is read with {reader} "
                                  f"not Block.make")
-            part = read_vcf_records(path, name=name, samples=samples, keep=keep, fields=fields, within=within)
+            part = read_vcf_records(path, name=name, samples=samples, keep=keep, fields=fields, within=within,
+                                    genotypes=genotypes)
             if parts and ("dosage" in part) != ("dosage" in parts[0]):
                 calls, sites = (path, prev) if "dosage" in part else (prev, path)
                 raise ValueError(f"Block.make: {calls} has a sample column and {sites} has none; the files of one "
@@ -1394,11 +1401,12 @@ class Genome:
 # ── chains ───────────────────────────────────────────────────────────────
 
 class _Pos:
-    """One block on a chain's route and the filters applied while standing on it."""
-    __slots__ = ("block", "filters")
+    """One block on a chain's route, the filters applied while standing on it, and the column of
+    the block chosen as the weight of the join (``genome.calls.dosage``), if any."""
+    __slots__ = ("block", "filters", "weight")
 
-    def __init__(self, block: str, filters: tuple):
-        self.block, self.filters = block, filters
+    def __init__(self, block: str, filters: tuple, weight: Optional[str] = None):
+        self.block, self.filters, self.weight = block, filters, weight
 
 
 class _Result:
@@ -1441,8 +1449,10 @@ class Chain(FrameTable):
     from, the row of the block it ends on, and the columns of the pair. :meth:`rows` gives row
     numbers and :meth:`collect` the routes through every block of a longer join."""
 
-    # _pos: the blocks of the route and the filters applied on each. _hops: per hop the relation,
-    # its direction, its edge filter and the two matrices it had when the hop was written.
+    # _pos: the blocks of the route, the filters applied on each and the column chosen as the weight
+    # on one of them. _weight: the column of a pairs block chosen as the weight, as "loops.score".
+    # _hops: per hop the relation, its direction, its edge filter and the two matrices it had when
+    # the hop was written.
     # _fwd, _extra, _order: per block the rows selected walking forward, the computed columns and
     # the order of the last top(). _label: what the rows of the first block are, when not a block.
     __slots__ = ("_genome", "_pos", "_hops", "_fwd", "_extra", "_order", "_label", "_via", "_weight", "_res")
@@ -1468,7 +1478,7 @@ class Chain(FrameTable):
     def _filtered(self, f: tuple) -> "Chain":
         last = self._pos[-1]
         mask, order = self._apply(self._genome._block(last.block), f, self._fwd[-1], self._extra[-1], self._order[-1])
-        return Chain(self._genome, self._pos[:-1] + (_Pos(last.block, last.filters + (f,)),), self._hops,
+        return Chain(self._genome, self._pos[:-1] + (_Pos(last.block, last.filters + (f,), last.weight),), self._hops,
                      self._fwd[:-1] + (mask,), self._extra, self._order[:-1] + (order,), self._label, self._via,
                      self._weight)
 
@@ -1502,20 +1512,53 @@ class Chain(FrameTable):
     def __getattr__(self, name: str) -> "Chain":
         """``genome.loops.score``: the pairs block with one of its columns chosen as the weight of a
         join through it. ``a @ genome.loops.score @ b`` is ``a @ genome.loops @ b`` whose
-        :meth:`matrix` and :meth:`sum` read ``loops.score``."""
+        :meth:`matrix` and :meth:`sum` read ``loops.score``.
+
+        ``genome.calls.dosage`` does the same for a block with rows: its rows, with one of its
+        number columns chosen as the weight of a join they are part of, so
+        ``genome.cre @ genome.calls.dosage @ genome.patients`` reads ``calls.dosage``. The weight
+        belongs to the block where it is written (in ``a @ genome.loops @ a.x``, the second ``a``),
+        and a filtered block keeps its filter: ``genome.calls.where("type == 'deletion'").dosage``.
+        A join has one weight, since more than one is a product of matrices. A column that is not a
+        number is not an attribute of the block (``hasattr(genome.cre, "chrom")`` is False). A
+        column named as a method or attribute of a chain (``count``, ``block``) is that method or
+        attribute here, and is named as a weight in ``matrix("calls.count")``."""
         if name.startswith("_"):
             raise AttributeError(name)
         b = self._genome._block(self.block)
-        if b.kind == "pairs" and self._whole() and name in b.columns():
+        if name in b.columns() and (self._whole() if b.kind == "pairs" else not self._hops and self._via[0] is None):
             if np.asarray(b.column(name)).dtype.kind not in "biuf":
-                raise TypeError(f"{b.name}.{name} is not a number column, so it cannot weigh a join")
-            out = self._on(self._genome, self._via)
-            out._weight = name
-            return out
-        pairs = next((k for k, x in self._genome._blocks.items() if x.kind == "pairs"), "loops")
-        hint = (f"; the column {name!r} of {b.name!r} is read with column({name!r}), where() or sum(). Only a column of "
-                f"a pairs block weighs a join, as genome.{pairs}.score" if name in b.columns() else "")
+                error = TypeError if b.kind == "pairs" else AttributeError
+                raise error(f"{b.name}.{name} is not a number column, so it cannot weigh a join; read it with "
+                            f"column({name!r}) or where()")
+            if b.kind == "pairs":
+                out = self._on(self._genome, self._via)
+                out._weight = name
+                return out
+            self._one_weight(f"{b.name}.{name}")
+            pos = self._pos[0]
+            return Chain(self._genome, (_Pos(pos.block, pos.filters, name),), self._hops, self._fwd, self._extra,
+                         self._order, self._label, self._via, self._weight)
+        hint = (f"; the column {name!r} of {b.name!r} is read with column({name!r}), where() or sum(), and weighs a "
+                f"join written on the block itself, genome.{b.name}.{name}, or named in "
+                f"matrix('{self._labels()[-1]}.{name}')" if name in b.columns() else "")
         raise AttributeError(f"{type(self).__name__!r} has no attribute {name!r}{hint}")
+
+    def _chosen(self) -> Optional[str]:
+        """The weight the chain was written with, named as :meth:`matrix` and :meth:`sum` take it:
+        ``"loops.score"``, or ``"calls.dosage"`` with the label of the block in the route
+        (``cre_2`` for a block walked twice). None without one."""
+        if self._weight is not None:
+            return self._weight
+        labels = self._labels()
+        return next((f"{labels[p]}.{pos.weight}" for p, pos in enumerate(self._pos) if pos.weight is not None), None)
+
+    def _one_weight(self, theirs: Optional[str]) -> None:
+        """Refuse a second weight in one join."""
+        mine = self._chosen()
+        if mine is not None and theirs is not None:
+            raise ValueError(f"a join has one weight, and {mine} and {theirs} are two: more than one weight is a product "
+                             f"of matrices, so write a join for each and multiply their matrix()")
 
     def __getitem__(self, value) -> "Chain":
         b = self._genome._block(self.block)
@@ -1563,12 +1606,14 @@ class Chain(FrameTable):
 
     def _placed(self, facing: Optional[_Block] = None) -> "Chain":
         """The chain joined to the positions its records stand at (the promoters of gene records,
-        the ``at`` of a :class:`Block`), when what it faces has positions. A pairs block is faced
-        with ``facing=None``."""
+        the ``at`` of a :class:`Block`), when what it faces has positions: rows of its own, or
+        records of another block that stand somewhere. A pairs block is faced with ``facing=None``."""
         genome, A = self._genome, self._genome._block(self.block)
         if A.kind != "table" or A.place is None:
             return self
-        if facing is not None and (facing.name == A.place or facing.kind not in _INTERVALS or genome._direct(A, facing)):
+        if facing is not None and (facing is A or facing.name == A.place or (facing.kind not in _INTERVALS
+                                                                            and facing.place is None)
+                                   or genome._direct(A, facing)):
             return self
         return self._joined(genome[A.place])
 
@@ -1638,6 +1683,7 @@ class Chain(FrameTable):
                                 f"{genome._block(here.block).says}")
             here = here._on(genome, (B.name, None))
             if other._weight is not None:                   # a @ genome.loops.score: the column the join sums
+                here._one_weight(f"{B.name}.{other._weight}")
                 here._weight = f"{B.name}.{other._weight}"
             return here
         if other._via[0] is not None:
@@ -1662,8 +1708,15 @@ class Chain(FrameTable):
                      self._label, weight=self._weight)
 
     def _follow(self, other: "Chain") -> "Chain":
-        """Keep the rows ``other`` starts from, then walk the rest of its route."""
+        """Keep the rows ``other`` starts from, then walk the rest of its route. A weight chosen on
+        the block ``other`` starts from stays on that block, the one the chain stands on."""
+        self._one_weight(other._chosen())
         chain = self if other._whole() else self._set(other._head(), False)
+        first = other._pos[0]
+        if first.weight is not None:
+            last = chain._pos[-1]
+            chain = Chain(chain._genome, chain._pos[:-1] + (_Pos(last.block, last.filters, first.weight),), chain._hops,
+                          chain._fwd, chain._extra, chain._order, chain._label, chain._via, chain._weight)
         for p in range(1, len(other._pos)):
             back = other._hops[p - 1][4]
             chain = Chain(chain._genome, chain._pos + (other._pos[p],), chain._hops + (other._hops[p - 1],),
@@ -1750,7 +1803,8 @@ class Chain(FrameTable):
             other = self._other(other)
         B = None if loose else other._genome._block(other.block)
         if A.kind == "table" and A.place is not None and (loose or tagged or (
-                self._mine(other) and B.kind in _INTERVALS and B.name != A.place and not genome._direct(A, B))):
+                self._mine(other) and (B.kind in _INTERVALS or (B.place is not None and B is not A))
+                and B.name != A.place and not genome._direct(A, B))):
             return self._link(genome[A.place]._test(other, False), None, None, negate)  # where the genes stand
         if loose or tagged:
             return self._link(other, None, None, negate)
@@ -1829,28 +1883,53 @@ class Chain(FrameTable):
         column per row of the block it ends on. From here on it is linear algebra: ``m.sum(1)``,
         ``m @ vector``, ``m.multiply(other)``, ``m.T``.
 
-        Without a weight an entry is 1 where two rows are joined. ``weight`` names a column of
-        the pairs a join was made through (``"loops.score"``): an entry is then the sum of that
-        column over the pairs that join the two rows, each pair once. A join written with a
-        weighted pairs block, ``a @ genome.loops.score @ b``, uses that column when none is given."""
+        Without a weight an entry is 1 where two rows are joined. ``weight`` names one of three
+        things, and an entry is then a sum over what lies between the two rows:
+
+        - ``"loops.score"``, a column of the pairs a join was made through: the sum of that column
+          over the pairs that join the two rows, each pair once;
+        - ``"calls.dosage"``, a number column of a block of the route, named by its label in the
+          route (``cre_2`` for a block walked twice): the sum of that column over the distinct rows
+          of that block on a route between the two rows. A row counts once for a pair of rows
+          however many routes pass through it, and NaN adds 0;
+        - ``"calls"``, a block of the route: the number of its distinct rows between the two rows,
+          as integers.
+
+        A name that is both a column of the pairs and a column of a block is the column of the
+        pairs. A join written with a weight, ``a @ genome.loops.score @ b`` or
+        ``a @ genome.calls.dosage @ b``, uses that weight when none is given."""
         if self._via[0] is not None:
             raise ValueError(f"the pairs block {self._via[0]!r} has no block after it: matrix() is of a join that "
                              f"names both ends, as (a @ genome.{self._via[0]} @ b).matrix()")
         if len(self._pos) == 1:
             raise ValueError("matrix() is of a join, over the rows of the block it starts from and the rows of the "
                              "block it ends on: (genome.genes @ genome.cre).matrix(). Rows of one block have no matrix")
-        weight = self._weight if weight is None else weight
+        weight = self._chosen() if weight is None else weight
         last = len(self._pos) - 1
         if weight is None:
             return self._compose(0, last).astype(np.int8)
-        hop, _, column = self._column(weight)
-        if hop is None:
-            via = sorted({h[0].name for h in self._hops if h[0].how == "pairs"})
-            raise ValueError(f"matrix({weight!r}): the weight is a column of the pairs a join was made through, "
-                             f"written with the pairs block before it ({_names(v + '.score' for v in via)}); "
-                             f"a column of a block multiplies the matrix instead: m @ values")
-        # pattern, weighted step, pattern: a weight is never multiplied by the number of routes to it
-        return (self._compose(0, hop) @ self._weighted(hop, column) @ self._compose(hop + 1, last)).tocsr()
+        if "." in weight:
+            hop, q, column = self._column(weight)
+        else:
+            labels = self._labels()
+            if weight not in labels:
+                via = sorted({h[0].name for h in self._hops if h[0].how == "pairs"})
+                raise ValueError(f"matrix({weight!r}): the weight is a block of the route ({_names(labels)}), "
+                                 f"\"block.column\" for a column of one, or \"relation.column\" for a column of the pairs "
+                                 f"joined through {_names(via) if via else 'a pairs block (none here)'}")
+            hop, q, column = None, labels.index(weight), None
+        if hop is not None:
+            # pattern, weighted step, pattern: a weight is never multiplied by the number of routes to it
+            return (self._compose(0, hop) @ self._weighted(hop, column) @ self._compose(hop + 1, last)).tocsr()
+        # pattern, weighted block, pattern: a row of the block counts once for each pair of rows it lies between
+        if column is None:
+            return (self._compose(0, q) @ self._compose(q, last)).astype(np.int64, copy=False)
+        values = np.asarray(self._genome._block(self._pos[q].block).column(column))
+        if values.dtype.kind not in "biuf":
+            raise TypeError(f"matrix({weight!r}): {self._labels()[q]}.{column} is not a number column, so it cannot "
+                            f"weigh a join")
+        weighted = sp.diags(np.nan_to_num(np.asarray(values, float)), format="csr")
+        return (self._compose(0, q) @ weighted @ self._compose(q, last)).tocsr()
 
     def _weighted(self, hop: int, column: str) -> sp.csr_matrix:
         """Join ``hop`` of the route as a matrix over (rows it leaves, rows it reaches) whose values
@@ -1869,10 +1948,13 @@ class Chain(FrameTable):
         adds 0. An expression over such names is summed over the distinct routes through the
         blocks it names, and needs ``name``: ``sum("cre.signalValue * loops.hic", name="abc")``.
 
-        A join through a weighted pairs block, ``a @ genome.loops.score @ b``, sums that weight when
-        no column is given. ``sum(1)`` and ``sum(0)`` are the row and column sums of
-        :meth:`matrix` as plain arrays, one value per row of the block the join starts from
-        (``1``) or ends on (``0``)."""
+        A join with a weight, ``a @ genome.loops.score @ b`` or ``a @ genome.calls.dosage @ b``,
+        sums that weight when no column is given, as ``sum("loops.score")`` or
+        ``sum("calls.dosage")`` does. That adds each pair, or each row of the weighted block, once
+        per row of the block the join starts from, and the row sums of :meth:`matrix` add it once
+        for each row of the block the join ends on that it leads to, so the two differ where it
+        leads to several. ``sum(1)`` and ``sum(0)`` are the row and column sums of :meth:`matrix`
+        as plain arrays, one value per row of the block the join starts from (``1``) or ends on (``0``)."""
         if isinstance(col, (int, np.integer)) and not isinstance(col, bool):
             if col not in (0, 1):
                 raise ValueError(f"sum(axis) of a join is sum(1), per row of the block it starts from, or sum(0), "
@@ -1882,10 +1964,10 @@ class Chain(FrameTable):
                 m = m.T.tocsr()                              # rows of the transpose: a symmetric join gives
             return np.asarray(m.sum(axis=1)).ravel()         # sum(0) equal to sum(1), bit for bit
         if col is None:
-            col = self._weight
+            col = self._chosen()
             if col is None:
-                raise TypeError("sum() needs a column, or a join through a weighted pairs block: "
-                                "(a @ genome.loops.score @ b).sum()")
+                raise TypeError("sum() needs a column, or a join with a weight: (a @ genome.loops.score @ b).sum(), "
+                                "(a @ genome.calls.dosage @ b).sum()")
         p = self._by(by)
         text, held = _unquote(col)
         if held and _NAME.match(text):                       # `class`, `my loops`.score: a path in backticks
@@ -2295,7 +2377,8 @@ class Chain(FrameTable):
                 r, _, where = self._hops[p - 1][:3]
                 weight = self._weight[len(r.name):] if (self._weight or "").startswith(r.name + ".") else ""
                 via = (f" @ {r.name}{weight}{f'[{where}]' if where else ''} @ " if r.how == "pairs" else " @ ")
-            name = self._label if p == 0 and self._label is not None else pos.block
+            name = (self._label if p == 0 and self._label is not None else pos.block) + (
+                f".{pos.weight}" if pos.weight is not None else "")
             steps.append(via + name + "".join(f" [{show(f)}]" for f in pos.filters))
         return "".join(steps)
 

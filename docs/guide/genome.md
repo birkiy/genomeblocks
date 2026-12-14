@@ -344,6 +344,7 @@ Nothing has to be declared for the common cases. The genome reads how two blocks
 | two blocks with positions and the pairs block between them | a pair with one end on each row | `genome.cre @ genome.loops @ genome.promoters` |
 | a table with a `key`, and a table that holds that column | equal values in the column | `genome.genes & genome.expression` |
 | gene records and a block with positions | the promoter of each gene | `genome.genes & genome.cpgs` |
+| two blocks of records that stand at positions | where they stand: their positions overlap, or are one row of one loci block | `genome.genes & genome.calls` |
 
 A table of eQTL records holds `id`, the key of `snps`, and `gene_name`, the key of `genes`. It meets both with nothing declared.
 
@@ -454,7 +455,7 @@ genome.blocks["hits"]                                                   # -> 'ta
 (genome.hits["AR"] @ genome.loops.score @ genome.genes).sum(0)              # -> array([13.,  3.,  0.])
 ```
 
-The records stand at their rows of `cre`, the way gene records stand at their promoter. So they meet every block that has positions, and a pairs block joins them. The third question is the genes that loop to a region with an AR hit, and the last is the loop score each gene receives from AR hits. Every column of the table is still there for `where`, and `key` works as it does for any table.
+The records stand at their rows of `cre`, the way gene records stand at their promoter. So they meet every block that has positions, other records that stand somewhere included, and a pairs block joins them. The third question is the genes that loop to a region with an AR hit, and the last is the loop score each gene receives from AR hits. Every column of the table is still there for `where`, and `key` works as it does for any table. Two blocks of records that share a key column, or that `relate` joined, meet by that instead of by where they stand.
 
 `at` takes one of four things.
 
@@ -706,7 +707,116 @@ g.toarray()
 g @ genome.cre.to_pandas()["h3k27ac"].to_numpy()                 # -> array([222.,  66.,   0.])
 ```
 
-`genome.matrix("cre", "cre", "loops", weight="score")` gives the same matrix as `w.matrix()`. It reads the pairs of two blocks that a pairs block joins, whole. `join.matrix()` takes a join of any length, and keeps only the rows the join was written with. `matrix()` on the rows of one block, or on a join left open after a pairs block, raises `ValueError`.
+`genome.matrix("cre", "cre", "loops", weight="score")` gives the same matrix as `w.matrix()`. It reads the pairs of two blocks that a pairs block joins, whole. `join.matrix()` takes a join of any length, and keeps only the rows the join was written with. `matrix()` on the rows of one block, or on a join left open after a pairs block, raises `ValueError`. The weight can also be a column of a block of the join, as [A cohort](#a-cohort) shows.
+
+---
+
+## A cohort
+{: .sec-navy }
+
+A cohort is three blocks: the variant calls of every patient, the patients, and the elements the question is about. The calls come from one VCF with a column per patient. `vcf_samples` lists those columns, so the patients table holds every patient of the file, also one without a single variant.
+
+```python
+from genomeblocks.backends.tables import vcf_samples
+
+Path("tumors.vcf").write_text(
+    "##fileformat=VCFv4.2\n"
+    "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tP1\tP2\tP3\tP4\n"
+    "chr19\t11301\t.\tA\tG\t.\tPASS\t.\tGT\t0/1\t1/1\t0/0\t./.\n"
+    "chr19\t31201\t.\tCAG\tC,CA\t.\tPASS\t.\tGT\t1/2\t0/0\t0|2\t0/0\n"
+    "chr19\t52001\t.\tG\tA\t.\tPASS\t.\tGT\t0/0\t0/1\t./.\t0/0\n"
+    "chr19\t72001\t.\tC\tT\t.\tPASS\t.\tGT\t0/0\t1/1\t0/1\t./.\n"
+    "chr19\t96001\t.\tT\tTA\t.\tPASS\t.\tGT\t0/1\t0/0\t0/0\t0/0\n"
+    "chr19\t200001\t.\tG\tT\t.\tPASS\t.\tGT\t0/0\t0/0\t0/1\t0/0\n")
+
+study = gb.Genome("tumors", assembly="hg38")
+study.add("cre", cre)
+study.add("genes", genes)
+study.add("calls", gb.Block.make("tumors.vcf"))
+study.add("patients", {"sample": vcf_samples("tumors.vcf")}, key="sample")
+
+len(study.calls), len(study.patients)                                         # -> (10, 4)
+(study.cre & study.calls).to_pandas()["name"].tolist()                        # -> ['e1', 'e2', 'p_klk3', 'p_klk2']
+(study.patients & (study.calls & study.cre)).to_pandas()["sample"].tolist()   # -> ['P1', 'P2', 'P3']
+```
+
+The first question is the regions that carry a variant, and the second the patients that carry one in a region. P4 carries none.
+
+The patients are a table of their own, so grouping the calls by patient is a join onto it. `study.cre @ study.calls @ study.patients` joins each region to the patients whose calls lie in it, and its matrix is the carrier matrix, regions by patients. `study.calls.dosage` chooses the dosage of the calls as the weight of the join, and the matrix is then the burden: per region and patient, the summed dosage of the calls.
+
+```python
+(study.cre @ study.calls @ study.patients).matrix().toarray()
+# -> array([[1, 1, 0, 0],
+# ->        [1, 0, 1, 0],
+# ->        [0, 1, 0, 0],
+# ->        [0, 1, 1, 0],
+# ->        [0, 0, 0, 0],
+# ->        [0, 0, 0, 0]], dtype=int8)
+
+burden = study.cre @ study.calls.dosage @ study.patients
+burden.matrix().toarray()
+# -> array([[1., 2., 0., 0.],
+# ->        [2., 0., 1., 0.],
+# ->        [0., 1., 0., 0.],
+# ->        [0., 2., 1., 0.],
+# ->        [0., 0., 0., 0.],
+# ->        [0., 0., 0., 0.]])
+```
+
+The genotype `1/2` of P1 in `e2` gives two records, one per allele, so the burden of P1 in `e2` is 2, and P2 carries two copies of the variant in `e1`. A call counts once for a region and a patient however many routes lead to it. Any number column of a block of the join can be the weight. It is written on the block it belongs to, as `study.calls.dosage` or `study.cre.signalValue`, or named when the matrix is asked for: `matrix("calls.dosage")` is the same matrix, and `matrix("calls")` counts the calls. `sum()` without a column sums the weight per region, each call once.
+
+```python
+(study.cre @ study.calls @ study.patients).matrix("calls").toarray()[1]     # -> array([2, 0, 1, 0])
+burden.sum().to_pandas()[["name", "calls_dosage"]]
+# ->      name  calls_dosage
+# -> 0      e1           3.0
+# -> 1      e2           3.0
+# -> 2  p_klk3           1.0
+# -> 3  p_klk2           3.0
+# -> 4      e3           0.0
+# -> 5      e4           0.0
+```
+
+The same question through the promoters of a few genes asks whether the promoters of AR-regulated genes carry variants, and in which patients. The genes are a table keyed by `gene_name`, which meets the gene records on that column. A gene record stands at its promoter and a call at its bases, so the two meet where those overlap.
+
+```python
+study.add("AR targets", {"gene_name": ["KLK3", "KLK2"]}, key="gene_name")
+targets = study.genes & study["AR targets"]
+
+(study.genes & study.calls).to_pandas()["gene_name"].tolist()      # -> ['KLK3', 'KLK2', 'KLK4']
+(targets & study.calls).to_pandas()["gene_name"].tolist()          # -> ['KLK3', 'KLK2']
+(study.calls & targets).to_pandas()[["sample", "pos", "alt", "dosage"]]
+# ->   sample    pos alt  dosage
+# -> 0     P2  52001   A       1
+# -> 1     P2  72001   T       2
+# -> 2     P3  72001   T       1
+(targets @ study.calls.dosage @ study.patients).matrix().toarray()
+# -> array([[0., 1., 0., 0.],
+# ->        [0., 2., 1., 0.],
+# ->        [0., 0., 0., 0.]])
+```
+
+Every promoter carries a variant, and both AR targets do. P2 carries one copy at KLK3 and two at KLK2, and P3 one at KLK2. The variant of P1 at the promoter of KLK4 is left out, since KLK4 is not a target, and its row of the matrix is empty.
+
+A genotype with no called allele (`./.`) is not an allele, so the calls leave it out. A patient without a call in a region is then either called there without a variant, or not called there at all. `gb.Block.make(path, genotypes="missing")` reads the genotypes with no called allele as a block of their own, one record per line and patient standing at the bases of REF, and that block tells the two apart.
+
+```python
+study.add("uncalled", gb.Block.make("tumors.vcf", genotypes="missing"))
+e1 = study.cre.where(name="e1")
+
+(study.patients & (study.calls & e1)).to_pandas()["sample"].tolist()                          # -> ['P1', 'P2']
+(study.patients & (study.uncalled & e1)).to_pandas()["sample"].tolist()                       # -> ['P4']
+(study.patients - (study.calls & e1) - (study.uncalled & e1)).to_pandas()["sample"].tolist()  # -> ['P3']
+(study.cre @ study.uncalled @ study.patients).matrix().toarray()
+# -> array([[0, 0, 0, 1],
+# ->        [0, 0, 0, 0],
+# ->        [0, 0, 1, 0],
+# ->        [0, 0, 0, 1],
+# ->        [0, 0, 0, 0],
+# ->        [0, 0, 0, 0]], dtype=int8)
+```
+
+In `e1`, P1 and P2 carry the variant, P4 was not called, and P3 is the one patient known to carry none. The last matrix says where each patient was not called: P4 in `e1` and `p_klk2`, P3 in `p_klk3`.
 
 ---
 

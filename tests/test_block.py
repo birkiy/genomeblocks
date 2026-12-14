@@ -192,3 +192,118 @@ def test_adding_a_block_says_what_is_wrong_with_it(genome, block, error, message
 
 def test_block_is_public():
     assert "Block" in gb.__all__ and gb.Block.__module__ == "genomeblocks.genome"
+
+
+def _vcf(path, samples, lines):
+    path.write_text("##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\t" + "\t".join(samples)
+                    + "\n" + "".join("\t".join(line) + "\n" for line in lines))
+    return path
+
+
+def test_make_reads_the_genotypes_with_no_called_allele_as_a_block_of_their_own(tmp_path):
+    from genomeblocks.backends.tables import vcf_samples
+    p = _vcf(tmp_path / "c.vcf", ["P1", "P2", "P3"], [
+        ("chr1", "100", ".", "AC", "A", ".", "PASS", ".", "GT", "./.", "0/1", "0/0"),
+        ("chr1", "200", ".", "G", "T", ".", "PASS", ".", "GT", "0/0", ".", "./1")])
+    uncalled = gb.Block.make(p, genotypes="missing")
+    assert uncalled.key == "sample" and uncalled.at == ("chrom", "start", "end")
+    assert list(uncalled.data) == ["sample", "chrom", "start", "end", "pos", "ref"]
+    assert pd.DataFrame(uncalled.data)[["sample", "start", "end"]].values.tolist() == [["P1", 99, 101], ["P2", 199, 200]]
+    g = gb.Genome("c")
+    g.add("cre", gb.Loci.from_frame(frame([("chr1", 90, 150), ("chr1", 190, 250)])))
+    g.add("calls", gb.Block.make(p))
+    g.add("uncalled", uncalled)
+    g.add("patients", {"sample": vcf_samples(p)}, key="sample")
+    first = g.cre.where("start == 90")
+    assert (g.patients & (g.calls & first)).column("sample").tolist() == ["P2"]
+    assert (g.patients & (g.uncalled & first)).column("sample").tolist() == ["P1"]
+    assert (g.patients - (g.calls & first) - (g.uncalled & first)).column("sample").tolist() == ["P3"]
+    assert np.array_equal((g.cre @ g.uncalled @ g.patients).matrix().toarray(), [[1, 0, 0], [0, 1, 0]])
+
+
+def test_make_reads_the_missing_genotypes_of_a_mapping_of_files(tmp_path):
+    p1 = _vcf(tmp_path / "p1.vcf", ["NORMAL", "TUMOR"], [("chr1", "100", ".", "A", "G", ".", "PASS", ".", "GT", "0/0", "./.")])
+    p2 = _vcf(tmp_path / "p2.vcf", ["NORMAL", "TUMOR"], [("chr1", "100", ".", "A", "G", ".", "PASS", ".", "GT", "./.", "0/1")])
+    files = {"P1": p1, "P2": p2}
+    assert gb.Block.make(files, samples="TUMOR", genotypes="missing").data["sample"].tolist() == ["P1"]
+    assert gb.Block.make(files, samples="TUMOR").data["sample"].tolist() == ["P2"]
+    with pytest.raises(ValueError, match="genotypes="):
+        gb.Block.make(p1, genotypes="x")
+
+
+# ── two blocks of records meet where they stand ────────────────────────────
+#
+#   gene  window          calls in it (sample, dosage)
+#   G1    chr1:100-200    c0 (P1, 1), c1 (P2, 2), c2 (P1, 1, deletion)
+#   G2    chr1:150-250    c0 (P1, 1): one call in two windows
+#   G3    chr1:1000-1100  c4 (P2, 2)
+#   G4    chr1:3000-3100  none; c3 (P3) lies in no window
+
+@pytest.fixture
+def records():
+    g = gb.Genome("records")
+    genes = pd.DataFrame({"gene_name": ["G1", "G2", "G3", "G4"], "chrom": "chr1",
+                          "start": [100, 150, 1000, 3000], "end": [200, 250, 1100, 3100]})
+    g.add("genes", gb.Block(genes, at=("chrom", "start", "end"), key="gene_name"))
+    calls = pd.DataFrame({"sample": ["P1", "P2", "P1", "P3", "P2"], "chrom": "chr1",
+                          "start": [160, 120, 130, 5000, 1050], "end": [161, 121, 132, 5001, 1051],
+                          "type": ["snv", "snv", "deletion", "snv", "snv"],
+                          "dosage": np.array([1, 2, 1, 1, 2], np.int8)})
+    g.add("calls", gb.Block(calls, at=("chrom", "start", "end"), key="sample"))
+    g.add("patients", {"sample": np.array(["P1", "P2", "P3", "P4"], object)}, key="sample")
+    return g
+
+
+def test_two_blocks_of_records_meet_where_their_positions_overlap(records):
+    g = records
+    assert (g.genes & g.calls).rows().tolist() == [0, 1, 2] and (g.genes - g.calls).rows().tolist() == [3]
+    assert (g.calls & g.genes).rows().tolist() == [0, 1, 2, 4] and (g.calls - g.genes).rows().tolist() == [3]
+    assert (g.genes & g.calls.where("type == 'deletion'")).rows().tolist() == [0]
+    j = g.genes @ g.calls
+    assert repr(j).startswith("Chain(records: genes @ genes_loci @ calls_loci @ calls)")
+    assert np.array_equal(j.matrix().toarray(), [[1, 1, 1, 0, 0], [1, 0, 0, 0, 0], [0, 0, 0, 0, 1], [0, 0, 0, 0, 0]])
+    assert np.array_equal((g.calls @ g.genes).matrix().toarray(), j.matrix().toarray().T)
+    assert j.count().to_pandas()["count"].tolist() == [3, 1, 1, 0]
+    assert j.sum("calls.dosage").to_pandas()["calls_dosage"].tolist() == [4.0, 1.0, 2.0, 0.0]
+    assert j.collect("genes", "calls")[["genes", "calls"]].values.tolist() == [[0, 0], [0, 1], [0, 2], [1, 0], [2, 4]]
+
+
+def test_the_gene_by_patient_matrix_of_the_calls_in_the_windows(records):
+    g = records
+    m = (g.genes @ g.calls.dosage @ g.patients).matrix()
+    assert np.array_equal(m.toarray(), [[2, 2, 0, 0], [1, 0, 0, 0], [0, 2, 0, 0], [0, 0, 0, 0]])
+    assert np.array_equal((g.genes @ g.calls @ g.patients).matrix("calls").toarray(),
+                          [[2, 1, 0, 0], [1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 0, 0]])
+    some = g.genes.where(gene_name=["G2", "G3"])
+    assert (some & g.calls).rows().tolist() == [1, 2]
+    assert np.array_equal((some @ g.calls.dosage @ g.patients).matrix().toarray()[1:3], [[1, 0, 0, 0], [0, 2, 0, 0]])
+
+
+def test_records_at_one_loci_block_meet_at_its_rows_not_by_overlap(records):
+    g = records
+    g.add("marks", gb.Block({"mark": np.array(["m0", "m1"], object), "window": np.array([0, 3])},
+                            at="genes_loci", rows="window"))
+    assert (g.genes & g.marks).rows().tolist() == [0, 3]                    # G2 overlaps G1's window: not its row
+    j = g.marks @ g.genes
+    assert repr(j).startswith("Chain(records: marks @ genes_loci @ genes)")
+    assert np.array_equal(j.matrix().toarray(), [[1, 0, 0, 0], [0, 0, 0, 1]])
+
+
+def test_a_shared_key_wins_over_the_positions(records):
+    g = records
+    # notes hold gene_name, the key of genes: genes and notes meet by that column, as two tables do,
+    # so the note on G3 meets G3 although it stands in the window of G1
+    notes = pd.DataFrame({"gene_name": ["G3"], "chrom": ["chr1"], "start": [110], "end": [111]})
+    g.add("notes", gb.Block(notes, at=("chrom", "start", "end")))
+    assert (g.genes & g.notes).rows().tolist() == [2]
+    assert (g.genes @ g.notes).rows("genes").tolist() == [2]
+
+
+def test_two_blocks_of_records_meet_through_a_pairs_block(records):
+    g = records
+    g.add("loops", gb.Pairs.from_frame(frame([("chr1", 120, 130, "chr1", 5000, 5010, 2.0)],
+                                             ("chrom1", "start1", "end1", "chrom2", "start2", "end2", "w"))))
+    j = g.genes @ g.loops @ g.calls
+    assert repr(j).startswith("Chain(records: genes @ genes_loci @ loops @ calls_loci @ calls)")
+    assert np.array_equal(j.matrix().toarray(), [[0, 0, 0, 1, 0]] + [[0] * 5] * 3)   # G1's window to c3
+    assert (g.genes & g.calls @ g.loops).rows().tolist() == [0]
