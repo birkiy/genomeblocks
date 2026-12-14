@@ -22,7 +22,7 @@ or be summed over it.
     genome.add("snps", sites, key="id")
     genome.add("loops", loops)
     genome.add("h3k27ac", "h3k27ac.bw")
-    genome.measure("cre", "h3k27ac", stat="mean")
+    genome.measure(genome.cre, genome.h3k27ac, stat="mean", name="lncap_ac")  # kept: genome.lncap_ac
 
     genome.snps & (genome.cre & genome.genes["KLK3"] @ genome.loops)  # SNPs in a region that loops to KLK3
     (genome.genes @ genome.loops @ genome.cre).count()                # regions per gene
@@ -50,6 +50,8 @@ _EXPORTS: Dict[str, tuple] = {
     "Genome": (".genome", "Genome"),
     "Block": (".genome", "Block"),
     "Chain": (".genome", "Chain"),
+    "Signal": (".genome", "Signal"),
+    "Contacts": (".genome", "Contacts"),
     # readers
     "read_fasta": (".backends.fasta", "read_fasta"),
 }

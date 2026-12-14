@@ -437,8 +437,7 @@ peaks = gb.Loci.from_anndata(adata)                # var order kept
 genome = gb.Genome("scATAC")
 genome.add("peaks", peaks)
 genome.add("h3k27ac", "k27ac.bw")
-genome.measure("peaks", "h3k27ac")                   # the mean signal over each peak
-adata.var["H3K27ac"] = genome["peaks"].to_pandas()["h3k27ac"].to_numpy()   # row i is var i
+adata.var["H3K27ac"] = genome.measure(genome.peaks, genome.h3k27ac)   # the mean signal over each peak; row i is var i
 adata.var
 # ->                  H3K27ac
 #    chr1:900-1100   6.598316

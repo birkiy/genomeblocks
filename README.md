@@ -27,8 +27,8 @@ genome.add("snps", sites, key="id")
 genome.add("loops", loops)
 genome.add("h3k27ac", "h3k27ac.bw")
 genome.add("hic", "hic.cool")
-genome.measure("cre", "h3k27ac", stat="mean")
-genome.measure(("cre", "cre", "loops"), "hic", resolution=5000)
+genome.measure(genome.cre, genome.h3k27ac, stat="mean", name="ac")       # kept, and a name: genome.ac
+genome.measure(genome.cre @ genome.loops @ genome.cre, genome.hic(resolution=5000), name="contact")
 
 # blocks meet by overlap, by key, or through the pairs block named between them
 genome.snps & (genome.cre & genome.genes["KLK3"] @ genome.loops)
@@ -48,8 +48,8 @@ genome.snps.having(genome.cre.having(genome.genes["KLK3"].join(genome.loops)))
 #    1 chr19  72000 77000      +      72000      G2      KLK2 protein_coding          3.0
 
 # contacts are a column of the joined pairs, so a join can filter on them
-(genome.cre.where(name="p_klk3") @ genome.loops @ genome.cre).where("loops.hic >= 10").collect(cre="name", cre_2="name")
-#    cre cre.name  loops.score  loops.n  loops.d  loops.hic  cre_2 cre_2.name
+(genome.cre.where(name="p_klk3") @ genome.loops @ genome.cre).where("loops.contact >= 10").collect(cre="name", cre_2="name")
+#    cre cre.name  loops.score  loops.n  loops.d  loops.contact  cre_2 cre_2.name
 # 0    2   p_klk3          8.0        1  40750.0       30.0      0         e1
 # 1    2   p_klk3          5.0        1  20750.0       20.0      1         e2
 ```
@@ -82,14 +82,14 @@ Two blocks meet row by row, and the genome reads how from the blocks.
 | gene records and a block with positions | the promoter of each gene | `genome.genes & genome.cpgs` |
 | anything else | what `genome.relate` declares | `genome.relate("gwas", "snps", by=("rsid", "id"))`, `rows="peak"`, `by="loops", r=2500` |
 
-The pairs of rows that a pairs block joins carry the sum of each numeric pair column, the number of pairs `n` and the distance `d` between the two rows. `genome.measure` adds the contacts of a matrix as one more column, and `where("loops.hic >= 10")` on a join filters on them.
+The pairs of rows that a pairs block joins carry the sum of each numeric pair column, the number of pairs `n` and the distance `d` between the two rows. `genome.measure(..., name=)` keeps the contacts of a matrix as one more column, and `where("loops.contact >= 10")` on a join filters on them.
 
 A question is an expression over blocks.
 
 | Step | Spelling | What it does |
 |---|---|---|
 | start | `genome.cre` or `genome["cre"]` | stands for every row of a block |
-| filter | `where("h3k27ac > 10")`, `genome.genes["KLK3"]` | keeps the rows a condition holds for |
+| filter | `where("ac > 10")`, `genome.genes["KLK3"]` | keeps the rows a condition holds for |
 | keep rows | `a & b` or `a.having(b)` | the rows of `a` that meet a row of `b` |
 | drop rows | `a - b` or `a.lacking(b)` | the rows of `a` that meet no row of `b` |
 | join | `a @ b`, `a @ genome.loops @ b` or `a.join(...)` | the pairs of rows that meet |

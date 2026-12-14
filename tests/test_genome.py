@@ -304,20 +304,21 @@ def test_replacing_a_column_is_explicit(genome, bw_path):
     assert len(genome.cre.where("h3k27ac > 10")) == 0 and genome.edges("cre", "cre", "loops")["w"].tolist() == [7.0] * n
     # measure follows the same rule, and refuses before it opens a file
     genome["signal"] = str(bw_path)
-    genome.measure("cre", "signal")
-    first = genome.cre.to_pandas()["signal"].to_numpy()
-    with pytest.raises(ValueError, match="column 'signal' of block 'cre' exists; pass overwrite=True"):
-        genome.measure("cre", "signal", stat="max")
+    genome.measure("cre", "signal", name="ac")
+    first = genome.cre.to_pandas()["ac"].to_numpy()
+    with pytest.raises(ValueError, match="column 'ac' of block 'cre' exists; pass overwrite=True"):
+        genome.measure("cre", "signal", stat="max", name="ac")
     with pytest.raises(ValueError, match="column 'h3k27ac' of block 'cre' exists"):
         genome.measure("cre", "signal", name="h3k27ac")
-    np.testing.assert_array_equal(genome.cre.to_pandas()["signal"].to_numpy(), first)
-    genome.measure("cre", "signal", stat="max", name="top").measure("promoters", "signal")
-    genome.measure("cre", "signal", stat="max", overwrite=True)
-    np.testing.assert_array_equal(genome.cre.to_pandas()["signal"].to_numpy(), genome.cre.to_pandas()["top"].to_numpy())
+    np.testing.assert_array_equal(genome.cre.to_pandas()["ac"].to_numpy(), first)
+    genome.measure("cre", "signal", stat="max", name="top")
+    genome.measure("promoters", "signal", name="ac_promoters")
+    genome.measure("cre", "signal", stat="max", overwrite=True, name="ac")
+    np.testing.assert_array_equal(genome.cre.to_pandas()["ac"].to_numpy(), genome.cre.to_pandas()["top"].to_numpy())
     genome["gone"] = str(bw_path) + ".missing.bw"
     genome.column("cre", "gone", np.zeros(5))
     with pytest.raises(ValueError, match="column 'gone' of block 'cre' exists"):
-        genome.measure("cre", "gone")
+        genome.measure("cre", "gone", name="gone")
 
 
 def test_the_table_of_a_block_keeps_its_columns(genome):
@@ -377,7 +378,7 @@ def test_measure_turns_signal_into_a_column(genome, bw_path):
             for c, s, e in zip(L.chroms, L.starts, L.ends)]
     np.testing.assert_array_equal(genome["cre"].to_pandas().track.to_numpy(), np.asarray(want))
     with pytest.raises(TypeError, match="no rows"):
-        genome["signal"]
+        len(genome["signal"])
 
 
 def test_measure_runs_the_naming_check_against_the_bigwig(bw_path):
@@ -386,8 +387,8 @@ def test_measure_runs_the_naming_check_against_the_bigwig(bw_path):
     c["ens"] = gb.Loci.from_records([("1", 100, 200)])
     c["signal"] = str(bw_path)
     with pytest.warns(UserWarning, match=r"2 rows of 'cre' lie on chromosomes .* lacks \(chr2\): they get NaN"):
-        c.measure("cre", "signal")
-    v = c.cre.to_pandas()["signal"].to_numpy()
+        c.measure("cre", "signal", name="ac")
+    v = c.cre.to_pandas()["ac"].to_numpy()
     assert v[0] > 0 and np.isnan(v[1:]).all()
     with pytest.raises(ValueError, match="another naming style.*rename_chroms"):
         c.measure("ens", "signal")
@@ -420,9 +421,9 @@ def test_measure_over_a_window_around_the_midpoint(bw_path):
     c = gb.Genome("t")                                                            # two rows share a midpoint
     c["cre"] = gb.Loci.from_records([("chr1", 900, 1100), ("chr1", 950, 1050), ("chr1", 0, 100)])
     c["signal"] = bw_path
-    c.measure("cre", "signal", r=200, stat="sum")
+    c.measure("cre", "signal", r=200, stat="sum", name="ac")
     want = [_stats(bw_path, "chr1", 800, 1200, stat="sum")[0]] * 2 + [_stats(bw_path, "chr1", -150, 250, stat="sum")[0]]
-    np.testing.assert_array_equal(c.cre.to_pandas()["signal"], want)
+    np.testing.assert_array_equal(c.cre.to_pandas()["ac"], want)
     with pytest.raises(ValueError, match="r= is a positive number of bases"):
         c.measure("cre", "signal", r=0, name="w")
 
@@ -436,9 +437,127 @@ def test_a_profile_is_bins_of_each_row_read_5_to_3(bw_path):
     np.testing.assert_array_equal(p, [plus, plus[::-1], minus])
     w = c.profile("cre", "signal", bins=8, r=1000, workers=2)
     np.testing.assert_array_equal(w[1], _stats(bw_path, "chr1", 0, 2000, 8)[::-1])
-    c.measure("cre", "signal")
-    np.testing.assert_array_equal(c.profile("cre", "signal", bins=1)[:, 0], c.cre.to_pandas()["signal"])
-    assert c.cre.columns == ["row", "chrom", "start", "end", "strand", "signal"]   # a profile is not kept
+    c.measure("cre", "signal", name="ac")
+    np.testing.assert_array_equal(c.profile("cre", "signal", bins=1)[:, 0], c.cre.to_pandas()["ac"])
+    assert c.cre.columns == ["row", "chrom", "start", "end", "strand", "ac"]       # a profile is not kept
+
+
+def test_measure_returns_the_values_and_keeps_them_under_a_name(genome, bw_path):
+    genome["signal"] = str(bw_path)
+    columns, measured = genome.cre.columns, genome.measured
+    v = genome.measure(genome.cre, genome.signal, r=500)
+    assert v.shape == (5,) and v.flags.writeable                                  # an array, nothing kept
+    assert genome.cre.columns == columns and genome.measured.equals(measured) and "ac" not in genome
+    with pytest.raises(TypeError, match=r"overwrite=True\) replaces a kept measurement; give its name="):
+        genome.measure("cre", "signal", overwrite=True)
+    kept = genome.measure(genome.cre, genome.signal(r=500), name="ac")            # the name keeps it
+    np.testing.assert_array_equal(kept, v)
+    np.testing.assert_array_equal(genome.cre.column("ac"), v)
+    assert "ac" in genome and "ac" not in genome.blocks
+    np.testing.assert_array_equal(genome.ac.column("ac"), v)                     # genome.ac is genome.cre.ac
+    for a, b in ((genome.ac, genome.cre.ac), (genome["ac"], genome.cre.ac)):
+        np.testing.assert_array_equal((genome.promoters @ genome.loops @ a).sum().column("cre_ac"),
+                                      (genome.promoters @ genome.loops @ b).sum().column("cre_ac"))
+    assert len(genome.cre.where("ac > 0")) == int((v > 0).sum())
+    genome.column("cre", "copy", genome.measure("cre", "signal", stat="max"))      # what column() takes
+    np.testing.assert_array_equal(genome.cre.column("copy"), genome.measure("cre", "signal", stat="max"))
+    with pytest.raises(ValueError, match="name 'ac' is kept on cre; a name of the genome is kept once"):
+        genome.measure("promoters", "signal", name="ac", overwrite=True)           # another target
+
+
+def test_a_chain_of_some_rows_reads_those_rows(genome, bw_path):
+    genome["signal"] = str(bw_path)
+    every, bins = genome.measure("cre", "signal", r=500), genome.profile(genome.cre, genome.signal, bins=3)
+    for some in (genome.cre.where("h3k27ac > 10"), genome.cre & genome.snps):
+        np.testing.assert_array_equal(genome.measure(some, genome.signal(r=500)), every[some.rows()])
+    some = genome.cre.where("h3k27ac > 10")
+    np.testing.assert_array_equal(genome.profile(some, "signal", bins=3), bins[some.rows()])
+    for ask in (lambda: genome.measure(some, "signal", name="strong"), lambda: genome.profile(some, "signal", bins=3,
+                                                                                             name="strong")):
+        with pytest.raises(ValueError, match="the chain holds some rows of its block.* or leave name= out"):
+            ask()
+
+
+def test_measured_and_the_printed_genome_say_how_each_column_was_made(genome, bw_path, bw2_path):
+    empty = gb.Genome("empty").measured
+    assert empty.empty and list(empty.columns) == ["on", "column", "handle", "kind", "stat", "r", "missing", "files",
+                                                   "bins", "resolution", "balance", "share", "flank", "min_distance",
+                                                   "says"]
+    genome["signal"] = str(bw_path)
+    genome["two"] = [str(bw_path), str(bw2_path)]
+    genome.measure("cre", "signal", name="ac")
+    genome.measure("cre", "two", r=500, missing=0, name="wide")
+    m = genome.measured.set_index("column")
+    assert m.loc["h3k27ac", "kind"] == m.loc["h3k27ac", "says"] == "set by hand"     # the fixture's column
+    assert m.loc["ac", ["on", "handle", "kind", "stat", "files", "bins"]].tolist() == ["cre", "signal", "signal",
+                                                                                    "mean", 1, 1]
+    assert np.isnan(m.loc["ac", "r"]) and np.isnan(m.loc["ac", "missing"])           # the whole row, NaN: defaults
+    assert m.loc["ac", "says"] == "mean of signal (1 file) over each row"
+    assert m.loc["wide", "says"] == "mean of two (2 files, averaged), 500 bases each side of the midpoint, 0 where a " \
+                                    "file has no data"
+    assert "    ac  mean of signal (1 file) over each row" in repr(genome).splitlines()
+    genome.measure("cre", "signal", stat="max", overwrite=True, name="ac")         # replaced, in its place
+    m = genome.measured
+    assert m["column"].tolist() == ["h3k27ac", "ac", "wide"] and m["stat"].tolist()[1] == "max"
+    assert "mean of signal" not in repr(genome) and "max of signal (1 file) over each row" in repr(genome)
+
+
+def test_a_signal_handle_states_its_rule_and_the_call_wins(bw_path):
+    c = gb.Genome("t")
+    c["cre"] = gb.Loci.from_records([("chr1", 900, 1100), ("chr1", 5000, 5300), ("chr1", 0, 100)])
+    c["plain"] = bw_path
+    c.add("ruled", gb.Signal.read(bw_path, stat="max", r=200))
+    np.testing.assert_array_equal(c.measure("cre", "ruled"), c.measure("cre", "plain", stat="max", r=200))
+    np.testing.assert_array_equal(c.measure("cre", "ruled", stat="sum"), c.measure("cre", "plain", stat="sum", r=200))
+    assert not np.array_equal(c.measure("cre", "ruled"), c.measure("cre", "plain"))   # the default: mean, whole row
+    np.testing.assert_array_equal(c.profile("cre", "ruled", bins=3), c.profile("cre", "plain", bins=3, stat="max", r=200))
+    np.testing.assert_array_equal(c.measure("cre", c.plain(stat="max", r=200)), c.measure("cre", "ruled"))
+    assert c.plain.rule == {} and c.ruled.rule == {"stat": "max", "r": 200}         # the call changes no block
+    c.measure("cre", "ruled", name="top")
+    row = c.measured.iloc[0]
+    assert (row.stat, row.r, row.files) == ("max", 200, 1)
+    assert "  ruled          handle     signal, 1 file(s), stat max, r 200" in repr(c).splitlines()
+    np.testing.assert_array_equal(c.measure("cre", gb.Signal.read(bw_path, stat="max", r=200)), c.cre.column("top"))
+    c.measure("cre", gb.Signal.read(bw_path), name="given")
+    assert c.measured.iloc[-1].handle == "signal.bw"
+    with pytest.raises(ValueError, match="unknown stat 'median'"):
+        gb.Signal.read(bw_path, stat="median")
+    with pytest.raises(ValueError, match=r"gb.Signal.read takes one bigWig path .* gb.Contacts.read\(path\)"):
+        gb.Signal.read("x.mcool")
+    with pytest.raises(TypeError, match=r"made with gb.Signal.read"):
+        gb.Signal(bw_path)
+    import pickle
+    assert pickle.loads(pickle.dumps(gb.Signal.read(bw_path, r=200))) == gb.Signal.read(bw_path, r=200)
+    assert pickle.loads(pickle.dumps(c.ruled)) == c.ruled
+
+
+def test_a_kept_profile_is_read_with_column_and_left_out_of_tables(bw_path):
+    import pickle
+    c = gb.Genome("t")
+    c["cre"] = gb.Loci.from_records([("chr1", 900, 1100, "+"), ("chr1", 900, 1100, "-"), ("chr1", 5000, 5300, ".")])
+    c["signal"] = bw_path
+    p = c.profile(c.cre, c.signal(r=500), bins=4, name="trace")
+    np.testing.assert_array_equal(c.cre.column("trace"), p)
+    np.testing.assert_array_equal(c.trace, c.cre.column("trace"))
+    assert not c.trace.flags.writeable and c.trace.shape == (3, 4)
+    np.testing.assert_array_equal(c.cre.where(strand="-").column("trace"), p[[1]])
+    assert "trace" not in c.cre.to_pandas().columns and "trace" not in c.cre.columns
+    row = c.measured.iloc[0]
+    assert (row.bins, row.r, row.stat) == (4, 500, "mean")
+    assert "    trace  4 bins of mean of signal (1 file), 500 bases each side of the midpoint, - rows read 5' to 3'" \
+        in repr(c).splitlines()
+    c["peaks"] = gb.Loci.from_records([("chr1", 950, 1000)])
+    for ask in (lambda: c.cre.where("trace > 1"), lambda: c.cre.top(1, "trace"), lambda: c.cre.trace,
+                lambda: (c.peaks @ c.cre).sum("trace")):
+        with pytest.raises(TypeError, match=r"column 'trace' of block 'cre' is a profile of 4 bins.*column\('trace'\)"):
+            ask()
+    with pytest.raises(ValueError, match="column 'trace' of block 'cre' exists"):
+        c.profile("cre", "signal", bins=2, name="trace")
+    with pytest.raises(ValueError, match=r"one value per row \(3\), got shape \(3, 4\)"):
+        c.column("cre", "by_hand", p)                                             # a column set by hand stays 1-D
+    back = pickle.loads(pickle.dumps(c))
+    np.testing.assert_array_equal(back.trace, p)
+    assert back.measured.equals(c.measured)
 
 
 def test_a_minus_strand_profile_is_the_mirror_image_about_the_base(bw_path):
@@ -499,9 +618,9 @@ def test_measure_over_a_window_is_unstranded(bw_path):
     c = gb.Genome("t")                                          # odd start + end on the - strand
     c["cre"] = gb.Loci.from_records([("chr1", 49, 50, "-"), ("chr1", 900, 1101, "-"), ("chr1", 900, 1101, "+")])
     c["signal"] = bw_path
-    c.measure("cre", "signal", r=30, stat="sum")
+    c.measure("cre", "signal", r=30, stat="sum", name="ac")
     want = [_stats(bw_path, "chr1", c0 - 30, c0 + 30, stat="sum")[0] for c0 in (49, 1000, 1000)]
-    np.testing.assert_array_equal(c.cre.column("signal"), want)
+    np.testing.assert_array_equal(c.cre.column("ac"), want)
 
 
 def test_the_warning_of_a_lacking_chromosome_points_at_the_call(bw_path):
@@ -521,10 +640,10 @@ def test_missing_says_whether_a_file_without_data_counts(bw_path, bw2_path):
     c["cre"] = gb.Loci.from_records([("chr1", 0, 50), ("chr1", 60, 90), ("chr2", 0, 20)])
     c["two"] = [bw_path, bw2_path]
     a, b = _stats(bw_path, "chr1", 0, 50)[0], _stats(bw2_path, "chr1", 0, 50)[0]
-    c.measure("cre", "two", verbose=False)
+    c.measure("cre", "two", verbose=False, name="mean")
     c.measure("cre", "two", name="zero", missing=0, verbose=False)
     t = c.cre.to_pandas()
-    np.testing.assert_array_equal(t["two"], [np.nanmean([a, b]), np.nan, 2.0])     # without data: left out
+    np.testing.assert_array_equal(t["mean"], [np.nanmean([a, b]), np.nan, 2.0])    # without data: left out
     np.testing.assert_array_equal(t["zero"], [np.mean([a, b]), 0.0, 1.0])          # without data: 0
 
 
@@ -755,10 +874,11 @@ def test_names_with_spaces_are_blocks_and_columns_quoted_in_expressions(bw_path)
     anchors = gb.Loci.from_records([("chr1", 0, 100), ("chr1", 1000, 1100), ("chr1", 5000, 5100)])
     c["HiChIP loops"] = gb.Pairs(anchors, [0, 0], [1, 2], {"score": np.array([2.0, 5.0])})
     c["H3K27ac ChIP"] = bw_path
-    c.measure("open chromatin", "H3K27ac ChIP")                # a column named after the handle
+    c.measure("open chromatin", "H3K27ac ChIP", name="H3K27ac signal")    # a name with a space
     cre, loops = c["open chromatin"], c["HiChIP loops"]
-    v = cre.column("H3K27ac ChIP")
-    assert cre.where(f"`H3K27ac ChIP` > {v[1]}").rows().tolist() == np.flatnonzero(v > v[1]).tolist()
+    v = cre.column("H3K27ac signal")
+    np.testing.assert_array_equal(c["H3K27ac signal"].column("H3K27ac signal"), v)
+    assert cre.where(f"`H3K27ac signal` > {v[1]}").rows().tolist() == np.flatnonzero(v > v[1]).tolist()
     j = cre @ loops @ cre
     assert j.where("`HiChIP loops`.score > 3").collect()["HiChIP loops.score"].tolist() == [5.0, 5.0]
     assert j.sum("HiChIP loops.score").column("HiChIP loops_score").tolist() == [7.0, 2.0, 5.0]
@@ -1079,7 +1199,7 @@ def test_a_genome_of_every_kind_of_block_pickles_and_answers_the_same(bw_path):
     c.add("hits", gb.Block(pd.DataFrame({"motif": ["AR", "FOXA1", "AR"]}), at="cre", rows=np.array([0, 1, 3]),
                            key="motif"))                                          # a block of your own
     c.add("h3k27ac", bw_path)                                                     # a handle
-    c.measure("cre", "h3k27ac")                                                   # a measured column
+    c.measure("cre", "h3k27ac", name="ac")                                        # a kept measurement
     c.relate("eqtl", "snps", by="id")
     early = pickle.dumps(c)                                                       # relations not built yet
     c.column(("cre", "promoters", "loops"), "hic", np.arange(len(c.edges("cre", "promoters", "loops")), dtype=float))
@@ -1093,7 +1213,7 @@ def test_a_genome_of_every_kind_of_block_pickles_and_answers_the_same(bw_path):
                 (x.genes & x.expression.where("tpm > 1")).rows().tolist(),
                 (x.snps & x.eqtl).rows().tolist(),
                 (x.cre @ x.loops @ x.promoters).where("loops.hic >= 1").rows().tolist(),
-                x.cre.to_pandas()["h3k27ac"].tolist(),
+                x.cre.to_pandas()["ac"].tolist(), x.ac.column("ac").tolist(), "ac" in x,
                 x.edges("cre", "promoters", "loops").to_dict("list")]
     before = answers(c)                                                           # every relation is built
     back = pickle.loads(pickle.dumps(c))
@@ -1102,8 +1222,8 @@ def test_a_genome_of_every_kind_of_block_pickles_and_answers_the_same(bw_path):
     young = pickle.loads(early)                                                   # relations built after the read
     young.column(("cre", "promoters", "loops"), "hic", c.edges("cre", "promoters", "loops")["hic"])
     np.testing.assert_equal(answers(young), before)
-    with pytest.raises(ValueError, match="column 'h3k27ac' of block 'cre' exists"):
-        back.measure("cre", "h3k27ac")
+    with pytest.raises(ValueError, match="column 'ac' of block 'cre' exists"):
+        back.measure("cre", "h3k27ac", name="ac")
     with pytest.raises(ValueError, match="belongs to block 'snps'"):
         back.data("snps")["id"] = np.zeros(3)                                     # the tables are held again
 
@@ -1112,17 +1232,18 @@ def test_records_are_measured_through_their_positions(bw_path):
     c = gb.Genome("g")
     c.add("genes", _annot())                                  # A and C start at promoter 0, B (-) at promoter 1
     c.add("signal", bw_path)
-    c.measure("genes", "signal", r=200)
-    c.measure("promoters", "signal", r=200)
-    p = c.promoters.column("signal")
-    assert c.genes.column("signal").tolist() == [p[0], p[0], p[1]] and not np.isnan(p).any()
+    c.measure("genes", "signal", r=200, name="ac_genes")
+    c.measure(c.promoters, c.signal(r=200), name="ac_promoters")
+    p = c.promoters.column("ac_promoters")
+    assert c.genes.column("ac_genes").tolist() == [p[0], p[0], p[1]] and not np.isnan(p).any()
+    np.testing.assert_array_equal(c.measure(c.genes, c.signal(r=200)), c.genes.column("ac_genes"))
     np.testing.assert_array_equal(c.profile("genes", "signal", bins=4),
                                   c.profile("promoters", "signal", bins=4)[[0, 0, 1]])     # B read 5' to 3'
     c.add("cre", gb.Loci.from_records([("chr1", 1500, 1600), ("chr1", 4000, 4100), ("chr1", 7500, 7600)]))
     c.add("hits", gb.Block(pd.DataFrame({"motif": ["AR", "FOXA1", "AR"]}), at="cre", rows=np.array([2, -1, 2])))
-    c.measure("hits", "signal", missing=0)                    # a record at no position gets missing
-    c.measure("cre", "signal", missing=0)
-    assert c.hits.column("signal").tolist() == [c.cre.column("signal")[2], 0.0, c.cre.column("signal")[2]]
+    c.measure("hits", "signal", missing=0, name="ac_hits")                 # a record at no position gets missing
+    c.measure("cre", "signal", missing=0, name="ac_cre")
+    assert c.hits.column("ac_hits").tolist() == [c.cre.column("ac_cre")[2], 0.0, c.cre.column("ac_cre")[2]]
     two = gb.Genome("two")                                    # promoters of the user's, A at two of them
     prom = gb.Loci.from_records([("chr1", 900, 1100), ("chr1", 1900, 2100), ("chr1", 7900, 8100)])
     prom["gene_name"] = np.array(["A", "A", "B"], object)

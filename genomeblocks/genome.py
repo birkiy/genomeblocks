@@ -73,6 +73,8 @@ _STRING = r"""'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*\""""   # a string literal in an
 _QUOTED = re.compile(rf"({_STRING})|`([^`]*)`")             # a name with spaces in an expression: `H3K27ac ChIP`
 _HELD = re.compile(rf"({_STRING})|\b_gbq\d+_\b")           # the identifier a quoted name stands as while parsed
 _CORE = ("chrom", "start", "end", "strand", "length")
+_MEASURED = ("on", "column", "handle", "kind", "stat", "r", "missing", "files", "bins", "resolution", "balance",
+             "share", "flank", "min_distance", "says")         # the columns of Genome.measured
 
 
 def _bad_column(name) -> Optional[str]:
@@ -178,6 +180,239 @@ def _is_contacts(x) -> bool:
     return is_cooler(x) or is_read_pairs(x)
 
 
+def _number(x, name: str, least: int) -> int:
+    """``x`` as a number of bases of at least ``least`` (0 or 1), or the error that says what it is."""
+    if isinstance(x, bool) or not isinstance(x, (int, np.integer)) or x < least:
+        raise ValueError(f"{name}= is a {'positive number' if least else 'number'} of bases"
+                         f"{'' if least else ', 0 or more'}, got {x!r}")
+    return int(x)
+
+
+def _rule_text(rule: dict) -> str:
+    """The options a handle states, as the printed genome gives them: ``, resolution 5,000, balance``."""
+    def show(k, v):
+        if v is True:
+            return k
+        if isinstance(v, (int, np.integer)):
+            return f"{k} {v:,}"
+        return f"{k} {v:g}" if isinstance(v, float) else f"{k} {v}"
+    return "".join(f", {show(k, v)}" for k, v in rule.items())
+
+
+def _remade(cls, path, rule, name=None):
+    return cls.read(path, **rule)._named(name)
+
+
+_SIGNAL_OPTIONS = ("stat", "r", "missing")
+_CONTACTS_OPTIONS = ("resolution", "balance", "share", "flank", "min_distance")
+
+
+class _Handle:
+    """A file and the options stated for it, once: what :class:`Signal` and :class:`Contacts` share.
+    It opens nothing, and it cannot be changed: call it for another one.
+
+    ``genome.hic`` gives the handle of the block ``hic``, which goes by that name. Calling it,
+    ``genome.hic(resolution=5000)``, gives a new handle of the same file and name with the options
+    given laid over its rule; the block keeps its own. A handle has no rows: it is read onto the
+    rows of a block with :meth:`Genome.measure` or :meth:`Genome.profile`."""
+
+    __slots__ = ("_path", "_rule", "_name")
+    _OPTIONS: tuple = ()
+    _WORD = ""
+
+    def __init__(self, *args, **kwargs):
+        raise TypeError(f"a {type(self).__name__} is made with gb.{type(self).__name__}.read(path, ...)")
+
+    def __setattr__(self, name, value):
+        raise AttributeError(f"a {type(self).__name__} cannot be changed; call it for a new one with other options")
+
+    __delattr__ = __setattr__
+
+    @classmethod
+    def _made(cls, path, rule: dict, name: Optional[str] = None) -> "_Handle":
+        self = object.__new__(cls)
+        object.__setattr__(self, "_path", path)
+        object.__setattr__(self, "_rule", rule)
+        object.__setattr__(self, "_name", name)
+        return self
+
+    def _named(self, name: Optional[str]) -> "_Handle":
+        return type(self)._made(self._path, self._rule, name)
+
+    @property
+    def path(self):
+        """The path, or for a :class:`Signal` the tuple of paths."""
+        return self._path
+
+    @property
+    def rule(self) -> dict:
+        """The options stated, ``{option: value}``; an option not stated is left out."""
+        return dict(self._rule)
+
+    @property
+    def name(self) -> Optional[str]:
+        """The name of the block it was reached from (``genome.hic`` is ``"hic"``), or None."""
+        return self._name
+
+    @property
+    def label(self) -> str:
+        """The name it goes by: the block it was reached from, else its file name."""
+        if self._name is not None:
+            return self._name
+        paths = self._path if isinstance(self._path, tuple) else (self._path,)
+        return ", ".join(os.path.basename(p) for p in paths)
+
+    @property
+    def kind(self) -> str:
+        """``signal``, ``contacts (matrix)`` or ``contacts (read pairs)``."""
+        return _handle_kind(self._path)
+
+    def __call__(self, **options) -> "_Handle":
+        """A new handle of the same file and name, with ``options`` laid over the rule."""
+        unknown = [k for k in options if k not in self._OPTIONS]
+        if unknown:
+            other = _CONTACTS_OPTIONS if self._OPTIONS is _SIGNAL_OPTIONS else _SIGNAL_OPTIONS
+            if all(k in other for k in unknown):
+                raise TypeError(f"{_options(unknown)} of a {'contacts' if other is _CONTACTS_OPTIONS else 'signal'} "
+                                f"handle; {self.label!r} is a {self._WORD} handle")
+            raise TypeError(f"{self.label!r} takes the options {', '.join(o + '=' for o in self._OPTIONS)}; "
+                            f"got {_names(unknown)}")
+        return type(self).read(self._path, **{**self._rule, **options})._named(self._name)
+
+    def __repr__(self) -> str:
+        if self._name is not None:
+            paths = self._path if isinstance(self._path, tuple) else (self._path,)
+            return (f"<handle {self._name!r}: {self.kind}, {', '.join(os.path.basename(p) for p in paths)}"
+                    f"{_rule_text(self._rule)}>")
+        path = self._path[0] if isinstance(self._path, tuple) and len(self._path) == 1 else \
+            list(self._path) if isinstance(self._path, tuple) else self._path
+        return f"{type(self).__name__}.read({path!r}" + "".join(f", {k}={v!r}" for k, v in self._rule.items()) + ")"
+
+    def __eq__(self, other) -> bool:
+        return (type(other) is type(self) and other._path == self._path and other._rule == self._rule
+                and other._name == self._name)
+
+    def __hash__(self) -> int:
+        return hash((type(self), self._path, tuple(self._rule.items()), self._name))
+
+    def __reduce__(self):
+        return _remade, (type(self), list(self._path) if isinstance(self._path, tuple) else self._path, self.rule,
+                         self._name)
+
+    # ── a handle has no rows ─────────────────────────────────────────────
+    def _rowless(self) -> TypeError:
+        return TypeError(f"{self.label!r} is a {self._WORD} handle: it has no rows; read it onto the rows of a block "
+                         f"with genome.measure(block, handle) or genome.profile(block, handle, bins=...)")
+
+    def __bool__(self) -> bool:
+        return True
+
+    def __len__(self):
+        raise self._rowless()
+
+    def __iter__(self):
+        raise self._rowless()
+
+    def __getitem__(self, value):
+        raise self._rowless()
+
+    def where(self, *args, **kwargs):
+        """A handle has no rows to keep: raises, naming measure and profile."""
+        raise self._rowless()
+
+    def _no(self, other):
+        raise self._rowless()
+
+    __and__ = __rand__ = __sub__ = __rsub__ = __matmul__ = __rmatmul__ = _no
+    __or__ = __ror__ = __xor__ = __rxor__ = _no
+
+
+class Signal(_Handle):
+    """A bigWig handle that states how it is measured, once: ``gb.Signal.read("h3k27ac.bw", r=500)``.
+
+    ``genome.add("h3k27ac", gb.Signal.read(...))`` adds it as a handle, and it may also be given
+    to :meth:`Genome.measure` and :meth:`Genome.profile` in place of a handle's name. It opens
+    nothing."""
+
+    __slots__ = ()
+    _OPTIONS, _WORD = _SIGNAL_OPTIONS, "signal"
+
+    @classmethod
+    def read(cls, paths, *, stat: Optional[str] = None, r: Optional[int] = None,
+             missing: Optional[float] = None) -> "Signal":
+        """One bigWig path or a list of them, averaged as :meth:`Genome.measure` averages several
+        files, with the options ``stat``, ``r`` and ``missing`` of ``measure`` and ``profile``
+        stated once. A value given in the call wins over the one stated here, and an option stated
+        nowhere takes its default."""
+        many = isinstance(paths, (list, tuple))
+        if not (_is_bigwig(paths) or (many and paths and all(_is_bigwig(p) for p in paths))):
+            hint = "; a contact matrix or read pairs is gb.Contacts.read(path)" if _is_contacts(paths) or (
+                many and any(_is_contacts(p) for p in paths)) else ""
+            raise ValueError(f"gb.Signal.read takes one bigWig path (.bw, .bigWig) or a list of them, not "
+                             f"{paths!r}{hint}")
+        rule = {}
+        if stat is not None:
+            from .backends.bigwig import _STATS
+            if stat not in _STATS:
+                raise ValueError(f"unknown stat {stat!r}; use mean, min, max, sum, std or coverage")
+            rule["stat"] = stat
+        if r is not None:
+            rule["r"] = _number(r, "r", 1)
+        if missing is not None:
+            rule["missing"] = float(missing)
+        return cls._made(tuple(os.fspath(p) for p in paths) if many else (os.fspath(paths),), rule)
+
+
+class Contacts(_Handle):
+    """A contacts handle that states how it is measured, once:
+    ``gb.Contacts.read("LNCaP.mcool", resolution=5000)``.
+
+    The same file may be added under two names with two rules, as
+    ``genome.add("hic", gb.Contacts.read(path))`` and
+    ``genome.add("hic_balanced", gb.Contacts.read(path, balance=True))``. It opens nothing."""
+
+    __slots__ = ()
+    _OPTIONS, _WORD = _CONTACTS_OPTIONS, "contacts"
+
+    @classmethod
+    def read(cls, path, *, resolution: Optional[int] = None, balance=False, share: bool = False,
+             flank: Optional[int] = None, min_distance: Optional[int] = None) -> "Contacts":
+        """A contact matrix (``.cool``, ``.mcool``, with an optional ``::group``) or read pairs
+        (``.pairs``, ``.allValidPairs``, gzipped or not), with its options stated once: a matrix
+        takes ``resolution``, ``balance`` and ``share``, read pairs ``flank`` and
+        ``min_distance``, with the meaning they have in :meth:`Genome.measure`. A value given in
+        the call wins over the one stated here, and an option stated nowhere takes its default."""
+        if not _is_contacts(path):
+            hint = "; a bigWig is gb.Signal.read(path)" if _is_bigwig(path) else ""
+            raise ValueError(f"gb.Contacts.read takes a contact matrix (.cool, .mcool, with an optional ::group) or "
+                             f"read pairs (.pairs, .allValidPairs, gzipped or not), not {path!r}{hint}")
+        path = os.fspath(path)
+        pairs = is_read_pairs(path)
+        matrix = {k: v for k, v in (("resolution", resolution), ("balance", balance), ("share", share))
+                  if v is not None and v is not False}
+        reads = {k: v for k, v in (("flank", flank), ("min_distance", min_distance)) if v is not None}
+        wrong = list(matrix if pairs else reads)
+        if wrong:
+            own = ("read pairs (its options are flank= and min_distance=)" if pairs else
+                   "a contact matrix (its options are resolution=, balance= and share=)")
+            raise TypeError(f"{_options(wrong)} of {'a contact matrix' if pairs else 'read pairs'}; "
+                            f"{os.path.basename(path)} is {own}")
+        if "resolution" in matrix:
+            matrix["resolution"] = _number(resolution, "resolution", 1)
+        if "share" in matrix:
+            matrix["share"] = bool(share)
+        for k in reads:
+            reads[k] = _number(reads[k], k, 0)
+        return cls._made(path, reads if pairs else matrix)
+
+
+def _handle_kind(path) -> str:
+    """The kind of a handle as the printed genome and :attr:`Genome.measured` say it."""
+    if isinstance(path, tuple):
+        return "signal"
+    return "contacts (read pairs)" if is_read_pairs(path) else "contacts (matrix)"
+
+
 class _Block:
     """One named block of a genome: its data, how it sits on the genome and the columns added
     through the genome.
@@ -186,7 +421,7 @@ class _Block:
     (rows have no position of their own) or one of the two handles, ``"signal"`` and
     ``"contacts"``, which have no rows and are measured onto the rows of the others."""
 
-    __slots__ = ("name", "data", "kind", "key", "extra", "place")
+    __slots__ = ("name", "data", "kind", "key", "extra", "place", "rule")
 
     @property
     def word(self) -> str:
@@ -199,7 +434,11 @@ class _Block:
         return {"table": "a table", "signal": "a signal handle", "contacts": "a contacts handle"}.get(self.kind, self.kind)
 
     def __init__(self, name: str, data, key: Optional[str]):
-        if isinstance(data, Loci):
+        rule = {}
+        if isinstance(data, _Handle):                       # a handle with the options it states
+            data, rule = data._path, data.rule
+            kind = "signal" if isinstance(data, tuple) else "contacts"
+        elif isinstance(data, Loci):
             kind = "loci"
         elif isinstance(data, Pairs):
             kind = "pairs"
@@ -222,9 +461,9 @@ class _Block:
             elif isinstance(data, (str, os.PathLike)):
                 hint = "; a file is read through the genome: genome.add(name, path)"
             raise TypeError(f"block {name!r}: a Loci, a Pairs, a table of columns (a Props, dict or DataFrame), or "
-                            f"a handle on a file (a bigWig path for signal, a .cool / .mcool or a .pairs / "
-                            f".allValidPairs path for contacts), not {type(data).__name__}{hint}")
-        self.name, self.data, self.kind, self.extra = name, data, kind, {}
+                            f"a handle on a file (a bigWig path or gb.Signal for signal, a .cool / .mcool or a .pairs "
+                            f"/ .allValidPairs path or gb.Contacts for contacts), not {type(data).__name__}{hint}")
+        self.name, self.data, self.kind, self.extra, self.rule = name, data, kind, {}, rule
         self.place = None                                   # records that stand elsewhere: the block of their positions
         if key is not None and (kind in _DENSE or key not in self.columns()):
             raise ValueError(f"block {name!r}: key {key!r} is not one of its columns ({_names(self.columns())})")
@@ -275,6 +514,18 @@ class _Block:
             return d[name]
         raise ValueError(f"block {self.name!r} has no column {name!r}; it has {_names(self.columns())}")
 
+    def profiles(self) -> list:
+        """The kept profiles: columns of several values per row (``genome.profile(..., name=...)``)."""
+        return [c for c, v in self.extra.items() if v.ndim > 1]
+
+    def flat(self, name: str) -> np.ndarray:
+        """:meth:`column` of a column that holds one value per row; a profile raises."""
+        v = self.column(name)
+        if v.ndim > 1:
+            raise TypeError(f"column {name!r} of block {self.name!r} is a profile of {v.shape[1]:,} bins, not one "
+                            f"value per row; read it with column({name!r})")
+        return v
+
     def new(self, name: str, overwrite: bool) -> None:
         """Refuse a column name that is taken, unless ``overwrite``."""
         if not overwrite and name in self.columns():
@@ -289,7 +540,8 @@ class _Block:
             cols._hold(self.name, genome)
 
     def frame(self, rows: np.ndarray, more: Optional[dict] = None):
-        """The given rows as a DataFrame: ``row``, the block's columns, then ``more``."""
+        """The given rows as a DataFrame: ``row``, the block's columns, then ``more``. A kept
+        profile is not a column of a table."""
         import pandas as pd
         out = {"row": rows}
         if self.kind == "pairs":
@@ -298,7 +550,8 @@ class _Block:
             names = list(self.extra)
         else:
             names = [c for c in self.columns() if not (c == "length" and self.kind in _INTERVALS)]
-        out.update({c: self.column(c)[rows] for c in names})
+        profiles = self.profiles()
+        out.update({c: self.column(c)[rows] for c in names if c not in profiles})
         out.update({c: np.asarray(v)[rows] for c, v in (more or {}).items()})
         return pd.DataFrame(out)
 
@@ -312,11 +565,11 @@ class _Relation:
     A relation of a block with itself lists every pair in both directions with one shared edge."""
 
     __slots__ = ("a", "b", "name", "how", "auto", "added", "_build", "_shape", "i", "j", "eid", "cols", "_mats",
-                 "_ends")
+                 "_ends", "_loops")
 
     def __init__(self, a: str, b: str, name: str, how: str, build, shape):
         self.a, self.b, self.name, self.how, self._build, self._shape = a, b, name, how, build, shape
-        self.i = self._ends = None
+        self.i = self._ends = self._loops = None
         self._mats = {}
         self.auto = False                                   # read from the blocks, not declared
         self.added = []                                     # the columns set or measured on it
@@ -326,11 +579,26 @@ class _Relation:
 
     def _edges(self):
         if self.i is None:
-            i, j, eid, cols = self._build()
+            i, j, eid, cols, *loops = self._build()
             self.j, self.eid = freeze(np.asarray(j, np.int64)), freeze(np.asarray(eid, np.int64))
             self.cols = {k: freeze(np.asarray(v)) for k, v in cols.items()}
+            self._loops = loops[0] if loops else None       # through a pairs block: (edge, pair) of each joining pair
             self.i = freeze(np.asarray(i, np.int64))
         return self
+
+    def spread(self, name: str, values) -> None:
+        """A column of the pairs block this relation goes through, added or replaced there: its
+        sum per edge over the pairs that join the two rows, each pair once, as a column of the
+        Pairs file is summed. A built relation takes it now, one built later when it is built."""
+        if self.i is None:
+            return
+        edge, loop = self._loops
+        v = np.asarray(values)
+        if v.dtype.kind in "biuf":
+            self.cols[name] = freeze(np.bincount(edge, weights=np.asarray(v, float)[loop], minlength=self.n_edges))
+        else:
+            self.cols.pop(name, None)
+        self._mats = {k: m for k, m in self._mats.items() if isinstance(k, bool)}     # filtered matrices are stale
 
     @property
     def n_edges(self) -> int:
@@ -403,13 +671,15 @@ def _cross(x: sp.csr_matrix, ax, y: sp.csr_matrix, ay):
     return np.repeat(rx, rep), ry, np.repeat(k, rep)
 
 
-def _by_pairs(la: Loci, lb: Loci, p: Pairs, same: bool, r: Optional[int] = None):
+def _by_pairs(la: Loci, lb: Loci, p: Pairs, same: bool, r: Optional[int] = None, extra: Optional[dict] = None):
     """Rows joined by a loop: one end of the loop meets the row of ``a``, the other the row of ``b``.
 
     A row meets an end when it overlaps the end's interval, or with ``r`` when it overlaps the
     window of ``r`` bases on each side of the end's midpoint. Each edge sums every numeric column
-    of the loops that join its two rows, each loop once, counts them in ``n`` and holds in ``d``
-    the distance between the midpoints of its two rows (inf on two chromosomes)."""
+    of the loops that join its two rows, each loop once (the columns of the file, and ``extra``,
+    the columns added to the pairs block through the genome), counts them in ``n`` and holds in
+    ``d`` the distance between the midpoints of its two rows (inf on two chromosomes). The fifth
+    value is (edge, loop) of every loop that joins two rows, for a column added later."""
     anchors = p.anchors
     a, b = np.asarray(p.a), np.asarray(p.b)
     if r is not None:                                       # one window per distinct (chromosome, midpoint)
@@ -440,13 +710,13 @@ def _by_pairs(la: Loci, lb: Loci, p: Pairs, same: bool, r: Optional[int] = None)
         edge, loop = pair, k
     n = int(eid.max()) + 1 if len(eid) else 0
     cols = {c: np.bincount(edge, weights=np.asarray(v, float)[loop], minlength=n)
-            for c, v in p.cols.items() if np.asarray(v).dtype.kind in "biuf"}
+            for c, v in {**p.cols, **(extra or {})}.items() if np.asarray(v).dtype.kind in "biuf"}
     cols.setdefault("n", np.bincount(edge, minlength=n))
     cis = la.codes[pi] == lb.codes[pj] if la.assembly is lb.assembly else la.chroms[pi] == lb.chroms[pj]
     d = np.full(n, np.inf)
     d[eid] = np.where(cis, np.abs(la.centers[pi] - lb.centers[pj]), np.inf)
     cols.setdefault("d", d)
-    return pi, pj, eid, cols
+    return pi, pj, eid, cols, (freeze(np.asarray(edge, np.int64)), freeze(np.asarray(loop, np.int64)))
 
 
 def _by_column(va, vb):
@@ -690,6 +960,7 @@ class Genome:
         self.name, self.assembly = str(name), assembly
         self._blocks: dict = {}
         self._relations: dict = {}          # (a, b) sorted -> {relation name: _Relation}
+        self._measured: dict = {}           # (block, or (a, b, relation name), column) -> its record
 
     # ── blocks ───────────────────────────────────────────────────────────
     def add(self, name: str, data, *, key: Optional[str] = None, promoters=1000, **read) -> "Genome":
@@ -813,6 +1084,9 @@ class Genome:
             raise ValueError(f"block name {name!r}: a name that starts with '_' is kept for Genome itself; choose another")
         if name in self._blocks:
             raise ValueError(f"block {name!r} exists; blocks are set once (relations and chains rest on them)")
+        if self._kept_at(name) is not None:
+            raise ValueError(f"{name!r} exists: it is the measurement kept on {self._on(self._kept_at(name))}, and a "
+                             f"name of the genome is set once")
 
     def _put(self, block: _Block) -> None:
         named = getattr(getattr(block.data, "assembly", None), "name", None)
@@ -862,6 +1136,7 @@ class Genome:
         view.name, view.assembly = self.name, self.assembly
         view._blocks = dict(self._blocks)
         view._relations = {k: dict(slot) for k, slot in self._relations.items()}
+        view._measured = dict(self._measured)
         name, k = "loci", 1
         while name in view._blocks:
             k += 1
@@ -869,18 +1144,41 @@ class Genome:
         view._blocks[name] = _Block(name, loci, None)
         return view, name
 
-    def __getitem__(self, name: str) -> "Chain":
+    def __getitem__(self, name: str):
+        """The rows of a block as a :class:`Chain`; for a handle its ``gb.Signal`` / ``gb.Contacts``,
+        named after the block (``genome.hic(resolution=5000)`` is measured with that rule); for a
+        kept measurement the thing measured (see :meth:`measure`)."""
+        if name not in self._blocks and self._kept_at(name) is not None:
+            return self._measurement(name)
         b = self._block(name)
-        return Chain._start(self, name, np.ones(len(b), bool))  # a handle has no rows: len raises
+        if b.kind in _DENSE:
+            return (Signal if b.kind == "signal" else Contacts)._made(b.data, dict(b.rule), name)
+        return Chain._start(self, name, np.ones(len(b), bool))
 
     def __getattr__(self, name: str) -> "Chain":
-        blocks = self.__dict__.get("_blocks")
-        if blocks is not None and name in blocks:
+        blocks, measured = self.__dict__.get("_blocks"), self.__dict__.get("_measured")
+        if blocks is not None and (name in blocks or (measured is not None and self._kept_at(name) is not None)):
             return self[name]
         raise AttributeError(f"{type(self).__name__!r} has no attribute or block {name!r}")
 
     def __contains__(self, name) -> bool:
-        return name in self._blocks
+        return name in self._blocks or self._kept_at(name) is not None
+
+    def _measurement(self, name: str):
+        """A kept measurement as the thing measured: on a block (rows or pairs) the block with the
+        column as its weight; on a relation through a pairs block the join weighted by it; on a
+        relation of two blocks of their own the join of the two, weighted by it; a profile its
+        array, rows by bins."""
+        key = self._kept_at(name)
+        if isinstance(key, str):
+            values = self._blocks[key].extra[name]
+            return values if values.ndim > 1 else Chain.__getattr__(self[key], name)
+        a, b, via = key
+        if via in self._blocks and self._blocks[via].kind == "pairs":
+            return self[a] @ Chain.__getattr__(self[via], name) @ self[b]
+        join = self[a] @ self[b]
+        join._weight = f"{via}.{name}"                      # the column of their relation weighs the join
+        return join
 
     def _block(self, name) -> _Block:
         if name not in self._blocks:
@@ -899,46 +1197,247 @@ class Genome:
         return self._block(name).data
 
     def column(self, block, name: str, values, *, overwrite: bool = False) -> "Genome":
-        """Add a column of a block: one value per row, kept in the genome.
+        """Add a column of a block: one value per row, kept in the genome, and recorded as set by
+        hand in :attr:`measured`.
 
         ``block`` may be a relation, ``(a, b)`` or ``(a, b, via)``: the column is then one value
-        per edge, in the order of :meth:`edges`.
+        per edge, in the order of :meth:`edges`. A block of records that stand at positions (gene
+        records) named in a relation through a pairs block, or with a block it does not meet by
+        itself, stands for the block of its positions (``promoters``), as in :meth:`measure`.
+
+        A column of a pairs block is summed per pair of rows in every relation through it, as a
+        column of the Pairs file is.
 
         A name the block (or the relation) already has raises. ``overwrite=True`` replaces the
         column: a chain written before keeps its rows, which were chosen on the old values, and
         its table shows the new ones."""
+        self._keep(block, name, values, overwrite, None)
+        return self
+
+    def _keep(self, block, name: str, values, overwrite: bool, record: Optional[dict], bins: Optional[int] = None):
+        """Keep a column in the genome with its record (None: set by hand). ``bins`` keeps a profile,
+        ``bins`` values per row."""
+        row = dict.fromkeys(_MEASURED)
+        row.update({"kind": "set by hand", "says": "set by hand"} if record is None else record)
         if isinstance(block, tuple):
-            self._relation(block).set(name, values, overwrite)
-            return self
-        b = self._block(block)
-        v = freeze(np.asarray(values))
-        if v.shape != (len(b),):
-            raise ValueError(f"column {name!r} of {block!r}: one value per row ({len(b)}), got shape {v.shape}")
+            r = self._relation(self._standing(block))
+            key = (r.a, r.b, r.name)
+            if record is None and overwrite:
+                self._by_hand(key, name)
+            r.set(name, values, overwrite)
+            row["on"] = self._on(key)
+        else:
+            b = self._block(block)
+            v = freeze(np.asarray(values))
+            if v.shape != ((len(b),) if bins is None else (len(b), bins)):
+                raise ValueError(f"column {name!r} of {block!r}: one value per row ({len(b)}), got shape {v.shape}")
+            why = _bad_column(name)
+            if why:
+                raise ValueError(f"column name {name!r}: {why}")
+            b.new(name, overwrite)
+            key = block
+            if record is None:
+                self._by_hand(key, name)
+            b.extra[name] = v
+            for r in self._through(block):                  # each relation through it sums the column
+                r.spread(name, v)
+            row["on"] = block
+        row["column"] = name
+        self._measured[(key, name)] = row                   # a replaced column replaces its record
+
+    def _by_hand(self, key, name: str) -> None:
+        """Refuse to set by hand a column that is a kept measurement: it is replaced where it was made."""
+        if self._measured.get((key, name), {}).get("kind", "set by hand") != "set by hand":
+            raise ValueError(f"column {name!r} of {self._on(key)} is the measurement kept as {name!r}; replace it "
+                             f"with genome.measure(..., name={name!r}, overwrite=True)")
+
+    def _through(self, pairs: str) -> list:
+        """The relations through the pairs block ``pairs`` the genome holds so far."""
+        return [r for slot in self._relations.values() for r in slot.values() if r.how == "pairs" and r.name == pairs]
+
+    def _one_meaning(self, place, name: str) -> None:
+        """Refuse a column name that would mean two things through one pairs block: a column of the
+        pairs block, summed per pair of rows, and a column of a relation through it."""
+        if isinstance(place, _Relation):
+            if place.how == "pairs" and name in self._blocks[place.name].columns():
+                raise ValueError(f"{place.name!r} has a column {name!r}, and in every relation through {place.name!r} "
+                                 f"{place.name}.{name} is its sum over the pairs that join two rows. A name means one "
+                                 f"thing per pairs block: give the column of the {place} another name (name=...)")
+            return
+        held = [r for r in self._through(place.name) if name in r.added]
+        if held:
+            raise ValueError(f"the {held[0]} holds a column {name!r}, so {place.name}.{name} names it in a join "
+                             f"through {place.name!r}. A name means one thing per pairs block: give the column of "
+                             f"{place.name!r} another name (name=...)")
+
+    def _standing(self, spec, what: Optional[str] = None):
+        """``spec``, a relation ``(a, b)`` or ``(a, b, via)``, with a block of records that stand at
+        positions replaced by the block of its positions, where the relation is through a pairs
+        block or the two blocks do not meet by themselves. With ``what`` (the call, for the
+        message) a record that stands at several positions raises, as it does for signal."""
+        if not (isinstance(spec, tuple) and len(spec) in (2, 3) and all(isinstance(x, str) for x in spec)
+                and spec[0] in self._blocks and spec[1] in self._blocks):
+            return spec
+        via = spec[2] if len(spec) == 3 else None
+        pairs = via in self._blocks and self._blocks[via].kind == "pairs"
+        A, B = self._blocks[spec[0]], self._blocks[spec[1]]
+        moved = [X for X in (A, B) if X.kind == "table" and X.place is not None]
+        if not moved or (not pairs and self._direct(A, B)):
+            return spec
+        out = tuple(X.place if X in moved else X.name for X in (A, B)) + spec[2:]
+        for X in moved if what is not None else ():
+            rel, back = self._hop(X.name, X.place)
+            many = np.bincount(rel.ends()[1 if back else 0], minlength=len(X)) > 1
+            if many.any():
+                raise ValueError(f"{what}: {int(many.sum()):,} records of {X.name!r} stand at several positions of "
+                                 f"{X.place!r} (the first is row {int(np.flatnonzero(many)[0])}), and no rule says "
+                                 f"which a record takes. Measure the positions, genome.measure({out!r}, ...)")
+        return out
+
+    def _handle(self, signal):
+        """``(block, name)`` of a handle: a block of the genome, or a gb.Signal / gb.Contacts given in
+        its place, which goes by the block it came from (``genome.hic(...)``), else by its file name."""
+        if isinstance(signal, _Handle):
+            return _Block(signal.label, signal, None), signal.label
+        return self._block(signal), signal
+
+    @staticmethod
+    def _kept(what: str, name: Optional[str], overwrite: bool, rows) -> None:
+        """Refuse what cannot be kept: overwrite=True without a name, and a name for chosen rows."""
+        if name is None and overwrite:
+            raise TypeError(f"{what}(..., overwrite=True) replaces a kept measurement; give its name=")
+        if name is not None and rows is not None:
+            raise ValueError(f"{what}(..., name={name!r}): the chain holds some rows of its block, and a kept "
+                             f"measurement has one value per row of the block. Measure the whole block to keep it, "
+                             f"or leave name= out for the values of these rows")
+
+    def _kept_at(self, name) -> Optional[object]:
+        """Where the measurement named ``name`` is kept (a block, or ``(a, b, relation)``), or None."""
+        return next((key for (key, c), row in self._measured.items() if c == name and row["kind"] != "set by hand"),
+                    None)
+
+    def _claim(self, name: str, key, where: str, overwrite: bool) -> None:
+        """Refuse a name a measurement on ``key`` cannot be kept under, before any file is read: a
+        kept measurement is a name of the genome, so it is unique in it."""
         why = _bad_column(name)
         if why:
             raise ValueError(f"column name {name!r}: {why}")
-        b.new(name, overwrite)
-        b.extra[name] = v
-        return self
+        if (name == "overlap" or name.startswith("_") or name in dir(Genome) or name in ("name", "assembly")
+                or any(c in _SYMBOLS or (c.isspace() and c != " ") for c in name)):
+            raise ValueError(f"name {name!r}: a kept measurement is a name of the genome (genome.{name}), so it is "
+                             f"not a name Genome uses itself and follows the rule of block names (no {_SYMBOLS}, no "
+                             f"leading '_', not 'overlap'); choose another")
+        if name in self._blocks:
+            raise ValueError(f"name {name!r} is a block of the genome; a kept measurement takes a name of its own")
+        at = self._kept_at(name)
+        if at is not None and at != key:
+            raise ValueError(f"name {name!r} is kept on {self._on(at)}; a name of the genome is kept once, and "
+                             f"overwrite=True replaces it on that target only")
+        row = self._measured.get((key, name))
+        if row is not None and row["kind"] == "set by hand":
+            raise ValueError(f"column {name!r} of {where} was set by hand with genome.column; a kept measurement "
+                             f"takes another name")
 
-    def measure(self, block, signal: str, *, stat: Optional[str] = None, name: Optional[str] = None,
+    @staticmethod
+    def _on(key) -> str:
+        return key if isinstance(key, str) else f"{key[0]} -- {key[1]} by {key[2]}"
+
+    def _target(self, target, what: str):
+        """``(block or relation, rows)`` from what ``measure`` and ``profile`` are given: a block name,
+        ``(a, b)`` / ``(a, b, via)``, or the chain that is that thing (``genome.cre``,
+        ``genome.cre @ genome.loops @ genome.cre``). A chain of some rows of one block gives their
+        row numbers; anything else raises."""
+        if not isinstance(target, Chain):
+            return target, None
+        if target._genome is not self:
+            raise ValueError(f"{what}(target, ...): the chain is on genome {target._genome.name!r}, this genome is "
+                             f"{self.name!r}")
+        fix = (f"{what}(target, ...): a target is a block (genome.cre, or 'cre'), a join of two blocks "
+               f"(genome.cre @ genome.loops @ genome.cre, or ('cre', 'cre', 'loops')), or some rows of one block "
+               f"(genome.cre.where(...)) when nothing is kept; {target._text()} is ")
+        if target._via[0] is not None:
+            raise ValueError(fix + f"a join left open after {target._via[0]!r}")
+        if target._chosen() is not None:
+            raise ValueError(fix + f"a join with the weight {target._chosen()}; measure the block or the join as it is")
+        if any(target._extra) or any(f[0] == "top" for p in target._pos for f in p.filters):
+            raise ValueError(fix + "computed (count, sum or top); measure the block or the join as it is")
+        names = [p.block for p in target._pos]
+        hops = [h[0] for h in target._hops]
+        if len(names) == 1:
+            return (names[0], None) if target._whole() else (names[0], target.rows())
+        blocks = [self._blocks[n] for n in names]               # records joined to their positions stand for them
+        if len(names) > 2 and blocks[0].kind == "table" and blocks[0].place == names[1] and hops[0].how == "rows":
+            names, hops = names[1:], hops[1:]
+            names[0] = blocks[0].name
+        if len(names) > 2 and blocks[-1].kind == "table" and blocks[-1].place == names[-2] and hops[-1].how == "rows":
+            names, hops = names[:-1], hops[:-1]
+            names[-1] = blocks[-1].name
+        if len(names) != 2:
+            raise ValueError(fix + f"a route through {len(names)} blocks")
+        if target._label is not None or any(p.filters for p in target._pos) or any(h[2] for h in target._hops):
+            raise ValueError(fix + "a filtered join: measure the whole relation, then filter it with where()")
+        r = hops[0]
+        return (names[0], names[1], r.name) if r.how == "pairs" else (names[0], names[1]), None
+
+    def _resolved(self, s: _Block, stat, r, missing):
+        """``stat``, ``r`` and ``missing`` as a signal is read: the call's, else the handle's, else the default."""
+        rule = s.rule
+        return (rule.get("stat", "mean") if stat is None else stat, rule.get("r") if r is None else r,
+                rule.get("missing", np.nan) if missing is None else float(missing))
+
+    def _signal_record(self, block, s: _Block, stat, r, missing, bins: int, profile: bool) -> dict:
+        files = len(s.data)
+        says = f"{stat} of {s.name} ({files} file{'s, averaged' if files > 1 else ''})"
+        says += " over each row" if r is None else f", {r:,} bases each side of the midpoint"
+        b = self._block(block)
+        if b.kind == "table" and b.place is not None:
+            says += f", read at {b.place}"
+        if not np.isnan(missing):
+            says += f", {missing:g} where a file has no data"
+        if profile:
+            says = f"{bins:,} bin{'' if bins == 1 else 's'} of {says}, - rows read 5' to 3'"
+        return {"handle": s.name, "kind": "signal", "stat": stat, "r": r, "missing": missing, "files": files,
+                "bins": bins, "says": says}
+
+    def measure(self, target, handle, *, name: Optional[str] = None, stat: Optional[str] = None,
                 r: Optional[int] = None, missing: Optional[float] = None, workers: Optional[int] = None,
-                resolution: Optional[int] = None, balance=False, share: bool = False,
-                flank: Optional[int] = None, min_distance: int = 1000,
-                overwrite: bool = False, verbose: bool = True) -> "Genome":
-        """Turn a handle into a column: signal on rows, contacts on pairs of rows.
+                resolution: Optional[int] = None, balance=None, share: Optional[bool] = None,
+                flank: Optional[int] = None, min_distance: Optional[int] = None,
+                overwrite: bool = False, verbose: bool = True) -> np.ndarray:
+        """Read a handle: signal on rows, contacts on pairs of rows. The values come back as a new
+        array; with ``name=`` they are also kept, as a name of the genome.
 
-        **Signal** on a loci block gives a column of that block. ``stat`` is a statistic of
-        the bigWig handle (mean, min, max, sum, std, coverage; default mean) over the bases of the
-        row, or with ``r`` over the window of ``r`` bases on each side of the row's midpoint. A
-        row without data in a file gets ``missing`` (NaN unless given), and several files are
-        averaged: NaN stays out of the average, so with ``missing=0`` a file without data counts
-        as 0. ``workers`` reads in that many processes; the default chooses from the number of
-        rows and the cpus this process may use (at most 8). The values do not depend on it.
+        ``target`` is a block, ``genome.cre``, a join of two blocks, ``genome.cre @ genome.loops @
+        genome.cre`` or ``genome.cre @ genome.promoters``, or their names, ``"cre"``,
+        ``("cre", "cre", "loops")``, ``("cre", "promoters")``. Some rows of one block,
+        ``genome.cre.where(...)``, are read alone when nothing is kept. ``handle`` is a handle of
+        the genome, ``genome.h3k27ac`` or ``genome.hic(resolution=5000)``, its name, or a
+        ``gb.Signal`` / ``gb.Contacts``. Every option is the value given here, else the one the
+        handle states, else the default.
 
-        **Contacts** on a relation, ``(a, b)`` or ``(a, b, via)``, give an edge column of that
-        relation. On a pairs block they give a column of that block. From a contact matrix the
-        value is the pixel (bin of one row's midpoint, bin of the other's) of the matrix at
+        The array has one value per row of a block (or of the rows chosen), per pair of a pairs
+        block, or per pair of rows of a relation in the order of :meth:`edges`: what
+        :meth:`column` takes. ``name=`` keeps it as a column of the block or the relation, with a
+        record of how it was measured in :attr:`measured`, and ``genome.<name>`` gives the measured
+        thing: the block with the column as its weight, or the join of the relation weighted by
+        it. The name is unique in the genome: the name of a block, of another kept measurement, of
+        a column the target has or of an attribute of Genome raises before any file is read, and
+        ``overwrite=True`` replaces a kept measurement on the same target.
+
+        **Signal** on a loci block: ``stat`` is a statistic of the bigWig handle (mean, min, max,
+        sum, std, coverage; default mean) over the bases of the row, or with ``r`` over the window
+        of ``r`` bases on each side of the row's midpoint. A row without data in a file gets
+        ``missing`` (NaN by default), and several files are averaged: NaN stays out of the average,
+        so with ``missing=0`` a file without data counts as 0. ``workers`` reads in that many
+        processes; the default chooses from the number of rows and the cpus this process may use
+        (at most 8). The values do not depend on it. Records that stand at positions (gene records
+        at their promoter, the records of a :class:`Block`) are read through their positions.
+
+        **Contacts** on a relation give one value per pair of its rows, and on a pairs block one per
+        pair, between its two ends. A block of records that stand at positions (gene records) named
+        in the relation stands for the block of its positions, so ``("genes", "cre", "loops")`` is
+        measured on, and kept on, ``("promoters", "cre", "loops")``. From a contact matrix the value
+        is the pixel (bin of one row's midpoint, bin of the other's) of the matrix at
         ``resolution``, as stored: 0 where no pixel is stored. ``balance=True`` multiplies by the
         bins' ``weight`` (or the bin-table column named), and a bin without a valid weight gives
         NaN. ``share=True`` hands each pixel out once: its value is divided equally among the
@@ -949,17 +1448,17 @@ class Genome:
         counts them. An end of a read pair belongs to the row that holds it, else to the nearest
         row within ``flank`` bases, else to no row; ``flank`` has no default, and ``flank=0``
         counts inside the rows only. A cis read pair whose ends are fewer than ``min_distance``
-        bases apart is left out. The rows of a block must not overlap, and the counts are raw.
+        bases apart (1,000 by default) is left out. The rows of a block must not overlap, and the
+        counts are raw.
 
-        The column is named after the measured block unless ``name`` is given. A name the block
-        (or the relation) already has raises before any file is read; ``overwrite=True`` replaces
-        the column, as in :meth:`column`. A file whose chromosomes are named in another style
-        raises. Rows on chromosomes a file lacks get NaN (``missing`` for signal), and 0 from read
-        pairs, with one warning that ``verbose=False`` leaves out."""
-        s = self._block(signal)
-        matrix = [k for k, v in (("resolution", resolution is not None), ("balance", balance is not False),
-                                 ("share", bool(share))) if v]
-        reads = [k for k, v in (("flank", flank is not None), ("min_distance", min_distance != 1000)) if v]
+        A file whose chromosomes are named in another style raises. Rows on chromosomes a file
+        lacks get NaN (``missing`` for signal), and 0 from read pairs, with one warning that
+        ``verbose=False`` leaves out."""
+        block, rows = self._target(target, "measure")
+        self._kept("measure", name, overwrite, rows)
+        s, shown = self._handle(handle)
+        matrix = [k for k, v in (("resolution", resolution), ("balance", balance), ("share", share)) if v is not None]
+        reads = [k for k, v in (("flank", flank), ("min_distance", min_distance)) if v is not None]
         if s.kind == "contacts":
             pairs = is_read_pairs(s.data)
             given = [k for k, v in (("stat", stat), ("r", r), ("missing", missing), ("workers", workers))
@@ -969,24 +1468,38 @@ class Genome:
                 of = "a signal handle" if given else "a contact matrix" if pairs else "read pairs"
                 own = ("read pairs (its options are flank= and min_distance=)" if pairs else
                        "a contact matrix (its options are resolution=, balance= and share=)")
-                raise TypeError(f"{_options(wrong)} of {of}; {signal!r} is a contacts handle on {own}")
-            if pairs and flank is None:
-                raise TypeError(f"measure({block!r}, {signal!r}): read pairs need flank=, since an end of a read "
+                raise TypeError(f"{_options(wrong)} of {of}; {shown!r} is a contacts handle on {own}")
+            rule = s.rule
+            if not pairs:
+                return self._measure_contacts(block, s, name, overwrite, verbose, rows,
+                                              resolution=rule.get("resolution") if resolution is None else resolution,
+                                              balance=rule.get("balance", False) if balance is None else balance,
+                                              share=bool(rule.get("share", False) if share is None else share))
+            flank = rule.get("flank") if flank is None else flank
+            if flank is None:
+                raise TypeError(f"measure({block!r}, {shown!r}): read pairs need flank=, since an end of a read "
                                 f"pair belongs to the row that holds it, else to the nearest row within flank bases, "
                                 f"else to no row; flank=0 counts inside the rows only")
-            return self._measure_contacts(block, s, name or signal, overwrite, verbose, resolution, balance, share,
-                                          flank, min_distance)
+            return self._measure_contacts(block, s, name, overwrite, verbose, rows, flank=flank,
+                                          min_distance=rule.get("min_distance", 1000) if min_distance is None
+                                          else min_distance)
         if matrix or reads:
-            raise TypeError(f"{_options(matrix + reads)} of a contacts handle; {signal!r} is {s.says}")
+            raise TypeError(f"{_options(matrix + reads)} of a contacts handle; {shown!r} is {s.says}")
         if isinstance(block, tuple):
-            raise TypeError(f"measure({block!r}, {signal!r}): a relation is measured with a contacts handle "
-                            f"(a .cool / .mcool or a .pairs / .allValidPairs path); {signal!r} is {s.says}")
-        self._block(block).new(name or signal, overwrite)
-        values = self._signal(block, s, "measure", 1, r, stat, missing, workers, verbose)[:, 0]
-        return self.column(block, name or signal, values, overwrite=overwrite)
+            raise TypeError(f"measure({block!r}, {shown!r}): a relation is measured with a contacts handle "
+                            f"(a .cool / .mcool or a .pairs / .allValidPairs path); {shown!r} is {s.says}")
+        stat, r, missing = self._resolved(s, stat, r, missing)
+        if name is not None:
+            self._block(block).new(name, overwrite)
+            self._claim(name, block, f"block {block!r}", overwrite)
+        values = self._signal(block, s, "measure", 1, r, stat, missing, workers, verbose, rows=rows)[:, 0]
+        if name is not None:
+            self._keep(block, name, values, overwrite, self._signal_record(block, s, stat, r, missing, 1, False))
+        return values
 
-    def profile(self, block, signal: str, *, bins: int, r: Optional[int] = None, stat: str = "mean",
-                missing: Optional[float] = None, workers: Optional[int] = None, verbose: bool = True) -> np.ndarray:
+    def profile(self, target, handle, *, bins: int, name: Optional[str] = None, r: Optional[int] = None,
+                stat: Optional[str] = None, missing: Optional[float] = None, workers: Optional[int] = None,
+                overwrite: bool = False, verbose: bool = True) -> np.ndarray:
         """The signal of every row of a loci block in ``bins`` bins: a new array of (rows, bins).
 
         The bins split the row, or with ``r`` the window of ``r`` bases on each side of the row's
@@ -994,25 +1507,41 @@ class Genome:
         strand reads 5' to 3', as the mirror image of a ``+`` row: with ``r`` its window is
         centred on ``(start + end + 1) // 2``, and its bin ``b`` covers the bases
         ``[end - floor(n*(b+1)/bins), end - floor(n*b/bins))`` of its window ``[start, end)`` of
-        ``n`` bases, so bin 0 is the window's right end. ``stat``, ``missing``, ``workers``,
-        ``verbose``, the rule for several files and the records read through their positions are
-        those of :meth:`measure`, which reads every row unstranded, so ``profile(block, signal,
-        bins=1)[:, 0]`` is the column ``measure`` gives for rows read without ``r``, and with ``r``
-        for every row not on the ``-`` strand or with an even ``start + end``.
+        ``n`` bases, so bin 0 is the window's right end. The target and the handle, ``stat``,
+        ``missing``, ``workers``, ``verbose``, the options a handle states, the rule for several
+        files and the records read through their positions are those of :meth:`measure`, which
+        reads every row unstranded, so ``profile(block, signal, bins=1)[:, 0]`` is the array
+        ``measure`` gives for rows read without ``r``, and with ``r`` for every row not on the
+        ``-`` strand or with an even ``start + end``.
 
-        A profile is not kept in the genome: a column holds one value per row."""
-        s = self._block(signal)
+        ``name=`` keeps the array as a profile of the block, with its record in :attr:`measured`,
+        and ``genome.<name>`` and ``chain.column(name)`` give it, rows by bins; ``overwrite=`` is
+        that of :meth:`measure`. A profile is not a column of a table, and ``where``, ``sum``,
+        ``top`` and a weight on it raise."""
+        block, rows = self._target(target, "profile")
+        self._kept("profile", name, overwrite, rows)
+        s, shown = self._handle(handle)
         if s.kind != "signal":
-            raise TypeError(f"profile(block, signal): {signal!r} is {s.says}; a profile is read from a signal "
+            raise TypeError(f"profile(block, signal): {shown!r} is {s.says}; a profile is read from a signal "
                             f"handle (a bigWig path)")
         if isinstance(bins, bool) or not isinstance(bins, (int, np.integer)) or bins < 1:
             raise ValueError(f"bins= is a positive number of bins, got {bins!r}")
-        return self._signal(block, s, "profile", int(bins), r, stat, missing, workers, verbose, stranded=True)
+        stat, r, missing = self._resolved(s, stat, r, missing)
+        if name is not None:
+            self._block(block).new(name, overwrite)
+            self._claim(name, block, f"block {block!r}", overwrite)
+        values = self._signal(block, s, "profile", int(bins), r, stat, missing, workers, verbose, stranded=True,
+                              rows=rows)
+        if name is not None:
+            self._keep(block, name, values, overwrite,
+                       self._signal_record(block, s, stat, r, missing, int(bins), True), bins=int(bins))
+        return values
 
     def _signal(self, block, s: _Block, what: str, n_bins: int, r, stat, missing, workers, verbose,
-                stranded: bool = False) -> np.ndarray:
+                stranded: bool = False, rows: Optional[np.ndarray] = None) -> np.ndarray:
         """(rows, n_bins): the bins of each row of ``block`` read from the signal handle ``s``, a row
-        on the ``-`` strand read as :meth:`profile` reads it when ``stranded``.
+        on the ``-`` strand read as :meth:`profile` reads it when ``stranded``. ``rows`` (sorted row
+        numbers) reads those rows only, in that order.
 
         A loci block is read row by row. Records that stand at positions (gene records at their
         promoter, the records of a :class:`Block`) are read through their positions: each record
@@ -1025,19 +1554,25 @@ class Genome:
                             f"a gb.Block with at=), and a signal handle; got {block!r} ({b.word}) and {s.name!r} "
                             f"({s.word})")
         if b.kind in _INTERVALS:
-            return self._read_signal(b.data, block, s, n_bins, r, stat, missing, workers, verbose, stranded)
+            return self._read_signal(b.data if rows is None else b.data.take(rows), block, s, n_bins, r, stat,
+                                     missing, workers, verbose, stranded)
         rel, back = self._hop(block, b.place)
         rec, pos = rel.ends()[::-1] if back else rel.ends()
-        many = np.bincount(rec, minlength=len(b)) > 1
+        n = len(b)
+        if rows is not None:                                # the records asked for, numbered in their order
+            keep = np.isin(rec, rows)
+            rec, pos, n = np.searchsorted(rows, rec[keep]), pos[keep], len(rows)
+        many = np.bincount(rec, minlength=n) > 1
         if many.any():
+            first = int(np.flatnonzero(many)[0]) if rows is None else int(rows[np.flatnonzero(many)[0]])
             raise ValueError(f"{what}({block!r}, {s.name!r}): {int(many.sum()):,} records of {block!r} stand at several "
-                             f"positions of {b.place!r} (the first is row {int(np.flatnonzero(many)[0])}), and no rule "
+                             f"positions of {b.place!r} (the first is row {first}), and no rule "
                              f"says which a record takes. Measure the positions, genome.{what}({b.place!r}, "
                              f"{s.name!r}), and choose for each record")
         at = self._block(b.place).data
         used = np.unique(pos)
         read = self._read_signal(at.take(used), b.place, s, n_bins, r, stat, missing, workers, verbose, stranded)
-        values = np.full((len(b), n_bins), np.nan if missing is None else float(missing))
+        values = np.full((n, n_bins), np.nan if missing is None else float(missing))
         values[rec] = read[np.searchsorted(used, pos)]
         return values
 
@@ -1101,18 +1636,22 @@ class Genome:
             warnings.simplefilter("ignore", RuntimeWarning)  # a row without data in any file stays NaN
             return np.nanmean(per_file, axis=0)
 
-    def _measure_contacts(self, block, s: _Block, name: str, overwrite, verbose, resolution, balance, share,
-                          flank, min_distance) -> "Genome":
+    def _measure_contacts(self, block, s: _Block, name: Optional[str], overwrite, verbose, rows=None,
+                          resolution=None, balance=False, share=False, flank=None, min_distance=None) -> np.ndarray:
         from .backends.cooler import open_cooler
         from .backends.readpairs import open_read_pairs
         if isinstance(block, tuple):
+            block = self._standing(block, f"measure({block!r}, {s.name!r})")
             r = self._relation(block)
             A, B = self._block(r.a), self._block(r.b)
             for x in (A, B):
                 if x.kind not in _INTERVALS:
                     raise TypeError(f"contacts are measured between rows with positions; {x.name!r} of the {r} "
                                     f"is {x.says}")
-            r.new(name, overwrite)
+            if name is not None:
+                self._one_meaning(r, name)                  # a sum of the pairs block's column says so first
+                r.new(name, overwrite)
+                self._claim(name, (r.a, r.b, r.name), f"the {r}", overwrite)
             (i, j), la, lb, what = r.ends(), A.data, B.data, f"edges of the {r}"
         else:
             P = self._block(block)
@@ -1121,12 +1660,19 @@ class Genome:
                     if P.kind in _INTERVALS else ""
                 raise TypeError(f"measure(block, contacts): a relation (a, b) or a pairs block, "
                                 f"got {block!r} ({P.word}){fix}")
-            P.new(name, overwrite)
+            if name is not None:
+                P.new(name, overwrite)
+                self._one_meaning(P, name)
+                self._claim(name, block, f"block {block!r}", overwrite)
             la = lb = P.data.anchors
             i, j, what = np.asarray(P.data.a), np.asarray(P.data.b), f"rows of {block!r}"
+        between = "the two rows" if isinstance(block, tuple) else "the two ends of each pair"
         if is_read_pairs(s.data):
             h = open_read_pairs(s.data)
             values, lacking = h.count(la, i, j, flank=flank, min_distance=min_distance, b=None if lb is la else lb)
+            record = {"kind": "contacts (read pairs)", "flank": flank, "min_distance": min_distance,
+                      "says": f"read pairs of {s.name} between {between}, flank {flank:,}"
+                              + (f", cis pairs under {min_distance:,} bases left out" if min_distance else "") + ", raw"}
             gone = np.zeros(0, bool)
             if lacking and verbose:
                 gone = np.isin(la.chroms[i], lacking) | np.isin(lb.chroms[j], lacking)
@@ -1149,17 +1695,21 @@ class Genome:
                                   f"({', '.join(lacking[:3])}{', ...' if len(lacking) > 3 else ''}): they get NaN",
                                   UserWarning, stacklevel=3)
                 values = h.pixels(b1, b2, balance=balance)
-                n_bins = h.n_bins
+                n_bins, res = h.n_bins, h.resolution
             if share:
                 apart = ~off & (b1 != b2)
                 key = np.minimum(b1[apart], b2[apart]) * n_bins + np.maximum(b1[apart], b2[apart])
                 _, inverse, sharing = np.unique(key, return_inverse=True, return_counts=True)
                 values[apart] /= sharing[inverse]
                 values[~off & (b1 == b2)] = 0.0
-        if isinstance(block, tuple):
-            r.set(name, values, overwrite)
-            return self
-        return self.column(block, name, values, overwrite=overwrite)
+            record = {"kind": "contacts (matrix)", "resolution": res, "balance": balance, "share": share,
+                      "says": f"pixel of {s.name} at {res:,} between {between}"
+                              + (", each pixel shared among the pairs of rows in it" if share else "")
+                              + (", raw" if balance is False else ", balanced" if balance is True
+                                 else f", balanced by {balance}")}
+        if name is not None:
+            self._keep(block, name, values, overwrite, {"handle": s.name, "bins": 1, **record})
+        return values if rows is None else values[rows]   # read on every pair: share= hands pixels out among all
 
     # ── relations ────────────────────────────────────────────────────────
     def relate(self, a, b, by=None, *, rows: Optional[str] = None, r: Optional[int] = None) -> "Genome":
@@ -1272,7 +1822,7 @@ class Genome:
             intervals(f"the pairs block {by!r}")
             P = self._blocks[by]
             name, how = by, "pairs"
-            build = partial(_by_pairs, A.data, B.data, P.data, a == b, r)
+            build = partial(_by_pairs, A.data, B.data, P.data, a == b, r, P.extra)
         elif a == b:
             raise ValueError(f"{a!r} meets itself only through a pairs block: genome.{a} @ genome.loops @ genome.{a}")
         elif rows is not None:
@@ -1393,9 +1943,44 @@ class Genome:
             kind = "contacts (read pairs), " if is_read_pairs(file) else "contacts (matrix), "
             rows = (f"signal, {len(b.data)} file(s)" if b.kind == "signal" else kind + os.path.basename(file)
                     + sep + group if b.kind == "contacts" else f"{len(b):,} rows")
-            lines.append(f"  {k:<{width}} {b.word:<10} {rows}" + (f"  key={b.key}" if b.key else ""))
-        lines += [f"  {a} -- {b}  by {n}" for a, b, n in self.relations]
+            lines.append(f"  {k:<{width}} {b.word:<10} {rows}" + _rule_text(b.rule) + (f"  key={b.key}" if b.key else ""))
+            lines += [f"    {c}  {row['says']}" for (on, c), row in self._measured.items() if on == k]
+        held = [on for on, _ in self._measured if isinstance(on, tuple)]
+        for a, b, n in list(dict.fromkeys(self.relations + held)):     # a relation that holds columns is listed
+            lines.append(f"  {a} -- {b}  by {n}")
+            lines += [f"    {c}  {row['says']}" for (on, c), row in self._measured.items() if on == (a, b, n)]
         return "\n".join(lines)
+
+    @property
+    def measured(self):
+        """How each column added through the genome was made: a DataFrame with one row per column,
+        in the order added (a replaced column keeps its place). ``on`` is the block, or the
+        relation as ``a -- b by via``; ``handle`` and ``kind`` say what was read (``signal``,
+        ``contacts (matrix)``, ``contacts (read pairs)``, or ``set by hand`` for
+        :meth:`column`); ``stat``, ``r``, ``missing``, ``files``, ``bins``, ``resolution``,
+        ``balance``, ``share``, ``flank`` and ``min_distance`` are the options used, the defaults
+        filled in (None where an option does not apply); ``says`` is the recipe as one sentence."""
+        import pandas as pd
+        return pd.DataFrame(list(self._measured.values()), columns=list(_MEASURED))
+
+    def _elsewhere(self, via: str, column: str, x: str, y: str) -> Optional[str]:
+        """Why ``via.column`` is not a column of the join of ``x`` and ``y`` through ``via``, when it is
+        a column of other relations through it; None when it is not."""
+        held = [r for r in self._through(via) if column in r.added]
+        if not held:
+            return None
+        row = self._measured.get(((held[0].a, held[0].b, via), column), {})
+        if row.get("handle") is None:
+            call = f"genome.column(({x!r}, {y!r}, {via!r}), {column!r}, values)"
+        else:
+            options = {"contacts (matrix)": ("resolution", "balance", "share"),
+                       "contacts (read pairs)": ("flank", "min_distance")}.get(row["kind"], ())
+            stated = "".join(f", {k}={row[k]!r}" for k in options if row[k] is not None and row[k] is not False
+                             and not (k == "min_distance" and row[k] == 1000))
+            call = f"genome.measure(({x!r}, {y!r}, {via!r}), {row['handle']!r}{stated}, name=...)"
+        return (f"{via}.{column} is a column of the pairs of rows of {'; '.join(f'{r.a!r} and {r.b!r}' for r in held)} "
+                f"joined through {via!r}, not of those of {x!r} and {y!r}. Measure it between the blocks of this "
+                f"join under a name of its own: {call}")
 
 
 # ── chains ───────────────────────────────────────────────────────────────
@@ -1522,12 +2107,18 @@ class Chain(FrameTable):
         A join has one weight, since more than one is a product of matrices. A column that is not a
         number is not an attribute of the block (``hasattr(genome.cre, "chrom")`` is False). A
         column named as a method or attribute of a chain (``count``, ``block``) is that method or
-        attribute here, and is named as a weight in ``matrix("calls.count")``."""
+        attribute here, and is named as a weight in ``matrix("calls.count")``.
+
+        ``genome.loops.hic_cp`` is also the column kept on a relation through ``loops``,
+        ``genome.measure(("cre", "promoters", "loops"), "hic", name="hic_cp")``: a join of ``cre``
+        and ``promoters`` through ``loops`` reads it, and a join of two other blocks through
+        ``loops`` raises, naming the call that measures it between them."""
         if name.startswith("_"):
             raise AttributeError(name)
         b = self._genome._block(self.block)
         if name in b.columns() and (self._whole() if b.kind == "pairs" else not self._hops and self._via[0] is None):
-            if np.asarray(b.column(name)).dtype.kind not in "biuf":
+            values = b.flat(name)                           # a kept profile is not a weight
+            if np.asarray(values).dtype.kind not in "biuf":
                 error = TypeError if b.kind == "pairs" else AttributeError
                 raise error(f"{b.name}.{name} is not a number column, so it cannot weigh a join; read it with "
                             f"column({name!r}) or where()")
@@ -1539,6 +2130,10 @@ class Chain(FrameTable):
             pos = self._pos[0]
             return Chain(self._genome, (_Pos(pos.block, pos.filters, name),), self._hops, self._fwd, self._extra,
                          self._order, self._label, self._via, self._weight)
+        if b.kind == "pairs" and self._whole() and any(name in r.added for r in self._genome._through(b.name)):
+            out = self._on(self._genome, self._via)         # a column of a relation through the pairs block
+            out._weight = name
+            return out
         hint = (f"; the column {name!r} of {b.name!r} is read with column({name!r}), where() or sum(), and weighs a "
                 f"join written on the block itself, genome.{b.name}.{name}, or named in "
                 f"matrix('{self._labels()[-1]}.{name}')" if name in b.columns() else "")
@@ -1655,6 +2250,8 @@ class Chain(FrameTable):
         return genome[name]._joined(self._on(genome, self._via))
 
     def _joined(self, other) -> "Chain":
+        if isinstance(other, _Handle):
+            raise other._rowless()
         if isinstance(other, str):
             raise TypeError(f"@ and join() take a block, not its name: genome.{other}" if other.isidentifier()
                             else f"@ and join() take a block of the genome, not the string {other!r}")
@@ -1698,7 +2295,18 @@ class Chain(FrameTable):
             mid = genome[B.place] if head._whole() else genome[B.place]._test(head, False)
             return here._joined(mid)._joined(other)
         r, reverse = genome._hop(A.name, B.name, via)
+        if r.how == "pairs":
+            weight = here._weight[len(r.name) + 1:] if (here._weight or "").startswith(r.name + ".") else None
+            here._absent(r, A.name, B.name, ([weight] if weight else []) + (sorted(_mentioned(edge)) if edge else []))
         return here._step(B.name, r, reverse, edge)._follow(other)
+
+    def _absent(self, r: _Relation, x: str, y: str, columns) -> None:
+        """Raise for a column named on the pairs of a join of ``x`` and ``y`` through a pairs block
+        that is a column of another relation through it, saying where it was measured."""
+        for c in columns:
+            why = None if c in r._edges().cols else self._genome._elsewhere(r.name, c, x, y)
+            if why:
+                raise ValueError(why)
 
     def _step(self, target: str, r: _Relation, reverse: bool, where: Optional[str]) -> "Chain":
         """The chain one block further along a relation, on every row it reaches."""
@@ -1728,6 +2336,8 @@ class Chain(FrameTable):
     def _edges_where(self, where: str) -> "Chain":
         """The chain with the pairs of its last join filtered on their own columns."""
         r, reverse, old = self._hops[-1][:3]
+        if r.how == "pairs":
+            self._absent(r, self._pos[-2].block, self._pos[-1].block, sorted(_mentioned(where)))
         where = where if old is None else f"({old}) and ({where})"
         out, back = r.mat(reverse, where), r.mat(not reverse, where)
         last = self._pos[-1]
@@ -1773,6 +2383,8 @@ class Chain(FrameTable):
 
     def _test(self, other, negate: bool) -> "Chain":
         """``&`` and ``-``: the rows on the left that meet (or do not meet) the rows on the right."""
+        if isinstance(other, _Handle):
+            raise other._rowless()
         if isinstance(other, str):
             raise TypeError(f"& and - take a block, not its name: genome.{other}" if other.isidentifier()
                             else f"& and - take a block of the genome, not the string {other!r}")
@@ -1819,6 +2431,8 @@ class Chain(FrameTable):
     def _untagged(self, other, symbol: str) -> "Chain":
         """The right-hand side of ``|`` or ``^``, which combine the rows of two blocks and nothing else."""
         fix = f"{symbol} combines the rows of two blocks; a join (a @ b) is tested with & or -"
+        if isinstance(other, _Handle):
+            raise other._rowless()
         if self._hops or self._via[0] is not None or isinstance(other, _Through):
             raise ValueError(fix)
         if isinstance(other, Loci):                         # a table of its own: compared by overlap
@@ -1924,7 +2538,7 @@ class Chain(FrameTable):
         # pattern, weighted block, pattern: a row of the block counts once for each pair of rows it lies between
         if column is None:
             return (self._compose(0, q) @ self._compose(q, last)).astype(np.int64, copy=False)
-        values = np.asarray(self._genome._block(self._pos[q].block).column(column))
+        values = np.asarray(self._genome._block(self._pos[q].block).flat(column))
         if values.dtype.kind not in "biuf":
             raise TypeError(f"matrix({weight!r}): {self._labels()[q]}.{column} is not a number column, so it cannot "
                             f"weigh a join")
@@ -1978,7 +2592,7 @@ class Chain(FrameTable):
 
         name, res = name or col.replace(".", "_"), self._run()
         if hop is None:
-            v = np.nan_to_num(np.asarray(self._genome._block(self._pos[q].block).column(column), float))
+            v = np.nan_to_num(np.asarray(self._genome._block(self._pos[q].block).flat(column), float))
             return self._aggregated(p, name, self._compose(p, q) @ v)
         r = self._hops[hop][0]
         m = self._mat(hop)                                   # rows at hop -> rows at hop + 1, values = edge + 1
@@ -2021,11 +2635,12 @@ class Chain(FrameTable):
         chosen = {labels[p]: []}
         for head, column in want:
             if head in labels:
-                self._genome._block(self._pos[labels.index(head)].block).column(column)
+                self._genome._block(self._pos[labels.index(head)].block).flat(column)
                 chosen.setdefault(head, []).append(column)
             elif via.count(head) == 1:
                 h = via.index(head)
                 if column not in self._hops[h][0]._edges().cols:
+                    self._absent(self._hops[h][0], self._pos[h].block, self._pos[h + 1].block, [column])
                     raise ValueError(f"sum({expr!r}): the pairs joined through {head!r} have no column {column!r}; "
                                      f"they have {_names(self._hops[h][0].cols)}")
                 chosen.setdefault(labels[h], [])
@@ -2047,9 +2662,17 @@ class Chain(FrameTable):
         return self._aggregated(p, name, total)
 
     def top(self, n: int, col: Optional[str] = None) -> "Chain":
-        """The ``n`` rows with the highest ``col`` (default: the column of the last ``count`` / ``sum``)."""
+        """The ``n`` rows with the highest ``col`` (default: the column of the last ``count`` /
+        ``sum``). Without either, a block with a weight, ``genome.cre.h3k27ac``, takes its weight
+        column, and a join with a weight, ``genome.hic_cf``, is ``sum().top(n)``: the rows of the
+        block it starts from with the highest sum of the weight."""
         if int(n) < 1:
             raise ValueError(f"top(n): n must be at least 1, got {n}")
+        if col is None and not self._extra[-1]:
+            if self._hops and self._via[0] is None and self._chosen() is not None:
+                return self.sum().top(n)
+            if not self._hops and self._pos[0].weight is not None:
+                col = self._pos[0].weight
         return self._filtered(("top", int(n), col))
 
     # ── the table ────────────────────────────────────────────────────────
@@ -2175,7 +2798,7 @@ class Chain(FrameTable):
             out[label] = rows[p]
             if label in chosen:
                 for c in chosen[label]:
-                    v = self._extra[p][c] if c in self._extra[p] else b.column(c)
+                    v = self._extra[p][c] if c in self._extra[p] else b.flat(c)
                     out[f"{label}.{c}"] = np.asarray(v)[rows[p]]
             else:
                 if b.key:
@@ -2219,7 +2842,7 @@ class Chain(FrameTable):
         """(hop, position, column): where the column summed by :meth:`sum` lives."""
         labels, last = self._labels(), len(self._pos) - 1
         if "." not in col:
-            self._genome._block(self._pos[last].block).column(col)
+            self._genome._block(self._pos[last].block).flat(col)
             return None, last, col
         head, column = col.split(".", 1)
         hops = [h for h, hop in enumerate(self._hops) if hop[0].name == head and column in hop[0]._edges().cols]
@@ -2229,9 +2852,12 @@ class Chain(FrameTable):
             raise ValueError(f"{col!r}: {len(hops)} joins of the route go through {head!r}; sum one at a time")
         if head in labels:
             q = labels.index(head)
-            self._genome._block(self._pos[q].block).column(column)
+            self._genome._block(self._pos[q].block).flat(column)
             return None, q, column
         via = sorted({hop[0].name for hop in self._hops})
+        for h, hop in enumerate(self._hops):
+            if hop[0].name == head and hop[0].how == "pairs":
+                self._absent(hop[0], self._pos[h].block, self._pos[h + 1].block, [column])
         raise ValueError(f"{col!r}: {head!r} is neither a block of the route ({_names(labels)}) nor a relation "
                          f"of it with that column ({_names(via)})")
 
@@ -2288,12 +2914,14 @@ class Chain(FrameTable):
     def _apply(self, b: _Block, f: tuple, mask: np.ndarray, extra: dict, order):
         kind = f[0]
         if kind == "expr":
+            for c in _mentioned(f[1]) & set(b.profiles()) - set(extra):
+                b.flat(c)                                    # a kept profile raises
             keep = _evaluate(f"block {b.name!r}", list(extra) + b.columns(),
                              lambda c: extra[c] if c in extra else b.column(c), len(b), f[1])
         elif kind == "eq":
             keep = np.ones(len(mask), bool)
             for c, v in f[1].items():
-                col = extra[c] if c in extra else b.column(c)
+                col = extra[c] if c in extra else b.flat(c)
                 many = isinstance(v, (list, tuple, set, frozenset, np.ndarray))
                 keep &= np.isin(col, list(v)) if many else np.asarray(col == v, bool)
         elif kind == "link":
@@ -2315,7 +2943,7 @@ class Chain(FrameTable):
                     raise ValueError(f"top(n) without a column follows count() or sum(); name one: "
                                      f"top(n, col) with one of {_names(names)}")
                 col = list(extra)[-1]
-            v = np.asarray(extra[col] if col in extra else b.column(col), float)
+            v = np.asarray(extra[col] if col in extra else b.flat(col), float)
             rows = np.flatnonzero(mask & ~np.isnan(v))
             rows = rows[np.argsort(-v[rows], kind="stable")][:n]
             keep = np.zeros(len(mask), bool)
@@ -2344,10 +2972,11 @@ class Chain(FrameTable):
         if b.kind in _INTERVALS:
             out = b.data.take(rows)
             for c, v in b.extra.items():
-                out[c] = v[rows]
+                if v.ndim == 1:                              # a kept profile is not a column of the table
+                    out[c] = v[rows]
             return out
         if b.kind == "table":
-            return Props({c: b.column(c)[rows] for c in b.columns()})
+            return Props({c: b.column(c)[rows] for c in b.columns() if c not in b.profiles()})
         raise TypeError(f"either() across two tables works on loci and table blocks, not {b.says}")
 
     def _steps(self) -> str:
@@ -2414,6 +3043,12 @@ class Chain(FrameTable):
                  for c, v in zip(frame.columns, r)] for r in frame.itertuples(index=False)]
         return table_html(self._title(n, " · "), list(frame.columns), body,
                           gap_after=first - 1 if n > len(frame) else None, note=self._plan())
+
+
+def _mentioned(expr: str) -> set:
+    """The names an expression reads, a name in backticks as it is written."""
+    text, held = _unquote(expr)
+    return {held.get(x.id, x.id) for x in ast.walk(ast.parse(text, mode="eval")) if isinstance(x, ast.Name)}
 
 
 def _pair_filter(expr: str, name: str) -> Optional[str]:

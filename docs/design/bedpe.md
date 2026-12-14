@@ -125,9 +125,9 @@ P.take([0, 3]).anchors is P.anchors
   distance `d` between the midpoints of the two rows. With `r=`, each
   distinct anchor midpoint becomes a window of `r` bases on each side before
   the overlaps run, as `genome.relate(a, b, by="loops", r=)` declares. See the [Genome guide]({{ '/guide/genome/' | relative_url }}).
-- **A contact matrix handle of a `Genome`.** `genome.measure("loops", "hic")` reads, for each
-  loop, the pixel of a contact matrix at the midpoints of its two anchors and
-  keeps it as a column of the pairs block.
+- **A contact matrix handle of a `Genome`.** `genome.measure(genome.loops, genome.hic, name="pixel")` reads, for
+  each loop, the pixel of a contact matrix at the midpoints of its two anchors
+  and keeps it as a column of the pairs block.
 - **`P.bin_size()`** reads the bin size of the matrix the loops were called
   on from the anchors. It is the most common anchor width, or, for anchors of
   1 or 2 bp, the most common gap between anchor centres.
