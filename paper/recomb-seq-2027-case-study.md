@@ -5,28 +5,24 @@ number in prostate cancer**, in LNCaP cells plus a patient cohort.
 
 ## Status of this version
 
-This version is written against the interface as designed in the last discussion, which is being
-built on the branch `measure-spec`. **The expressions have not been run in this spelling.**
+This version is written in the interface built on the branch `measure-spec` (commit `a932b6b`,
+not merged, not pushed). **All 50 questions run as written** on that branch, against synthetic
+stand-in files: every code block of this file was executed. The one block that does not run is the
+algebraic alternative given for B7, which needs a piece that is not built.
 
-- There are 50 questions in six groups. An earlier version of the first 40 (groups A to E) ran on
-  genomeblocks 3.0.0 (`870a54f`) against synthetic stand-in files, and 34 of them are written
-  exactly as they ran.
-- The lines that changed are the reading of the files, the measuring, and questions A1, A8, B5,
-  B7, B8 and D5. They are marked **new spelling** below.
-- The 10 copy number questions (group F) ran on 3.0.0 as written, on synthetic segments. Only the
-  two lines that read the copy number files are in the new spelling.
 - No real data has been downloaded. Thresholds (`> 5`, `log2fc > 1`, `log2 > 0.3`) and the example
   names (`rs42`, `KLK3`, `PTEN`) are placeholders.
+- Questions marked **new spelling** use the measuring interface of this branch. The others use
+  only what 3.0.0 already had.
 
 | Piece of the interface | State |
 |---|---|
-| `gb.Signal.read`, `gb.Contacts.read`, a rule stated on the handle | being built |
-| `genome.hic(resolution=5000)`, a handle with options laid over its rule | being built |
-| `genome.measure(target, handle, name=...)` with the blocks themselves as target | being built |
-| A kept measurement as a name of the genome, `genome.ac`, `genome.contact` | being built |
-| The recipe of every kept measurement in the printout and in `genome.measured` | being built |
-| `Loci.make` → `Loci.read`, and the same for `Pairs`, `Genes`, `Block` | planned, after the build |
-| `gb.Table.read` | not started |
+| Every kind read the same way: `gb.Loci.read`, `gb.Pairs.read`, `gb.Genes.read`, `gb.Variants.read`, `gb.Table.read` | built |
+| `gb.Signal.read`, `gb.Contacts.read`, a rule stated on the handle | built |
+| `genome.hic(resolution=5000)`, a handle with options laid over its rule | built |
+| `genome.measure(target, handle, name=...)` with the blocks themselves as target | built |
+| A kept measurement as a name of the genome, `genome.ac`, `genome.contact` | built |
+| The recipe of every kept measurement in the printout and in `genome.measured` | built |
 | Several weights in one join, multiplied as matrices (question B7) | not started |
 | A handle type of one's own, by subclassing `gb.Signal` or `gb.Contacts` | not started |
 
@@ -61,7 +57,8 @@ built on the branch `measure-spec`. **The expressions have not been run in this 
 ## Step 1. Read the data (new spelling)
 
 Every kind of data is stated with `gb.<Kind>.read(file, options)`. Stating it is optional: a plain
-path is detected from its extension, and the printout says what was detected.
+path is detected from its extension. `gb.Block` is for records of one's own, as the copy number
+segments here: a table that is stood at its positions.
 
 ```python
 import genomeblocks as gb
@@ -76,7 +73,7 @@ genome.add("tfbs",       gb.Loci.read("tfbs.bed", keep=["name"]))        # AR, F
 genome.add("genes",      gb.Genes.read("gencode.gtf"))                   # gene records and their promoters
 genome.add("loops",      gb.Pairs.read("LNCaP_hichip.bedpe"))
 genome.add("snps",       gb.Loci.read("risk_variants.vcf", keep=["id", "P"]), key="id")
-genome.add("calls",      gb.Block.read("cohort.vcf"))                    # one record per allele a patient carries
+genome.add("calls",      gb.Variants.read("cohort.vcf"))                 # one record per allele a patient carries
 genome.add("expression", gb.Table.read("androgen_vs_vehicle.tsv"), key="gene_name")
 genome.add("eqtl",       gb.Table.read("gtex_prostate.tsv"))
 genome.add("patients",   gb.Table.read("clinical.tsv"), key="sample")
@@ -196,6 +193,15 @@ genome.profile(genome.tfbs, genome.h3k27ac(r=2000), bins=100)
 gc.count()
 ```
 
+`count()` works on a join. For each row of the block the join starts from, it counts the distinct
+rows of the block the join ends on. What is counted is therefore decided by the last block of the
+join, and the answer is the starting rows with a new column, `count`.
+
+```python
+(genome.genes @ genome.loops @ genome.cre).count()       # per gene: its looped elements
+(genome.cre @ genome.loops @ genome.genes).count()       # per element: the genes it loops to
+```
+
 **B2. Which promoters have no looped element?**
 
 ```python
@@ -229,14 +235,19 @@ genome.contact.sum().top(20)
 ```
 
 **B7. Which genes receive the most activity by contact from their looped elements?**
-(new spelling; needs several weights in one join, which is not started)
+(new spelling)
+
+```python
+(genome.genes @ genome.cre @ genome.loops @ genome.cre).sum("ac * loops.contact", name="abc").top(20)
+```
+
+The gene is reached through the element at its promoter. Each looped element adds its contact
+times its acetylation, and the sum is taken per gene. The algebraic form, which does not run yet
+because a join takes one weight today, is
 
 ```python
 (genome.genes @ genome.cre @ genome.loops.contact @ genome.ac).sum().top(20)
 ```
-
-The gene is reached through the element at its promoter. Each looped element adds its contact
-times its acetylation, and the sum is taken per gene.
 
 **B8. Which looped pairs of elements have read pairs between them that the 5 kb grid misses?**
 (new spelling)
@@ -280,7 +291,7 @@ induced & (genome.cre & ar) @ genome.loops
 **C5. How many AR-bound elements loop to each gene?**
 
 ```python
-(genome.genes @ genome.loops @ (genome.cre & ar)).count(name="ar_elements")
+(genome.genes @ genome.loops @ (genome.cre & ar)).count()
 ```
 
 ## D. Inherited risk variants
@@ -306,7 +317,7 @@ genome.snps & (genome.cre & genome.genes["KLK3"] @ genome.loops)
 **D4. How many genes does each significant variant reach?**
 
 ```python
-(sig @ genome.cre @ genome.loops @ genome.genes).count(name="genes_reached")
+(sig @ genome.cre @ genome.loops @ genome.genes).count()
 ```
 
 **D5. What are the full routes from significant variants, through strong elements and loops, to
@@ -354,13 +365,13 @@ genome.patients & (genome.calls & ar)
 other factors?** Reproduces Morova 2020; the comparison by factor is a group-by on `name`.
 
 ```python
-(genome.tfbs @ genome.calls).count(name="mutations")
+(genome.tfbs @ genome.calls).count()
 ```
 
 **E4. Which elements are mutated in the most patients?**
 
 ```python
-(genome.cre @ genome.calls @ genome.patients).count(name="patients").top(20)
+(genome.cre @ genome.calls @ genome.patients).count().top(20)
 ```
 
 **E5. What is the mutation burden of every element in every patient?** An element-by-patient
@@ -398,7 +409,7 @@ genome.cre & genome.snps & genome.calls
 **E10. Which genes have mutated looped elements in the most patients?**
 
 ```python
-(genome.genes @ genome.loops @ genome.cre @ genome.calls @ genome.patients).count(name="patients").top(20)
+(genome.genes @ genome.loops @ genome.cre @ genome.calls @ genome.patients).count().top(20)
 ```
 
 **E11. Which deletions fall in a promoter?**
@@ -417,7 +428,7 @@ segments above and below a threshold of the log2 ratio.
 to be checked).
 
 ```python
-(genome.genes @ loss @ genome.patients).count(name="patients").top(20)
+(genome.genes @ loss @ genome.patients).count().top(20)
 ```
 
 **F2. Which patients have a deep deletion of one given gene?**
@@ -449,7 +460,7 @@ of the log2 ratio. An element that crosses a breakpoint adds the values of both 
 **F6. Which elements are gained in the most patients?**
 
 ```python
-(genome.cre @ gain @ genome.patients).count(name="patients").top(20)
+(genome.cre @ gain @ genome.patients).count().top(20)
 ```
 
 **F7. Which patients have both a mutation in an AR binding site and a gain of one given gene?**
@@ -479,27 +490,32 @@ genome.cre & genome.cn.where("value >= 4")
 
 ## What was checked
 
-- **This spelling has not been run.** It will be run on the synthetic stand-in files once the
-  build on `measure-spec` is reviewed, and this section will then be replaced by the result.
-- **The earlier spelling ran.** On 3.0.0, every question executed on the benchmark's synthetic
-  files plus generated stand-ins: a bigWig, a read-pairs file, a 30-sample VCF of 5,999 sites and
-  a patient table.
-- **E5** equalled a brute-force count, and **E6** equalled the sum of dosage over the distinct
-  (gene, call) combinations of the collected routes, so a call is counted once per gene.
-- **Copy number.** F1 to F10 ran on 3.0.0 on synthetic segments (30 patients, 1,095 segments) and
-  a synthetic segment file for the line, with `KLK3` in place of `PTEN` and `AR`. F1, F5 and F10
-  equalled brute-force counts. In the synthetic data 53 of 4,000 elements crossed a breakpoint in
-  some patient, which is where F5 adds two segments.
-- **Not checked for correctness.** The other compositions that are new here (B7, B9, C2–C5,
-  E7–E11, F2–F4, F6–F9) only ran. The ones taken from the benchmark (B1–B4, D2, D3, D5–D7) were
-  checked against other libraries, but under the old `Cell` names.
+- **All 50 were run** on `measure-spec` (`a932b6b`) on the benchmark's synthetic files plus
+  generated stand-ins: a bigWig, a read-pairs file, a 30-sample VCF of 5,999 sites, a patient
+  sheet, 1,041 copy number segments of the 30 patients and a segment file for the line, with
+  `KLK3` in place of `PTEN` and `AR`. The code blocks were taken from this file and executed in
+  order, with only the file names and those gene names replaced. The algebraic alternative of B7
+  raised, as expected.
+- **Equal to an independent count:** A1 (a filter on the returned array), B5 (sums over the joined
+  pairs), B8 (a filter on the pairs), E4, E5, F1 and F5 (brute-force overlap), and E6 (the sum of
+  dosage over the distinct gene and call combinations, so a call is counted once per gene).
+- **Equal to `main`:** the measured values themselves (signal, profile, 5 kb pixel, read-pair
+  counts) are bit-identical to genomeblocks 3.0.0, and the full test suite of the branch passes
+  (2,424 passed, 5 skipped).
+- **Only ran, not checked for correctness:** B7, B9, C2–C5, E7–E11, F2–F4 and F6–F9. F10 equalled
+  a brute-force count on 3.0.0 and was not rechecked. The ones taken from the benchmark (B1–B4,
+  D2, D3, D5–D7) were checked against other libraries, but under the old `Cell` names and before
+  this interface.
+- **Why the last block of a count matters.** In the synthetic data `(genome.cre @ gain).count()`
+  and `(genome.cre @ gain @ genome.patients).count()` differ for 5 elements: the first counts
+  segments, the second patients.
 
 ## Library problems this exposed
 
 1. **Read pairs between promoters and elements fail.** Counting read pairs raises an error when
    two rows of a block overlap, and promoters of divergent genes do. B7 reaches the gene through
    the element at its promoter for this reason. Still open.
-2. **A column measured on the loops block was not visible in joins.** Being fixed in the build:
+2. **A column measured on the loops block was not visible in joins.** Fixed on `measure-spec`:
    `genome.loops.contact` is usable wherever a column of the loops file is.
 
 ## What the Results section could show
@@ -518,9 +534,8 @@ genome.cre & genome.cn.where("value >= 4")
   reproducible by reviewers.
 - **HiChIP.** The public data, or the lab's own LNCaP valid pairs. B8 needs the read pairs either
   way.
-- **Handle classes.** Two kinds (`gb.Signal`, `gb.Contacts`) as written here, or one class per
-  file format.
-- **Variant records.** Keep `gb.Block.read("cohort.vcf")`, or name the class `gb.Records`.
+- **Counting per patient.** Written here as a join that ends on the sample sheet. Say if a form
+  without the sheet is wanted.
 - **Copy number values.** The log2 ratio as written here, or absolute copy number, and which
   thresholds define a gain and a deep deletion.
 - **Which tumours.** Gain of the AR enhancer is reported in castration-resistant tumours (from
