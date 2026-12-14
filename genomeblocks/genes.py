@@ -50,7 +50,7 @@ _DTYPE = {"gene_id": object, "gene_name": object, "gene_type": object, "transcri
 _FORMAT = "genomeblocks.Genes/3"
 # the gene_id version rule: a trailing .N goes, a following _PAR_Y stays, any case
 _VERSION = re.compile(r"\.\d+(_PAR_Y)?$", re.IGNORECASE)
-_NOT_LOCI = "build one with Loci.make / Loci.from_frame"
+_NOT_LOCI = "build one with Loci.read / Loci.from_frame"
 
 
 def tss_base(starts, ends, strands) -> np.ndarray:
@@ -226,7 +226,7 @@ def _assemble(assembly, g, t, f):
 def _from_records(df, assembly):
     """Six tables from a polars frame of GTF records (columns line, chrom, feature,
     start (0-based), end, strand, gene_id, transcript_id, gene_name, gene_type,
-    exon_number), the builder shared by ``make`` and ``from_frame``."""
+    exon_number), the builder shared by ``read`` and ``from_frame``."""
     import polars as pl
     chroms = df["chrom"].unique(maintain_order=True).to_list()
     codes = assembly.encode(chroms).tolist()
@@ -288,7 +288,7 @@ def _tables_ucsc(path, assembly, chr_map, keep_alt_contigs):
     import polars as pl
     layout = ("a UCSC genePred table: [bin] name chrom strand txStart txEnd cdsStart cdsEnd exonCount "
               "exonStarts exonEnds [...] (refGene, ncbiRefSeq, knownGene, genePredExt) or refFlat "
-              "(geneName name chrom strand ...); for GTF / GFF3 use Genes.make()")
+              "(geneName name chrom strand ...); for GTF / GFF3 use Genes.read()")
     try:          # every column as text, quotes not interpreted; only lines starting with '#' are skipped
         raw = pl.read_csv(path, separator="\t", has_header=False, comment_prefix="#", quote_char=None,
                           infer_schema_length=0)
@@ -523,7 +523,7 @@ class Genes(FrameTable):
 
     # ── construction ──────────────────────────────────────────────────────
     @classmethod
-    def make(cls, filename: str, *, gene_name_key: str = "gene_name", gene_type_key: str = "gene_type",
+    def read(cls, filename: str, *, gene_name_key: str = "gene_name", gene_type_key: str = "gene_type",
              assembly: Optional[Assembly] = None, chr_map: Optional[dict] = None,
              cre=None, bw=None, r: int = 1000, kw=None) -> "Genes":
         """Parse a GTF or GFF3 (GENCODE / Ensembl / RefSeq style, ``.gz`` too) with polars.
@@ -538,7 +538,7 @@ class Genes(FrameTable):
         return out
 
     @classmethod
-    def make_ucsc(cls, filename: str, *, assembly: Optional[Assembly] = None,
+    def read_ucsc(cls, filename: str, *, assembly: Optional[Assembly] = None,
                   chr_map: Optional[dict] = None, keep_alt_contigs: bool = False,
                   cre=None, bw=None, r: int = 1000, kw=None) -> "Genes":
         """Parse a UCSC genePred table (refGene, ncbiRefSeq, knownGene, genePredExt;
@@ -1189,7 +1189,7 @@ class Genes(FrameTable):
             meta = json.load(f)
         if meta.get("format") != _FORMAT:
             raise ValueError(f"{path}: format {meta.get('format')!r}, not {_FORMAT!r}; older Genes folders are "
-                             f"not read: rebuild with Genes.make(...) and save it again")
+                             f"not read: rebuild with Genes.read(...) and save it again")
         a = assembly if assembly is not None else Assembly()
         loci = [Loci.load(os.path.join(path, f"{n}.parquet"), assembly=a) for n in ("spans", "tss", "features")]
         recs = []
@@ -1288,7 +1288,7 @@ def _record_table(what: str, t) -> Props:
     missing = [k for k in _NEED[what] if k not in t]
     if missing:
         raise ValueError(f"Genes: the {what} table lacks the column(s) {missing}; "
-                         f"build with Genes.make / make_ucsc / from_frame")
+                         f"build with Genes.read / read_ucsc / from_frame")
     cols = {k: freeze(v, _DTYPE.get(k)) for k, v in t.items()}
     n = len(cols[_NEED[what][0]])
     for k, v in cols.items():

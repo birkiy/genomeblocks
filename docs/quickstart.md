@@ -83,7 +83,7 @@ A dataset that sits on positions is a `Loci`. It keeps every column it came with
 ```python
 import genomeblocks as gb
 
-cre = gb.Loci.make("atac.narrowPeak", keep=["name", "signalValue"])
+cre = gb.Loci.read("atac.narrowPeak", keep=["name", "signalValue"])
 cre
 # -> Loci(n=6, chroms=1, sorted, cols=[name, signalValue])
 
@@ -108,7 +108,7 @@ cre["signalValue"]          # -> array([12., 25., 40., 18.,  6.,  9.])
 A VCF becomes one-base rows, and a bedGraph becomes rows with a float column named `value`.
 
 ```python
-sites = gb.Loci.make("gwas.vcf", keep=["id", "P"])
+sites = gb.Loci.read("gwas.vcf", keep=["id", "P"])
 sites.to_pandas()
 # ->    chrom   start     end strand   id             P
 # -> 0  chr19   11300   11301      .  rs1  3.000000e-12
@@ -116,7 +116,7 @@ sites.to_pandas()
 # -> 2  chr19   60000   60001      .  rs3  1.000000e-20
 # -> 3  chr19  121100  121101      .  rs4  2.000000e-03
 
-cpgs = gb.Loci.make("cpgs.bedGraph", keep=True)
+cpgs = gb.Loci.read("cpgs.bedGraph", keep=True)
 cpgs["value"]               # -> array([0.05, 0.1 , 0.92])
 ```
 
@@ -141,7 +141,7 @@ A gene has no single position. A `Genes` keeps gene records that point by row nu
 ```python
 import pandas as pd
 
-genes = gb.Genes.make("genes.gtf")
+genes = gb.Genes.read("genes.gtf")
 genes
 # -> Genes(3 genes, 3 transcripts, 3 exons)
 
@@ -175,7 +175,7 @@ See the [Genes guide]({{ '/guide/genes/' | relative_url }}).
 A `Pairs` maps two sets of positions onto each other, and loops are one case. It holds each anchor once in one `Loci`. A loop is two row numbers of that table, plus its own columns.
 
 ```python
-loops = gb.Pairs.make("loops.bedpe")
+loops = gb.Pairs.read("loops.bedpe")
 loops
 # -> Pairs(n=4, anchors=6, cis=4, trans=0, cols=[name, score])
 

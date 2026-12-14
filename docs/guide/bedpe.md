@@ -39,13 +39,13 @@ An anchor that several loops share is stored once. Loop *i* joins anchor
 <figure class="gb-fig"><div class="gb-fig-body">
 {% include diagrams/bedpe-reader.svg %}
 </div><figcaption>
-<strong>One BEDPE reader, anchors held once.</strong> <code>Pairs.make</code> reads the file with polars, keeps each distinct anchor interval once in <code>P.anchors</code> and records, per loop, the rows of its two anchors in <code>P.a</code> and <code>P.b</code>; the name and score columns go to <code>P.cols</code>. <code>is_cis</code>, <code>distance</code> and the anchor overlaps are computed once per anchor and indexed by those rows. A <code>Genome</code> join (<code>a @ genome.loops @ b</code>), <code>P.anchors_overlap</code> and <code>P.overlaps</code> take the <code>Pairs</code>. A frame becomes one through <code>Pairs.from_frame</code>.
+<strong>One BEDPE reader, anchors held once.</strong> <code>Pairs.read</code> reads the file with polars, keeps each distinct anchor interval once in <code>P.anchors</code> and records, per loop, the rows of its two anchors in <code>P.a</code> and <code>P.b</code>; the name and score columns go to <code>P.cols</code>. <code>is_cis</code>, <code>distance</code> and the anchor overlaps are computed once per anchor and indexed by those rows. A <code>Genome</code> join (<code>a @ genome.loops @ b</code>), <code>P.anchors_overlap</code> and <code>P.overlaps</code> take the <code>Pairs</code>. A frame becomes one through <code>Pairs.from_frame</code>.
 </figcaption></figure>
 
 ```python
 import genomeblocks as gb
 
-P = gb.Pairs.make("loops.bedpe")
+P = gb.Pairs.read("loops.bedpe")
 P
 # -> Pairs(n=4, anchors=7, cis=3, trans=1, cols=[name, score])
 P.anchors.to_pandas()
@@ -80,10 +80,10 @@ per loop. This module is the one BEDPE reader in `genomeblocks`.
 ## Reading and building
 {: .sec-purple }
 
-### `Pairs.make`
+### `Pairs.read`
 
 ```python
-P = gb.Pairs.make("loops.bedpe", min_score=3.0, max_distance=2e6)
+P = gb.Pairs.read("loops.bedpe", min_score=3.0, max_distance=2e6)
 P
 # -> Pairs(n=2, anchors=4, cis=2, trans=0, cols=[name, score])
 ```
@@ -108,7 +108,7 @@ truncated, with one warning, and `bin_size()` recovers the bin size from the
 spacing of the anchor centres:
 
 ```python
-F = gb.Pairs.make("fithichip_IGV.bedpe")
+F = gb.Pairs.read("fithichip_IGV.bedpe")
 # -> UserWarning: fithichip_IGV.bedpe: 1 BEDPE row(s) have non-integer coordinates; truncated to integers
 F.meta, F.bin_size()
 # -> ({'truncated': 1}, 10000)
@@ -127,12 +127,12 @@ df = pd.DataFrame({"chrom1": ["chr1"], "start1": [100], "end1": [200],
 F = gb.Pairs.from_frame(df)
 F, F.columns
 # -> (Pairs(n=1, anchors=2, cis=1, trans=0, cols=[fdr]), ['chrom1', 'start1', 'end1', 'chrom2', 'start2', 'end2', 'strand1', 'strand2', 'fdr'])
-gb.Loci.make("loops.bedpe")
-# -> ValueError: this is a BEDPE file: use Pairs.make()
+gb.Loci.read("loops.bedpe")
+# -> ValueError: this is a BEDPE file: use Pairs.read()
 ```
 
 `Pairs.load` reads the Parquet file `P.save` writes. There is one constructor
-per input kind: `Pairs.make` for a BEDPE path, `Pairs.from_frame` for a frame,
+per input kind: `Pairs.read` for a BEDPE path, `Pairs.from_frame` for a frame,
 `Pairs.load` for Parquet. A [`Genome`]({{ '/guide/genome/' | relative_url }})
 takes the `Pairs`, not a path. Read the file first.
 
@@ -142,7 +142,7 @@ takes the `Pairs`, not a path. Read the file first.
 {: .sec-purple }
 
 ```python
-P = gb.Pairs.make("loops.bedpe")
+P = gb.Pairs.read("loops.bedpe")
 P[0]                                   # the two anchors of loop 0, as rows of P.anchors
 # -> (Locus[0](chr1:900-1100(+)), Locus[3](chr1:4900-5100(-)))
 P["score"], P["name"]                  # a column
@@ -241,7 +241,7 @@ once on the distinct anchors. Combine the masks for bedtools `pairtobed`:
 string or a `Locus`.
 
 ```python
-cre  = gb.Loci.make("peaks.bed")
+cre  = gb.Loci.read("peaks.bed")
 prom = gb.Loci.from_records([("chr1", 800, 1200)])
 in_a, in_b = P.anchors_overlap(prom)
 P[in_a | in_b]                         # either anchor
@@ -257,7 +257,7 @@ P.anchors_overlap(gb.Loci.from_records([("chr1", 1200, 1300)]), r=200)     # anc
 Combine the masks when the two anchors must satisfy different conditions:
 
 ```python
-genes = gb.Genes.make("genes.gtf")
+genes = gb.Genes.read("genes.gtf")
 promoters = genes.promoters(1000)              # gene starts ± 1 kb
 enhancers = cre - promoters                    # CREs that touch no promoter window
 
@@ -302,11 +302,11 @@ their number in `n` and the distance `d` between the midpoints of the two
 rows. Filter the loops before you add the block.
 
 ```python
-genes = gb.Genes.make("genes.gtf")
+genes = gb.Genes.read("genes.gtf")
 genome = gb.Genome("demo")
 genome.add("cre", "peaks.bed", keep=["name"])
 genome.add("genes", genes)                                  # gene records, and their promoters
-genome.add("loops", gb.Pairs.make("loops.bedpe").filter(min_score=2))
+genome.add("loops", gb.Pairs.read("loops.bedpe").filter(min_score=2))
 (genome.cre @ genome.loops @ genome.genes).collect("promoters", "genes", cre="name")
 # ->    cre cre.name  loops.score  loops.n  loops.d  promoters  genes genes.gene_name
 # -> 0    1       p2          3.0        1   8999.0          1      1          GENE_B
@@ -332,9 +332,9 @@ for anchors that are bins or single bases.
 ```python
 import genomeblocks as gb
 
-genes = gb.Genes.make("genes.gtf")
-cre   = gb.Loci.make("peaks.bed")
-loops = gb.Pairs.make("loops.bedpe", min_score=1)
+genes = gb.Genes.read("genes.gtf")
+cre   = gb.Loci.read("peaks.bed")
+loops = gb.Pairs.read("loops.bedpe", min_score=1)
 
 promoters = genes.promoters(1000)
 enhancers = cre - promoters

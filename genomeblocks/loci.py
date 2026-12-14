@@ -32,7 +32,7 @@ from .locus import Locus
 STRANDS = freeze(np.array([".", "+", "-"], dtype=object))
 _SCODE = {".": 0, "+": 1, "-": 2}
 _CORE_NAMES = ("chrom", "start", "end", "strand")
-_BUILD = "Loci.make / Loci.from_frame / Loci.from_records"
+_BUILD = "Loci.read / Loci.from_frame / Loci.from_records"
 _MODES = ("any", "center", "fraction")
 
 
@@ -87,7 +87,7 @@ def _locked(name: str, doc: str):
 class Loci(TableMixin):
     """Genomic intervals as columns sharing one :class:`~genomeblocks.Assembly`.
 
-    Build one with :meth:`make` (BED-like files), :meth:`from_frame` (pandas, polars, pyarrow,
+    Build one with :meth:`read` (BED-like files), :meth:`from_frame` (pandas, polars, pyarrow,
     bioframe, PyRanges, dicts of columns), :meth:`from_records` or the constructor. It behaves like
     a table: ``len``, ``shape``, ``columns``, ``head()``, ``describe()``, ``L['start']``, and it
     hands itself to pandas / polars / Arrow / seaborn / plotly / altair through the standard
@@ -185,7 +185,7 @@ class Loci(TableMixin):
 
     # ── construction ──────────────────────────────────────────────────────
     @classmethod
-    def make(cls, filename: str, *, assembly: Optional[Assembly] = None, sort: bool = True, keep=False,
+    def read(cls, filename: str, *, assembly: Optional[Assembly] = None, sort: bool = True, keep=False,
              on_duplicate: str = "raise") -> "Loci":
         """Read a BED / narrowPeak / broadPeak, bedGraph or VCF file (``.gz`` too).
 
@@ -215,9 +215,9 @@ class Loci(TableMixin):
         keep, new = keep_names(keep, f"{filename}: ", _CORE_NAMES)
         low = str(filename).lower().removesuffix(".gz").removesuffix(".bgz")
         if low.endswith((".gtf", ".gff", ".gff3")):
-            raise ValueError("this is a gene annotation: use Genes.make()")
+            raise ValueError("this is a gene annotation: use Genes.read()")
         if low.endswith(".bedpe"):
-            raise ValueError("this is a BEDPE file: use Pairs.make()")
+            raise ValueError("this is a BEDPE file: use Pairs.read()")
         if low.endswith(".vcf"):
             return cls._make_vcf(filename, assembly, sort, new or keep, on_duplicate)
         bedgraph = low.endswith((".bedgraph", ".bdg"))
@@ -264,7 +264,7 @@ class Loci(TableMixin):
             L = cls(_encode(a, chrom, stacklevel=5), pos - 1, pos, assembly=a, cols=cols, filename=str(filename),
                     on_duplicate=on_duplicate)
         except ValueError as e:
-            more = ". Block.make reads every record, those at one position too" if "earlier interval" in str(e) else ""
+            more = ". Block.read reads every record, those at one position too" if "earlier interval" in str(e) else ""
             raise ValueError(f"{filename}: {e}{more}") from None
         return L.sort() if sort else L
 

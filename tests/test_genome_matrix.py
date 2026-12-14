@@ -199,11 +199,11 @@ def test_a_loop_given_in_both_orders_is_one_loop(tmp_path):
     path = tmp_path / "both.bedpe"
     path.write_text("chr1\t100\t200\tchr1\t5000\t5100\tl1\t3\nchr1\t5000\t5100\tchr1\t100\t200\tl1r\t5\n")
     with pytest.raises(ValueError, match="1 loop\\(s\\) repeat an earlier loop; the first is row 1"):
-        gb.Pairs.make(str(path))
+        gb.Pairs.read(str(path))
     c = gb.Genome("both")
     c.add("a", gb.Loci.from_frame(frame([("chr1", 150, 160)])))
     c.add("b", gb.Loci.from_frame(frame([("chr1", 5050, 5060)])))
-    c.add("loops", gb.Pairs.make(str(path), on_duplicate="first"))
+    c.add("loops", gb.Pairs.read(str(path), on_duplicate="first"))
     assert np.array_equal((c.a @ c.loops.score @ c.b).matrix().toarray(), [[3.0]])     # the first row, not 3 + 5
     assert c.edges("a", "b", "loops")["n"].tolist() == [1]
 

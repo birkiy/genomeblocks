@@ -19,11 +19,11 @@ def test_make_and_columns(pairs):
 def test_header_lines(tmp_path):
     p = tmp_path / "h.bedpe"
     p.write_text("#c1\ts1\te1\tc2\ts2\te2\nchr1\t100\t200\tchr1\t1000\t1100\nchr1\t300\t400\tchr2\t500\t600\n")
-    P = Pairs.make(str(p))
+    P = Pairs.read(str(p))
     assert len(P) == 2 and P.cols == {}
     with pytest.raises(ValueError, match="at least 6"):
         (tmp_path / "x.bedpe").write_text("chr1\t1\t2\n")
-        Pairs.make(str(tmp_path / "x.bedpe"))
+        Pairs.read(str(tmp_path / "x.bedpe"))
 
 
 def test_from_frame_round_trips_and_validation(pairs, tmp_path):
@@ -32,7 +32,7 @@ def test_from_frame_round_trips_and_validation(pairs, tmp_path):
         back = Pairs.from_frame(df)
         assert back.to_pandas().equals(want) and back.cols["score"].tolist() == [5, 3, 1, 2]
     out = pairs.to_bedpe(str(tmp_path / "o.bedpe"))
-    assert Pairs.make(out).to_pandas().equals(want)
+    assert Pairs.read(out).to_pandas().equals(want)
     pairs.save(str(tmp_path / "p.parquet"))
     back = Pairs.load(str(tmp_path / "p.parquet"))
     assert back.to_pandas().equals(want) and back.anchors.uid.tolist() == pairs.anchors.uid.tolist()

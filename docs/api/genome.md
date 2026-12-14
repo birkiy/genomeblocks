@@ -79,10 +79,10 @@ The relation between the records and their positions is named `position`. `TypeE
 
 An object whose class has a `__genomeblock__()` method is added as what the method returns, a `gb.Block`, a `Loci`, a `Pairs` or a table. `Genes.__genomeblock__()` returns the gene records standing at one promoter each.
 
-#### `gb.Block.make(source, *, samples=None, keep=False, fields=None, within=None, genotypes="alt")`
+#### `gb.Block.read(source, *, samples=None, keep=False, fields=None, within=None, genotypes="alt")`
 {: #gbblockmakesource--samplesnone-keepfalse-fieldsnone-withinnone }
 
-The alleles of a VCF (`.vcf`, `.vcf.gz`, `.vcf.bgz`) as a `gb.Block` of records, `Block(records, at=("chrom", "start", "end"), key="sample")`. There is one record per alternate allele that a sample carries. `Loci.make` reads the sites of a VCF, one row per line at POS, and `Block.make` reads the alleles. Another file raises `ValueError` and names the reader that takes it.
+The alleles of a VCF (`.vcf`, `.vcf.gz`, `.vcf.bgz`) as a `gb.Block` of records, `Block(records, at=("chrom", "start", "end"), key="sample")`. There is one record per alternate allele that a sample carries. `Loci.read` reads the sites of a VCF, one row per line at POS, and `Block.read` reads the alleles. Another file raises `ValueError` and names the reader that takes it.
 
 `source` is one path, whose sample columns name the records, or a mapping `{sample: path}` of one file per sample, read in its order. Each file of a mapping gives at most one sample column after `samples=`, or none. A file without sample columns (sites only) gives every alternate allele of every line to the sample of its key, and one path without sample columns raises. The files of one mapping all have sample columns or all have none.
 
@@ -116,11 +116,11 @@ Nothing is left-aligned against a reference sequence and no `mnv` is split, whic
 | Argument | Meaning |
 |---|---|
 | `samples` | the sample columns to read, as a name or a list. All by default. A name that the file lacks raises `ValueError` listing the samples it has |
-| `keep` | INFO keys and `id`, `qual`, `filter`, as for `Loci.make`. `True` keeps them all and a mapping renames them |
+| `keep` | INFO keys and `id`, `qual`, `filter`, as for `Loci.read`. `True` keeps them all and a mapping renames them |
 | `fields` | FORMAT keys, as a name, a list or a mapping that renames them, typed by the `##FORMAT` header. `True` keeps every key the header declares |
 | `within` | a `Loci`. Only the records that overlap one of its rows are kept, and the others are dropped as the file is read. Chromosome names in another style than its raise |
 
-A key with one value per alternate allele (`Number=A`) gives the value of the record's allele, and a key with one value per allele (`Number=R`) gives `<name>_ref` and `<name>_alt`, so `fields="AD"` gives `AD_ref` and `AD_alt`. Other keys are typed as `Loci.make` types INFO keys. `ValueError` is raised for a line whose FORMAT does not start with GT, for a file of a mapping with several sample columns, for a mapping that mixes files with and without sample columns, and for two columns of one name. [`read_vcf_records`]({{ '/api/backends/' | relative_url }}#read_vcf_records) does the reading.
+A key with one value per alternate allele (`Number=A`) gives the value of the record's allele, and a key with one value per allele (`Number=R`) gives `<name>_ref` and `<name>_alt`, so `fields="AD"` gives `AD_ref` and `AD_alt`. Other keys are typed as `Loci.read` types INFO keys. `ValueError` is raised for a line whose FORMAT does not start with GT, for a file of a mapping with several sample columns, for a mapping that mixes files with and without sample columns, and for two columns of one name. [`read_vcf_records`]({{ '/api/backends/' | relative_url }}#read_vcf_records) does the reading.
 
 #### `genome.add`
 
@@ -131,7 +131,7 @@ genome.add(name, data, *, key=None, promoters=1000, **read)
 | Argument | Meaning |
 |---|---|
 | `name` | The block name. A name the genome already has raises `ValueError`, since a block is added once. |
-| `data` | A `Loci`, a `Pairs`, a table of columns, a `Genes`, or a handle: a bigWig, `.cool`, `.mcool`, `.pairs` or `.allValidPairs` path, or a `gb.Signal` / `gb.Contacts`. Another path is read first by its extension. `.gtf`, `.gff` and `.gff3` go to `Genes.make`, `.bedpe` to `Pairs.make`, `.tsv`, `.txt` and `.csv` to `pandas.read_csv`, and anything else to `Loci.make`. A `.gz` suffix is looked through. |
+| `data` | A `Loci`, a `Pairs`, a table of columns, a `Genes`, or a handle: a bigWig, `.cool`, `.mcool`, `.pairs` or `.allValidPairs` path, or a `gb.Signal` / `gb.Contacts`. Another path is read first by its extension. `.gtf`, `.gff` and `.gff3` go to `Genes.read`, `.bedpe` to `Pairs.read`, `.tsv`, `.txt` and `.csv` to `pandas.read_csv`, and anything else to `Loci.read`. A `.gz` suffix is looked through. |
 | `key` | The column that `genome[name][value]` looks values up in, and the column other tables meet this one by. A name that is not a column raises `ValueError`. |
 | `promoters` | For a `Genes` only. The window of each gene's promoter, as a number of bases on each side of the start or `(upstream, downstream)`. `None` adds the gene records alone. |
 | `read` | Options of the reader, as in `genome.add("cre", "atac.narrowPeak", keep=["signalValue"])`. With data that is not a path they raise `TypeError`. |

@@ -36,10 +36,10 @@ Which GWAS variants sit in a regulatory element that loops to the promoter of KL
 import genomeblocks as gb
 
 # each dataset becomes a block
-cre   = gb.Loci.make("atac.narrowPeak", keep=["name"])     # positions, with a name each
-genes = gb.Genes.make("genes.gtf")                         # a gene model
-sites = gb.Loci.make("gwas.vcf", keep=["id", "P"])         # positions again, one base each
-loops = gb.Pairs.make("loops.bedpe")                       # two positions per loop
+cre   = gb.Loci.read("atac.narrowPeak", keep=["name"])     # positions, with a name each
+genes = gb.Genes.read("genes.gtf")                         # a gene model
+sites = gb.Loci.read("gwas.vcf", keep=["id", "P"])         # positions again, one base each
+loops = gb.Pairs.read("loops.bedpe")                       # two positions per loop
 
 # blocks go into one genome
 genome = gb.Genome("LNCaP", assembly="hg38")
@@ -162,9 +162,9 @@ The answer of `&`, `-`, `|` and `^` is always rows of the block on the left. Eac
 
 | In | Out |
 |---|---|
-| `Loci.make` reads BED, narrowPeak, broadPeak, bedGraph and VCF, gzip too | `to_bed(path)`, `save(path)` as parquet |
-| `Pairs.make` reads BEDPE | `to_bedpe(path)`, `save(path)` |
-| `Genes.make` reads GTF and GFF3, `Genes.make_ucsc` reads genePred tables | `to_gtf(path)`, `to_bed12(path)`, `save(path)` |
+| `Loci.read` reads BED, narrowPeak, broadPeak, bedGraph and VCF, gzip too | `to_bed(path)`, `save(path)` as parquet |
+| `Pairs.read` reads BEDPE | `to_bedpe(path)`, `save(path)` |
+| `Genes.read` reads GTF and GFF3, `Genes.read_ucsc` reads genePred tables | `to_gtf(path)`, `to_bed12(path)`, `save(path)` |
 | `Loci.from_frame` and `Pairs.from_frame` take pandas, polars and Arrow tables. `Loci` also reads bioframe, PyRanges, pybedtools and AnnData objects | `to_pandas()`, `to_polars()`, `to_arrow()` |
 | a bigWig path added as a handle | a column of a loci block, through `genome.measure` |
 | a `.cool` or `.mcool` path added as a handle | a column of the pairs of rows that a pairs block joins, or of the pairs block, through `genome.measure` |

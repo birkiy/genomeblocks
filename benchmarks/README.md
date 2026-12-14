@@ -47,7 +47,7 @@ imported.
 | `bench_import.py` | import cost of each public name |
 | `bench_intervals.py` | the interval kernels on raw columns: the pair-listing cases (with ruranges as a check when it can be imported), single windows, layers, the real tables of `GB_BENCH_REAL`, and the measurements behind two implementation choices |
 | `bench_loci_api.py` | the interval methods of `Loci` through the public API: construction, `sort`, `merge`, `take`, `slop`, `uid`; `overlap_pairs` / `overlap_any` / `count_overlaps` / `nearest` on the real tables, first and later calls, one or two Genomes; `overlap_rows` for single regions |
-| `bench_genes_api.py` | `Genes.make` on `GB_BENCH_GTF`, `promoters`, the annotation index, `labels`, `annotations` and `nearest` for 1M peaks |
+| `bench_genes_api.py` | `Genes.read` on `GB_BENCH_GTF`, `promoters`, the annotation index, `labels`, `annotations` and `nearest` for 1M peaks |
 | `bench_bigwig_handle.py` | `PyBigToolsHandle.stats_array`: the native pybigtools path against the per-base path, and how far the raw native call is from the bin rule (`results/bigwig_handle.json`, not on the page) |
 | `bench_signal.py` | `genome.measure` on a bigWig handle, on the rows of a table and on 5 kb genome tiles: row by row as in 3.0.0, the 2.x reader with 1 to 16 processes, and `measure(workers=)`, each checked bit for bit against row by row (`results/signal.json`, not on the page) |
 | `build_site.py` | writes `docs/benchmarks/index.md` |

@@ -70,7 +70,7 @@ def fx(r: float) -> str:
 
 def _current(r) -> bool:
     """False for a row that times a genomeblocks engine or call that is gone. Results files of 2.0
-    still hold such rows: the cgranges / ncls engines, the parser choices of Genes.make, the
+    still hold such rows: the cgranges / ncls engines, the parser choices of Genes.read, the
     annotation engines and Genes.nearest_genes."""
     e, s = str(r.get("engine") or ""), str(r.get("step") or "")
     if e.startswith("genomeblocks") and any(k in e for k in ("cgranges", "ncls")):
@@ -229,10 +229,10 @@ def sec_loci(md, tl):
     sizes = sorted({r["n"] for r in rows if r["op"] == "intersect"})
     engines = []
     for r in rows:
-        if r["op"] in ("intersect", "merge", "make") and r["engine"] not in engines:
+        if r["op"] in ("intersect", "merge", "read") and r["engine"] not in engines:
             engines.append(r["engine"])
     trows = []
-    for op in ("intersect", "merge", "make"):
+    for op in ("intersect", "merge", "read"):
         for e in engines:
             vals = {r["n"]: r["seconds"] for r in rows if r["op"] == op and r["engine"] == e}
             if vals:
@@ -316,7 +316,7 @@ def _v3_rows():
     if d:
         m = d.get("meta", {})
         for r in d["rows"]:
-            if r["step"] == "Genes.make":
+            if r["step"] == "Genes.read":
                 data = (f"{m.get('annotation', 'GTF')}: {r['genes']:,} genes, {r['transcripts']:,} transcripts, "
                         f"{r['links']:,} feature records")
             else:

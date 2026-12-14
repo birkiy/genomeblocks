@@ -37,7 +37,7 @@
  },
  "rows": [
   {
-   "step": "Genes.make (GTF parse)",
+   "step": "Genes.read (GTF parse)",
    "n": 876947,
    "seconds": 0.6085397161077708,
    "runs": [
@@ -48,7 +48,7 @@
    "rate": 1441067.816590454
   },
   {
-   "step": "Genes.make (polars parser)",
+   "step": "Genes.read (polars parser)",
    "n": 876947,
    "seconds": 0.5982959079556167,
    "runs": [
@@ -59,7 +59,7 @@
    "rate": 1465741.263376741
   },
   {
-   "step": "Genes.make (pandas parser)",
+   "step": "Genes.read (pandas parser)",
    "n": 876947,
    "seconds": 9.3348889418412,
    "runs": [

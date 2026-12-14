@@ -43,7 +43,7 @@ def read_loci(path: str):
         import pandas as pd
         d = pd.read_parquet(path, columns=["chrom", "start", "end"])
         return gb.Loci.from_frame(d.astype({"chrom": str}), on_duplicate="first")
-    return gb.Loci.make(path, on_duplicate="first")
+    return gb.Loci.read(path, on_duplicate="first")
 
 
 def per_row(path, L):

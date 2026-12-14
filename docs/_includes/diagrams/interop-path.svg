@@ -47,7 +47,7 @@
 <text class="s" x="863" y="88" text-anchor="middle">numpy columns</text>
 <text class="s" x="863" y="104" text-anchor="middle">one Assembly</text>
 <text class="s" x="863" y="120" text-anchor="middle">input row order</text>
-<text class="s" x="20" y="160">a function handed a frame raises TypeError naming Loci.make · Loci.from_frame · Loci.from_records</text>
+<text class="s" x="20" y="160">a function handed a frame raises TypeError naming Loci.read · Loci.from_frame · Loci.from_records</text>
 <text class="cap" x="20" y="192">OUT</text>
 <rect class="bx green" x="20" y="206" width="110" height="90" rx="8"></rect>
 <text class="t" x="75" y="244" text-anchor="middle">Loci</text>

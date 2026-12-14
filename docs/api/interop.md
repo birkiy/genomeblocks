@@ -28,8 +28,8 @@ from genomeblocks import interop
 
 | Library / format | In | Out |
 |---|---|---|
-| BED / narrowPeak / broadPeak | `Loci.make(path)` | `L.to_bed(path)` |
-| bedGraph, VCF | `Loci.make(path)` | — |
+| BED / narrowPeak / broadPeak | `Loci.read(path)` | `L.to_bed(path)` |
+| bedGraph, VCF | `Loci.read(path)` | — |
 | parquet | `Loci.load(path)` | `L.save(path)` |
 | pandas, polars, pyarrow, bioframe, narwhals frames | `Loci.from_frame(df)` | `L.to_pandas()`, `L.to_polars()`, `L.to_arrow()`, the Arrow / interchange protocols |
 | pyranges | `Loci.from_pyranges(gr)` | `pr.PyRanges(df)` on a pandas frame with pyranges' column names |
@@ -84,7 +84,7 @@ from here on everything is a narwhals frame. A dict with a scalar value raises
 `TypeError`, and a dict of columns of different lengths raises `ValueError`.
 
 ```python
-cre = gb.Loci.make("peaks.bed", keep=True)
+cre = gb.Loci.read("peaks.bed", keep=True)
 df = cre.to_pandas()
 import polars as pl
 f = interop.frame(df)

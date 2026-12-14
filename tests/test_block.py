@@ -205,13 +205,13 @@ def test_make_reads_the_genotypes_with_no_called_allele_as_a_block_of_their_own(
     p = _vcf(tmp_path / "c.vcf", ["P1", "P2", "P3"], [
         ("chr1", "100", ".", "AC", "A", ".", "PASS", ".", "GT", "./.", "0/1", "0/0"),
         ("chr1", "200", ".", "G", "T", ".", "PASS", ".", "GT", "0/0", ".", "./1")])
-    uncalled = gb.Block.make(p, genotypes="missing")
+    uncalled = gb.Block.read(p, genotypes="missing")
     assert uncalled.key == "sample" and uncalled.at == ("chrom", "start", "end")
     assert list(uncalled.data) == ["sample", "chrom", "start", "end", "pos", "ref"]
     assert pd.DataFrame(uncalled.data)[["sample", "start", "end"]].values.tolist() == [["P1", 99, 101], ["P2", 199, 200]]
     g = gb.Genome("c")
     g.add("cre", gb.Loci.from_frame(frame([("chr1", 90, 150), ("chr1", 190, 250)])))
-    g.add("calls", gb.Block.make(p))
+    g.add("calls", gb.Block.read(p))
     g.add("uncalled", uncalled)
     g.add("patients", {"sample": vcf_samples(p)}, key="sample")
     first = g.cre.where("start == 90")
@@ -225,10 +225,10 @@ def test_make_reads_the_missing_genotypes_of_a_mapping_of_files(tmp_path):
     p1 = _vcf(tmp_path / "p1.vcf", ["NORMAL", "TUMOR"], [("chr1", "100", ".", "A", "G", ".", "PASS", ".", "GT", "0/0", "./.")])
     p2 = _vcf(tmp_path / "p2.vcf", ["NORMAL", "TUMOR"], [("chr1", "100", ".", "A", "G", ".", "PASS", ".", "GT", "./.", "0/1")])
     files = {"P1": p1, "P2": p2}
-    assert gb.Block.make(files, samples="TUMOR", genotypes="missing").data["sample"].tolist() == ["P1"]
-    assert gb.Block.make(files, samples="TUMOR").data["sample"].tolist() == ["P2"]
+    assert gb.Block.read(files, samples="TUMOR", genotypes="missing").data["sample"].tolist() == ["P1"]
+    assert gb.Block.read(files, samples="TUMOR").data["sample"].tolist() == ["P2"]
     with pytest.raises(ValueError, match="genotypes="):
-        gb.Block.make(p1, genotypes="x")
+        gb.Block.read(p1, genotypes="x")
 
 
 # ── two blocks of records meet where they stand ────────────────────────────

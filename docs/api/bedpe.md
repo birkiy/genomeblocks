@@ -49,7 +49,7 @@ when `a` and `b` differ in length or when a loop `(a[i], b[i])` occurs twice,
 and `IndexError` for a row outside `anchors`. Loops are ordered pairs: a loop
 from `x` to `y` and a loop from `y` to `x` are two loops, and the two anchors
 of a loop are never swapped. Per-loop coordinates come in through
-[`Pairs.make`](#construction) (a BEDPE file) or `Pairs.from_frame` (a frame),
+[`Pairs.read`](#construction) (a BEDPE file) or `Pairs.from_frame` (a frame),
 which build `anchors` for you.
 
 | Attribute | Type | Meaning |
@@ -57,7 +57,7 @@ which build `anchors` for you.
 | `P.anchors` | `Loci` | The distinct anchor intervals `(chrom, start, end, strand)`, in genome order. An anchor shared by several loops is one row. Two anchors with the same coordinates and different strands are two rows. |
 | `P.a`, `P.b` | read-only `int64` arrays | Row in `P.anchors` of each loop's first / second anchor. |
 | `P.cols` | `Props` of read-only arrays | Loop columns: `name`, `score`, `col11`, ... Add or replace a column with `P.cols[name] = arr`; writing into an array raises. A `Pairs` that is a block of a `Genome` adds a column and refuses to replace one (`ValueError`). Replace it with `genome.column(block, name, values, overwrite=True)`. |
-| `P.filename`, `P.meta` | `str` or `None`, `dict` | The source path from `make`; read notes (`meta["truncated"]`). |
+| `P.filename`, `P.meta` | `str` or `None`, `dict` | The source path from `read`; read notes (`meta["truncated"]`). |
 
 `anchors`, `a` and `b` cannot be reassigned and the arrays are read-only, so
 no loop can be pointed at another anchor after construction. Like every table
@@ -67,7 +67,7 @@ dataframe-interchange / narwhals protocols; they all describe one BEDPE row
 per loop.
 
 ```python
-P = Pairs.make("loops.bedpe")
+P = Pairs.read("loops.bedpe")
 P
 # -> Pairs(n=4, anchors=7, cis=3, trans=1, cols=[name, score])
 P.anchors
@@ -89,16 +89,16 @@ anchor of loop 3; it is stored once.
 
 | Method | Signature | One line |
 |---|---|---|
-| `Pairs.make` | `make(filename, *, assembly=None, min_score=None, max_distance=None, on_duplicate="raise", verbose=True)` | Read a BEDPE (`.gz` too): the six anchor columns, then `name`, `score`, `strand1`, `strand2` when present; further columns are kept as `col11`, `col12`, ... (strings). |
+| `Pairs.read` | `read(filename, *, assembly=None, min_score=None, max_distance=None, on_duplicate="raise", verbose=True)` | Read a BEDPE (`.gz` too): the six anchor columns, then `name`, `score`, `strand1`, `strand2` when present; further columns are kept as `col11`, `col12`, ... (strings). |
 | `Pairs.from_frame` | `from_frame(df, *, assembly=None, on_duplicate="raise")` | From a pandas / polars / pyarrow frame with BEDPE columns (`chrom1 ... end2` by name, case-insensitive, else the first six); `strand1` / `strand2` are read by name and every other column is kept, in frame order. |
 | `Pairs.load` | `load(path, *, assembly=None, on_duplicate="raise")` | Read back a Parquet file written by `save`. |
 
-`make`, `from_frame` and `load` build `anchors` from the loops they keep, so
+`read`, `from_frame` and `load` build `anchors` from the loops they keep, so
 `anchors` holds exactly the intervals those loops use. `assembly` is a
 [`Assembly`]({{ '/api/loci/' | relative_url }}) to share with other tables; by
 default each call makes a new one.
 
-`Pairs.make` skips leading blank lines, `track` and `browser` lines, `#`
+`Pairs.read` skips leading blank lines, `track` and `browser` lines, `#`
 comments and a column-name header line; an empty file gives an empty `Pairs`.
 It reads FitHiChIP's IGV BEDPE as it is: a non-integer coordinate (FitHiChIP
 writes `.5` on a chromosome's odd last bin) is truncated to an integer, one
@@ -115,7 +115,7 @@ raises `ValueError` with the number of repeated rows, the first repeat and the
 fix; `"first"` keeps the first row of each loop.
 
 ```python
-Pairs.make("loops.bedpe", min_score=2, max_distance=5000)
+Pairs.read("loops.bedpe", min_score=2, max_distance=5000)
 # -> Pairs(n=2, anchors=4, cis=2, trans=0, cols=[name, score])
 Pairs.from_frame(P.to_pandas()).anchors.equals(P.anchors)
 # -> True
@@ -125,9 +125,9 @@ Pairs.from_frame(pd.DataFrame({"c1": ["chr1"], "s1": [1], "e1": [5], "c2": ["chr
 P.save("loops.parquet")
 Pairs.load("loops.parquet")
 # -> Pairs(n=4, anchors=7, cis=3, trans=1, cols=[name, score])
-Pairs.make("x.bedpe")                           # a three-column file
+Pairs.read("x.bedpe")                           # a three-column file
 # -> ValueError: x.bedpe: a BEDPE needs at least 6 columns (chrom1 start1 end1 chrom2 start2 end2), found 3 on line 1
-Pairs.make("fithichip_IGV.bedpe", assembly=gb.Assembly()).meta
+Pairs.read("fithichip_IGV.bedpe", assembly=gb.Assembly()).meta
 # -> UserWarning: fithichip_IGV.bedpe: 1 BEDPE row(s) have non-integer coordinates; truncated to integers
 #    {'truncated': 1}
 dup = pd.concat([P.to_pandas(), P.to_pandas().head(1)])
@@ -202,7 +202,7 @@ P.a[0] = 1
 | `overlaps` | `overlaps(region) -> Pairs` | The loops with either anchor in one region (a string or a `Locus`), trans loops included. |
 
 `anchors_overlap` takes a `Loci`; another type raises `TypeError` naming
-`Loci.make` and `Loci.from_frame`. It runs the overlap once on the distinct
+`Loci.read` and `Loci.from_frame`. It runs the overlap once on the distinct
 anchors and indexes the result by `a` and `b`. Combine its masks for
 bedtools `pairtobed`: `P[m1 | m2]` keeps the loops with either anchor in
 `loci`, `P[m1 & m2]` those with both. Both calls run the naming check: a
@@ -221,7 +221,7 @@ P.anchors_overlap(prom)
 # -> (array([ True, False,  True, False]), array([False, False, False, False]))
 P.anchors_overlap(gb.Loci.from_records([("chr1", 1200, 1300)]), r=200)
 # -> (array([ True, False,  True, False]), array([False, False, False, False]))
-cre = gb.Loci.make("peaks.bed")
+cre = gb.Loci.read("peaks.bed")
 m1, m2 = P.anchors_overlap(cre)
 P[m1 & m2], P[m1 | m2]
 # -> (Pairs(n=4, anchors=7, cis=3, trans=1, cols=[name, score]), Pairs(n=4, anchors=7, cis=3, trans=1, cols=[name, score]))
@@ -230,7 +230,7 @@ P.overlaps("chr2:0-1,000")
 P.overlaps(gb.Locus("chr1", 4000, 6000))
 # -> Pairs(n=1, anchors=7, cis=1, trans=0, cols=[name, score])
 P.anchors_overlap(P.to_pandas())
-# -> TypeError: anchors_overlap takes a Loci, not DataFrame; build one with Loci.make(path) or Loci.from_frame(df)
+# -> TypeError: anchors_overlap takes a Loci, not DataFrame; build one with Loci.read(path) or Loci.from_frame(df)
 P.overlaps(("chr1", 0, 1000))
 # -> TypeError: overlaps takes one region, a string 'chr1:1,000-2,000' or a Locus, not tuple; for a Loci use anchors_overlap
 ```

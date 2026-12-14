@@ -44,11 +44,11 @@ Read the files, then give each dataset a name with `genome.add`.
 import pandas as pd
 import genomeblocks as gb
 
-cre   = gb.Loci.make("atac.narrowPeak", keep=["name", "signalValue"])
-genes = gb.Genes.make("genes.gtf")
-sites = gb.Loci.make("gwas.vcf", keep=["id", "P"])
-cpgs  = gb.Loci.make("cpgs.bedGraph", keep=True)
-loops = gb.Pairs.make("loops.bedpe")
+cre   = gb.Loci.read("atac.narrowPeak", keep=["name", "signalValue"])
+genes = gb.Genes.read("genes.gtf")
+sites = gb.Loci.read("gwas.vcf", keep=["id", "P"])
+cpgs  = gb.Loci.read("cpgs.bedGraph", keep=True)
+loops = gb.Pairs.read("loops.bedpe")
 
 genome = gb.Genome("LNCaP", assembly="hg38")
 genome.add("cre", cre)
@@ -80,7 +80,7 @@ A few rules keep a genome consistent.
 
 - A block is added once. Questions rest on its rows, so adding an existing name raises `ValueError`.
 - `key` names the column that `genome.genes["KLK3"]` looks a value up in. It is also the column that other tables meet this one by.
-- A path is read by its extension. `.gtf`, `.gff` and `.gff3` go to `Genes.make`, `.bedpe` to `Pairs.make`, `.tsv`, `.txt` and `.csv` to a table, and any other path to `Loci.make`. A bigWig path, a `.cool` or `.mcool` path and a `.pairs` or `.allValidPairs` path (gzipped or not) are kept as they are, as handles.
+- A path is read by its extension. `.gtf`, `.gff` and `.gff3` go to `Genes.read`, `.bedpe` to `Pairs.read`, `.tsv`, `.txt` and `.csv` to a table, and any other path to `Loci.read`. A bigWig path, a `.cool` or `.mcool` path and a `.pairs` or `.allValidPairs` path (gzipped or not) are kept as they are, as handles.
 - Options of the reader go after the data, as in `genome.add("cre", "atac.narrowPeak", keep=["name"])`. Reader options with data that is not a path raise `TypeError`.
 - `genome[name] = data` is a short form of `genome.add(name, data)`.
 - `genome.data(name)` returns the object that was stored.
@@ -492,7 +492,7 @@ len(genome.calls), len(genome.calls_loci)                                 # -> (
 (genome.calls & genome.cre.where(name="e1")).to_pandas()["sample"].tolist()          # -> ['P1', 'P2']
 ```
 
-Variant calls usually come as a VCF, with one sample column per patient. `gb.Block.make` reads it as such a block. Each record is one alternate allele that a sample carries. It stands at the reference bases that the allele changes, and `sample` is the key. `Loci.make` reads the sites of a VCF, one row per line at POS. `Block.make` reads the alleles.
+Variant calls usually come as a VCF, with one sample column per patient. `gb.Block.read` reads it as such a block. Each record is one alternate allele that a sample carries. It stands at the reference bases that the allele changes, and `sample` is the key. `Loci.read` reads the sites of a VCF, one row per line at POS. `Block.read` reads the alleles.
 
 ```python
 from pathlib import Path
@@ -502,7 +502,7 @@ Path("cohort.vcf").write_text(
     "chr19\t11301\t.\tA\tG\t.\tPASS\t.\tGT\t0/1\t1/1\t0/0\n"
     "chr19\t31201\t.\tCAG\tC,CA\t.\tPASS\t.\tGT\t1/2\t./.\t0|2\n"
     "chr19\t121101\t.\tT\tTA\t.\tPASS\t.\tGT\t0/0\t0/0\t0/1\n")
-cohort = gb.Block.make("cohort.vcf")
+cohort = gb.Block.read("cohort.vcf")
 genome.add("cohort", cohort)
 
 pd.DataFrame(cohort.data)[["sample", "start", "end", "pos", "ref", "alt", "type", "dosage"]]
@@ -516,7 +516,7 @@ pd.DataFrame(cohort.data)[["sample", "start", "end", "pos", "ref", "alt", "type"
 (genome.cre & genome.cohort["P3"]).to_pandas()["name"].tolist()          # -> ['e2', 'e3']
 ```
 
-The genotype `1/2` gives two records, one per allele, and `dosage` counts the copies of the allele. Homozygous reference and missing genotypes give none, so the records are the genotype matrix without its zeros. `ref`, `alt` and `pos` are as the file writes them. `start` and `end` come from the alleles cut to their shortest form, so the deletion `CAG>CA` stands at the one base it deletes. `samples=` chooses sample columns. `keep=` and `fields=` add INFO and FORMAT keys, and a key with one value per allele gives the record's own value. `within=` keeps the records that overlap a `Loci` and drops the rest as the file is read. A mapping `{sample: path}` reads one file per sample, as in `gb.Block.make({"P1": "p1.vcf.gz", "P2": "p2.vcf.gz"}, samples="TUMOR")`.
+The genotype `1/2` gives two records, one per allele, and `dosage` counts the copies of the allele. Homozygous reference and missing genotypes give none, so the records are the genotype matrix without its zeros. `ref`, `alt` and `pos` are as the file writes them. `start` and `end` come from the alleles cut to their shortest form, so the deletion `CAG>CA` stands at the one base it deletes. `samples=` chooses sample columns. `keep=` and `fields=` add INFO and FORMAT keys, and a key with one value per allele gives the record's own value. `within=` keeps the records that overlap a `Loci` and drops the rest as the file is read. A mapping `{sample: path}` reads one file per sample, as in `gb.Block.read({"P1": "p1.vcf.gz", "P2": "p2.vcf.gz"}, samples="TUMOR")`.
 
 A class of your own becomes a block when it has a `__genomeblock__` method. `genome.add` calls it and adds what it returns, which is a `gb.Block`, or a `Loci`, a `Pairs` or a table as it is.
 
@@ -746,7 +746,7 @@ Path("tumors.vcf").write_text(
 study = gb.Genome("tumors", assembly="hg38")
 study.add("cre", cre)
 study.add("genes", genes)
-study.add("calls", gb.Block.make("tumors.vcf"))
+study.add("calls", gb.Block.read("tumors.vcf"))
 study.add("patients", {"sample": vcf_samples("tumors.vcf")}, key="sample")
 
 len(study.calls), len(study.patients)                                         # -> (10, 4)
@@ -812,10 +812,10 @@ targets = study.genes & study["AR targets"]
 
 Every promoter carries a variant, and both AR targets do. P2 carries one copy at KLK3 and two at KLK2, and P3 one at KLK2. The variant of P1 at the promoter of KLK4 is left out, since KLK4 is not a target, and its row of the matrix is empty.
 
-A genotype with no called allele (`./.`) is not an allele, so the calls leave it out. A patient without a call in a region is then either called there without a variant, or not called there at all. `gb.Block.make(path, genotypes="missing")` reads the genotypes with no called allele as a block of their own, one record per line and patient standing at the bases of REF, and that block tells the two apart.
+A genotype with no called allele (`./.`) is not an allele, so the calls leave it out. A patient without a call in a region is then either called there without a variant, or not called there at all. `gb.Block.read(path, genotypes="missing")` reads the genotypes with no called allele as a block of their own, one record per line and patient standing at the bases of REF, and that block tells the two apart.
 
 ```python
-study.add("uncalled", gb.Block.make("tumors.vcf", genotypes="missing"))
+study.add("uncalled", gb.Block.read("tumors.vcf", genotypes="missing"))
 e1 = study.cre.where(name="e1")
 
 (study.patients & (study.calls & e1)).to_pandas()["sample"].tolist()                          # -> ['P1', 'P2']

@@ -1,9 +1,9 @@
-<svg class="gbd" viewBox="0 0 940 500" role="img" aria-label="Genes.make reads a GTF with polars into three record tables, genes, transcripts and links, whose pointer columns hold row numbers into three Loci of distinct intervals, spans, tss and features, on one Assembly; records that share an interval point to the same row." xmlns="http://www.w3.org/2000/svg">
+<svg class="gbd" viewBox="0 0 940 500" role="img" aria-label="Genes.read reads a GTF with polars into three record tables, genes, transcripts and links, whose pointer columns hold row numbers into three Loci of distinct intervals, spans, tss and features, on one Assembly; records that share an interval point to the same row." xmlns="http://www.w3.org/2000/svg">
 <rect class="bx dark" x="20" y="12" width="404" height="26" rx="8"></rect>
 <text class="m w" x="32" y="29">chr1  x  gene  1001  5000  .  +  .  gene_id &quot;G1&quot;; …</text>
 <polyline class="ln" points="430,25 458,25"/>
 <polygon class="hd" points="462.0,25.0 455.8,28.3 455.8,21.7"/>
-<text class="s" x="470" y="29">Genes.make, read with polars: start − 1, end kept, each interval once</text>
+<text class="s" x="470" y="29">Genes.read, read with polars: start − 1, end kept, each interval once</text>
 <text class="cap" x="20" y="62">RECORD TABLES · PROPS OF NUMPY COLUMNS</text>
 <text class="cap" x="650" y="62">INTERVAL TABLES · LOCI ON ONE GENOME</text>
 <rect class="bx navy" x="20" y="72" width="380" height="107" rx="8"></rect>

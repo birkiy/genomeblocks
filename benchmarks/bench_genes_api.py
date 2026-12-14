@@ -6,7 +6,7 @@ the queries are the 1M benchmark peaks (``peaks_A_1000000.bed`` in the benchmark
 folder, read as ``bench_intervals.py`` reads them; repeated intervals dropped, since a
 ``Loci`` holds each interval once).
 
-  make          Genes.make(gtf): parse with polars, records + distinct spans / tss / features
+  read          Genes.read(gtf): parse with polars, records + distinct spans / tss / features
   promoters     G.promoters(1000): start windows of every distinct gene / transcript start
   annot         first build of the annotation index (body, exon, utr5, utr3)
   labels        G.labels(peaks, r=1000), index built
@@ -49,10 +49,10 @@ if __name__ == "__main__":
         sys.exit("set GB_BENCH_GTF to a GTF / GFF3 annotation (e.g. GENCODE basic)")
     rec = Recorder("genes_api")
 
-    t = timeit(lambda: Genes.make(gtf), repeat=3)
-    G = Genes.make(gtf)
+    t = timeit(lambda: Genes.read(gtf), repeat=3)
+    G = Genes.read(gtf)
     c = G.counts()
-    rec.add(step="Genes.make", genes=c["genes"], transcripts=c["transcripts"], links=len(G.links["feature"]),
+    rec.add(step="Genes.read", genes=c["genes"], transcripts=c["transcripts"], links=len(G.links["feature"]),
             spans=len(G.spans), tss=len(G.tss), features=len(G.features), seconds=t["median"], runs=t["runs"])
 
     t = timeit(lambda: G.promoters(1000), repeat=5)

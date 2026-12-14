@@ -664,7 +664,7 @@
    "n_out": 760315
   },
   {
-   "op": "make",
+   "op": "read",
    "engine": "genomeblocks",
    "n": 1000,
    "seconds": 0.0022069888655096292,
@@ -677,7 +677,7 @@
    ]
   },
   {
-   "op": "make",
+   "op": "read",
    "engine": "pandas.read_csv",
    "n": 1000,
    "seconds": 0.0014974172227084637,
@@ -690,7 +690,7 @@
    ]
   },
   {
-   "op": "make",
+   "op": "read",
    "engine": "pyranges",
    "n": 1000,
    "seconds": 0.005737351952120662,
@@ -703,7 +703,7 @@
    ]
   },
   {
-   "op": "make",
+   "op": "read",
    "engine": "genomeblocks",
    "n": 10000,
    "seconds": 0.006642541848123074,
@@ -716,7 +716,7 @@
    ]
   },
   {
-   "op": "make",
+   "op": "read",
    "engine": "pandas.read_csv",
    "n": 10000,
    "seconds": 0.0042228419333696365,
@@ -729,7 +729,7 @@
    ]
   },
   {
-   "op": "make",
+   "op": "read",
    "engine": "pyranges",
    "n": 10000,
    "seconds": 0.013013115152716637,
@@ -742,7 +742,7 @@
    ]
   },
   {
-   "op": "make",
+   "op": "read",
    "engine": "genomeblocks",
    "n": 100000,
    "seconds": 0.05550514301285148,
@@ -755,7 +755,7 @@
    ]
   },
   {
-   "op": "make",
+   "op": "read",
    "engine": "pandas.read_csv",
    "n": 100000,
    "seconds": 0.028503437992185354,
@@ -768,7 +768,7 @@
    ]
   },
   {
-   "op": "make",
+   "op": "read",
    "engine": "pyranges",
    "n": 100000,
    "seconds": 0.0907494982238859,
@@ -781,7 +781,7 @@
    ]
   },
   {
-   "op": "make",
+   "op": "read",
    "engine": "genomeblocks",
    "n": 1000000,
    "seconds": 0.39398730895482004,
@@ -792,7 +792,7 @@
    ]
   },
   {
-   "op": "make",
+   "op": "read",
    "engine": "pandas.read_csv",
    "n": 1000000,
    "seconds": 0.2527521641459316,
@@ -803,7 +803,7 @@
    ]
   },
   {
-   "op": "make",
+   "op": "read",
    "engine": "pyranges",
    "n": 1000000,
    "seconds": 0.9276038780808449,

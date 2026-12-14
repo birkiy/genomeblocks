@@ -23,9 +23,9 @@ on what each table keeps for it.
 import numpy as np
 import genomeblocks as gb
 assembly = gb.Assembly.from_sizes("genome.chrom.sizes")             # one Assembly for every table
-cre      = gb.Loci.make("peaks.bed", keep=True, assembly=assembly)  # sorted, one interval per row
-genes    = gb.Genes.make("genes.gtf", assembly=assembly)            # records pointing to interval tables
-P        = gb.Pairs.make("loops.bedpe", assembly=assembly)          # loops pointing to one anchor table
+cre      = gb.Loci.read("peaks.bed", keep=True, assembly=assembly)  # sorted, one interval per row
+genes    = gb.Genes.read("genes.gtf", assembly=assembly)            # records pointing to interval tables
+P        = gb.Pairs.read("loops.bedpe", assembly=assembly)          # loops pointing to one anchor table
 cre.assembly is genes.spans.assembly is P.assembly
 # -> True
 cre.save("cre.parquet"); genes.save("genes/")           # parquet, readable from polars or R
@@ -111,7 +111,7 @@ cre["score"][:3]
 
 Sorting is by a natural-order rank (`chr1, chr2, ..., chr10, ..., chrX`)
 kept on the `Assembly`, so the order never depends on which name was seen
-first. `Loci.make` sorts into genome order; the rows of one chromosome are
+first. `Loci.read` sorts into genome order; the rows of one chromosome are
 `L.take(L.codes == L.assembly[chrom])`.
 
 ## One Assembly, re-coded on contact
@@ -153,7 +153,7 @@ calls on one `Assembly` cost. Passing one `Assembly` to several readers skips
 the first re-coding too:
 
 ```python
-cre2 = gb.Loci.make("peaks.bed", assembly=assembly)
+cre2 = gb.Loci.read("peaks.bed", assembly=assembly)
 cre2.assembly is cre.assembly, cre2.equals(cre)          # -> (True, True)
 ```
 

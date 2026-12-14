@@ -14,10 +14,10 @@ Which GWAS variants sit in a regulatory element that loops to the promoter of KL
 import genomeblocks as gb
 
 # each dataset becomes a block
-cre   = gb.Loci.make("atac.narrowPeak", keep=["name"])     # positions, with a name each
-genes = gb.Genes.make("genes.gtf")                         # a gene model
-sites = gb.Loci.make("gwas.vcf", keep=["id", "P"])         # positions again, one base each
-loops = gb.Pairs.make("loops.bedpe")                       # two positions per loop
+cre   = gb.Loci.read("atac.narrowPeak", keep=["name"])     # positions, with a name each
+genes = gb.Genes.read("genes.gtf")                         # a gene model
+sites = gb.Loci.read("gwas.vcf", keep=["id", "P"])         # positions again, one base each
+loops = gb.Pairs.read("loops.bedpe")                       # two positions per loop
 
 # blocks go into one genome
 genome = gb.Genome("LNCaP", assembly="hg38")
@@ -96,7 +96,7 @@ A question is an expression over blocks.
 | aggregate | `count()`, `sum("loops.score")`, `top(n)` | one value per row of the block a join starts from |
 | combine | `a \| b`, `a ^ b` | the rows of either, or of either that the other does not match |
 
-Files are read by `Loci.make` (BED, narrowPeak, broadPeak, bedGraph, VCF), `Pairs.make` (BEDPE) and `Genes.make` (GTF, GFF3). Frames come in through `Loci.from_frame` and `Pairs.from_frame`, which take pandas, polars and Arrow tables. `Loci` also reads bioframe, PyRanges, pybedtools and AnnData objects. Every table goes back out with `to_pandas`, `to_polars` and `to_arrow`.
+Files are read by `Loci.read` (BED, narrowPeak, broadPeak, bedGraph, VCF), `Pairs.read` (BEDPE) and `Genes.read` (GTF, GFF3). Frames come in through `Loci.from_frame` and `Pairs.from_frame`, which take pandas, polars and Arrow tables. `Loci` also reads bioframe, PyRanges, pybedtools and AnnData objects. Every table goes back out with `to_pandas`, `to_polars` and `to_arrow`.
 
 Install
 -------

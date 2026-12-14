@@ -77,7 +77,7 @@ A `Loci` is four numpy columns on an `Assembly`, plus named columns.
 ```python
 import genomeblocks as gb
 
-cre = gb.Loci.make("atac.narrowPeak", keep=["name", "signalValue"])
+cre = gb.Loci.read("atac.narrowPeak", keep=["name", "signalValue"])
 cre.codes        # -> array([0, 0, 0, 0, 0, 0], dtype=int32)                    chromosome codes of the Assembly
 cre.starts       # -> array([ 11000,  31000,  51700,  71800, 121000, 151000])   0-based
 cre.ends         # -> array([ 11600,  31600,  52400,  72300, 121500, 151600])   exclusive
@@ -92,7 +92,7 @@ The row number is the key. Nothing is looked up by name or by a coordinate strin
 Relating two tables gives two arrays of row numbers. Any column of either table is then one indexing step away.
 
 ```python
-sites = gb.Loci.make("gwas.vcf", keep=["id", "P"])
+sites = gb.Loci.read("gwas.vcf", keep=["id", "P"])
 
 rows, hits = sites.overlap_pairs(cre)      # row of sites, row of cre, for every overlap
 rows, hits                                 # -> (array([0, 1, 3]), array([0, 1, 4]))
@@ -130,7 +130,7 @@ A dataset with several records at one interval is a set of records that point to
 A gene has no single position. A `Genes` holds gene and transcript records, and each record holds row numbers of interval tables.
 
 ```python
-genes = gb.Genes.make("genes.gtf")
+genes = gb.Genes.read("genes.gtf")
 
 genes.genes["gene_name"]     # -> array(['KLK3', 'KLK2', 'KLK4'], dtype=object)
 genes.genes["tss"]           # -> array([0, 1, 2])   rows of genes.tss
@@ -146,7 +146,7 @@ Two transcripts that start at the same base share one row of `genes.tss`. Expres
 A `Pairs` holds each anchor once in one `Loci`, and a loop is two row numbers of it.
 
 ```python
-loops = gb.Pairs.make("loops.bedpe")
+loops = gb.Pairs.read("loops.bedpe")
 
 loops.a, loops.b                          # -> (array([0, 1, 1, 4]), array([2, 2, 3, 5]))
 loops.anchors.starts[loops.a]             # -> array([ 10000,  30000,  30000, 120000])
@@ -238,7 +238,7 @@ An argument that takes intervals takes a `Loci`. Loops are a `Pairs`, genes are 
 
 | Build a `Loci` from | With |
 |---|---|
-| a BED, narrowPeak, broadPeak, bedGraph or VCF file, gzip too | `Loci.make(path)` |
+| a BED, narrowPeak, broadPeak, bedGraph or VCF file, gzip too | `Loci.read(path)` |
 | a pandas, polars or pyarrow frame | `Loci.from_frame(df)` |
 | a bioframe frame, a PyRanges, a BedTool, an AnnData | `from_bioframe`, `from_pyranges`, `from_bedtool`, `from_anndata` |
 | `(chrom, start, end)` items, region strings, `Locus` objects | `Loci.from_records(items)` |
@@ -253,7 +253,7 @@ try:
 except TypeError as error:
     print(error)
 # -> expected a Loci, a region string ('chr1:1,000-2,000') or a Locus, not tuple: build
-# -> Locus(chrom, start, end) for one region, or a table with Loci.make / Loci.from_frame / Loci.from_records
+# -> Locus(chrom, start, end) for one region, or a table with Loci.read / Loci.from_frame / Loci.from_records
 ```
 
 ### Arrays are read-only

@@ -44,7 +44,7 @@ These numbers were measured on the version 3 code with the scripts named in the 
 | Loci | nearest | 999,990 × 999,995 rows | 148 ms (first call: 198 ms) | `bench_loci_api.py` |
 | Loci | overlap_pairs | 999,990 × 7,138,168 rows | 127 ms (first call: 231 ms) | `bench_loci_api.py` |
 | Loci | overlap_rows, 5 kb window as a Locus | 999,990 rows | 9.9 µs per query | `bench_loci_api.py` |
-| Genes | Genes.make | gencode.v38.basic.annotation.gtf: 60,649 genes, 111,832 transcripts, 1,580,709 feature records | 1.5 s | `bench_genes_api.py` |
+| Genes | Genes.read | gencode.v38.basic.annotation.gtf: 60,649 genes, 111,832 transcripts, 1,580,709 feature records | 1.5 s | `bench_genes_api.py` |
 | Genes | promoters(1000) | 111,391 rows | 4.3 ms | `bench_genes_api.py` |
 | Genes | annot (first build) |  | 158 ms | `bench_genes_api.py` |
 | Genes | labels(peaks, r=1000) | 999,990 rows | 154 ms | `bench_genes_api.py` |
@@ -185,7 +185,7 @@ A single overlap query against a table that keeps its lookup structure is the co
 
 On whole-set operations at 1M intervals genomeblocks does `A & B` in 87 ms and `merge` in 135 ms, against 336 ms and 164 ms for pyranges.
 
-<details class="gb-table"><summary>All Loci timings</summary><table><thead><tr><th>op</th><th>engine</th><th>n = 1k</th><th>n = 10k</th><th>n = 100k</th><th>n = 1M</th></tr></thead><tbody><tr><td>intersect</td><td>genomeblocks</td><td>268 µs</td><td>901 µs</td><td>7.4 ms</td><td>87 ms</td></tr><tr><td>intersect</td><td>pyranges</td><td>49 ms</td><td>44 ms</td><td>62 ms</td><td>336 ms</td></tr><tr><td>intersect</td><td>bioframe</td><td>7.3 ms</td><td>12 ms</td><td>61 ms</td><td>1.0 s</td></tr><tr><td>intersect</td><td>bedtools (CLI)</td><td>16 ms</td><td>36 ms</td><td>169 ms</td><td>1.8 s</td></tr><tr><td>intersect</td><td>intervaltree</td><td>24 ms</td><td>464 ms</td><td>22 s</td><td>–</td></tr><tr><td>intersect</td><td>naive double loop</td><td>36 ms</td><td>2.2 s</td><td>–</td><td>–</td></tr><tr><td>merge</td><td>genomeblocks</td><td>366 µs</td><td>2.0 ms</td><td>18 ms</td><td>135 ms</td></tr><tr><td>merge</td><td>pyranges</td><td>28 ms</td><td>30 ms</td><td>52 ms</td><td>164 ms</td></tr><tr><td>merge</td><td>bioframe</td><td>16 ms</td><td>23 ms</td><td>102 ms</td><td>699 ms</td></tr><tr><td>merge</td><td>bedtools (CLI)</td><td>27 ms</td><td>92 ms</td><td>543 ms</td><td>5.1 s</td></tr><tr><td>make</td><td>genomeblocks</td><td>2.2 ms</td><td>6.6 ms</td><td>56 ms</td><td>394 ms</td></tr><tr><td>make</td><td>pyranges</td><td>5.7 ms</td><td>13 ms</td><td>91 ms</td><td>928 ms</td></tr><tr><td>make</td><td>pandas.read_csv</td><td>1.5 ms</td><td>4.2 ms</td><td>29 ms</td><td>253 ms</td></tr></tbody></table></details>
+<details class="gb-table"><summary>All Loci timings</summary><table><thead><tr><th>op</th><th>engine</th><th>n = 1k</th><th>n = 10k</th><th>n = 100k</th><th>n = 1M</th></tr></thead><tbody><tr><td>intersect</td><td>genomeblocks</td><td>268 µs</td><td>901 µs</td><td>7.4 ms</td><td>87 ms</td></tr><tr><td>intersect</td><td>pyranges</td><td>49 ms</td><td>44 ms</td><td>62 ms</td><td>336 ms</td></tr><tr><td>intersect</td><td>bioframe</td><td>7.3 ms</td><td>12 ms</td><td>61 ms</td><td>1.0 s</td></tr><tr><td>intersect</td><td>bedtools (CLI)</td><td>16 ms</td><td>36 ms</td><td>169 ms</td><td>1.8 s</td></tr><tr><td>intersect</td><td>intervaltree</td><td>24 ms</td><td>464 ms</td><td>22 s</td><td>–</td></tr><tr><td>intersect</td><td>naive double loop</td><td>36 ms</td><td>2.2 s</td><td>–</td><td>–</td></tr><tr><td>merge</td><td>genomeblocks</td><td>366 µs</td><td>2.0 ms</td><td>18 ms</td><td>135 ms</td></tr><tr><td>merge</td><td>pyranges</td><td>28 ms</td><td>30 ms</td><td>52 ms</td><td>164 ms</td></tr><tr><td>merge</td><td>bioframe</td><td>16 ms</td><td>23 ms</td><td>102 ms</td><td>699 ms</td></tr><tr><td>merge</td><td>bedtools (CLI)</td><td>27 ms</td><td>92 ms</td><td>543 ms</td><td>5.1 s</td></tr><tr><td>read</td><td>genomeblocks</td><td>2.2 ms</td><td>6.6 ms</td><td>56 ms</td><td>394 ms</td></tr><tr><td>read</td><td>pyranges</td><td>5.7 ms</td><td>13 ms</td><td>91 ms</td><td>928 ms</td></tr><tr><td>read</td><td>pandas.read_csv</td><td>1.5 ms</td><td>4.2 ms</td><td>29 ms</td><td>253 ms</td></tr></tbody></table></details>
 
 ## Genes
 {: .sec-navy #genes }
@@ -239,10 +239,10 @@ A GENCODE-shaped GTF with 20,000 genes, 70,028 transcripts and 876,947 lines.
 <circle class="dot" cx="536.3" cy="134.0" r="5.5"/>
 <text class="val" x="547.3" y="138.0">292 ms</text>
 </g>
-<g class="row gb navy"><title>Genes.make (GTF parse): 609 ms</title>
+<g class="row gb navy"><title>Genes.read (GTF parse): 609 ms</title>
 <rect class="hit" x="0" y="148.0" width="880" height="28"/>
 <line class="rowline" x1="300" y1="162.0" x2="784" y2="162.0"/>
-<text class="lab" x="286" y="166.0" text-anchor="end">Genes.make (GTF parse)</text>
+<text class="lab" x="286" y="166.0" text-anchor="end">Genes.read (GTF parse)</text>
 <circle class="dot" cx="587.9" cy="162.0" r="5.5"/>
 <text class="val" x="598.9" y="166.0">609 ms</text>
 </g>

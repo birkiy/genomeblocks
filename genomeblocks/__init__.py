@@ -11,10 +11,10 @@ or be summed over it.
 
     import genomeblocks as gb
 
-    cre   = gb.Loci.make("atac.narrowPeak")                # positions, with any columns
-    genes = gb.Genes.make("genes.gtf")                     # a gene model
-    sites = gb.Loci.make("gwas.vcf", keep=["id", "P"])     # positions again, one base each
-    loops = gb.Pairs.make("loops.bedpe")                   # two positions per loop
+    cre   = gb.Loci.read("atac.narrowPeak")                # positions, with any columns
+    genes = gb.Genes.read("genes.gtf")                     # a gene model
+    sites = gb.Loci.read("gwas.vcf", keep=["id", "P"])     # positions again, one base each
+    loops = gb.Pairs.read("loops.bedpe")                   # two positions per loop
 
     genome = gb.Genome("LNCaP", assembly="hg38")
     genome.add("cre", cre)
