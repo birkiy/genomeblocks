@@ -1,16 +1,39 @@
 # Case study for the Results: androgen receptor wiring in prostate cancer
 
-**From androgen receptor (AR) binding to target genes, inherited risk and tumour mutations in
-prostate cancer**, in LNCaP cells plus a patient cohort.
+**From androgen receptor (AR) binding to target genes, inherited risk, tumour mutations and copy
+number in prostate cancer**, in LNCaP cells plus a patient cohort.
 
-Status: all 39 expressions below ran on genomeblocks 3.0.0 (`870a54f`), but only against synthetic
-stand-in files. No real data has been downloaded. Thresholds (`> 5`, `log2fc > 1`) and the
-example names (`rs42`, `KLK3`) are placeholders from the synthetic data.
+## Status of this version
+
+This version is written against the interface as designed in the last discussion, which is being
+built on the branch `measure-spec`. **The expressions have not been run in this spelling.**
+
+- There are 50 questions in six groups. An earlier version of the first 40 (groups A to E) ran on
+  genomeblocks 3.0.0 (`870a54f`) against synthetic stand-in files, and 34 of them are written
+  exactly as they ran.
+- The lines that changed are the reading of the files, the measuring, and questions A1, A8, B5,
+  B7, B8 and D5. They are marked **new spelling** below.
+- The 10 copy number questions (group F) ran on 3.0.0 as written, on synthetic segments. Only the
+  two lines that read the copy number files are in the new spelling.
+- No real data has been downloaded. Thresholds (`> 5`, `log2fc > 1`, `log2 > 0.3`) and the example
+  names (`rs42`, `KLK3`, `PTEN`) are placeholders.
+
+| Piece of the interface | State |
+|---|---|
+| `gb.Signal.read`, `gb.Contacts.read`, a rule stated on the handle | being built |
+| `genome.hic(resolution=5000)`, a handle with options laid over its rule | being built |
+| `genome.measure(target, handle, name=...)` with the blocks themselves as target | being built |
+| A kept measurement as a name of the genome, `genome.ac`, `genome.contact` | being built |
+| The recipe of every kept measurement in the printout and in `genome.measured` | being built |
+| `Loci.make` → `Loci.read`, and the same for `Pairs`, `Genes`, `Block` | planned, after the build |
+| `gb.Table.read` | not started |
+| Several weights in one join, multiplied as matrices (question B7) | not started |
+| A handle type of one's own, by subclassing `gb.Signal` or `gb.Contacts` | not started |
 
 ## Why this project
 
 - **Coverage.** It uses every block kind (intervals, loops, gene records, keyed tables, signal,
-  contacts, variant calls) and every operator.
+  contacts, variant calls, copy number segments) and every operator.
 - **Continuity.** It has the same block names as the 26-question synthetic benchmark, so the
   benchmark and the case study read as one story.
 - **Known answers.** The AR and NKX3-1 risk loci were confirmed by CRISPR interference in LNCaP
@@ -22,18 +45,23 @@ example names (`rs42`, `KLK3`) are placeholders from the synthetic data.
 
 | Block | Kind | Source | Checked |
 |---|---|---|---|
-| `cre`, `h3k27ac` | intervals, bigWig | LNCaP H3K27ac ChIP-seq | source not chosen |
+| `cre`, `h3k27ac` | intervals, signal | LNCaP H3K27ac ChIP-seq | source not chosen |
 | `tfbs` | intervals with `name` | AR, FOXA1, HOXB13, CTCF ChIP-seq peaks | source not chosen |
-| `loops`, `hichip` | pairs, read pairs | H3K27ac HiChIP in prostate cell lines (Giambartolomei 2021) | paper exists; not confirmed that valid-pairs files are deposited |
-| `hic` | contact matrix | the same HiChIP, binned at 5 kb | to build |
+| `loops`, `hichip` | pairs, contacts (read pairs) | H3K27ac HiChIP in prostate cell lines (Giambartolomei 2021) | paper exists; not confirmed that valid-pairs files are deposited |
+| `hic` | contacts (matrix) | the same HiChIP, binned at 5 kb | to build |
 | `genes`, `promoters` | records, intervals | GENCODE | |
 | `expression` | table keyed by gene | LNCaP RNA-seq, androgen against vehicle | source not chosen |
 | `snps` | single-base intervals | 269 risk variants (Conti 2021, https://pubmed.ncbi.nlm.nih.gov/33398198) or the larger Wang 2023 set (https://doi.org/10.1038/s41588-023-01534-4) | papers exist; file format not checked |
 | `eqtl` | table | GTEx prostate | from memory |
 | `calls`, `patients` | records keyed by sample, table | whole-genome somatic mutations; the Pan-Cancer Analysis of Whole Genomes (PCAWG) has prostate projects | open access of the calls not confirmed |
 | `benign.cre` | second genome | a benign prostate line, e.g. RWPE1 | from memory |
+| `cnv` | records keyed by sample | copy number segments of the same cohort (sample, chrom, start, end, log2 ratio) | PCAWG has consensus copy number, from memory; access not confirmed |
+| `cn` | intervals with a value | copy number segments of the LNCaP line itself | source not chosen |
 
-## Building the genome
+## Step 1. Read the data (new spelling)
+
+Every kind of data is stated with `gb.<Kind>.read(file, options)`. Stating it is optional: a plain
+path is detected from its extension, and the printout says what was detected.
 
 ```python
 import genomeblocks as gb
@@ -41,24 +69,62 @@ import genomeblocks as gb
 genome = gb.Genome("LNCaP", assembly="hg38")
 benign = gb.Genome("RWPE1", assembly="hg38")
 
-genome.add("cre", "LNCaP_H3K27ac.narrowPeak", keep=["signalValue"])
-benign.add("cre", "RWPE1_H3K27ac.narrowPeak")
-genome.add("tfbs", "tfbs.bed", keep=["name"])              # AR, FOXA1, HOXB13, CTCF peaks, named
-genome.add("genes", "gencode.gtf")                         # gene records and their promoters
-genome.add("expression", "androgen_vs_vehicle.tsv", key="gene_name")
-genome.add("loops", "LNCaP_hichip.bedpe")
-genome.add("snps", "risk_variants.vcf", keep=["id", "P"], key="id")
-genome.add("eqtl", "gtex_prostate.tsv")
-genome.add("h3k27ac", "LNCaP_H3K27ac.bw")                  # signal
-genome.add("hichip", "LNCaP.allValidPairs")                # read pairs
-genome.add("hic", "LNCaP.mcool")                           # contact matrix
-genome.add("calls", gb.Block.make("cohort.vcf"))           # or {patient: path} of one file each
-genome.add("patients", clinical, key="sample")
+# data that is read into memory
+genome.add("cre",        gb.Loci.read("LNCaP_H3K27ac.narrowPeak", keep=["signalValue"]))
+benign.add("cre",        gb.Loci.read("RWPE1_H3K27ac.narrowPeak"))
+genome.add("tfbs",       gb.Loci.read("tfbs.bed", keep=["name"]))        # AR, FOXA1, HOXB13, CTCF, named
+genome.add("genes",      gb.Genes.read("gencode.gtf"))                   # gene records and their promoters
+genome.add("loops",      gb.Pairs.read("LNCaP_hichip.bedpe"))
+genome.add("snps",       gb.Loci.read("risk_variants.vcf", keep=["id", "P"]), key="id")
+genome.add("calls",      gb.Block.read("cohort.vcf"))                    # one record per allele a patient carries
+genome.add("expression", gb.Table.read("androgen_vs_vehicle.tsv"), key="gene_name")
+genome.add("eqtl",       gb.Table.read("gtex_prostate.tsv"))
+genome.add("patients",   gb.Table.read("clinical.tsv"), key="sample")
+genome.add("cnv",        gb.Block(gb.Table.read("cohort_segments.tsv"),  # one record per segment of a patient
+                                  at=("chrom", "start", "end"), key="sample"))
+genome.add("cn",         gb.Loci.read("LNCaP_copy_number.bedGraph", keep=True))   # the line itself, column `value`
 
-genome.measure("cre", "h3k27ac")
-genome.measure(("cre", "cre", "loops"), "hichip", flank=2500)    # read pairs, no bins
-genome.measure(("cre", "cre", "loops"), "hic", resolution=5000)  # the 5 kb pixel, for comparison
+# handles: the file stays on disk, and its rule is stated once
+genome.add("h3k27ac", gb.Signal.read("LNCaP_H3K27ac.bw"))                    # a value per base
+genome.add("hichip",  gb.Contacts.read("LNCaP.allValidPairs", flank=2500))   # read pairs
+genome.add("hic",     gb.Contacts.read("LNCaP.mcool", resolution=5000))      # contact matrix
 ```
+
+## Step 2. Measure (new spelling)
+
+Files are read here and nowhere else. `measure` returns the values as a numpy array. With `name=`
+they are also kept and become a name of the genome. Nothing is measured by itself, and nothing is
+kept without a name.
+
+```python
+elements = genome.cre @ genome.loops @ genome.cre                    # pairs of elements joined by a loop
+
+genome.measure(genome.cre, genome.h3k27ac, name="ac")                # mean acetylation of each element
+genome.measure(elements, genome.hichip, name="contact")              # read pairs between the two elements
+genome.measure(elements, genome.hic,    name="pixel")                # the 5 kb pixel, for comparison
+
+v = genome.measure(genome.cre, genome.h3k27ac(r=500, stat="max"))    # other options, not kept: an array
+```
+
+What was kept can be read back at any time:
+
+```
+>>> genome
+Genome 'LNCaP' (hg38): 17 blocks
+  cre          loci    ...
+    ac           mean of h3k27ac (1 file) over each row
+  cre -- cre  by loops
+    contact      read pairs of hichip between the two rows, flank 2,500, cis pairs under 1,000 bases left out, raw
+    pixel        pixel of hic at 5,000 between the two rows, raw
+
+>>> genome.measured          # the same as a table
+```
+
+After this step:
+
+- `genome.ac` is the elements weighted by their acetylation.
+- `genome.contact` is the pairs of elements joined by a loop, weighted by their read pairs.
+- `genome.loops.contact` is the loops with that weight, to place in a join of one's own.
 
 Names used by several questions:
 
@@ -67,15 +133,16 @@ ar      = genome.tfbs.where(name="AR")
 induced = genome.genes & genome.expression.where("log2fc > 1 and padj < 0.05")
 sig     = genome.snps.where("P < 5e-8")
 gc      = genome.genes @ genome.loops @ genome.cre
-cc      = genome.cre @ genome.loops @ genome.cre
+gain    = genome.cnv.where("log2 > 0.3")
+loss    = genome.cnv.where("log2 < -1")
 ```
 
 ## A. Elements on the linear genome
 
-**A1. Which regulatory elements are strongly acetylated?**
+**A1. Which regulatory elements are strongly acetylated?** (new spelling)
 
 ```python
-genome.cre.where("h3k27ac > 5")
+genome.cre.where("ac > 5")
 ```
 
 **A2. Which elements are bound by AR, FOXA1 and HOXB13 together?**
@@ -115,9 +182,10 @@ genome.cre - genome.promoters
 ```
 
 **A8. What does the acetylation signal look like around each transcription factor binding site?**
+(new spelling) The answer is an array of sites by bins.
 
 ```python
-genome.profile("tfbs", "h3k27ac", bins=100, r=2000)
+genome.profile(genome.tfbs, genome.h3k27ac(r=2000), bins=100)
 ```
 
 ## B. Wiring through loops
@@ -146,11 +214,13 @@ genome.promoters - genome.cre @ genome.loops
 genome.cre & genome.genes["KLK3"] @ genome.loops
 ```
 
-**B5. Which elements are hubs, with the most contact with other elements?**
+**B5. Which elements are hubs, with the most contact with other elements?** (new spelling)
 
 ```python
-cc.sum("loops.hichip").top(20)
+genome.contact.sum().top(20)
 ```
+
+`genome.contact.sum(1)` gives the same totals as a numpy array, one per element.
 
 **B6. Which pairs of AR-bound elements are joined by a loop?**
 
@@ -159,15 +229,20 @@ cc.sum("loops.hichip").top(20)
 ```
 
 **B7. Which genes receive the most activity by contact from their looped elements?**
+(new spelling; needs several weights in one join, which is not started)
 
 ```python
-(genome.genes @ genome.cre @ genome.loops @ genome.cre).sum("h3k27ac * loops.hichip", name="abc").top(20)
+(genome.genes @ genome.cre @ genome.loops.contact @ genome.ac).sum().top(20)
 ```
 
+The gene is reached through the element at its promoter. Each looped element adds its contact
+times its acetylation, and the sum is taken per gene.
+
 **B8. Which looped pairs of elements have read pairs between them that the 5 kb grid misses?**
+(new spelling)
 
 ```python
-cc.where("loops.hichip >= 5 and loops.hic == 0")
+genome.contact.where("loops.contact >= 5 and loops.pixel == 0")
 ```
 
 **B9. How many elements does each AR binding site reach through loops?**
@@ -235,10 +310,10 @@ genome.snps & (genome.cre & genome.genes["KLK3"] @ genome.loops)
 ```
 
 **D5. What are the full routes from significant variants, through strong elements and loops, to
-expressed genes?**
+expressed genes?** (new spelling)
 
 ```python
-(sig @ genome.cre.where("h3k27ac > 5") @ genome.loops
+(sig @ genome.cre.where("ac > 5") @ genome.loops
      @ (genome.genes & genome.expression.where("tpm > 1"))).collect("genes", snps="id", cre=["chrom", "start", "end"])
 ```
 
@@ -326,26 +401,100 @@ genome.cre & genome.snps & genome.calls
 genome.calls.where(type="deletion") & genome.promoters
 ```
 
+## F. Copy number
+
+A copy number segment is a record like a variant call: it belongs to a patient and stands at an
+interval. It therefore needs no new block kind and no new operator. `gain` and `loss` are the
+segments above and below a threshold of the log2 ratio.
+
+**F1. Which genes are deeply deleted in the most patients?** Expected control: PTEN (from memory,
+to be checked).
+
+```python
+(genome.genes @ loss @ genome.patients).count(name="patients").top(20)
+```
+
+**F2. Which patients have a deep deletion of one given gene?**
+
+```python
+genome.patients & (loss & genome.genes["PTEN"])
+```
+
+**F3. Which patients have a gain of an element that loops to one given gene?** The case of
+interest is the enhancer upstream of AR.
+
+```python
+genome.patients & (gain & (genome.cre & genome.genes["AR"] @ genome.loops))
+```
+
+**F4. Which patients lost a looped element of a gene and kept the gene itself?**
+
+```python
+(genome.patients & (loss & (genome.cre & genome.genes["PTEN"] @ genome.loops))) - (loss & genome.genes["PTEN"])
+```
+
+**F5. What is the copy number of every element in every patient?** An element-by-patient matrix
+of the log2 ratio. An element that crosses a breakpoint adds the values of both segments.
+
+```python
+(genome.cre @ genome.cnv.log2 @ genome.patients).matrix()
+```
+
+**F6. Which elements are gained in the most patients?**
+
+```python
+(genome.cre @ gain @ genome.patients).count(name="patients").top(20)
+```
+
+**F7. Which patients have both a mutation in an AR binding site and a gain of one given gene?**
+
+```python
+genome.patients & (genome.calls & ar) & (gain & genome.genes["AR"])
+```
+
+**F8. Which elements hold a tumour mutation and lie in a deep deletion in some patient?**
+
+```python
+genome.cre & genome.calls & loss
+```
+
+**F9. Which elements lie in a region the cell line itself has amplified?** Signal and contacts
+scale with copy number, so this marks the elements whose measured values need care.
+
+```python
+genome.cre & genome.cn.where("value >= 4")
+```
+
+**F10. What is the copy number of each element in the cell line?**
+
+```python
+(genome.cre @ genome.cn).sum("value", name="cn")
+```
+
 ## What was checked
 
-- **All run.** Every expression executed on the benchmark's synthetic files plus generated
-  stand-ins: a bigWig, a read-pairs file, a 30-sample VCF of 5,999 sites and a patient table.
-- **E5** equals a brute-force count.
-- **E6** equals the sum of dosage over the distinct (gene, call) combinations of the collected
-  routes, so a call is counted once per gene.
-- **Not checked for correctness.** The other new compositions (B7, B9, C2–C5, E7–E11) only ran.
-  The ones taken from the benchmark (B1–B4, D2, D3, D5–D7) were checked against other libraries,
-  but under the old `Cell` names.
+- **This spelling has not been run.** It will be run on the synthetic stand-in files once the
+  build on `measure-spec` is reviewed, and this section will then be replaced by the result.
+- **The earlier spelling ran.** On 3.0.0, every question executed on the benchmark's synthetic
+  files plus generated stand-ins: a bigWig, a read-pairs file, a 30-sample VCF of 5,999 sites and
+  a patient table.
+- **E5** equalled a brute-force count, and **E6** equalled the sum of dosage over the distinct
+  (gene, call) combinations of the collected routes, so a call is counted once per gene.
+- **Copy number.** F1 to F10 ran on 3.0.0 on synthetic segments (30 patients, 1,095 segments) and
+  a synthetic segment file for the line, with `KLK3` in place of `PTEN` and `AR`. F1, F5 and F10
+  equalled brute-force counts. In the synthetic data 53 of 4,000 elements crossed a breakpoint in
+  some patient, which is where F5 adds two segments.
+- **Not checked for correctness.** The other compositions that are new here (B7, B9, C2–C5,
+  E7–E11, F2–F4, F6–F9) only ran. The ones taken from the benchmark (B1–B4, D2, D3, D5–D7) were
+  checked against other libraries, but under the old `Cell` names.
 
-## Two library problems this exposed
+## Library problems this exposed
 
-1. **Read pairs between promoters and elements fail.**
-   `genome.measure(("cre", "promoters", "loops"), "hichip", flank=2500)` raises an error when two
-   promoters overlap. This happened in the synthetic data and will happen with real divergent
-   genes. B7 works around it by reaching the gene through the element at its promoter.
-2. **A column measured on the loops block is not visible in joins.** After
-   `genome.measure("loops", "hichip", flank=2500)`, a join through `loops` does not offer
-   `loops.hichip`. It has to be measured on the relation, as in the setup above.
+1. **Read pairs between promoters and elements fail.** Counting read pairs raises an error when
+   two rows of a block overlap, and promoters of divergent genes do. B7 reaches the gene through
+   the element at its promoter for this reason. Still open.
+2. **A column measured on the loops block was not visible in joins.** Being fixed in the build:
+   `genome.loops.contact` is usable wherever a column of the loops file is.
 
 ## What the Results section could show
 
@@ -354,6 +503,8 @@ genome.calls.where(type="deletion") & genome.promoters
 2. **Positive controls.** B4, D2 and D3 recover the confirmed elements at AR and NKX3-1.
 3. **Grid-free contacts.** B8, and the rank agreement between read-pair counts and the 5 kb pixel.
 4. **Cohort.** E3 reproduces the excess of mutations at AR sites; E5 and E6 as heat maps.
+5. **Copy number.** F1 recovers the known deleted genes; F5 next to E5 shows mutation and copy
+   number of the same elements in the same patients.
 
 ## Open decisions
 
@@ -361,4 +512,11 @@ genome.calls.where(type="deletion") & genome.promoters
   reproducible by reviewers.
 - **HiChIP.** The public data, or the lab's own LNCaP valid pairs. B8 needs the read pairs either
   way.
-- **Library.** Whether to fix the two problems above before writing the Results.
+- **Handle classes.** Two kinds (`gb.Signal`, `gb.Contacts`) as written here, or one class per
+  file format.
+- **Variant records.** Keep `gb.Block.read("cohort.vcf")`, or name the class `gb.Records`.
+- **Copy number values.** The log2 ratio as written here, or absolute copy number, and which
+  thresholds define a gain and a deep deletion.
+- **Which tumours.** Gain of the AR enhancer is reported in castration-resistant tumours (from
+  memory, to be checked), so F3 and F7 need such a cohort; PTEN loss is the control for primary
+  tumours.
