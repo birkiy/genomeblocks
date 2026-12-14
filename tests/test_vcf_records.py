@@ -1,0 +1,253 @@
+"""Block.make: the alleles of a VCF as records, one per alternate allele a sample carries."""
+import gzip
+
+import numpy as np
+import pandas as pd
+import pytest
+
+import genomeblocks as gb
+from genomeblocks.backends.tables import read_vcf_records
+
+FIXED = "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO"
+COLUMNS = ["sample", "chrom", "start", "end", "pos", "ref", "alt", "type", "dosage", "phased"]
+
+
+def vcf(path, lines, samples=(), meta=()):
+    head = ["##fileformat=VCFv4.2", *meta, "\t".join([FIXED, *(["FORMAT", *samples] if samples else [])])]
+    path.write_text("\n".join(head + ["\t".join(x.split()) for x in lines]) + "\n")
+    return path
+
+
+def rows(block, cols=COLUMNS):
+    d = block.data if isinstance(block, gb.Block) else block
+    return list(zip(*(np.asarray(d[c]).tolist() for c in cols)))
+
+
+def test_a_multi_sample_file_gives_one_record_per_allele_a_sample_carries(tmp_path):
+    p = vcf(tmp_path / "cohort.vcf", ["chr1 100 . A T . PASS . GT 0/1 1/1 0/0 ./.",
+                                      "chr1 200 . G C . PASS . GT ./1 0|1 1|0 .",
+                                      "chrX 300 . T G . PASS . GT 1 0 . 1/1/0"], ["S1", "S2", "S3", "S4"])
+    b = gb.Block.make(p)
+    assert b.at == ("chrom", "start", "end") and b.key == "sample"
+    assert list(b.data) == COLUMNS
+    assert rows(b) == [("S1", "chr1", 99, 100, 100, "A", "T", "snv", 1, False),
+                       ("S2", "chr1", 99, 100, 100, "A", "T", "snv", 2, False),
+                       ("S1", "chr1", 199, 200, 200, "G", "C", "snv", 1, False),      # ./1
+                       ("S2", "chr1", 199, 200, 200, "G", "C", "snv", 1, True),
+                       ("S3", "chr1", 199, 200, 200, "G", "C", "snv", 1, True),
+                       ("S1", "chrX", 299, 300, 300, "T", "G", "snv", 1, False),      # haploid
+                       ("S4", "chrX", 299, 300, 300, "T", "G", "snv", 2, False)]      # triploid
+    assert b.data["dosage"].dtype == np.int8 and b.data["phased"].dtype == bool
+    assert b.data["start"].dtype == np.int64 and b.data["pos"].dtype == np.int64
+
+
+def test_a_multi_allelic_line_is_split_and_per_allele_keys_follow_the_allele(tmp_path):
+    meta = ['##INFO=<ID=AF,Number=A,Type=Float,Description="">', '##INFO=<ID=AC,Number=A,Type=Integer,Description="">',
+            '##INFO=<ID=RD,Number=R,Type=Integer,Description="">', '##FORMAT=<ID=GT,Number=1,Type=String,Description="">',
+            '##FORMAT=<ID=AD,Number=R,Type=Integer,Description="">', '##FORMAT=<ID=VAF,Number=A,Type=Float,Description="">']
+    p = vcf(tmp_path / "m.vcf", ["chr1 100 . C A,G . PASS AF=0.1,0.2;AC=1,3;RD=5,6,7 GT:AD:VAF "
+                                 "1/2:10,4,6:0.2,0.3 0/2:8,0,2:0.0,0.2 2/2:0,0,9:0.0,1.0"], ["S1", "S2", "S3"], meta)
+    d = gb.Block.make(p, keep=["AF", "AC", "RD"], fields=["AD", "VAF"]).data
+    assert rows(d, ["sample", "alt", "dosage"]) == [("S1", "A", 1), ("S1", "G", 1), ("S2", "G", 1), ("S3", "G", 2)]
+    assert d["AF"].tolist() == [0.1, 0.2, 0.2, 0.2]
+    assert d["AC"].tolist() == [1, 3, 3, 3] and d["AC"].dtype == np.int64
+    assert d["RD_ref"].tolist() == [5, 5, 5, 5] and d["RD_alt"].tolist() == [6, 7, 7, 7]
+    assert d["AD_ref"].tolist() == [10, 10, 8, 0] and d["AD_alt"].tolist() == [4, 6, 2, 9]
+    assert d["VAF"].tolist() == [0.2, 0.3, 0.2, 1.0]
+    assert list(d)[len(COLUMNS):] == ["AF", "AC", "RD_ref", "RD_alt", "AD_ref", "AD_alt", "VAF"]
+
+
+def test_star_and_non_ref_alleles_give_no_record(tmp_path):
+    p = vcf(tmp_path / "g.vcf", ["chr1 100 . A T,* . PASS . GT 1/2 2/2",
+                                 "chr1 200 . G <NON_REF> . PASS . GT 0/1 1/1",
+                                 "chr1 300 . G C,<NON_REF> . PASS . GT 1/2 0/2"], ["S1", "S2"])
+    assert rows(gb.Block.make(p), ["sample", "pos", "alt"]) == [("S1", 100, "T"), ("S1", 300, "C")]
+
+
+def test_where_a_record_stands_is_the_reference_bases_its_allele_changes(tmp_path):
+    p = vcf(tmp_path / "t.vcf", ["chr1 100 . A T . PASS . GT 1",
+                                 "chr1 100 . ACGT A,ATGT . PASS . GT 1/2",
+                                 "chr1 100 . A ACG . PASS . GT 1",
+                                 "chr1 100 . CAA CA . PASS . GT 1",
+                                 "chr1 100 . CA CAA . PASS . GT 1",
+                                 "chr1 100 . ACG TCA . PASS . GT 1",
+                                 "chr1 100 . ACG TT . PASS . GT 1",
+                                 "chr1 100 . A <DEL> . PASS END=600 GT 1",
+                                 "chr1 100 . A <INS> . PASS . GT 1",
+                                 "chr1 100 . G G]17:198982] . PASS END=900 GT 1",
+                                 "chr1 100 . cAA Ca . PASS . GT 1"], ["S1"])
+    assert rows(gb.Block.make(p), ["ref", "alt", "type", "start", "end"]) == [
+        ("A", "T", "snv", 99, 100),
+        ("ACGT", "A", "deletion", 100, 103),
+        ("ACGT", "ATGT", "snv", 100, 101),
+        ("A", "ACG", "insertion", 99, 100),
+        ("CAA", "CA", "deletion", 100, 101),          # the equal last bases go first
+        ("CA", "CAA", "insertion", 99, 100),
+        ("ACG", "TCA", "mnv", 99, 102),
+        ("ACG", "TT", "delins", 99, 102),
+        ("A", "<DEL>", "symbolic", 100, 600),
+        ("A", "<INS>", "symbolic", 99, 100),
+        ("G", "G]17:198982]", "symbolic", 99, 100),   # END goes with an allele in angle brackets only
+        ("cAA", "Ca", "deletion", 100, 101)]          # cases compare equal, and the spelling is kept
+
+
+def test_the_format_may_change_from_line_to_line(tmp_path):
+    meta = ['##FORMAT=<ID=GT,Number=1,Type=String,Description="">', '##FORMAT=<ID=DP,Number=1,Type=Integer,Description="">',
+            '##FORMAT=<ID=AD,Number=R,Type=Integer,Description="">']
+    p = vcf(tmp_path / "f.vcf", ["chr1 100 . A T . PASS . GT:DP:AD 0/1:12:6,6",
+                                 "chr1 200 . A T . PASS . GT:AD 1/1:0,9",
+                                 "chr1 300 . A T . PASS . GT 0/1"], ["S1"], meta)
+    d = gb.Block.make(p, fields=["DP", "AD"]).data
+    assert np.allclose(d["DP"], [12, np.nan, np.nan], equal_nan=True)     # a missing Integer makes it float64
+    assert np.allclose(d["AD_ref"], [6, 0, np.nan], equal_nan=True)
+    assert np.allclose(d["AD_alt"], [6, 9, np.nan], equal_nan=True)
+
+
+def test_records_at_one_position_are_all_read_where_loci_make_raises(tmp_path):
+    p = vcf(tmp_path / "two.vcf", ["chr1 100 . A T . PASS . GT 0/1", "chr1 100 . A G . PASS . GT 1/1"], ["S1"])
+    assert rows(gb.Block.make(p), ["pos", "alt", "dosage"]) == [(100, "T", 1), (100, "G", 2)]
+    with pytest.raises(ValueError, match="repeats an earlier interval.*Block.make reads every record"):
+        gb.Loci.make(p)
+
+
+def test_samples_chooses_the_sample_columns_read(tmp_path):
+    p = vcf(tmp_path / "s.vcf", ["chr1 100 . A T . PASS . GT 0/1 1/1 0/1"], ["S1", "S2", "S3"])
+    assert rows(gb.Block.make(p, samples="S2"), ["sample", "dosage"]) == [("S2", 2)]
+    assert gb.Block.make(p, samples=["S3", "S1"]).data["sample"].tolist() == ["S1", "S3"]    # in file order
+    with pytest.raises(ValueError, match="samples= names 'S9'; the sample columns of the file are S1, S2, S3"):
+        gb.Block.make(p, samples=["S1", "S9"])
+
+
+def test_a_mapping_names_the_sample_of_each_file(tmp_path):
+    a = vcf(tmp_path / "a.vcf", ["chr1 100 . A T . PASS . GT 0/1", "chr1 200 . G C . PASS . GT 0/0"], ["SAMPLE"])
+    b = vcf(tmp_path / "b.vcf", ["chr1 150 . A T . PASS . GT 1|1"], ["SAMPLE"])
+    assert rows(gb.Block.make({"P2": b, "P1": a}), ["sample", "pos", "dosage", "phased"]) == [
+        ("P2", 150, 2, True), ("P1", 100, 1, False)]
+
+
+def test_a_mapping_of_sites_files_gives_every_alternate_allele_to_its_sample(tmp_path):
+    a = vcf(tmp_path / "a.vcf", ["chr1 100 . A T,G . PASS .", "chr1 200 . G . . PASS ."])
+    b = vcf(tmp_path / "b.vcf", ["chr2 50 . C A . PASS ."])
+    d = gb.Block.make({"P1": a, "P2": b}).data
+    assert list(d) == ["sample", "chrom", "start", "end", "pos", "ref", "alt", "type"]
+    assert rows(d, ["sample", "chrom", "pos", "alt"]) == [("P1", "chr1", 100, "T"), ("P1", "chr1", 100, "G"),
+                                                          ("P2", "chr2", 50, "A")]
+    with pytest.raises(ValueError, match="no sample columns.*Loci.make.*mapping"):
+        gb.Block.make(a)
+
+
+def test_a_mapping_of_tumour_normal_files_reads_the_column_samples_names(tmp_path):
+    one = vcf(tmp_path / "p1.vcf", ["chr1 100 . A T . PASS . GT 0/0 0/1", "chr1 200 . G C . PASS . GT 0/1 0/0"],
+              ["NORMAL", "TUMOR"])
+    two = vcf(tmp_path / "p2.vcf", ["chr1 300 . A T . PASS . GT 0/0 1/1"], ["NORMAL", "TUMOR"])
+    b = gb.Block.make({"P1": one, "P2": two}, samples="TUMOR")
+    assert rows(b, ["sample", "pos", "dosage"]) == [("P1", 100, 1), ("P2", 300, 2)]
+    with pytest.raises(ValueError, match=r"2 sample columns \(NORMAL, TUMOR\).*choose one with samples="):
+        gb.Block.make({"P1": one})
+
+
+def test_the_files_of_a_mapping_are_all_calls_or_all_sites(tmp_path):
+    calls = vcf(tmp_path / "c.vcf", ["chr1 100 . A T . PASS . GT 0/1"], ["S"])
+    sites = vcf(tmp_path / "s.vcf", ["chr1 100 . A T . PASS ."])
+    with pytest.raises(ValueError, match="c.vcf has a sample column and .*s.vcf has none"):
+        gb.Block.make({"P1": calls, "P2": sites})
+
+
+def test_keep_and_fields_name_and_rename_columns(tmp_path):
+    meta = ['##INFO=<ID=AF,Number=A,Type=Float,Description="">', '##FORMAT=<ID=GT,Number=1,Type=String,Description="">',
+            '##FORMAT=<ID=AD,Number=R,Type=Integer,Description="">', '##FORMAT=<ID=DP,Number=1,Type=Integer,Description="">']
+    p = vcf(tmp_path / "k.vcf", ["chr1 100 rs1 A T 30 PASS AF=0.5 GT:AD:DP 0/1:3,4:7",
+                                 "chr1 200 . G C . q10 AF=0.1 GT:AD:DP 1/1:0,5:5"], ["S1"], meta)
+    d = gb.Block.make(p, keep=["id", "qual", "filter"], fields=["DP"]).data
+    assert list(d)[len(COLUMNS):] == ["id", "qual", "filter", "DP"]
+    assert d["id"].tolist() == ["rs1", None] and np.allclose(d["qual"], [30, np.nan], equal_nan=True)
+    assert d["filter"].tolist() == ["PASS", "q10"] and d["DP"].tolist() == [7, 5]
+    d = gb.Block.make(p, keep={"id": "rsid", "AF": "freq"}, fields={"AD": "depth", "DP": "dp"}).data
+    assert list(d)[len(COLUMNS):] == ["rsid", "freq", "depth_ref", "depth_alt", "dp"]
+    assert d["freq"].tolist() == [0.5, 0.1] and d["depth_alt"].tolist() == [4, 5]
+    with pytest.raises(ValueError, match="no record has the FORMAT key 'XX'"):
+        gb.Block.make(p, fields="XX")
+
+
+def test_gzip_and_bgzip_files_read_the_same(tmp_path):
+    lines = ["chr1 100 . A T . PASS . GT 0/1", "chr1 200 . G C,A . PASS . GT 1/2"]
+    p = vcf(tmp_path / "x.vcf", lines, ["S1"])
+    text = p.read_bytes()
+    (tmp_path / "x.vcf.gz").write_bytes(gzip.compress(text))
+    cut = text.index(b"chr1 200".replace(b" ", b"\t"))
+    (tmp_path / "x.vcf.bgz").write_bytes(gzip.compress(text[:cut]) + gzip.compress(text[cut:]))     # two members
+    want = rows(gb.Block.make(p))
+    assert len(want) == 3
+    assert rows(gb.Block.make(tmp_path / "x.vcf.gz")) == want == rows(gb.Block.make(tmp_path / "x.vcf.bgz"))
+
+
+def test_within_keeps_the_records_that_overlap_its_rows(tmp_path):
+    p = vcf(tmp_path / "w.vcf", ["chr1 100 . A T . PASS . GT 0/1",
+                                 "chr1 100 . ACGT A . PASS . GT 0/1",          # deletes 100-103
+                                 "chr1 500 . A T . PASS . GT 1/1",
+                                 "chr2 100 . A T . PASS . GT 0/1"], ["S1"])
+    rows_ = gb.Loci.from_frame(pd.DataFrame({"chrom": ["chr1", "chr1"], "start": [102, 400], "end": [200, 499]}))
+    assert rows(gb.Block.make(p, within=rows_), ["pos", "alt", "start"]) == [(100, "A", 100)]
+    other = gb.Loci.from_frame(pd.DataFrame({"chrom": ["1"], "start": [0], "end": [1000]}))
+    with pytest.raises(ValueError, match="naming style"):
+        gb.Block.make(p, within=other)
+
+
+def test_the_records_do_not_depend_on_the_piece_size(tmp_path):
+    gts = ["0/0", "0/1", "1/1", "./.", "1|2", "0/2", ".", "2"]
+    lines = [f"chr{1 + k // 40} {100 + 7 * k} . {'AC'[k % 2]} G,{'TTA'[k % 3:]} . PASS . GT:DP "
+             + " ".join(f"{gts[(k * 3 + s) % 8]}:{k + s}" for s in range(5)) for k in range(120)]
+    p = vcf(tmp_path / "big.vcf", lines, [f"S{s}" for s in range(5)])
+    small = read_vcf_records(p, fields="DP", block_size=97)        # less than one line: lines span pieces
+    large = read_vcf_records(p, fields="DP")
+    assert list(small) == list(large) and len(large["sample"]) > 200
+    for k in large:
+        assert small[k].tolist() == large[k].tolist(), k
+
+
+def test_a_file_with_a_header_and_no_record_gives_no_record(tmp_path):
+    p = vcf(tmp_path / "e.vcf", [], ["S1", "S2"])
+    d = gb.Block.make(p, keep=["id", "qual"]).data
+    assert list(d) == COLUMNS + ["id", "qual"]
+    assert all(len(v) == 0 for v in d.values())
+    assert d["start"].dtype == np.int64 and d["dosage"].dtype == np.int8 and d["qual"].dtype == np.float64
+    c = gb.Cell("x")
+    c.add("calls", gb.Block.make(p))
+    assert len(c.calls) == 0
+
+
+def test_a_line_without_gt_and_a_file_that_is_not_vcf_raise(tmp_path):
+    p = vcf(tmp_path / "n.vcf", ["chr1 100 . A T . PASS . GT 0/1", "chr1 200 . A T . PASS . DP:GT 9:0/1"], ["S1"])
+    with pytest.raises(ValueError, match="chr1:200 has the FORMAT 'DP:GT', which does not start with GT"):
+        gb.Block.make(p)
+    bed = tmp_path / "peaks.bed"
+    bed.write_text("chr1\t1\t2\n")
+    with pytest.raises(ValueError, match=r"Block.make reads VCF \(.vcf, .vcf.gz, .vcf.bgz\); .*peaks.bed is read with "
+                                         r"Loci.make"):
+        gb.Block.make(bed)
+
+
+def test_the_calls_of_a_cohort_meet_the_other_blocks_of_a_cell(tmp_path):
+    p = vcf(tmp_path / "cohort.vcf", ["chr1 100 . A T . PASS . GT 0/1 1/1 0/0",
+                                      "chr1 120 . C G,A . PASS . GT 1/2 0/0 2/2",
+                                      "chr1 200 . ACGT A . PASS . GT ./. 0/1 0|1",
+                                      "chr1 300 . G C . PASS . GT 1/1 0/0 ./."], ["P1", "P2", "P3"])
+    cell = gb.Cell("c")
+    cell.add("cre", gb.Loci.from_frame(pd.DataFrame({"chrom": ["chr1"] * 3, "start": [50, 202, 400],
+                                                     "end": [150, 250, 500], "name": ["e1", "e2", "e3"]})))
+    cell.add("calls", gb.Block.make(p))
+    cell.add("patients", pd.DataFrame({"sample": ["P1", "P2", "P3", "P4"], "group": ["a", "a", "b", "b"]}),
+             key="sample")
+    assert (cell.cre & cell.calls).rows().tolist() == [0, 1]       # the deletion 200-203 reaches e2
+    assert (cell.calls & cell.cre).rows().tolist() == [0, 1, 2, 3, 4, 5, 6]
+    assert (cell.cre @ cell.calls).count().column("count").tolist() == [5, 2, 0]
+    assert (cell.patients & cell.calls).rows().tolist() == [0, 1, 2]
+    assert (cell.patients & (cell.calls - cell.cre)).rows().tolist() == [0]
+    assert cell.calls["P3"].rows().tolist() == [4, 6]
+    routes = (cell.cre @ cell.calls).collect()
+    calls = cell.data("calls")
+    m = (pd.DataFrame({"cre": routes["cre"], "sample": calls["sample"][routes["calls"]],
+                       "dosage": calls["dosage"][routes["calls"]]})
+         .pivot_table(index="cre", columns="sample", values="dosage", aggfunc="sum", fill_value=0)
+         .reindex(index=range(3), columns=["P1", "P2", "P3"], fill_value=0))
+    assert m.values.tolist() == [[3, 2, 2], [0, 1, 1], [0, 0, 0]]

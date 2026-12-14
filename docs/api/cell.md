@@ -75,6 +75,48 @@ The relation between the records and their positions is named `position`. `TypeE
 
 An object whose class has a `__genomeblock__()` method is added as what the method returns, a `gb.Block`, a `Loci`, a `Pairs` or a table. `Genes.__genomeblock__()` returns the gene records standing at one promoter each.
 
+#### `gb.Block.make(source, *, samples=None, keep=False, fields=None, within=None)`
+
+The alleles of a VCF (`.vcf`, `.vcf.gz`, `.vcf.bgz`) as a `gb.Block` of records, `Block(records, at=("chrom", "start", "end"), key="sample")`. There is one record per alternate allele that a sample carries. `Loci.make` reads the sites of a VCF, one row per line at POS, and `Block.make` reads the alleles. Another file raises `ValueError` and names the reader that takes it.
+
+`source` is one path, whose sample columns name the records, or a mapping `{sample: path}` of one file per sample, read in its order. Each file of a mapping gives at most one sample column after `samples=`, or none. A file without sample columns (sites only) gives every alternate allele of every line to the sample of its key, and one path without sample columns raises. The files of one mapping all have sample columns or all have none.
+
+| Column | dtype | Value |
+|---|---|---|
+| `sample` | object | the sample column, or the key of the mapping |
+| `chrom`, `start`, `end` | object, int64, int64 | the reference bases the allele changes, 0-based with the end excluded (below) |
+| `pos` | int64 | POS as the file writes it |
+| `ref`, `alt` | object | REF and the one alternate allele, as the file spells them. A line with several alternate alleles is split, so `1/2` gives two records |
+| `type` | object | `snv`, `deletion`, `insertion`, `mnv`, `delins` or `symbolic` |
+| `dosage` | int8 | the copies of the allele in the genotype: `0/1`, `./1` and haploid `1` give 1, `1/1` gives 2, for any ploidy. Not for sites |
+| `phased` | bool | the genotype is written with `\|` only. Not for sites |
+
+Then come the columns that `keep=` and `fields=` ask for. A genotype without the allele gives no record, so homozygous reference and missing genotypes (`./.`, `.`) are not stored, and neither are the alleles `*` and `<NON_REF>`. The records come in file order, and within a line by sample column and then by allele.
+
+Where a record stands. REF and ALT are cut to their shortest form: equal last bases are dropped while both alleles are longer than one base, then equal first bases, each moving the position one base to the right. Upper and lower case compare equal. With the cut alleles `r` and `a` at the 0-based position `q`:
+
+| `type` | Alleles | `start`, `end` | POS 100 |
+|---|---|---|---|
+| `snv` | one base each | `q`, `q + 1` | `A>T`: 99, 100 |
+| `deletion` | `a` is one base and `r` starts with it | the deleted bases, `q + 1`, `q + len(r)` | `ACGT>A`: 100, 103. `CAA>CA`: 100, 101 |
+| `insertion` | `r` is one base and `a` starts with it | the base before the inserted ones, `q`, `q + 1` | `A>ACG`: 99, 100 |
+| `mnv` | both of one length, longer than one base | `q`, `q + len(r)` | `ACG>TCA`: 99, 102 |
+| `delins` | any other pair of plain alleles | `q`, `q + len(r)` | `ACG>TT`: 99, 102 |
+| `symbolic` | an allele that is not plain bases (`<DEL>`, a breakend) | POS to `END` when the allele is in angle brackets and INFO holds an integer `END` greater than POS, else the base at POS | `<DEL>` with `END=600`: 100, 600 |
+
+Nothing is left-aligned against a reference sequence and no `mnv` is split, which is `bcftools norm`, run before.
+
+| Argument | Meaning |
+|---|---|
+| `samples` | the sample columns to read, as a name or a list. All by default. A name that the file lacks raises `ValueError` listing the samples it has |
+| `keep` | INFO keys and `id`, `qual`, `filter`, as for `Loci.make`. `True` keeps them all and a mapping renames them |
+| `fields` | FORMAT keys, as a name, a list or a mapping that renames them, typed by the `##FORMAT` header. `True` keeps every key the header declares |
+| `within` | a `Loci`. Only the records that overlap one of its rows are kept, and the others are dropped as the file is read. Chromosome names in another style than its raise |
+
+A key with one value per alternate allele (`Number=A`) gives the value of the record's allele, and a key with one value per allele (`Number=R`) gives `<name>_ref` and `<name>_alt`, so `fields="AD"` gives `AD_ref` and `AD_alt`. Other keys are typed as `Loci.make` types INFO keys. `ValueError` is raised for a line whose FORMAT does not start with GT, for a file of a mapping with several sample columns, for a mapping that mixes files with and without sample columns, and for two columns of one name. [`read_vcf_records`]({{ '/api/backends/' | relative_url }}#read_vcf_records) does the reading.
+
+#### `cell.add`
+
 ```python
 cell.add(name, data, *, key=None, promoters=1000, **read)
 ```

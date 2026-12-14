@@ -185,8 +185,12 @@ takes the same names as keys and renames them, as in
 `keep={"id": "rsid", "P": "pvalue"}`. A key that
 the header does not declare and no record holds raises `ValueError` listing
 the declared keys. Two records at one position repeat an interval. They
-raise `ValueError` unless `on_duplicate="first"` keeps the first. FORMAT and
-the sample columns are not read.
+raise `ValueError` unless `on_duplicate="first"` keeps the first, and the
+message points to `gb.Block.make`, which reads every record. FORMAT and
+the sample columns are not read: `Loci.make` reads the sites of a VCF, one
+row per line at POS, and
+[`gb.Block.make`]({{ '/api/cell/' | relative_url }}#gbblockmakesource--samplesnone-keepfalse-fieldsnone-withinnone)
+reads its alleles, one record per alternate allele a sample carries.
 [`read_vcf`]({{ '/api/backends/' | relative_url }}#read_vcf) is the reader
 underneath.
 

@@ -477,6 +477,32 @@ len(cell.calls), len(cell.calls_loci)                                 # -> (4, 3
 (cell.calls & cell.cre.where(name="e1")).to_pandas()["sample"].tolist()          # -> ['P1', 'P2']
 ```
 
+Variant calls usually come as a VCF, with one sample column per patient. `gb.Block.make` reads it as such a block. Each record is one alternate allele that a sample carries. It stands at the reference bases that the allele changes, and `sample` is the key. `Loci.make` reads the sites of a VCF, one row per line at POS. `Block.make` reads the alleles.
+
+```python
+from pathlib import Path
+Path("cohort.vcf").write_text(
+    "##fileformat=VCFv4.2\n"
+    "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tP1\tP2\tP3\n"
+    "chr19\t11301\t.\tA\tG\t.\tPASS\t.\tGT\t0/1\t1/1\t0/0\n"
+    "chr19\t31201\t.\tCAG\tC,CA\t.\tPASS\t.\tGT\t1/2\t./.\t0|2\n"
+    "chr19\t121101\t.\tT\tTA\t.\tPASS\t.\tGT\t0/0\t0/0\t0/1\n")
+cohort = gb.Block.make("cohort.vcf")
+cell.add("cohort", cohort)
+
+pd.DataFrame(cohort.data)[["sample", "start", "end", "pos", "ref", "alt", "type", "dosage"]]
+# ->   sample   start     end     pos  ref alt       type  dosage
+#    0     P1   11300   11301   11301    A   G        snv       1
+#    1     P2   11300   11301   11301    A   G        snv       2
+#    2     P1   31201   31203   31201  CAG   C   deletion       1
+#    3     P1   31202   31203   31201  CAG  CA   deletion       1
+#    4     P3   31202   31203   31201  CAG  CA   deletion       1
+#    5     P3  121100  121101  121101    T  TA  insertion       1
+(cell.cre & cell.cohort["P3"]).to_pandas()["name"].tolist()          # -> ['e2', 'e3']
+```
+
+The genotype `1/2` gives two records, one per allele, and `dosage` counts the copies of the allele. Homozygous reference and missing genotypes give none, so the records are the genotype matrix without its zeros. `ref`, `alt` and `pos` are as the file writes them. `start` and `end` come from the alleles cut to their shortest form, so the deletion `CAG>CA` stands at the one base it deletes. `samples=` chooses sample columns. `keep=` and `fields=` add INFO and FORMAT keys, and a key with one value per allele gives the record's own value. `within=` keeps the records that overlap a `Loci` and drops the rest as the file is read. A mapping `{sample: path}` reads one file per sample, as in `gb.Block.make({"P1": "p1.vcf.gz", "P2": "p2.vcf.gz"}, samples="TUMOR")`.
+
 A class of your own becomes a block when it has a `__genomeblock__` method. `cell.add` calls it and adds what it returns, which is a `gb.Block`, or a `Loci`, a `Pairs` or a table as it is.
 
 ```python

@@ -8,8 +8,10 @@ are read directly.
 from __future__ import annotations
 
 import gzip
+import os
 import re
-from typing import Dict, Sequence
+from concurrent.futures import ThreadPoolExecutor
+from typing import Dict, NamedTuple, Sequence
 
 import numpy as np
 
@@ -144,32 +146,185 @@ def keep_names(keep, where: str = "", fixed: Sequence[str] = ()):
     return list(new), new
 
 
+# ── text in pieces ───────────────────────────────────────────────────────────
+
+def _pieces(path, head: int, size: int, suffixes=(".gz",)):
+    """The text after the first ``head`` bytes in pieces of about ``size`` bytes, each ending at a
+    line end; a file whose name ends with one of ``suffixes`` (in lower case) is read through gzip."""
+    import pyarrow as pa
+    path = os.fspath(path)
+    with pa.input_stream(path, compression="gzip" if path.lower().endswith(suffixes) else None) as f:
+        f.read(head)
+        rest = b""
+        while piece := f.read(size):
+            cut = piece.rfind(b"\n") + 1
+            if cut:
+                yield b"".join((rest, memoryview(piece)[:cut])) if rest or cut < len(piece) else piece
+                rest = piece[cut:]
+            else:                                           # a line longer than the piece
+                rest += piece
+        if rest:
+            yield rest
+
+
+def _ahead(items):
+    """The items of an iterator, the next one made on a thread while the caller works on this one."""
+    with ThreadPoolExecutor(1) as pool:
+        coming = pool.submit(next, items, None)
+        while (item := coming.result()) is not None:
+            coming = pool.submit(next, items, None)
+            yield item
+
+
+def _gather(buf: np.ndarray, start: np.ndarray, end: np.ndarray):
+    """``(data, off)``: the bytes ``buf[start[k]:end[k]]`` of every ``k`` one after another, the
+    ``k``-th from ``off[k]`` to ``off[k + 1]``."""
+    size = end - start
+    off = np.zeros(len(size) + 1, np.int64)
+    np.cumsum(size, out=off[1:])
+    return buf[np.repeat(start - off[:-1], size) + np.arange(off[-1])], off
+
+
+def _strings(buf: np.ndarray, start: np.ndarray, end: np.ndarray):
+    """``buf[start[k]:end[k]]`` of every ``k`` as one arrow string array; only those bytes are copied."""
+    import pyarrow as pa
+    data, off = _gather(buf, start, end)
+    return pa.LargeStringArray.from_buffers(len(off) - 1, pa.py_buffer(off), pa.py_buffer(data))
+
+
 # ── VCF ──────────────────────────────────────────────────────────────────────
 
 VCF_FIXED = {"id": 2, "ref": 3, "alt": 4, "qual": 5, "filter": 6}      # name -> column (0-based)
 _INFO = 7
-_INFO_DECL = re.compile(r"##INFO=<ID=([^,>]+),Number=([^,>]+),Type=([^,>]+)")
+_DECL = re.compile(r"##(INFO|FORMAT)=<ID=([^,>]+),Number=([^,>]+),Type=([^,>]+)")
 _VCF_GZIP = (".gz", ".bgz")
+_RECORD = ("sample", "chrom", "start", "end", "pos", "ref", "alt", "type", "dosage", "phased")
+_TYPES = ("snv", "deletion", "insertion", "mnv", "delins", "symbolic")
+_NO_RECORD = ["*", "<NON_REF>"]                 # alternate alleles that are no variant of their own
+_GT_END = np.zeros(256, bool)
+_GT_END[[9, 10, 13, 58]] = True                 # a tab, a line end or ':' ends a genotype
+_NON_REF = np.zeros(256, bool)
+_NON_REF[49:58] = True                          # a genotype with a digit 1-9 holds an alternate allele
+_GT_REF = np.zeros(256, bool)
+_GT_REF[[46, 48]] = True                        # the alleles '.' and '0'
+_GT_SEP = np.zeros(256, bool)
+_GT_SEP[[47, 124]] = True                       # '/' and '|' join the alleles of a genotype
+_BASES = np.zeros(256, bool)
+_BASES[list(b"ACGTNacgtn")] = True
+_UPPER = np.arange(256, dtype=np.uint8)
+_UPPER[97:123] -= 32
+_FAR = 1 << 30                                  # the place of a FORMAT key a FORMAT lacks: past every list
 
 
-def _vcf_header(path):
-    """(header lines, fields of the first record or [], {INFO key: (Number, Type)} in header order)."""
-    skip, declared = 0, {}
-    with _open_text(path, suffixes=_VCF_GZIP, any_case=True) as f:
-        for line in f:
-            if line.startswith("#") or not line.strip():
-                m = _INFO_DECL.match(line)
-                if m:
-                    declared[m.group(1)] = (m.group(2), m.group(3))
-                skip += 1
-                continue
-            return skip, line.rstrip("\r\n").split("\t"), declared
-    return skip, [], declared
+def _gt_tables():
+    """Two tables over two bytes of a genotype read as a little-endian uint16. The first, for its
+    first two bytes: 0 when they are an allele ``0`` or ``.`` that ends the genotype, 1 when they
+    are such an allele and a separator, 2 otherwise. The second, for the next two: whether they are
+    an allele ``0`` or ``.`` that ends the genotype."""
+    first, second = np.arange(1 << 16) & 255, np.arange(1 << 16) >> 8
+    whole = _GT_REF[first] & _GT_END[second]
+    return np.where(whole, 0, np.where(_GT_REF[first] & _GT_SEP[second], 1, 2)).astype(np.uint8), whole
+
+
+_GT_HEAD, _GT_TAIL = _gt_tables()
+
+
+class _VcfHeader(NamedTuple):
+    skip: int           # header lines
+    head: int           # header bytes
+    first: list         # the fields of the first record, [] when there is none
+    columns: list       # the fields of the #CHROM line, [] when there is none
+    info: dict          # {INFO key: (Number, Type)} in header order
+    format: dict        # {FORMAT key: (Number, Type)} in header order
+
+
+def _vcf_header(path) -> _VcfHeader:
+    """The header of a VCF: the ``#`` lines and blank lines before the first record."""
+    skip = head = 0
+    columns, declared = [], {"INFO": {}, "FORMAT": {}}
+    with _open_text(path, "rb", suffixes=_VCF_GZIP) as f:
+        for raw in f:
+            line = raw.decode()
+            if not line.startswith("#") and line.strip():
+                return _VcfHeader(skip, head, line.rstrip("\r\n").split("\t"), columns, *declared.values())
+            m = _DECL.match(line)
+            if m:
+                declared[m.group(1)][m.group(2)] = (m.group(3), m.group(4))
+            elif line.startswith("#CHROM"):
+                columns = line.rstrip("\r\n").split("\t")
+            skip += 1
+            head += len(raw)
+    return _VcfHeader(skip, head, [], columns, *declared.values())
 
 
 def _vcf_error(path, exc) -> ValueError:
     return ValueError(f"{path}: cannot read as VCF (tab-separated CHROM POS ID REF ALT QUAL FILTER INFO after "
                       f"the '#' header lines): {exc}")
+
+
+def _text(s) -> np.ndarray:
+    """A column of strings as text: ``.`` and null are None."""
+    return s.replace(".", None).to_numpy().astype(object, copy=False)
+
+
+def _one(value, kind) -> np.ndarray:
+    """The values of a key with one value, by its ``Type``: ``Integer`` is int64 (float64 when a
+    value is missing or not an integer), ``Float`` float64 and anything else text."""
+    import polars as pl
+    if kind == "Integer":
+        v = value.cast(pl.Int64, strict=False)
+        if v.null_count() == 0:
+            return v.to_numpy()
+    if kind in ("Integer", "Float"):
+        return value.cast(pl.Float64, strict=False).to_numpy()
+    return _text(value)
+
+
+def _guess(value) -> np.ndarray:
+    """The values of an undeclared key: float64 when every value given is a number, else text."""
+    import polars as pl
+    num = value.cast(pl.Float64, strict=False)
+    return num.to_numpy() if not (value.is_not_null() & (value != ".") & num.is_null()).any() else _text(value)
+
+
+def _info_value(s, k: str):
+    """The value of INFO key ``k`` in each INFO field ``s`` (null where it is absent)."""
+    return s.str.extract(rf"(?:^|;){re.escape(k)}=([^;]*)", 1)
+
+
+def _info_keys(s) -> list:
+    """The INFO keys the fields ``s`` use, in the order met."""
+    found = dict.fromkeys(item.split("=", 1)[0] for v in s.unique(maintain_order=True).drop_nulls().to_list()
+                          for item in v.split(";"))
+    return [k for k in found if k not in ("", ".")]
+
+
+def _info(s, k: str, declared: dict, path) -> np.ndarray:
+    """INFO key ``k`` of each INFO field ``s``, typed as :func:`read_vcf` says."""
+    key = re.escape(k)
+    number, kind = declared.get(k, (None, None))
+    if kind == "Flag":
+        return s.str.contains(rf"(?:^|;){key}(?:;|=|$)").fill_null(False).to_numpy()
+    value = _info_value(s, k)
+    if kind is not None:
+        return _one(value, kind) if number == "1" else _text(value)
+    if not (value.is_not_null() & (value != ".")).any():
+        flag = s.str.contains(rf"(?:^|;){key}(?:;|$)").fill_null(False)
+        if len(s) and not flag.any():
+            known = ", ".join(declared) or "none"
+            raise ValueError(f"{path}: no record has the INFO key {k!r}; the header declares: {known}")
+        return flag.to_numpy()
+    return _guess(value)
+
+
+def _per_allele(value, number: str, kind, allele, name: str) -> list:
+    """``[(column, values)]`` of a key with one value per alternate allele (``Number=A``: the value
+    of each record's allele) or per allele (``Number=R``: ``<name>_ref`` and ``<name>_alt``)."""
+    lists = value.str.split(",")
+    if number == "A":
+        return [(name, _one(lists.list.get(allele - 1, null_on_oob=True), kind))]
+    return [(f"{name}_ref", _one(lists.list.get(0, null_on_oob=True), kind)),
+            (f"{name}_alt", _one(lists.list.get(allele, null_on_oob=True), kind))]
 
 
 def read_vcf(path, keep=False):
@@ -191,7 +346,8 @@ def read_vcf(path, keep=False):
     flag. FORMAT and the sample columns are not read."""
     import polars as pl
     keep, new = keep_names(keep, f"{path}: ")
-    skip, first, declared = _vcf_header(path)
+    h = _vcf_header(path)
+    skip, first, declared = h.skip, h.first, h.info
     empty = np.zeros(0, object), np.zeros(0, np.int64)
     names = list(VCF_FIXED) + list(declared) if keep is True else list(dict.fromkeys(keep))
     if not first:
@@ -212,44 +368,345 @@ def read_vcf(path, keep=False):
         raise _vcf_error(path, f"POS is not an integer: {e}") from None
     if df["c1"].null_count():
         raise _vcf_error(path, "a record has no POS")
-
-    def text(s):
-        return s.replace(".", None).to_numpy().astype(object)
-
     cols = {}
     for k in names:
         if k == "qual":
             cols[k] = df[f"c{VCF_FIXED[k]}"].cast(pl.Float64, strict=False).to_numpy()
         elif k in VCF_FIXED:
-            cols[k] = text(df[f"c{VCF_FIXED[k]}"])
+            cols[k] = _text(df[f"c{VCF_FIXED[k]}"])
     if want_info:
         s = df[f"c{_INFO}"]
-        if keep is True and not declared:            # no declarations: the keys the records use
-            found = dict.fromkeys(item.split("=", 1)[0] for v in s.unique(maintain_order=True).drop_nulls().to_list()
-                                  for item in v.split(";"))
-            info = [k for k in found if k not in ("", ".")]
-        for k in info:
-            key = re.escape(k)
-            value = s.str.extract(rf"(?:^|;){key}=([^;]*)", 1)
-            number, kind = declared.get(k, (None, None))
-            if kind == "Flag":
-                cols[k] = s.str.contains(rf"(?:^|;){key}(?:;|=|$)").fill_null(False).to_numpy()
-            elif number == "1" and kind == "Integer":
-                v = value.cast(pl.Int64, strict=False)
-                cols[k] = v.to_numpy() if v.null_count() == 0 else value.cast(pl.Float64, strict=False).to_numpy()
-            elif number == "1" and kind == "Float":
-                cols[k] = value.cast(pl.Float64, strict=False).to_numpy()
-            elif kind is not None:
-                cols[k] = text(value)
-            else:                                    # undeclared
-                given = value.is_not_null() & (value != ".")
-                if not given.any():
-                    flag = s.str.contains(rf"(?:^|;){key}(?:;|$)").fill_null(False)
-                    if not flag.any():
-                        known = ", ".join(declared) or "none"
-                        raise ValueError(f"{path}: no record has the INFO key {k!r}; the header declares: {known}")
-                    cols[k] = flag.to_numpy()
-                    continue
-                num = value.cast(pl.Float64, strict=False)
-                cols[k] = num.to_numpy() if not (given & num.is_null()).any() else text(value)
+        for k in _info_keys(s) if keep is True and not declared else info:
+            cols[k] = _info(s, k, declared, path)
     return df["c0"].to_numpy().astype(object), pos, {new.get(k, k): v for k, v in cols.items()}
+
+
+def read_vcf_records(path, *, name=None, samples=None, keep=False, fields=None, within=None,
+                     block_size: int = 1 << 24) -> dict:
+    """The alleles of a VCF (``.gz`` / ``.bgz`` too) as records, a dict of numpy columns: one
+    record per alternate allele that a sample carries.
+
+    ``sample`` (object) is the name of the sample column, or ``name`` for every record. ``pos``
+    (int64) is POS, ``ref`` (object) is REF and ``alt`` (object) one alternate allele, as the file
+    writes them: a line with several alternate alleles is split, so the genotype ``1/2`` gives two
+    records. ``dosage`` (int8) is the number of copies of the allele in the genotype, and
+    ``phased`` (bool) says that the genotype is written with ``|`` only. A genotype that holds no
+    alternate allele (``0/0``, ``./.``, ``.``) gives no record, and neither do the alleles ``*``
+    and ``<NON_REF>``. Records come in file order, and within a line by sample column, then by
+    allele.
+
+    ``chrom`` (object), ``start`` and ``end`` (int64, 0-based, end excluded) are the reference
+    bases the allele changes, and ``type`` (object) says how. REF and ALT are first cut to their
+    shortest form, dropping equal last bases and then equal first bases while both are longer
+    than one base (upper and lower case alike); with ``r`` and ``a`` the cut alleles at 0-based
+    position ``q``, an ``snv`` (``A>T``) is the base ``q``, a ``deletion`` (``a`` one base that
+    starts ``r``) is the deleted bases after it, an ``insertion`` (``r`` one base that starts
+    ``a``) is the base before the inserted ones, and an ``mnv`` (two alleles of one length) or a
+    ``delins`` (any other pair) is the bases of ``r``. An allele that is not plain bases
+    (``<DEL>``, a breakend) is ``symbolic``: from POS to the INFO key ``END`` when it is in angle
+    brackets and ``END`` is an integer greater than POS, else the base at POS. Nothing is
+    left-aligned against a reference sequence and no ``mnv`` is split into ``snv``: that is
+    ``bcftools norm``, run before.
+
+    A file without sample columns (sites only) gives one record per alternate allele of every line,
+    without ``dosage`` or ``phased``, and is read with a ``name`` only. With ``name`` the file gives
+    at most one sample column after ``samples=``.
+
+    ``samples=`` names the sample columns to read (a name or a list; all by default). ``keep=`` is
+    that of :func:`read_vcf` (``ref`` and ``alt`` are always kept, and a mapping renames them
+    too), and ``fields=`` names FORMAT keys the same way (``True``: every key the header
+    declares). A key with one value per alternate allele (``Number=A``) gives the value of the
+    record's allele, typed by ``Type``, and a key with one value per allele (``Number=R``) gives
+    ``<name>_ref`` and ``<name>_alt``; other INFO keys are typed as :func:`read_vcf` types them,
+    other FORMAT keys the same way, an undeclared one being float64 when every value is a number
+    and text otherwise. ``within=`` is a ``Loci``: only records whose bases overlap one of its rows
+    are kept, and chromosome names in another style than its raise.
+
+    The file is read once, in pieces of about ``block_size`` bytes, and only the lines with a
+    record are kept as text, so memory follows the records. Every line has the columns of the
+    ``#CHROM`` line and, with sample columns, a FORMAT that starts with GT, or the reading raises."""
+    import polars as pl
+    h = _vcf_header(path)
+    width = len(h.columns) or len(h.first) or 8
+    names = h.columns[9:]
+    if width < 8 or (width > 9 and not names):
+        raise _vcf_error(path, f"the records have {width} columns" if width < 8 else
+                         "no #CHROM line names the sample columns")
+    want = names if samples is None else [samples] if isinstance(samples, str) else list(samples)
+    has = set(names)
+    unknown = [s for s in want if s not in has]
+    if unknown:
+        raise ValueError(f"{path}: samples= names {', '.join(map(repr, unknown))}; the sample columns of the file "
+                         f"are {', '.join(names) or 'none'}")
+    want = set(want)
+    sel = np.array([k for k, s in enumerate(names) if s in want], np.int64)
+    if name is not None and len(sel) > 1:
+        raise ValueError(f"{path}: {len(sel)} sample columns ({', '.join(names[k] for k in sel)}), and a mapping "
+                         f"{{sample: path}} names one sample per file; choose one with samples=")
+    if name is None and not names:
+        raise ValueError(f"{path}: no sample columns, so no sample carries an allele: its sites are read with "
+                         f"Loci.make(path), or a file of one sample is named with a mapping, Block.make({{sample: path}})")
+    keep, knew = keep_names(keep, f"{path}: ", _RECORD)
+    fields, fnew = keep_names(fields, f"{path}: ", _RECORD)
+    if fields and not names:
+        raise ValueError(f"{path}: fields= names FORMAT keys, and the file has no sample columns")
+    fields = list(h.format) if fields is True else fields
+    every = keep is True and not h.info                 # keep=True without declarations: the keys the records use
+    keep = list(VCF_FIXED) + list(h.info) if keep is True else list(dict.fromkeys(keep))
+    fixed = [k for k in keep if k in ("id", "qual", "filter")]
+    info = [k for k in keep if k not in VCF_FIXED]
+    if within is not None:
+        from ..genome import _check_names
+        from ..loci import Loci
+        if not isinstance(within, Loci):
+            raise TypeError(f"within= is a Loci, not {type(within).__name__}")
+        windex = {n: k for k, n in enumerate(within.genome.names)}
+        lim = np.zeros(len(windex) + 1, np.int64)       # past the last end on each chromosome; the last: none
+        np.maximum.at(lim, within.codes, within.ends)
+        woff = np.r_[0, np.cumsum(lim + 1)][:-1]        # the chromosomes one after another on one axis
+        flat = woff[within.codes] + within.starts
+        order = np.argsort(flat, kind="stable")
+        ws = np.r_[-1, flat[order]]                     # starts in order, and the furthest end so far
+        we = np.r_[-1, np.maximum.accumulate((woff[within.codes] + within.ends)[order])]
+        used, seen = within._used_names(), set()
+    n_sel, fmt_keys, made = max(len(sel), 1), set(), 0
+
+    def piece(raw: bytes):
+        nonlocal made
+        raw += b"\n\n\n"                                # ends the last line; a genotype is read 4 bytes at a time
+        buf = np.frombuffer(raw, np.uint8)
+        cut = np.flatnonzero(buf < 11)                  # tabs and line ends, found in one pass
+        nl, tab = cut[buf[cut] == 10], cut[buf[cut] == 9]
+        begin, stop = np.r_[0, nl[:-1] + 1], nl - (buf[nl - 1] == 13)
+        full = stop > begin                             # blank lines are skipped
+        begin, stop = begin[full], stop[full]
+        count = np.searchsorted(tab, stop) - np.searchsorted(tab, begin)
+        if (count != width - 1).any():
+            k = int(np.argmax(count != width - 1))
+            raise _vcf_error(path, f"a record has {count[k] + 1} columns and the header names {width}: "
+                                   f"{bytes(buf[begin[k]:stop[k]][:200]).decode()}")
+        tab = tab.reshape(len(begin), width - 1)
+
+        def span(j, rows):                              # where field j of each line in rows starts and ends
+            return (begin[rows] if j == 0 else tab[rows, j - 1] + 1), (tab[rows, j] if j < width - 1 else stop[rows])
+
+        def text(j, rows):
+            return pl.from_arrow(_strings(buf, *span(j, rows)))
+
+        def site(k):
+            return f"{text(0, [k])[0]}:{text(1, [k])[0]}"
+
+        if names:
+            f = tab[:, 7] + 1
+            gt = (buf[f] == 71) & (buf[f + 1] == 84) & _GT_END[buf[f + 2]]
+            if not gt.all():
+                k = int(np.argmin(gt))
+                raise ValueError(f"{path}: the record at {site(k)} has the FORMAT {text(8, [k])[0]!r}, which does "
+                                 f"not start with GT; the alleles a sample carries are read from its genotype")
+            cells = (tab[:, 8 + sel] + 1).ravel()      # where the genotype of each line and sample starts
+            w = np.ndarray((len(buf) - 3,), "<u4", raw, 0, (1,))[cells]
+            head = _GT_HEAD[w & 0xFFFF]                 # 0/0, ./., 0 and . are told by their first 4 bytes
+            live = np.flatnonzero((head == 2) | ((head == 1) & ~_GT_TAIL[w >> 16]))
+            carrier = np.zeros(len(cells), bool)
+            at = cells[live]
+            while len(live):                            # one byte of every other genotype at a time
+                b = buf[at]
+                carrier[live[_NON_REF[b]]] = True
+                go = ~_GT_END[b]
+                live, at = live[go], at[go] + 1
+            cell = np.flatnonzero(carrier)
+            end = cells[cell]
+            live = np.arange(len(cell))
+            while len(live):
+                live = live[~_GT_END[buf[end[live]]]]
+                end[live] += 1
+            g, allele, dosage, phased = _genotypes(buf, cells[cell], end, path)
+            cell = cell[g]
+            line, sample = np.divmod(cell, n_sel)
+            sample = sel[sample]
+            rows, at = np.unique(line, return_inverse=True)
+            ab, off, sep, first, n_alt = _alt_fields(buf, *span(4, rows))
+            over = allele > n_alt[at]
+            if over.any():
+                k = int(np.argmax(over))
+                raise ValueError(f"{path}: the genotype of {names[sample[k]]} at {site(line[k])} holds allele "
+                                 f"{allele[k]}, and ALT ({text(4, [line[k]])[0]}) has {n_alt[at[k]]}")
+        else:
+            rows = np.arange(len(begin))
+            ab, off, sep, first, n_alt = _alt_fields(buf, *span(4, rows))
+            at = np.repeat(rows, n_alt)
+            allele = np.arange(len(at)) - np.repeat(np.cumsum(n_alt) - n_alt, n_alt) + 1
+            line = rows[at]
+        j = first[at] + allele - 1                      # the end of each allele in sep
+        a_start, a_end = np.where(allele == 1, off[at], sep[j - 1] + 1), sep[j]
+        alt = pl.from_arrow(_strings(ab, a_start, a_end))
+        ok = ~alt.is_in(_NO_RECORD).to_numpy()
+        try:
+            pos = text(1, rows).cast(pl.Int64).to_numpy()
+        except Exception as e:                          # noqa: BLE001
+            raise _vcf_error(path, f"POS is not an integer: {e}") from None
+        p = pos[at] - 1
+        start, end, kind = _change(buf, *span(3, line), ab, a_start, a_end, p)
+        angle = np.flatnonzero((kind == 5) & (ab[np.minimum(a_start, len(ab) - 1)] == 60))
+        if len(angle):                                  # <DEL>, <DUP>, ...: from POS to END
+            u, inv = np.unique(line[angle], return_inverse=True)
+            stop_at = text(_INFO, u).str.extract(r"(?:^|;)END=([^;]*)", 1).cast(pl.Int64, strict=False).to_numpy()[inv]
+            to = stop_at > p[angle] + 1
+            start[angle[to]], end[angle[to]] = p[angle[to]] + 1, stop_at[to]
+        chrom = text(0, rows)
+        if within is not None:
+            got = chrom.unique().to_list()
+            if not seen.issuperset(got):
+                seen.update(got)
+                _check_names(used, seen)                # another naming style raises
+            c = chrom.replace_strict(windex, default=-1, return_dtype=pl.Int64).to_numpy()[at]
+            lo, hi = woff[c] + np.minimum(start, lim[c]), woff[c] + np.minimum(end, lim[c])
+            ok &= (c >= 0) & (we[np.searchsorted(ws, hi) - 1] > lo)
+        r = np.flatnonzero(ok)
+        kept, at = np.unique(at[r], return_inverse=True)
+        lines = {"chrom": chrom.gather(kept), "pos": pos[kept], "ref": text(3, rows[kept]),
+                 **{k: text(VCF_FIXED[k], rows[kept]) for k in fixed}}
+        if info or every:
+            lines["info"] = text(_INFO, rows[kept])
+        recs = {"line": made + at, "allele": allele[r], "alt": alt.gather(r), "start": start[r], "end": end[r],
+                "type": kind[r]}
+        made += len(kept)
+        if names:
+            recs.update(sample=sample[r], dosage=dosage[r].astype(np.int8), phased=phased[r])
+        if fields:
+            fmt = _strings(buf, *span(8, rows[kept])).dictionary_encode()
+            keys = [s.split(":") for s in fmt.dictionary.to_pylist()]
+            fmt_keys.update(*keys)
+            place = np.array([[ks.index(k) if k in ks else _FAR for k in fields] for ks in keys], np.int64)
+            place = place.reshape(len(keys), len(fields))[fmt.indices.to_numpy()[at]]
+            j, lr = 9 + sample[r], line[r]              # the column of each record's genotype
+            ce = np.where(j < width - 1, tab[lr, np.minimum(j, width - 2)], stop[lr])
+            split = pl.from_arrow(_strings(buf, cells[cell[r]], ce)).str.split(":")
+            for i in range(len(fields)):
+                recs[f"f{i}"] = split.list.get(pl.Series(place[:, i]), null_on_oob=True)
+        return pl.DataFrame(lines), pl.DataFrame(recs)
+
+    parts = [piece(t) for t in _ahead(_pieces(path, h.head, int(block_size), _VCF_GZIP))] or [piece(b"")]
+    lines, recs = pl.concat([x[0] for x in parts]), pl.concat([x[1] for x in parts])
+    line, allele = recs["line"].to_numpy(), recs["allele"]
+    out = [("sample", np.full(len(recs), name, object) if name is not None
+            else np.asarray(names, object)[recs["sample"].to_numpy()]),
+           ("chrom", lines["chrom"].to_numpy()[line]), ("start", recs["start"].to_numpy()),
+           ("end", recs["end"].to_numpy()), ("pos", lines["pos"].to_numpy()[line]),
+           (knew.get("ref", "ref"), lines["ref"].to_numpy()[line]), (knew.get("alt", "alt"), recs["alt"].to_numpy()),
+           ("type", np.asarray(_TYPES, object)[recs["type"].to_numpy()])]
+    if names:
+        out += [("dosage", recs["dosage"].to_numpy()), ("phased", recs["phased"].to_numpy())]
+    for k in fixed:
+        v = lines[k].cast(pl.Float64, strict=False).to_numpy() if k == "qual" else _text(lines[k])
+        out.append((knew.get(k, k), v[line]))
+    if info or every:
+        s = lines["info"]
+        for k in _info_keys(s) if every else info:
+            number, kind = h.info.get(k, (None, None))
+            if number in ("A", "R"):
+                out += _per_allele(_info_value(s, k).gather(line), number, kind, allele, knew.get(k, k))
+            else:
+                out.append((knew.get(k, k), _info(s, k, h.info, path)[line]))
+    for i, k in enumerate(fields):
+        v, (number, kind) = recs[f"f{i}"], h.format.get(k, (None, None))
+        if kind is None and len(recs) and k not in fmt_keys:
+            raise ValueError(f"{path}: no record has the FORMAT key {k!r}; the header declares: "
+                             f"{', '.join(h.format) or 'none'}")
+        if number in ("A", "R"):
+            out += _per_allele(v, number, kind, allele, fnew.get(k, k))
+        else:
+            out.append((fnew.get(k, k), _guess(v) if kind is None else _one(v, kind) if number == "1" else _text(v)))
+    taken = [k for k, _ in out]
+    twice = sorted({k for k in taken if taken.count(k) > 1})
+    if twice:
+        raise ValueError(f"{path}: two columns are named {', '.join(map(repr, twice))}; give one another name with a "
+                         f"mapping in keep= or fields=")
+    return dict(out)
+
+
+def _alt_fields(buf: np.ndarray, start: np.ndarray, end: np.ndarray):
+    """ALT fields cut into alleles: ``(text, off, sep, first, count)``. ``text`` holds the fields
+    one after another, field ``k`` from ``off[k]`` to ``off[k + 1]``; ``sep`` is where each allele
+    ends in ``text``, sorted; ``first[k]`` is the place in ``sep`` of the end of the first allele of
+    field ``k``, and ``count[k]`` the number of its alleles (0 for ``.``)."""
+    ab, off = _gather(buf, start, end)
+    sep = np.sort(np.r_[np.flatnonzero(ab == 44), off[1:]])
+    first = np.searchsorted(sep, off[:-1], "right")
+    count = np.searchsorted(sep, off[1:], "right") - first
+    one = np.flatnonzero(np.diff(off) == 1)
+    count[one[ab[off[one]] == 46]] = 0
+    return ab, off, sep, first, count
+
+
+def _genotypes(buf: np.ndarray, start: np.ndarray, end: np.ndarray, path):
+    """The alternate alleles of the genotypes ``buf[start[k]:end[k]]``: ``(k, allele, copies,
+    phased)``, one entry per allele that genotype ``k`` holds at least once, by genotype and then
+    allele. A genotype is alleles (a number, or ``.`` for missing) joined by ``/`` or ``|``; it is
+    phased when it has a separator and every separator is ``|``."""
+    b, off = _gather(buf, start, end)
+    gt = np.repeat(np.arange(len(start)), np.diff(off))
+    sep = _GT_SEP[b]
+    bad = ~(sep | ((b >= 48) & (b <= 57)) | (b == 46))
+    if bad.any():
+        k = gt[np.argmax(bad)]
+        raise ValueError(f"{path}: the genotype {bytes(buf[start[k]:end[k]]).decode()!r} is not alleles joined by "
+                         f"/ or |")
+    head = np.ones(len(b), bool)                        # the first byte of an allele
+    head[1:] = sep[:-1] | (gt[1:] != gt[:-1])
+    token = np.cumsum(head) - 1
+    n = int(head.sum())
+    q = np.flatnonzero(~sep)
+    tq = token[q]
+    last = np.ones(len(q), bool)
+    last[:-1] = tq[1:] != tq[:-1]
+    tail = np.zeros(n, np.int64)
+    tail[tq[last]] = q[last]
+    digit = b[q].astype(np.int64) - 48
+    value = np.bincount(tq, digit * 10.0 ** (tail[tq] - q), n).astype(np.int64)
+    missing = np.bincount(tq, digit == -2, n) + (np.bincount(tq, minlength=n) == 0) > 0
+    ok = ~missing & (value > 0)
+    size = int(value.max(initial=0)) + 1
+    key, copies = np.unique(gt[head][ok] * size + value[ok], return_counts=True)
+    k = key // size
+    phased = np.bincount(gt[sep], minlength=len(start))
+    phased = (phased > 0) & (np.bincount(gt[b == 124], minlength=len(start)) == phased)
+    return k, key % size, copies, phased[k]
+
+
+def _only(buf: np.ndarray, start: np.ndarray, end: np.ndarray, allowed: np.ndarray) -> np.ndarray:
+    """Whether every byte of ``buf[start[k]:end[k]]`` is one that ``allowed`` (256 bools) holds."""
+    data, off = _gather(buf, start, end)
+    bad = np.zeros(len(data) + 1, np.int64)
+    np.cumsum(~allowed[data], out=bad[1:])
+    return bad[off[1:]] == bad[off[:-1]]
+
+
+def _change(rb, rs, re_, ab, as_, ae, p):
+    """``(start, end, type)`` of alleles ``ab[as_:ae]`` of references ``rb[rs:re_]`` at 0-based
+    ``p``: the reference bases each changes, as :func:`read_vcf_records` says, with a ``symbolic``
+    allele at the base ``p`` (type: the place in ``_TYPES``)."""
+    rl, al = re_ - rs, ae - as_
+    plain = _only(rb, rs, re_, _BASES) & _only(ab, as_, ae, _BASES) & (rl > 0) & (al > 0)
+    cut = np.zeros(len(p), np.int64)                    # equal last bases dropped
+    live = np.flatnonzero(plain & (np.minimum(rl, al) > 1))
+    while len(live):
+        c = cut[live]
+        live = live[_UPPER[rb[re_[live] - 1 - c]] == _UPPER[ab[ae[live] - 1 - c]]]
+        cut[live] += 1
+        live = live[np.minimum(rl[live], al[live]) - cut[live] > 1]
+    rl, al = rl - cut, al - cut
+    lead = np.zeros(len(p), np.int64)                   # then equal first bases
+    live = np.flatnonzero(plain & (np.minimum(rl, al) > 1))
+    while len(live):
+        c = lead[live]
+        live = live[_UPPER[rb[rs[live] + c]] == _UPPER[ab[as_[live] + c]]]
+        lead[live] += 1
+        live = live[np.minimum(rl[live], al[live]) - lead[live] > 1]
+    rl, al, q = rl - lead, al - lead, p + lead
+    x = np.flatnonzero(plain)
+    same = np.zeros(len(p), bool)                       # the cut alleles start with the same base
+    same[x] = _UPPER[rb[rs[x] + lead[x]]] == _UPPER[ab[as_[x] + lead[x]]]
+    kind = np.select([~plain, (rl == 1) & (al == 1), (al == 1) & same, (rl == 1) & same, rl == al],
+                     [5, 0, 1, 2, 3], 4).astype(np.int8)
+    return q + (kind == 1), np.where(plain, q + rl, p + 1), kind

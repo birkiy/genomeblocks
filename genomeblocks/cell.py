@@ -533,6 +533,7 @@ class Block:
     (``<name>_loci`` by default). In a question the records stand at their positions, as gene
     records stand at their promoter: ``cell.hits & cell.snps``, ``cell.cre & cell.hits @ cell.loops``.
     ``key`` names the column that ``cell.hits[value]`` looks up and that other tables meet.
+    :meth:`make` reads the alleles of a VCF as such a block, ``gb.Block.make("cohort.vcf.gz")``.
 
     A class of your own becomes a block by returning one from ``__genomeblock__``::
 
@@ -560,6 +561,50 @@ class Block:
         at = ("" if self.at is None else f", at={self.at!r}" if isinstance(self.at, (str, tuple, list))
               else f", at={type(self.at).__name__}[{len(self.at):,}]")
         return f"Block({type(self.data).__name__}{at}" + (f", key={self.key!r}" if self.key else "") + ")"
+
+    @classmethod
+    def make(cls, source, *, samples=None, keep=False, fields=None, within=None) -> "Block":
+        """The alleles of a VCF (``.vcf``, ``.vcf.gz``, ``.vcf.bgz``) as a block of records: one
+        record per alternate allele that a sample carries, standing at the reference bases it
+        changes, with ``sample`` as the key. ``Loci.make`` reads the sites of a VCF, one row per
+        line at POS; ``Block.make`` reads its alleles.
+
+        ``source`` is one path, whose sample columns name the records, or a mapping
+        ``{sample: path}`` of one file per sample, read in its order: each file then gives at most
+        one sample column after ``samples=``, or none (sites only: every alternate allele of every
+        line is a record of that sample), and the files of one mapping are all of one kind. The
+        records carry ``sample``, ``chrom``, ``start``, ``end``, ``pos``, ``ref``, ``alt``,
+        ``type``, ``dosage`` and ``phased`` (the last two not for sites), then what ``keep=`` and
+        ``fields=`` ask for; :func:`~genomeblocks.backends.tables.read_vcf_records` gives the rules,
+        and ``samples=``, ``keep=``, ``fields=`` and ``within=`` (a ``Loci``: only records that
+        overlap one of its rows) are its options."""
+        from .backends.tables import read_vcf_records
+        files = source if isinstance(source, Mapping) else {None: source}
+        if not files:
+            raise ValueError("Block.make({}): the mapping names no file")
+        parts = []
+        for name, path in files.items():
+            low = os.fspath(path).lower()
+            if not low.endswith((".vcf", ".vcf.gz", ".vcf.bgz")):
+                stem = low.removesuffix(".gz")
+                reader = ("Genes.make" if stem.endswith((".gtf", ".gff", ".gff3")) else
+                          "Pairs.make" if stem.endswith(".bedpe") else
+                          "Loci.make" if stem.endswith((".bed", ".narrowpeak", ".broadpeak", ".bedgraph", ".bdg")) else
+                          "cell.add(name, path), which reads a file by its extension,")
+                raise ValueError(f"Block.make reads VCF (.vcf, .vcf.gz, .vcf.bgz); {path} is read with {reader} "
+                                 f"not Block.make")
+            part = read_vcf_records(path, name=name, samples=samples, keep=keep, fields=fields, within=within)
+            if parts and ("dosage" in part) != ("dosage" in parts[0]):
+                calls, sites = (path, prev) if "dosage" in part else (prev, path)
+                raise ValueError(f"Block.make: {calls} has a sample column and {sites} has none; the files of one "
+                                 f"mapping are all of one kind, calls or sites")
+            if parts and list(part) != list(parts[0]):
+                raise ValueError(f"Block.make: {path} gives the columns {', '.join(part)} and {prev} "
+                                 f"{', '.join(parts[0])}; name the same keys in keep= and fields=")
+            parts.append(part)
+            prev = path
+        records = parts[0] if len(parts) == 1 else {k: np.concatenate([p[k] for p in parts]) for k in parts[0]}
+        return cls(records, at=("chrom", "start", "end"), key="sample")
 
 
 def _gene_block(G, key: str, window, place: Optional[str]) -> Block:

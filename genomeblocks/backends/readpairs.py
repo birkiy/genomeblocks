@@ -14,12 +14,12 @@ from __future__ import annotations
 
 import gzip
 import os
-from concurrent.futures import ThreadPoolExecutor
 from typing import Optional
 
 import numpy as np
 
 from ..genome import _check_names
+from .tables import _ahead, _pieces
 
 _SUFFIXES = (".pairs", ".allvalidpairs", ".pairs.gz", ".allvalidpairs.gz")
 _CELL = 1 << 10    # bases: an end in a cell of the flat axis with no base within flank of a row is dropped unplaced
@@ -162,58 +162,37 @@ class ReadPairsHandle:
                            cols[0]: dic, cols[2]: dic, cols[1]: pa.int64(), cols[3]: pa.int64()}))
         tables = (pacsv.read_csv(pa.BufferReader(text), **options)          # parsed on pyarrow's threads
                   for text in _pieces(self.path, self._head, int(block_size)))
-        with ThreadPoolExecutor(1) as ahead:                # the next piece is read while this one is counted
-            coming = ahead.submit(next, tables, None)
-            while (table := coming.result()) is not None:
-                coming = ahead.submit(next, tables, None)
-                ends = []
-                for c, p in ((cols[0], cols[1]), (cols[2], cols[3])):
-                    chrom = table.column(c).combine_chunks()
-                    got = chrom.dictionary.to_pylist()
-                    if not seen.issuperset(got):
-                        seen.update(got)
-                        lacking = _check_names(names, seen)     # another naming style raises
-                    k = np.array([index.get(n, -1) for n in got], np.int64)[chrom.indices.to_numpy(zero_copy_only=False)]
-                    ends.append((k, table.column(p).to_numpy()))
-                (k1, q1), (k2, q2) = ends
-                keep = (k1 >= 0) & (k2 >= 0)
-                if min_distance:
-                    keep &= (k1 != k2) | (np.abs(q1 - q2) >= min_distance)
-                k1, k2 = k1[keep], k2[keep]
-                f1 = off[k1] + np.minimum(q1[keep] - 1, lim[k1])
-                f2 = off[k2] + np.minimum(q2[keep] - 1, lim[k2])
-                keep = near[f1 // _CELL] & near[f2 // _CELL]        # the ends far from every row go before the bisects
-                f1, f2 = f1[keep], f2[keep]
-                x, y = _assign(sa, ea, f1, flank), _assign(sa, ea, f2, flank)
-                if two:
-                    u, v = _assign(sb, eb, f2, flank), _assign(sb, eb, f1, flank)
-                    h1 = _lookup(np.where((x >= 0) & (u >= 0), x * nb + u, -1), ukey)
-                    h2 = _lookup(np.where((y >= 0) & (v >= 0) & ((x != y) | (u != v)), y * nb + v, -1), ukey)
-                    total += np.bincount(h1[h1 >= 0], minlength=len(ukey))
-                    total += np.bincount(h2[h2 >= 0], minlength=len(ukey))
-                else:
-                    ok = (x >= 0) & (y >= 0) & (x != y)
-                    h = _lookup(np.minimum(x[ok], y[ok]) * nb + np.maximum(x[ok], y[ok]), ukey)
-                    total += np.bincount(h[h >= 0], minlength=len(ukey))
+        for table in _ahead(tables):                        # the next piece is read while this one is counted
+            ends = []
+            for c, p in ((cols[0], cols[1]), (cols[2], cols[3])):
+                chrom = table.column(c).combine_chunks()
+                got = chrom.dictionary.to_pylist()
+                if not seen.issuperset(got):
+                    seen.update(got)
+                    lacking = _check_names(names, seen)     # another naming style raises
+                k = np.array([index.get(n, -1) for n in got], np.int64)[chrom.indices.to_numpy(zero_copy_only=False)]
+                ends.append((k, table.column(p).to_numpy()))
+            (k1, q1), (k2, q2) = ends
+            keep = (k1 >= 0) & (k2 >= 0)
+            if min_distance:
+                keep &= (k1 != k2) | (np.abs(q1 - q2) >= min_distance)
+            k1, k2 = k1[keep], k2[keep]
+            f1 = off[k1] + np.minimum(q1[keep] - 1, lim[k1])
+            f2 = off[k2] + np.minimum(q2[keep] - 1, lim[k2])
+            keep = near[f1 // _CELL] & near[f2 // _CELL]        # the ends far from every row go before the bisects
+            f1, f2 = f1[keep], f2[keep]
+            x, y = _assign(sa, ea, f1, flank), _assign(sa, ea, f2, flank)
+            if two:
+                u, v = _assign(sb, eb, f2, flank), _assign(sb, eb, f1, flank)
+                h1 = _lookup(np.where((x >= 0) & (u >= 0), x * nb + u, -1), ukey)
+                h2 = _lookup(np.where((y >= 0) & (v >= 0) & ((x != y) | (u != v)), y * nb + v, -1), ukey)
+                total += np.bincount(h1[h1 >= 0], minlength=len(ukey))
+                total += np.bincount(h2[h2 >= 0], minlength=len(ukey))
+            else:
+                ok = (x >= 0) & (y >= 0) & (x != y)
+                h = _lookup(np.minimum(x[ok], y[ok]) * nb + np.maximum(x[ok], y[ok]), ukey)
+                total += np.bincount(h[h >= 0], minlength=len(ukey))
         return total[inverse], lacking
-
-
-def _pieces(path: str, head: int, size: int):
-    """The text after the first ``head`` bytes in pieces of about ``size`` bytes, each ending at a
-    line end; a ``.gz`` file is read through gzip."""
-    import pyarrow as pa
-    with pa.input_stream(path, compression="gzip" if path.lower().endswith(".gz") else None) as f:
-        f.read(head)
-        rest = b""
-        while piece := f.read(size):
-            cut = piece.rfind(b"\n") + 1
-            if cut:
-                yield b"".join((rest, memoryview(piece)[:cut])) if rest or cut < len(piece) else piece
-                rest = piece[cut:]
-            else:                                           # a line longer than the piece
-                rest += piece
-        if rest:
-            yield rest
 
 
 def _bases(x, name: str) -> int:

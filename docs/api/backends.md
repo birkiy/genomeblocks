@@ -24,7 +24,7 @@ from genomeblocks.backends.bigwig import open_bigwig, PyBigToolsHandle
 from genomeblocks.backends.cooler import open_cooler, CoolerHandle, write_cool, is_cooler
 from genomeblocks.backends.readpairs import open_read_pairs, ReadPairsHandle, is_read_pairs
 from genomeblocks.backends.fasta import open_fasta, read_fasta, IndexedSource, MemorySource
-from genomeblocks.backends.tables import read_vcf
+from genomeblocks.backends.tables import read_vcf, read_vcf_records
 ```
 
 | Module | Names | Top-level |
@@ -33,7 +33,7 @@ from genomeblocks.backends.tables import read_vcf
 | `backends.cooler` | `open_cooler`, `CoolerHandle`, `write_cool`, `is_cooler` | |
 | `backends.readpairs` | `open_read_pairs`, `ReadPairsHandle`, `is_read_pairs` | |
 | `backends.fasta` | `open_fasta`, `read_fasta`, `IndexedSource`, `MemorySource` | `gb.read_fasta` |
-| `backends.tables` | `read_vcf` | |
+| `backends.tables` | `read_vcf`, `read_vcf_records` | |
 
 A `CoolerHandle` is a context manager, and a `ReadPairsHandle` holds no open
 file. The other objects are neither, so call `close()` on what you opened.
@@ -483,4 +483,42 @@ cols                                             # DP undeclared, all numbers: f
 # -> {'id': array(['rs1', None], dtype=object), 'qual': array([30., nan]), 'DP': array([12.,  7.]), 'DB': array([ True, False])}
 read_vcf("calls.vcf", keep=["AF"])
 # -> ValueError: calls.vcf: no record has the INFO key 'AF'; the header declares: none
+```
+
+### `read_vcf_records`
+
+```python
+read_vcf_records(path, *, name=None, samples=None, keep=False, fields=None, within=None,
+                 block_size=1 << 24) -> dict
+```
+
+The alleles of a VCF (`.gz` and `.bgz` too) as records, a dict of numpy
+columns with one record per alternate allele that a sample carries.
+`gb.Block.make` calls it once per file, and its
+[table]({{ '/api/cell/' | relative_url }}#gbblockmakesource--samplesnone-keepfalse-fieldsnone-withinnone)
+gives the columns, where each record stands, and the options. `name` is the
+sample of every record, which `Block.make` sets to the key of a mapping. With
+`name` the file gives at most one sample column after `samples=`, or none, and
+without it the file must have sample columns.
+
+The file is read once, in pieces of about `block_size` bytes cut at line
+ends, and the next piece is read on a thread while this one is parsed.
+Within a piece the genotypes are scanned with numpy, one byte of every open
+genotype at a time, and only the lines with a record are kept as text, so
+memory follows the records and one piece, not the file. The FORMAT string
+may change from line to line: the place of each key in `fields=` is looked
+up once per distinct FORMAT string. The records do not depend on
+`block_size`. Every line has the columns of the `#CHROM` line, or the
+reading raises `ValueError`.
+
+```python
+Path("trio.vcf").write_text(
+    "##fileformat=VCFv4.2\n"
+    '##FORMAT=<ID=GT,Number=1,Type=String,Description="genotype">\n'
+    '##FORMAT=<ID=AD,Number=R,Type=Integer,Description="reads per allele">\n'
+    "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tP1\tP2\n"
+    "chr1\t1001\trs1\tA\tG,T\t.\tPASS\t.\tGT:AD\t1/2:0,5,6\t0/0:9,0,0\n")
+r = read_vcf_records("trio.vcf", fields="AD")
+list(zip(r["sample"], r["alt"], r["dosage"].tolist(), r["AD_ref"].tolist(), r["AD_alt"].tolist()))
+# -> [('P1', 'G', 1, 0, 5), ('P1', 'T', 1, 0, 6)]
 ```
