@@ -1,4 +1,5 @@
-"""Block.make: the alleles of a VCF as records, one per alternate allele a sample carries."""
+"""Block.make: the alleles of a VCF as records, one per alternate allele a sample carries, and the
+missing genotypes, one record per line and sample."""
 import gzip
 
 import numpy as np
@@ -6,7 +7,7 @@ import pandas as pd
 import pytest
 
 import genomeblocks as gb
-from genomeblocks.backends.tables import read_vcf_records
+from genomeblocks.backends.tables import read_vcf_records, vcf_samples
 
 FIXED = "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO"
 COLUMNS = ["sample", "chrom", "start", "end", "pos", "ref", "alt", "type", "dosage", "phased"]
@@ -251,3 +252,115 @@ def test_the_calls_of_a_cohort_meet_the_other_blocks_of_a_genome(tmp_path):
          .pivot_table(index="cre", columns="sample", values="dosage", aggfunc="sum", fill_value=0)
          .reindex(index=range(3), columns=["P1", "P2", "P3"], fill_value=0))
     assert m.values.tolist() == [[3, 2, 2], [0, 1, 1], [0, 0, 0]]
+
+
+# ── genotypes="missing" ──────────────────────────────────────────────────────
+
+MISSING = ["sample", "chrom", "start", "end", "pos", "ref"]
+
+
+def _uncalled(tmp_path, name="u.vcf"):
+    return vcf(tmp_path / name, ["chr1 100 . A T . PASS . GT ./. .|. 0/1 ./1 ./0",
+                                 "chr1 200 . ACGT A,AC . PASS . GT . ./././. 1/2 0/0 ./.",
+                                 "chrX 300 . G C . PASS . GT . 1 . 0 0"], ["S1", "S2", "S3", "S4", "S5"])
+
+
+def test_a_missing_genotype_is_one_record_at_the_reference_bases_of_its_line(tmp_path):
+    d = read_vcf_records(_uncalled(tmp_path), genotypes="missing")
+    assert list(d) == MISSING
+    assert rows(d, MISSING) == [("S1", "chr1", 99, 100, 100, "A"),           # ./. and .|.; ./1 and ./0 are called
+                                ("S2", "chr1", 99, 100, 100, "A"),
+                                ("S1", "chr1", 199, 203, 200, "ACGT"),       # ., ./././. and ./.: the four bases of REF
+                                ("S2", "chr1", 199, 203, 200, "ACGT"),
+                                ("S5", "chr1", 199, 203, 200, "ACGT"),
+                                ("S1", "chrX", 299, 300, 300, "G"),          # haploid .
+                                ("S3", "chrX", 299, 300, 300, "G")]
+    assert d["start"].dtype == np.int64 and d["end"].dtype == np.int64 and d["pos"].dtype == np.int64
+
+
+def test_missing_records_keep_keys_as_a_line_types_them(tmp_path):
+    meta = ['##INFO=<ID=DP,Number=1,Type=Integer,Description="">', '##INFO=<ID=AF,Number=A,Type=Float,Description="">',
+            '##FORMAT=<ID=GT,Number=1,Type=String,Description="">', '##FORMAT=<ID=DP,Number=1,Type=Integer,Description="">',
+            '##FORMAT=<ID=AD,Number=R,Type=Integer,Description="">']
+    p = vcf(tmp_path / "k.vcf", ["chr1 100 rs1 A T,G 30 PASS DP=40;AF=0.1,0.2 GT:DP:AD ./.:7:4,3,0 ./. 0/1:9:5,4,0",
+                                 "chr1 200 . C T . PASS DP=12;AF=0.5 GT:DP:AD .:3:3,0 0/0:5:5,0 ./.:.:."],
+            ["S1", "S2", "S3"], meta)
+    d = read_vcf_records(p, genotypes="missing", keep=["id", "alt", "DP", "AF"], fields={"DP": "depth", "AD": "AD"})
+    assert list(d) == MISSING + ["id", "alt", "DP", "AF", "depth", "AD"]
+    assert rows(d, ["sample", "pos"]) == [("S1", 100), ("S2", 100), ("S1", 200), ("S3", 200)]
+    assert d["id"].tolist() == ["rs1", "rs1", None, None]
+    assert d["alt"].tolist() == ["T,G", "T,G", "T", "T"]                     # the whole ALT field
+    assert d["DP"].tolist() == [40, 40, 12, 12] and d["DP"].dtype == np.int64
+    assert d["AF"].tolist() == ["0.1,0.2", "0.1,0.2", "0.5", "0.5"]           # Number=A: no allele, so text
+    assert np.allclose(d["depth"], [7, np.nan, 3, np.nan], equal_nan=True)    # S2's cell is cut after GT
+    assert d["AD"].tolist() == ["4,3,0", None, "3,0", None]
+    with pytest.raises(ValueError, match="two columns are named 'DP'"):
+        read_vcf_records(p, genotypes="missing", keep="DP", fields="DP")
+
+
+def test_missing_records_take_samples_name_and_within(tmp_path):
+    p = _uncalled(tmp_path)
+    assert rows(read_vcf_records(p, genotypes="missing", samples=["S5", "S2"]), ["sample", "pos"]) == [
+        ("S2", 100), ("S2", 200), ("S5", 200)]
+    assert rows(read_vcf_records(p, genotypes="missing", samples="S3", name="P9"), ["sample", "pos"]) == [("P9", 300)]
+    within = gb.Loci.from_frame(pd.DataFrame({"chrom": ["chr1"], "start": [201], "end": [202]}))
+    assert rows(read_vcf_records(p, genotypes="missing", within=within), ["sample", "start", "end"]) == [
+        ("S1", 199, 203), ("S2", 199, 203), ("S5", 199, 203)]                 # REF ACGT reaches 201
+
+
+def test_missing_records_do_not_depend_on_the_piece_size_or_gzip(tmp_path):
+    gts = [".", "./.", ".|.", "./1", "0/0", "./././.", "1|.", "0", "./0", "2/."]
+    lines = [f"chr{1 + k // 50} {100 + 9 * k} . {'ACG'[:1 + k % 3]} T,TT . PASS . GT:DP "
+             + " ".join(f"{gts[(k * 7 + s) % 10]}:{k}" if (k + s) % 4 else gts[(k + 3 * s) % 10] for s in range(6))
+             for k in range(150)]
+    p = vcf(tmp_path / "many.vcf", lines, [f"S{s}" for s in range(6)])
+    (tmp_path / "many.vcf.gz").write_bytes(gzip.compress(p.read_bytes()))
+    large = read_vcf_records(p, genotypes="missing", fields="DP")
+    assert len(large["sample"]) > 200
+    for other in (read_vcf_records(p, genotypes="missing", fields="DP", block_size=61),
+                  read_vcf_records(tmp_path / "many.vcf.gz", genotypes="missing", fields="DP")):
+        assert list(other) == list(large)
+        for k in large:
+            assert pd.Series(other[k]).fillna(-1).tolist() == pd.Series(large[k]).fillna(-1).tolist(), k
+
+
+def test_each_genotype_is_an_allele_a_missing_call_or_a_reference_call(tmp_path):
+    rng = np.random.default_rng(3)
+    alleles = np.array([".", ".", "0", "0", "0", "1", "2", "3"])
+    cells, lines = {}, []
+    for k in range(300):
+        gts = []
+        for s in range(7):
+            gt = rng.choice(["/", "|"]).join(rng.choice(alleles, rng.choice([1, 2, 2, 2, 3])))
+            cells[(100 + k, f"S{s}")] = gt
+            gts.append(gt)
+        lines.append(f"chr1 {100 + k} . A C,G,T . PASS . GT " + " ".join(gts))
+    p = vcf(tmp_path / "all.vcf", lines, [f"S{s}" for s in range(7)])
+    a = read_vcf_records(p)
+    m = read_vcf_records(p, genotypes="missing")
+    carries = set(zip(a["pos"].tolist(), a["sample"]))
+    missing = list(zip(m["pos"].tolist(), m["sample"]))
+    assert len(missing) == len(set(missing))                                  # one record per genotype
+    slow = {"alt": set(), "missing": set(), "ref": set()}
+    for cell, gt in cells.items():
+        called = [x for x in gt.replace("|", "/").split("/") if x != "."]
+        slow["missing" if not called else "alt" if any(x != "0" for x in called) else "ref"].add(cell)
+    assert carries == slow["alt"] and set(missing) == slow["missing"]
+    assert not carries & set(missing) and len(slow["ref"]) + len(carries) + len(missing) == len(cells)
+    assert all(len(v) > 100 for v in slow.values())
+
+
+def test_missing_genotypes_need_sample_columns_and_genotypes_takes_two_values(tmp_path):
+    sites = vcf(tmp_path / "s.vcf", ["chr1 100 . A T . PASS ."])
+    with pytest.raises(ValueError, match="no sample columns, so no genotype to be missing"):
+        read_vcf_records(sites, name="P1", genotypes="missing")
+    with pytest.raises(ValueError, match="genotypes= is 'alt' .* or 'missing' .*, not 'uncalled'"):
+        read_vcf_records(_uncalled(tmp_path), genotypes="uncalled")
+
+
+def test_vcf_samples_lists_the_sample_columns_of_a_file(tmp_path):
+    p = _uncalled(tmp_path)
+    (tmp_path / "u.vcf.gz").write_bytes(gzip.compress(p.read_bytes()))
+    assert vcf_samples(p) == vcf_samples(tmp_path / "u.vcf.gz") == ["S1", "S2", "S3", "S4", "S5"]
+    assert vcf_samples(vcf(tmp_path / "s.vcf", ["chr1 100 . A T . PASS ."])) == []
+    assert vcf_samples(vcf(tmp_path / "e.vcf", [], ["P2", "P1"])) == ["P2", "P1"]       # no record: still named

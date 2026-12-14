@@ -24,7 +24,7 @@ from genomeblocks.backends.bigwig import open_bigwig, PyBigToolsHandle
 from genomeblocks.backends.cooler import open_cooler, CoolerHandle, write_cool, is_cooler
 from genomeblocks.backends.readpairs import open_read_pairs, ReadPairsHandle, is_read_pairs
 from genomeblocks.backends.fasta import open_fasta, read_fasta, IndexedSource, MemorySource
-from genomeblocks.backends.tables import read_vcf, read_vcf_records
+from genomeblocks.backends.tables import read_vcf, read_vcf_records, vcf_samples
 ```
 
 | Module | Names | Top-level |
@@ -33,7 +33,7 @@ from genomeblocks.backends.tables import read_vcf, read_vcf_records
 | `backends.cooler` | `open_cooler`, `CoolerHandle`, `write_cool`, `is_cooler` | |
 | `backends.readpairs` | `open_read_pairs`, `ReadPairsHandle`, `is_read_pairs` | |
 | `backends.fasta` | `open_fasta`, `read_fasta`, `IndexedSource`, `MemorySource` | `gb.read_fasta` |
-| `backends.tables` | `read_vcf`, `read_vcf_records` | |
+| `backends.tables` | `read_vcf`, `read_vcf_records`, `vcf_samples` | |
 
 A `CoolerHandle` is a context manager, and a `ReadPairsHandle` holds no open
 file. The other objects are neither, so call `close()` on what you opened.
@@ -488,8 +488,8 @@ read_vcf("calls.vcf", keep=["AF"])
 ### `read_vcf_records`
 
 ```python
-read_vcf_records(path, *, name=None, samples=None, keep=False, fields=None, within=None,
-                 block_size=1 << 24) -> dict
+read_vcf_records(path, *, name=None, samples=None, genotypes="alt", keep=False, fields=None,
+                 within=None, block_size=1 << 24) -> dict
 ```
 
 The alleles of a VCF (`.gz` and `.bgz` too) as records, a dict of numpy
@@ -521,4 +521,58 @@ Path("trio.vcf").write_text(
 r = read_vcf_records("trio.vcf", fields="AD")
 list(zip(r["sample"], r["alt"], r["dosage"].tolist(), r["AD_ref"].tolist(), r["AD_alt"].tolist()))
 # -> [('P1', 'G', 1, 0, 5), ('P1', 'T', 1, 0, 6)]
+```
+
+`genotypes="missing"` reads the genotypes that hold no called allele instead,
+one record per line and sample. Every allele of such a genotype is `.`, as in
+`.`, `./.`, `.|.` and `./././.`. A genotype with one called allele, `./1` or
+`./0`, is not missing. A missing genotype is not an allele, so it never
+enters the `"alt"` records: whoever needs to tell "not called" from "no
+variant" reads the missing genotypes as records of their own. Each genotype
+of a file then gives an `"alt"` record, a `"missing"` record, or neither,
+when its called alleles are all reference.
+
+| Column | dtype | Value |
+|---|---|---|
+| `sample` | object | the sample column, or `name` |
+| `chrom`, `start`, `end` | object, int64, int64 | the reference bases the line describes, `start = POS - 1` and `end = POS - 1 + len(REF)` |
+| `pos` | int64 | POS as the file writes it |
+| `ref` | object | REF as the file writes it |
+
+There is no `alt`, `type`, `dosage` or `phased`. The columns that `keep=`
+and `fields=` ask for come next. `keep=` may also name `alt`, the whole ALT
+field as text (`"G,T"`). Every key is typed as `read_vcf` types a line, so a
+`Number=A` or `Number=R` key, in INFO or FORMAT, stays text, and a FORMAT key
+declared `Number=1` is typed by its `Type`. `samples=`, `name=`, `within=`
+(tested on the interval above), the order of the records and the reading in
+pieces are those of `"alt"`. A file without sample columns raises
+`ValueError`, and so does any other value of `genotypes`.
+
+```python
+Path("gaps.vcf").write_text(
+    "##fileformat=VCFv4.2\n"
+    '##FORMAT=<ID=GT,Number=1,Type=String,Description="genotype">\n'
+    '##FORMAT=<ID=DP,Number=1,Type=Integer,Description="read depth">\n'
+    "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tP1\tP2\tP3\n"
+    "chr1\t1001\t.\tACT\tA\t.\tPASS\t.\tGT:DP\t./.:2\t0/1:30\t./1:4\n"
+    "chr1\t2001\t.\tG\tC\t.\tPASS\t.\tGT:DP\t0/0:25\t.:0\t./.\n")
+m = read_vcf_records("gaps.vcf", genotypes="missing", fields="DP")
+list(zip(m["sample"], m["start"].tolist(), m["end"].tolist(), m["DP"].tolist()))
+# -> [('P1', 1000, 1003, 2.0), ('P2', 2000, 2001, 0.0), ('P3', 2000, 2001, nan)]
+```
+
+### `vcf_samples`
+
+```python
+vcf_samples(path) -> list
+```
+
+The names of the sample columns of a VCF (`.gz` and `.bgz` too), as its
+`#CHROM` line gives them, in file order, and `[]` for a file without sample
+columns. A sample that carries no allele has no record, so the samples of a
+cohort file are read here.
+
+```python
+vcf_samples("gaps.vcf")
+# -> ['P1', 'P2', 'P3']
 ```
