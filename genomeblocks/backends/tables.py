@@ -472,7 +472,7 @@ def read_vcf_records(path, *, name=None, samples=None, genotypes="alt", keep=Fal
                          f"with sample columns")
     if name is None and not names:
         raise ValueError(f"{path}: no sample columns, so no sample carries an allele: its sites are read with "
-                         f"Loci.read(path), or a file of one sample is named with a mapping, Block.read({{sample: path}})")
+                         f"Loci.read(path), or a file of one sample is named with a mapping, Variants.read({{sample: path}})")
     keep, knew = keep_names(keep, f"{path}: ", _RECORD[genotypes])
     fields, fnew = keep_names(fields, f"{path}: ", _RECORD[genotypes])
     if fields and not names:

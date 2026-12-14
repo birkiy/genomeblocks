@@ -52,13 +52,28 @@ genome.measured                                                          # how e
 
 ### Blocks
 
+Every kind is read the same way, with `.read` on its class.
+
+| Read with | Gives |
+|---|---|
+| `gb.Loci.read(path)` | intervals |
+| `gb.Pairs.read(path)` | pairs of intervals |
+| `gb.Genes.read(path)` | gene records, which stand at their promoters |
+| `gb.Variants.read(path)` | variant records of samples, the alleles of a VCF |
+| `gb.Table.read(path)` | records with no position of their own |
+| `gb.Signal.read(path)` | a value per base; the file stays on disk |
+| `gb.Contacts.read(path)` | a value per pair of positions; the file stays on disk |
+| `gb.Block(data, at=...)` | records of your own, standing at positions |
+
+A plain path given to `genome.add(name, path)` is read by the reader its extension names (a `.vcf` as the sites, with `Loci.read`).
+
 `genome.blocks` says how each block sits on the genome.
 
 | `genome.blocks` says | Stored object | Rows |
 |---|---|---|
 | `loci` | a `Loci`, of single bases or longer intervals | one per position. A loci block also has the columns `chrom`, `start`, `end`, `strand` and `length` |
 | `pairs` | a `Pairs` | one per pair of positions |
-| `table` | a `Props`, a dict of equal-length columns or a DataFrame | one per record, with no position of its own |
+| `table` | a `Props` (a `gb.Table` when one was added), a dict of equal-length columns or a DataFrame | one per record, with no position of its own |
 | `handle` | a bigWig path or a list of them (averaged), a `.cool` or `.mcool` path with or without a `::group` suffix, or a `.pairs` or `.allValidPairs` path, gzipped or not, or one of these read with its rule as `gb.Signal.read(...)` or `gb.Contacts.read(...)` | none. `genome.measure` reads a bigWig onto a loci block, and a contact matrix or read pairs onto joined pairs of rows or a pairs block. The printed genome says `signal`, `contacts (matrix)` or `contacts (read pairs)` after the kind, then the file and the options its rule states, as `hic  handle  contacts (matrix), LNCaP.mcool, resolution 5,000` |
 
 Every block keeps the columns it came with.
@@ -79,10 +94,19 @@ The relation between the records and their positions is named `position`. `TypeE
 
 An object whose class has a `__genomeblock__()` method is added as what the method returns, a `gb.Block`, a `Loci`, a `Pairs` or a table. `Genes.__genomeblock__()` returns the gene records standing at one promoter each.
 
-#### `gb.Block.read(source, *, samples=None, keep=False, fields=None, within=None, genotypes="alt")`
-{: #gbblockmakesource--samplesnone-keepfalse-fieldsnone-withinnone }
+#### `gb.Table(data)` and `gb.Table.read(path, **options)`
 
-The alleles of a VCF (`.vcf`, `.vcf.gz`, `.vcf.bgz`) as a `gb.Block` of records, `Block(records, at=("chrom", "start", "end"), key="sample")`. There is one record per alternate allele that a sample carries. `Loci.read` reads the sites of a VCF, one row per line at POS, and `Block.read` reads the alleles. Another file raises `ValueError` and names the reader that takes it.
+Records with no position of their own, as an expression table or a sample sheet: a dict of read-only numpy columns, the table a `table` block holds. `data` is a dict of equal-length columns, a DataFrame or another table. Columns of different lengths raise `ValueError`, and other data `TypeError`. `gb.Table.read` reads a `.tsv`, `.txt` or `.csv` file, gzipped or not, as `genome.add(name, path)` reads it: `pandas.read_csv` with a tab as separator (a comma for `.csv`) unless `sep=` says otherwise, with `options` passed to it. Another file raises `ValueError` and names the reader that takes it.
+
+```python
+genome.add("expression", gb.Table.read("expression.tsv"), key="gene_name")      # as genome.add("expression", "expression.tsv", key="gene_name")
+genome.add("segments", gb.Block(gb.Table.read("segments.tsv"), at=("chrom", "start", "end"), key="sample"))
+```
+
+#### `gb.Variants.read(source, *, samples=None, keep=False, fields=None, within=None, genotypes="alt")`
+{: #gbvariantsreadsource--samplesnone-keepfalse-fieldsnone-withinnone }
+
+The alleles of a VCF (`.vcf`, `.vcf.gz`, `.vcf.bgz`) as a `gb.Variants`, a `gb.Block` of records, `Variants(records, at=("chrom", "start", "end"), key="sample")`. There is one record per alternate allele that a sample carries. `Loci.read` reads the sites of a VCF, one row per line at POS, and `Variants.read` reads the alleles. Another file raises `ValueError` and names the reader that takes it. `genome.add("calls", gb.Variants.read(path))` adds the records and their positions as `calls_loci`, as for any `gb.Block`.
 
 `source` is one path, whose sample columns name the records, or a mapping `{sample: path}` of one file per sample, read in its order. Each file of a mapping gives at most one sample column after `samples=`, or none. A file without sample columns (sites only) gives every alternate allele of every line to the sample of its key, and one path without sample columns raises. The files of one mapping all have sample columns or all have none.
 

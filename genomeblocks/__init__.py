@@ -49,6 +49,8 @@ _EXPORTS: Dict[str, tuple] = {
     "Pairs": (".bedpe", "Pairs"),
     "Genome": (".genome", "Genome"),
     "Block": (".genome", "Block"),
+    "Variants": (".genome", "Variants"),
+    "Table": (".genome", "Table"),
     "Chain": (".genome", "Chain"),
     "Signal": (".genome", "Signal"),
     "Contacts": (".genome", "Contacts"),

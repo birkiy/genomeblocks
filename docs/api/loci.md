@@ -186,10 +186,10 @@ takes the same names as keys and renames them, as in
 the header does not declare and no record holds raises `ValueError` listing
 the declared keys. Two records at one position repeat an interval. They
 raise `ValueError` unless `on_duplicate="first"` keeps the first, and the
-message points to `gb.Block.read`, which reads every record. FORMAT and
+message points to `gb.Variants.read`, which reads every record. FORMAT and
 the sample columns are not read: `Loci.read` reads the sites of a VCF, one
 row per line at POS, and
-[`gb.Block.read`]({{ '/api/genome/' | relative_url }}#gbblockmakesource--samplesnone-keepfalse-fieldsnone-withinnone)
+[`gb.Variants.read`]({{ '/api/genome/' | relative_url }}#gbvariantsreadsource--samplesnone-keepfalse-fieldsnone-withinnone)
 reads its alleles, one record per alternate allele a sample carries.
 [`read_vcf`]({{ '/api/backends/' | relative_url }}#read_vcf) is the reader
 underneath.

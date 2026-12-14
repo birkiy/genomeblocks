@@ -205,13 +205,13 @@ def test_make_reads_the_genotypes_with_no_called_allele_as_a_block_of_their_own(
     p = _vcf(tmp_path / "c.vcf", ["P1", "P2", "P3"], [
         ("chr1", "100", ".", "AC", "A", ".", "PASS", ".", "GT", "./.", "0/1", "0/0"),
         ("chr1", "200", ".", "G", "T", ".", "PASS", ".", "GT", "0/0", ".", "./1")])
-    uncalled = gb.Block.read(p, genotypes="missing")
+    uncalled = gb.Variants.read(p, genotypes="missing")
     assert uncalled.key == "sample" and uncalled.at == ("chrom", "start", "end")
     assert list(uncalled.data) == ["sample", "chrom", "start", "end", "pos", "ref"]
     assert pd.DataFrame(uncalled.data)[["sample", "start", "end"]].values.tolist() == [["P1", 99, 101], ["P2", 199, 200]]
     g = gb.Genome("c")
     g.add("cre", gb.Loci.from_frame(frame([("chr1", 90, 150), ("chr1", 190, 250)])))
-    g.add("calls", gb.Block.read(p))
+    g.add("calls", gb.Variants.read(p))
     g.add("uncalled", uncalled)
     g.add("patients", {"sample": vcf_samples(p)}, key="sample")
     first = g.cre.where("start == 90")
@@ -225,10 +225,10 @@ def test_make_reads_the_missing_genotypes_of_a_mapping_of_files(tmp_path):
     p1 = _vcf(tmp_path / "p1.vcf", ["NORMAL", "TUMOR"], [("chr1", "100", ".", "A", "G", ".", "PASS", ".", "GT", "0/0", "./.")])
     p2 = _vcf(tmp_path / "p2.vcf", ["NORMAL", "TUMOR"], [("chr1", "100", ".", "A", "G", ".", "PASS", ".", "GT", "./.", "0/1")])
     files = {"P1": p1, "P2": p2}
-    assert gb.Block.read(files, samples="TUMOR", genotypes="missing").data["sample"].tolist() == ["P1"]
-    assert gb.Block.read(files, samples="TUMOR").data["sample"].tolist() == ["P2"]
+    assert gb.Variants.read(files, samples="TUMOR", genotypes="missing").data["sample"].tolist() == ["P1"]
+    assert gb.Variants.read(files, samples="TUMOR").data["sample"].tolist() == ["P2"]
     with pytest.raises(ValueError, match="genotypes="):
-        gb.Block.read(p1, genotypes="x")
+        gb.Variants.read(p1, genotypes="x")
 
 
 # ── two blocks of records meet where they stand ────────────────────────────
@@ -307,3 +307,48 @@ def test_two_blocks_of_records_meet_through_a_pairs_block(records):
     assert repr(j).startswith("Chain(records: genes @ genes_loci @ loops @ calls_loci @ calls)")
     assert np.array_equal(j.matrix().toarray(), [[0, 0, 0, 1, 0]] + [[0] * 5] * 3)   # G1's window to c3
     assert (g.genes & g.calls @ g.loops).rows().tolist() == [0]
+
+
+def test_a_table_read_from_a_file_is_the_table_the_path_gives(tmp_path):
+    expr = tmp_path / "expr.tsv"
+    expr.write_text("gene_name\ttpm\tgroup\nKLK3\t12.5\ta\nAR\t3.0\tb\nTMPRSS2\t0.5\ta\n")
+    groups = tmp_path / "groups.csv"
+    groups.write_text("group,label\na,up\nb,down\n")
+    by_path, by_table = gb.Genome("p"), gb.Genome("t")
+    by_path.add("expr", str(expr), key="gene_name")
+    by_path.add("groups", str(groups), key="group")
+    by_table.add("expr", gb.Table.read(expr), key="gene_name")
+    by_table.add("groups", gb.Table.read(groups), key="group")
+    a, b = by_path.data("expr"), by_table.data("expr")
+    assert type(b) is gb.Table and list(a) == list(b)
+    for c in a:
+        assert a[c].dtype == b[c].dtype and a[c].tolist() == b[c].tolist()
+    assert by_table.expr["AR"].rows().tolist() == by_path.expr["AR"].rows().tolist() == [1]
+    assert ((by_table.expr @ by_table.groups).collect().equals((by_path.expr @ by_path.groups).collect()))
+    assert by_table.blocks == by_path.blocks
+
+
+def test_a_table_reads_tables_only_and_holds_columns_of_one_length(tmp_path):
+    bed = tmp_path / "peaks.bed"
+    bed.write_text("chr1\t1\t2\n")
+    with pytest.raises(ValueError, match=r"Table.read reads .tsv, .txt and .csv \(.gz too\); .*peaks.bed is read with "
+                                         r"Loci.read not Table.read"):
+        gb.Table.read(bed)
+    with pytest.raises(ValueError, match=r"Table\(data\): its columns have different lengths \(\[1, 2\]\)"):
+        gb.Table({"a": [1, 2], "b": [1]})
+    with pytest.raises(TypeError, match="Table\\(data\\): a table of columns"):
+        gb.Table([1, 2])
+
+
+def test_a_table_stands_at_positions_as_a_frame_does(tmp_path):
+    seg = tmp_path / "segments.tsv"
+    seg.write_text("sample\tchrom\tstart\tend\tcn\nP1\tchr1\t100\t300\t3\nP2\tchr1\t250\t900\t1\n")
+    from_table, from_frame = gb.Genome("t"), gb.Genome("f")
+    from_table.add("segments", gb.Block(gb.Table.read(seg), at=("chrom", "start", "end"), key="sample"))
+    from_frame.add("segments", gb.Block(pd.read_csv(seg, sep="\t"), at=("chrom", "start", "end"), key="sample"))
+    assert from_table.blocks == from_frame.blocks == {"segments": "table", "segments_loci": "loci"}
+    assert from_table.segments.to_pandas().equals(from_frame.segments.to_pandas())
+    assert from_table.segments_loci.to_pandas().equals(from_frame.segments_loci.to_pandas())
+    for g in (from_table, from_frame):
+        g.add("cre", _peaks())
+    assert (from_table.cre & from_table.segments).rows().tolist() == (from_frame.cre & from_frame.segments).rows().tolist()

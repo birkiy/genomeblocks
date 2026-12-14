@@ -11,6 +11,7 @@ def test_every_export_resolves():
     for name in gb.__all__:
         assert getattr(gb, name) is not None, name
     assert sorted(gb.__all__) == gb.__all__
+    assert {"Block", "Variants", "Table", "Signal", "Contacts"} <= set(gb.__all__)
 
 
 def test_removed_names_stay_gone():

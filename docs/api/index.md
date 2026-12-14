@@ -17,7 +17,8 @@ import genomeblocks as gb
 | Top-level name | What it is | Page |
 |---|---|---|
 | `gb.Genome`, `gb.Chain` | Named blocks, how they meet, and questions over them. | [genome]({{ '/api/genome/' | relative_url }}) |
-| `gb.Block` | A block of your own: a table of records and the positions they stand at. `gb.Block.read` reads the alleles of a VCF as one. | [genome]({{ '/api/genome/' | relative_url }}#gbblockdata-atnone--rowsnone-keynone-placenone) |
+| `gb.Block` | A block of your own: a table of records and the positions they stand at. | [genome]({{ '/api/genome/' | relative_url }}#gbblockdata-atnone--rowsnone-keynone-placenone) |
+| `gb.Variants`, `gb.Table` | The alleles of a VCF as a `gb.Block` of records (`gb.Variants.read`), and records with no position of their own (`gb.Table.read`). | [genome]({{ '/api/genome/' | relative_url }}#blocks) |
 | `gb.Loci`, `gb.Locus` | Positions on the genome as a table, and one position. | [loci]({{ '/api/loci/' | relative_url }}), [locus]({{ '/api/locus/' | relative_url }}) |
 | `gb.Pairs` | Two positions per row, as pairs of rows of one anchor table. | [bedpe]({{ '/api/bedpe/' | relative_url }}) |
 | `gb.Genes` | Gene, transcript and feature records that point to interval tables. | [genes]({{ '/api/genes/' | relative_url }}) |

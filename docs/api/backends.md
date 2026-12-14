@@ -494,10 +494,10 @@ read_vcf_records(path, *, name=None, samples=None, genotypes="alt", keep=False, 
 
 The alleles of a VCF (`.gz` and `.bgz` too) as records, a dict of numpy
 columns with one record per alternate allele that a sample carries.
-`gb.Block.read` calls it once per file, and its
-[table]({{ '/api/genome/' | relative_url }}#gbblockmakesource--samplesnone-keepfalse-fieldsnone-withinnone)
+`gb.Variants.read` calls it once per file, and its
+[table]({{ '/api/genome/' | relative_url }}#gbvariantsreadsource--samplesnone-keepfalse-fieldsnone-withinnone)
 gives the columns, where each record stands, and the options. `name` is the
-sample of every record, which `Block.read` sets to the key of a mapping. With
+sample of every record, which `Variants.read` sets to the key of a mapping. With
 `name` the file gives at most one sample column after `samples=`, or none, and
 without it the file must have sample columns.
 

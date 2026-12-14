@@ -264,7 +264,7 @@ class Loci(TableMixin):
             L = cls(_encode(a, chrom, stacklevel=5), pos - 1, pos, assembly=a, cols=cols, filename=str(filename),
                     on_duplicate=on_duplicate)
         except ValueError as e:
-            more = ". Block.read reads every record, those at one position too" if "earlier interval" in str(e) else ""
+            more = ". Variants.read reads every record, those at one position too" if "earlier interval" in str(e) else ""
             raise ValueError(f"{filename}: {e}{more}") from None
         return L.sort() if sort else L
 
