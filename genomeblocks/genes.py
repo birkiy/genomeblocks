@@ -9,7 +9,7 @@
     features     Loci: distinct exon / CDS / UTR intervals
 
 The records are :class:`~genomeblocks._props.Props` of read-only numpy
-columns; the intervals are :class:`~genomeblocks.Loci` on one Genome, in the
+columns; the intervals are :class:`~genomeblocks.Loci` on one Assembly, in the
 same 0-based half-open coordinates as every other table (a GTF's 1-based
 start becomes ``start - 1``). Records point to intervals and to each other
 by row number (``G.spans[G.genes.span[g]]`` is a gene's body,
@@ -28,7 +28,7 @@ import numpy as np
 
 from ._props import Props, freeze
 from ._table import FrameTable
-from .genome import Genome
+from .assembly import Assembly
 from .loci import STRANDS, Loci
 from .locus import Locus
 
@@ -155,14 +155,14 @@ def _gff3_frame(path, name_k, type_k):
 
 # ── records -> six tables ───────────────────────────────────────────────────
 
-def _distinct(codes, starts, ends, strands, genome):
+def _distinct(codes, starts, ends, strands, assembly):
     """Distinct intervals as a Loci (rows in order of first use) + the row of every input interval.
 
     One lexsort over (code, start, end, strand); lexsort is stable, so the
     first row of each run is the interval's first use in input order."""
     n = len(starts)
     if n == 0:
-        return Loci(genome=genome), np.zeros(0, np.int64)
+        return Loci(assembly=assembly), np.zeros(0, np.int64)
     o = np.lexsort((strands, ends, starts, codes))
     c, s, e, t = codes[o], starts[o], ends[o], strands[o]
     new = np.empty(n, bool)
@@ -176,7 +176,7 @@ def _distinct(codes, starts, ends, strands, genome):
     row = np.empty(n, np.int64)
     row[o] = rank[group]
     keep = first[by_use]
-    return Loci(codes[keep], starts[keep], ends[keep], strands[keep], genome=genome), row
+    return Loci(codes[keep], starts[keep], ends[keep], strands[keep], assembly=assembly), row
 
 
 def _resolve_generic_utr(kind, ltx, fs, fe, ft, n_tx):
@@ -195,7 +195,7 @@ def _resolve_generic_utr(kind, ltx, fs, fe, ft, n_tx):
     kind[generic] = np.where(cs == big, 2, np.where(plus, np.where(before, 2, 3), np.where(before, 3, 2)))
 
 
-def _assemble(genome, g, t, f):
+def _assemble(assembly, g, t, f):
     """The six tables from per-record arrays.
 
     ``g`` / ``t`` / ``f`` hold ``code, start, end, strand`` per gene / transcript /
@@ -205,16 +205,16 @@ def _assemble(genome, g, t, f):
     codes = np.concatenate([g["code"], t["code"]]).astype(np.int32, copy=False)
     strands = np.concatenate([g["strand"], t["strand"]]).astype(np.int8, copy=False)
     spans, span = _distinct(codes, np.concatenate([g["start"], t["start"]]).astype(np.int64, copy=False),
-                            np.concatenate([g["end"], t["end"]]).astype(np.int64, copy=False), strands, genome)
+                            np.concatenate([g["end"], t["end"]]).astype(np.int64, copy=False), strands, assembly)
     pos = np.concatenate([tss_base(g["start"], g["end"], g["strand"]),
                           tss_base(t["start"], t["end"], t["strand"])]).astype(np.int64, copy=False)
-    tss, tss_row = _distinct(codes, pos, pos + 1, strands, genome)
+    tss, tss_row = _distinct(codes, pos, pos + 1, strands, assembly)
     kind = np.asarray(f["kind"], np.int8).copy()
     fs, fe = np.asarray(f["start"], np.int64), np.asarray(f["end"], np.int64)
     fst = np.asarray(f["strand"], np.int8)
     ltx = np.asarray(f["transcript"], np.int64)
     _resolve_generic_utr(kind, ltx, fs, fe, fst, len(t["start"]))
-    features, feature = _distinct(np.asarray(f["code"], np.int32), fs, fe, fst, genome)
+    features, feature = _distinct(np.asarray(f["code"], np.int32), fs, fe, fst, assembly)
     genes = {"gene_id": g["gene_id"], "gene_name": g["gene_name"], "gene_type": g["gene_type"],
              "strand": g["strand"], "span": span[:ng], "tss": tss_row[:ng]}
     transcripts = {"transcript_id": t["transcript_id"], "gene": t["gene"], "span": span[ng:],
@@ -223,13 +223,13 @@ def _assemble(genome, g, t, f):
     return genes, transcripts, links, spans, tss, features
 
 
-def _from_records(df, genome):
+def _from_records(df, assembly):
     """Six tables from a polars frame of GTF records (columns line, chrom, feature,
     start (0-based), end, strand, gene_id, transcript_id, gene_name, gene_type,
     exon_number), the builder shared by ``make`` and ``from_frame``."""
     import polars as pl
     chroms = df["chrom"].unique(maintain_order=True).to_list()
-    codes = genome.encode(chroms).tolist()
+    codes = assembly.encode(chroms).tolist()
     df = df.with_columns(
         pl.col("chrom").replace_strict(chroms, codes, return_dtype=pl.Int32).alias("code"),
         pl.col("strand").fill_null(".").replace_strict([".", "+", "-"], [0, 1, 2], default=0,
@@ -266,10 +266,10 @@ def _from_records(df, genome):
     f = {"code": num(ft, "code", np.int32), "start": num(ft, "start", np.int64), "end": num(ft, "end", np.int64),
          "strand": num(ft, "s", np.int8), "transcript": num(ft, "tx_row", np.int64),
          "kind": num(ft, "kind", np.int8), "exon_number": num(ft, "exon_number", np.int32)}
-    return _assemble(genome, g, t, f)
+    return _assemble(assembly, g, t, f)
 
 
-def _tables_gff(path, genome, name_k, type_k, chr_map):
+def _tables_gff(path, assembly, name_k, type_k, chr_map):
     import polars as pl
     if _is_gff3(path):
         df = _gff3_frame(path, name_k, type_k)
@@ -279,12 +279,12 @@ def _tables_gff(path, genome, name_k, type_k, chr_map):
     if chr_map:
         df = df.with_columns(pl.col("chrom").replace(chr_map))
     df = df.with_columns(pl.col("start") - 1)                  # GTF is 1-based, closed
-    return _from_records(df, genome)
+    return _from_records(df, assembly)
 
 
 # ── UCSC genePred tables (refGene / ncbiRefSeq / knownGene) ────────────────
 
-def _tables_ucsc(path, genome, chr_map, keep_alt_contigs):
+def _tables_ucsc(path, assembly, chr_map, keep_alt_contigs):
     import polars as pl
     layout = ("a UCSC genePred table: [bin] name chrom strand txStart txEnd cdsStart cdsEnd exonCount "
               "exonStarts exonEnds [...] (refGene, ncbiRefSeq, knownGene, genePredExt) or refFlat "
@@ -363,7 +363,7 @@ def _tables_ucsc(path, genome, chr_map, keep_alt_contigs):
     np.maximum.at(ge, gene_of_tx, tx_e[rows])
     grow = rows[first_row[order]]
     scode = np.where(strand == "+", 1, np.where(strand == "-", 2, 0)).astype(np.int8)
-    tcode = genome.encode(chrom[rows]) if len(rows) else np.zeros(0, np.int32)
+    tcode = assembly.encode(chrom[rows]) if len(rows) else np.zeros(0, np.int32)
     g = {"code": tcode[first_row[order]], "start": gs, "end": ge, "strand": scode[grow],
          "gene_id": uniq[order].astype(object), "gene_name": uniq[order].astype(object),
          "gene_type": np.full(ng, "", dtype=object)}
@@ -404,7 +404,7 @@ def _tables_ucsc(path, genome, chr_map, keep_alt_contigs):
          "end": np.concatenate(fe) if fe else np.zeros(0, np.int64), "strand": t["strand"][ftx],
          "transcript": ftx, "kind": np.concatenate(fk) if fk else np.zeros(0, np.int8),
          "exon_number": np.concatenate(fn).astype(np.int32) if fn else np.zeros(0, np.int32)}
-    return _assemble(genome, g, t, f)
+    return _assemble(assembly, g, t, f)
 
 
 def _tracks(bw) -> list:
@@ -431,7 +431,7 @@ class GeneView(Locus):
         self.__dict__.update(_G=genes, _i=i)
 
     _span = property(lambda s: int(s._G.genes["span"][s._i]))
-    chrom = property(lambda s: s._G.spans.genome.names[s._G.spans.codes[s._span]])
+    chrom = property(lambda s: s._G.spans.assembly.names[s._G.spans.codes[s._span]])
     start = property(lambda s: int(s._G.spans.starts[s._span]))
     end = property(lambda s: int(s._G.spans.ends[s._span]))
     strand = property(lambda s: STRANDS[s._G.spans.strands[s._span]])
@@ -448,7 +448,7 @@ class GeneView(Locus):
         """The 1-bp start of the gene record (after select_isoforms: of its winner), strand kept."""
         T = self._G.tss
         k = int(self._G.genes["tss"][self._i])
-        return Locus(T.genome.names[T.codes[k]], int(T.starts[k]), int(T.ends[k]), STRANDS[T.strands[k]])
+        return Locus(T.assembly.names[T.codes[k]], int(T.starts[k]), int(T.ends[k]), STRANDS[T.strands[k]])
 
     @property
     def transcripts(self) -> np.ndarray:
@@ -490,8 +490,8 @@ class Genes(FrameTable):
         for what, L in (("spans", spans), ("tss", tss), ("features", features)):
             if not isinstance(L, Loci):
                 raise TypeError(f"Genes: {what} must be a Loci, got {type(L).__name__}")
-        if not (spans.genome is tss.genome is features.genome):
-            raise ValueError("Genes: spans, tss and features must share one Genome object")
+        if not (spans.assembly is tss.assembly is features.assembly):
+            raise ValueError("Genes: spans, tss and features must share one Assembly object")
         G = _record_table("genes", genes)
         T = _record_table("transcripts", transcripts)
         Lk = _record_table("links", links)
@@ -524,36 +524,36 @@ class Genes(FrameTable):
     # ── construction ──────────────────────────────────────────────────────
     @classmethod
     def make(cls, filename: str, *, gene_name_key: str = "gene_name", gene_type_key: str = "gene_type",
-             genome: Optional[Genome] = None, chr_map: Optional[dict] = None,
+             assembly: Optional[Assembly] = None, chr_map: Optional[dict] = None,
              cre=None, bw=None, r: int = 1000, kw=None) -> "Genes":
         """Parse a GTF or GFF3 (GENCODE / Ensembl / RefSeq style, ``.gz`` too) with polars.
 
         ``chr_map`` renames chromosomes while parsing (``{'1': 'chr1'}``).
         ``cre`` / ``bw`` / ``r`` / ``kw`` return :meth:`select_isoforms` of the
         parsed annotation."""
-        g = genome if genome is not None else Genome()
-        out = cls(*_tables_gff(filename, g, gene_name_key, gene_type_key, chr_map), filename=str(filename))
+        a = assembly if assembly is not None else Assembly()
+        out = cls(*_tables_gff(filename, a, gene_name_key, gene_type_key, chr_map), filename=str(filename))
         if cre is not None or bw is not None:
             return out.select_isoforms(cre, bw, r=r, **(kw or {}))
         return out
 
     @classmethod
-    def make_ucsc(cls, filename: str, *, genome: Optional[Genome] = None,
+    def make_ucsc(cls, filename: str, *, assembly: Optional[Assembly] = None,
                   chr_map: Optional[dict] = None, keep_alt_contigs: bool = False,
                   cre=None, bw=None, r: int = 1000, kw=None) -> "Genes":
         """Parse a UCSC genePred table (refGene, ncbiRefSeq, knownGene, genePredExt;
         with or without the leading ``bin`` column) or refFlat. One gene per symbol
         and chromosome; copies on other chromosomes (alt haplotypes) are skipped
         unless ``keep_alt_contigs`` (then keyed ``SYMBOL__chrom``)."""
-        g = genome if genome is not None else Genome()
-        out = cls(*_tables_ucsc(filename, g, chr_map, keep_alt_contigs), filename=str(filename))
+        a = assembly if assembly is not None else Assembly()
+        out = cls(*_tables_ucsc(filename, a, chr_map, keep_alt_contigs), filename=str(filename))
         if cre is not None or bw is not None:
             return out.select_isoforms(cre, bw, r=r, **(kw or {}))
         return out
 
     @classmethod
     def from_frame(cls, df, *, one_based: Optional[bool] = None,
-                   genome: Optional[Genome] = None) -> "Genes":
+                   assembly: Optional[Assembly] = None) -> "Genes":
         """From a GTF-like table — one row per gene / transcript / exon / CDS / UTR
         record — e.g. ``pyranges.read_gtf(...)``, gtfparse, or a polars frame.
 
@@ -602,8 +602,8 @@ class Genes(FrameTable):
             text("gene_id"), text("transcript_id"), text("gene_name"), text("gene_type", "gene_biotype"),
             (pl.col(en) if en is not None else pl.lit(None, pl.Int32)).alias("exon_number"),
         ).with_row_index("line")
-        g = genome if genome is not None else Genome()
-        return cls(*_from_records(rec, g))
+        a = assembly if assembly is not None else Assembly()
+        return cls(*_from_records(rec, a))
 
     # ── isoform selection ─────────────────────────────────────────────────
     def select_isoforms(self, cre=None, bw=None, *, r: int = 1000, agg="max", min_signal=0.0, min_frac=0.5,
@@ -620,7 +620,7 @@ class Genes(FrameTable):
         ``collapse``, ``genes.span``) to the winner's rows and adds
         ``genes['canonical']``, ``transcripts['tss_score']`` / ``['tss_support']``;
         ``self`` is unchanged. ``workers`` reads the bigWigs in that many processes, chosen as in
-        ``cell.measure`` by default; the result does not depend on it."""
+        ``genome.measure`` by default; the result does not depend on it."""
         if rank not in ("longest", "signal"):
             raise ValueError(f"rank must be 'longest' or 'signal', got {rank!r}")
         peaks = self._peaks(cre)
@@ -703,7 +703,7 @@ class Genes(FrameTable):
         processes), kept at float32 precision. A window without data reads 0, and so does a window
         on a chromosome a bigWig lacks (one warning with the count)."""
         from .backends.bigwig import open_bigwig
-        from .genome import _check_names
+        from .assembly import _check_names
         out = np.zeros((len(rows), len(bigwigs)))
         if not len(rows):
             return out
@@ -733,15 +733,15 @@ class Genes(FrameTable):
     def _meet(self, L, what: str = "L") -> Loci:
         """A Loci argument on this annotation: type check, the naming check against the
         chromosomes the annotation uses (style mismatch raises, rows on chromosomes it
-        lacks warn with the count), then re-coded onto the shared Genome."""
+        lacks warn with the count), then re-coded onto the shared Assembly."""
         if not isinstance(L, Loci):
             raise TypeError(f"{what} must be a Loci, got {type(L).__name__}; {_NOT_LOCI}")
-        from .genome import _check_names
+        from .assembly import _check_names
         if self._chroms is None:
             codes = np.unique(self.spans.codes)
-            self._chroms = [self.spans.genome.names[c] for c in codes.tolist()]
+            self._chroms = [self.spans.assembly.names[c] for c in codes.tolist()]
         used = np.unique(L.codes)
-        names = [L.genome.names[c] for c in used.tolist()]
+        names = [L.assembly.names[c] for c in used.tolist()]
         lack = set(_check_names(names, self._chroms))
         if lack:
             bad = used[[n in lack for n in names]]
@@ -922,7 +922,7 @@ class Genes(FrameTable):
         belongs to (``-1`` = the gene record's own start): ``(values, transcript)``,
         both ``(len(G), n_tracks)``. ``pick='max'`` takes the gene's transcript whose
         window is highest (ties: lowest row); ``'gene'`` reads ``G.genes.tss``. ``workers``
-        reads the bigWigs in that many processes, chosen as in ``cell.measure`` by default; the
+        reads the bigWigs in that many processes, chosen as in ``genome.measure`` by default; the
         result does not depend on it."""
         if pick not in ("max", "gene"):
             raise ValueError(f"pick must be 'max' or 'gene', got {pick!r}")
@@ -1017,13 +1017,13 @@ class Genes(FrameTable):
     def _coords(L, rows) -> dict:
         """chrom / start / end / strand of rows ``rows`` of ``L`` (categoricals as ``Loci.to_pandas``)."""
         import pandas as pd
-        g = L.genome
+        a = L.assembly
         codes = L.codes[rows]
         used = np.unique(codes)
-        used = used[np.argsort(g.rank[used])] if len(used) else used
-        pos = np.full(len(g.names), -1, np.int64)
+        used = used[np.argsort(a.rank[used])] if len(used) else used
+        pos = np.full(len(a.names), -1, np.int64)
         pos[used] = np.arange(len(used))
-        return {"chrom": pd.Categorical.from_codes(pos[codes], [g.names[c] for c in used]),
+        return {"chrom": pd.Categorical.from_codes(pos[codes], [a.names[c] for c in used]),
                 "start": L.starts[rows], "end": L.ends[rows],
                 "strand": pd.Categorical.from_codes(L.strands[rows], [".", "+", "-"])}
 
@@ -1080,7 +1080,7 @@ class Genes(FrameTable):
         """Write the records back as a GTF (1-based): genes, then transcripts, then links, in record order."""
         G, T, Lk = self.genes, self.transcripts, self.links
         S, F = self.spans, self.features
-        names = S.genome.names
+        names = S.assembly.names
         gid, gname, gtype = G["gene_id"], G["gene_name"], G["gene_type"]
         tid, tgene = T["transcript_id"], T["gene"]
         with open(path, "w") as f:
@@ -1129,7 +1129,7 @@ class Genes(FrameTable):
             s, e = int(S.starts[sp]), int(S.ends[sp])
             bs, be = (f_s[a:b], f_e[a:b]) if b > a else (np.array([s]), np.array([e]))
             ts, te = (int(cs[t]), int(ce[t])) if ce[t] > cs[t] else (e, e)
-            lines.append(f"{S.genome.names[S.codes[sp]]}\t{s}\t{e}\t{names[tgene[t]]}\t0\t"
+            lines.append(f"{S.assembly.names[S.codes[sp]]}\t{s}\t{e}\t{names[tgene[t]]}\t0\t"
                          f"{STRANDS[S.strands[sp]]}\t{ts}\t{te}\t0\t{len(bs)}\t"
                          f"{','.join(str(int(x)) for x in be - bs)}\t{','.join(str(int(x)) for x in bs - s)}")
         text = "\n".join(lines)
@@ -1141,9 +1141,9 @@ class Genes(FrameTable):
 
     def __genomeblock__(self):
         """The block a gene model is: its gene records, standing at one promoter each (1,000 bases
-        on each side of the start). ``cell.add("genes", genes)`` adds this, and its ``promoters=``
+        on each side of the start). ``genome.add("genes", genes)`` adds this, and its ``promoters=``
         sets the window."""
-        from .cell import _gene_block
+        from .genome import _gene_block
         return _gene_block(self, "gene_name", 1000, None)
 
     def representative(self, *, canonical: bool = True) -> np.ndarray:
@@ -1179,7 +1179,7 @@ class Genes(FrameTable):
             json.dump({"filename": self.filename, "format": _FORMAT, "coordinates": "0-based half-open"}, f)
 
     @classmethod
-    def load(cls, path: str, *, genome: Optional[Genome] = None) -> "Genes":
+    def load(cls, path: str, *, assembly: Optional[Assembly] = None) -> "Genes":
         """A Genes written by :meth:`save` (format ``genomeblocks.Genes/3``)."""
         import json
         import os
@@ -1190,8 +1190,8 @@ class Genes(FrameTable):
         if meta.get("format") != _FORMAT:
             raise ValueError(f"{path}: format {meta.get('format')!r}, not {_FORMAT!r}; older Genes folders are "
                              f"not read: rebuild with Genes.make(...) and save it again")
-        g = genome if genome is not None else Genome()
-        loci = [Loci.load(os.path.join(path, f"{n}.parquet"), genome=g) for n in ("spans", "tss", "features")]
+        a = assembly if assembly is not None else Assembly()
+        loci = [Loci.load(os.path.join(path, f"{n}.parquet"), assembly=a) for n in ("spans", "tss", "features")]
         recs = []
         for n in ("genes", "transcripts", "links"):
             t = pq.read_table(os.path.join(path, f"{n}.parquet"))

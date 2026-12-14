@@ -207,7 +207,7 @@ v.row, v.name, v.score                 # extra columns come along
 cre[-1]                                # negative indices count from the end
 # -> Locus[6](chr2:5000-5100(+))
 v.start = 850
-# -> AttributeError: cannot set 'start': a LocusView is read-only. Build a new table (L.slop(n), L.resize(width), or Loci(codes, new_starts, new_ends, strands, genome=L.genome)); view.copy() gives a Locus you can edit
+# -> AttributeError: cannot set 'start': a LocusView is read-only. Build a new table (L.slop(n), L.resize(width), or Loci(codes, new_starts, new_ends, strands, assembly=L.assembly)); view.copy() gives a Locus you can edit
 w = cre[2].copy()                      # a plain Locus, detached from the table
 w.start = 4800
 w, cre[2]

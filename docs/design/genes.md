@@ -24,7 +24,7 @@ tables.
 <figure class="gb-fig"><div class="gb-fig-body">
 {% include diagrams/genes-model.svg %}
 </div><figcaption>
-<strong>Three record tables, three interval tables, linked by row number.</strong> <code>genes</code>, <code>transcripts</code> and <code>links</code> are <code>Props</code> of numpy columns; their pointer columns (<code>genes.span</code>, <code>genes.tss</code>, <code>transcripts.gene</code>, <code>transcripts.span</code>, <code>transcripts.tss</code>, <code>links.transcript</code>, <code>links.feature</code>) hold row numbers into <code>genes</code>, <code>transcripts</code> or the <code>Loci</code> <code>spans</code>, <code>tss</code> and <code>features</code>, which share one <code>Genome</code> and hold each interval once. <code>make</code> reads the file with polars and applies <code>start − 1</code> once while parsing. Records that share an interval point to one row: GENE_A and T1 to <code>spans</code> row 0, an exon and a CDS piece of T1 to <code>features</code> row 1.
+<strong>Three record tables, three interval tables, linked by row number.</strong> <code>genes</code>, <code>transcripts</code> and <code>links</code> are <code>Props</code> of numpy columns; their pointer columns (<code>genes.span</code>, <code>genes.tss</code>, <code>transcripts.gene</code>, <code>transcripts.span</code>, <code>transcripts.tss</code>, <code>links.transcript</code>, <code>links.feature</code>) hold row numbers into <code>genes</code>, <code>transcripts</code> or the <code>Loci</code> <code>spans</code>, <code>tss</code> and <code>features</code>, which share one <code>Assembly</code> and hold each interval once. <code>make</code> reads the file with polars and applies <code>start − 1</code> once while parsing. Records that share an interval point to one row: GENE_A and T1 to <code>spans</code> row 0, an exon and a CDS piece of T1 to <code>features</code> row 1.
 </figcaption></figure>
 
 An annotation repeats intervals. Isoforms share exons, a gene body is often
@@ -64,7 +64,7 @@ G.span, T.span                                  # GENE_A and T1 share body row 0
 # -> (array([0, 1, 2]), array([0, 3, 1, 2]))
 K.feature, K.kind                               # link 4 (a CDS piece) reuses feature row 1 (an exon)
 # -> (array([ 0,  1,  2,  3,  1,  4,  5,  6,  7,  8,  9, 10, 11]), array([0, 0, 0, 1, 1, 1, 2, 3, 0, 0, 0, 0, 1], dtype=int8))
-genes.spans.genome is genes.tss.genome is genes.features.genome
+genes.spans.assembly is genes.tss.assembly is genes.features.assembly
 # -> True
 ```
 
@@ -93,11 +93,11 @@ result aligned to the records lines up with the file.
 {: .sec-navy }
 
 Every reader works the same way. It reads the records into columns, encodes
-chromosome names on the `Genome`, and makes each interval table distinct with
+chromosome names on the `Assembly`, and makes each interval table distinct with
 one lexsort over `(chromosome, start, end, strand)`; every record then stores
 the row of its interval. A repeated interval is therefore never an error. The
 constructor checks that every pointer is in range, that the columns of one
-record table have one length, and that the three `Loci` share one `Genome`.
+record table have one length, and that the three `Loci` share one `Assembly`.
 
 - **GTF / GFF3** (`Genes.make`) is read once with polars into a frame of
   `chrom, feature, start, end, strand` plus one column per attribute. GFF3 is

@@ -7,7 +7,7 @@ nav_order: 3
 # Quickstart
 {: .no_toc }
 
-One short path through `genomeblocks`. Read each dataset as a block, put the blocks in a `Cell`, and ask questions with three operators.
+One short path through `genomeblocks`. Read each dataset as a block, put the blocks in a `Genome`, and ask questions with three operators.
 {: .fs-5 .fw-300 }
 
 The outputs after `# ->` come from the small files that the first block writes. Swap in your own files and nothing else changes.
@@ -187,25 +187,25 @@ See the [Pairs guide]({{ '/guide/bedpe/' | relative_url }}).
 
 ---
 
-## 4. Blocks go into a cell
+## 4. Blocks go into a genome
 {: .sec-purple }
 
-A `Cell` gives each block a name, and the printed cell says how each one sits on the genome.
+A `Genome` gives each block a name, and printing it shows how each block sits on the genome.
 
 ```python
-cell = gb.Cell("LNCaP", genome="hg38")
+genome = gb.Genome("LNCaP", assembly="hg38")
 
-cell.add("cre", cre)                                        # loci
-cell.add("genes", genes)                                    # gene records, and their promoters
-cell.add("snps", sites, key="id")                           # loci of one base each
-cell.add("cpgs", cpgs)                                      # loci
-cell.add("loops", loops)                                    # pairs
-cell.add("expression", "expression.tsv", key="gene_name")   # a table, read from the file
-cell.add("h3k27ac", "h3k27ac.bw")                           # a handle on a bigWig
-cell.add("hic", "hic.cool")                                 # a handle on a contact matrix
+genome.add("cre", cre)                                        # loci
+genome.add("genes", genes)                                    # gene records, and their promoters
+genome.add("snps", sites, key="id")                           # loci of one base each
+genome.add("cpgs", cpgs)                                      # loci
+genome.add("loops", loops)                                    # pairs
+genome.add("expression", "expression.tsv", key="gene_name")   # a table, read from the file
+genome.add("h3k27ac", "h3k27ac.bw")                           # a handle on a bigWig
+genome.add("hic", "hic.cool")                                 # a handle on a contact matrix
 
-cell
-# -> Cell 'LNCaP' (hg38): 9 blocks, 1 declared relation
+genome
+# -> Genome 'LNCaP' (hg38): 9 blocks, 1 declared relation
 # ->   cre            loci       6 rows
 # ->   genes          table      3 rows  key=gene_name
 # ->   promoters      loci       3 rows
@@ -218,27 +218,27 @@ cell
 # ->   genes -- promoters  by promoter
 ```
 
-A `Genes` gives two blocks. `genes` holds the gene records with `gene_name` as the key, and `promoters` holds one window per gene, 1 kb on each side of its start. Expression has no position of its own, so it is a table. It reaches the genome through its key, `gene_name`, which the gene records hold. Its path is read by the extension. The `key` names the column that `cell.genes["KLK3"]` looks a value up in, and the column that other tables meet this one by. A bigWig and a contact matrix are handles. They have no rows, and `cell.measure` reads them onto the rows of other blocks.
+A `Genes` gives two blocks. `genes` holds the gene records with `gene_name` as the key, and `promoters` holds one window per gene, 1 kb on each side of its start. Expression has no position of its own, so it is a table. It reaches the genome through its key, `gene_name`, which the gene records hold. Its path is read by the extension. The `key` names the column that `genome.genes["KLK3"]` looks a value up in, and the column that other tables meet this one by. A bigWig and a contact matrix are handles. They have no rows, and `genome.measure` reads them onto the rows of other blocks.
 
 ---
 
 ## 5. Blocks meet by themselves
 {: .sec-purple }
 
-Nothing has to be declared. Two blocks with positions meet by overlap. A table with a key meets a table that holds that column, so `expression` meets `genes` on `gene_name`. A gene record stands at its promoter. A pairs block joins the rows at its two ends, and it is named where it is used, as in `cell.cre @ cell.loops @ cell.promoters`.
+Nothing has to be declared. Two blocks with positions meet by overlap. A table with a key meets a table that holds that column, so `expression` meets `genes` on `gene_name`. A gene record stands at its promoter. A pairs block joins the rows at its two ends, and it is named where it is used, as in `genome.cre @ genome.loops @ genome.promoters`.
 
-`cell.measure` reads the two handles into columns.
+`genome.measure` reads the two handles into columns.
 
 ```python
-cell.measure("cre", "h3k27ac", stat="mean")                          # a column of cre
-cell.measure(("cre", "cre", "loops"), "hic", resolution=5000)        # a column of the pairs of cre that loops join
-cell.measure(("cre", "promoters", "loops"), "hic", resolution=5000)
+genome.measure("cre", "h3k27ac", stat="mean")                          # a column of cre
+genome.measure(("cre", "cre", "loops"), "hic", resolution=5000)        # a column of the pairs of cre that loops join
+genome.measure(("cre", "promoters", "loops"), "hic", resolution=5000)
 ```
 
 A pair of rows that loops join carries values. `score` is summed over the loops that join the two rows, `n` counts those loops and `d` is the distance between the midpoints of the two rows. `hic` is the pixel of the contact matrix at those two midpoints.
 
 ```python
-cell.edges("cre", "cre", "loops")
+genome.edges("cre", "cre", "loops")
 # ->    cre  cre_2  score  n        d   hic
 # -> 0    0      2    8.0  1  40750.0  30.0
 # -> 1    1      2    5.0  1  20750.0  20.0
@@ -246,7 +246,7 @@ cell.edges("cre", "cre", "loops")
 # -> 3    4      5    2.0  1  30050.0   8.0
 ```
 
-`cell.relate` declares how two blocks meet when the blocks do not say it, such as a column named differently in each. The [Cell guide]({{ '/guide/cell/' | relative_url }}#declaring-with-relate) shows it.
+`genome.relate` declares how two blocks meet when the blocks do not say it, such as a column named differently in each. The [Genome guide]({{ '/guide/genome/' | relative_url }}#declaring-with-relate) shows it.
 
 ---
 
@@ -258,7 +258,7 @@ Three operators ask the questions. `a & b` keeps the rows of `a` that meet a row
 **Filter** with `where`.
 
 ```python
-cell.cre.where("h3k27ac > 15")
+genome.cre.where("h3k27ac > 15")
 # -> Chain(LNCaP: cre [h3k27ac > 15])
 # -> 3 rows of cre
 # ->  row chrom  start   end strand   name  signalValue  h3k27ac
@@ -270,14 +270,14 @@ cell.cre.where("h3k27ac > 15")
 **Keep rows** with `&` and **drop rows** with `-`. The answer is always rows of the block on the left.
 
 ```python
-cell.cre & cell.snps.where("P < 5e-8")
+genome.cre & genome.snps.where("P < 5e-8")
 # -> Chain(LNCaP: cre [& (snps [P < 5e-8])])
 # -> 2 rows of cre
 # ->  row chrom  start   end strand name  signalValue  h3k27ac
 # ->    0 chr19  11000 11600      .   e1         12.0     14.0
 # ->    1 chr19  31000 31600      .   e2         25.0     22.0
 
-(cell.cre - cell.promoters).to_pandas()["name"].tolist()
+(genome.cre - genome.promoters).to_pandas()["name"].tolist()
 # -> ['e1', 'e2', 'e3', 'e4']
 ```
 
@@ -285,7 +285,7 @@ A pairs block on the right tests through it. `@` binds tighter than `&` and `-`,
 
 ```python
 # distal regions that loop to a promoter
-(cell.cre - cell.promoters) & cell.promoters @ cell.loops
+(genome.cre - genome.promoters) & genome.promoters @ genome.loops
 # -> Chain(LNCaP: cre [- promoters] [& promoters @ loops])
 # -> 2 rows of cre
 # ->  row chrom  start   end strand name  signalValue  h3k27ac
@@ -293,15 +293,15 @@ A pairs block on the right tests through it. `@` binds tighter than `&` and `-`,
 # ->    1 chr19  31000 31600      .   e2         25.0     22.0
 
 # expressed genes with a methylated CpG in a promoter
-expressed = cell.genes & cell.expression.where("tpm > 1")
-(expressed & cell.cpgs.where("value > 0.8")).to_pandas()["gene_name"].tolist()
+expressed = genome.genes & genome.expression.where("tpm > 1")
+(expressed & genome.cpgs.where("value > 0.8")).to_pandas()["gene_name"].tolist()
 # -> ['KLK2']
 ```
 
 **Join** with `@`. A join is a table of its pairs, one row of the block it starts from and one row of the block it ends on. A gene is joined through its promoter.
 
 ```python
-per_gene = cell.genes @ cell.loops @ cell.cre
+per_gene = genome.genes @ genome.loops @ genome.cre
 per_gene
 # -> Chain(LNCaP: genes @ promoters @ loops @ cre)
 # -> 3 pairs of genes and cre
@@ -329,7 +329,7 @@ per_gene.sum("loops.score").top(2).to_pandas()[["gene_name", "loops_score"]]
 `where` on a join filters the joined pairs when it names their columns.
 
 ```python
-(cell.cre.where(name="p_klk3") @ cell.loops @ cell.cre).where("loops.hic >= 10")      # regions in strong contact with the KLK3 promoter
+(genome.cre.where(name="p_klk3") @ genome.loops @ genome.cre).where("loops.hic >= 10")      # regions in strong contact with the KLK3 promoter
 # -> Chain(LNCaP: cre [name='p_klk3'] @ loops[hic >= 10] @ cre)
 # -> 2 pairs of cre and cre
 # ->  cre cre.chrom  cre.start  cre.end  loops.score  loops.n  loops.d  loops.hic  cre_2 cre_2.chrom  cre_2.start  cre_2.end
@@ -340,16 +340,16 @@ per_gene.sum("loops.score").top(2).to_pandas()[["gene_name", "loops_score"]]
 **Combine** with `|` and `^`. `a | b` is the rows of either, and `a ^ b` the rows of either that the other does not match.
 
 ```python
-((cell.cre & cell.snps) | cell.cre.where("h3k27ac > 15")).to_pandas()["name"].tolist()
+((genome.cre & genome.snps) | genome.cre.where("h3k27ac > 15")).to_pandas()["name"].tolist()
 # -> ['e1', 'e2', 'p_klk3', 'p_klk2', 'e3']
-((cell.cre & cell.snps) ^ cell.cre.where("h3k27ac > 15")).to_pandas()["name"].tolist()
+((genome.cre & genome.snps) ^ genome.cre.where("h3k27ac > 15")).to_pandas()["name"].tolist()
 # -> ['e1', 'p_klk3', 'p_klk2', 'e3']
 ```
 
 A long question is one join. `collect` gives every block of the route, one row per route, and keywords choose the columns of a block.
 
 ```python
-q = cell.snps.where("P < 5e-8") @ cell.cre @ cell.loops @ expressed
+q = genome.snps.where("P < 5e-8") @ genome.cre @ genome.loops @ expressed
 
 q.collect("promoters", "genes", snps="id", cre="name")
 # ->    snps snps.id  cre cre.name  loops.score  loops.n  loops.d  loops.hic  promoters  genes genes.gene_name
@@ -361,18 +361,18 @@ q.collect("promoters", "genes", snps="id", cre="name")
 The variants that reach one gene are rows of `snps`. Each operator has a method of the same meaning, `having` for `&`, `lacking` for `-` and `join` for `@`.
 
 ```python
-cell.snps & (cell.cre & cell.genes["KLK3"] @ cell.loops)
+genome.snps & (genome.cre & genome.genes["KLK3"] @ genome.loops)
 # -> Chain(LNCaP: snps [& (cre [& ((genes [gene_name='KLK3'] @ promoters)) @ loops])])
 # -> 2 rows of snps
 # ->  row chrom  start   end strand  id            P
 # ->    0 chr19  11300 11301      . rs1 3.000000e-12
 # ->    1 chr19  31200 31201      . rs2 4.000000e-09
 
-cell.snps.having(cell.cre.having(cell.genes["KLK3"].join(cell.loops))).rows()
+genome.snps.having(genome.cre.having(genome.genes["KLK3"].join(genome.loops))).rows()
 # -> array([0, 1])
 ```
 
-See the [Cell guide]({{ '/guide/cell/' | relative_url }}).
+See the [Genome guide]({{ '/guide/genome/' | relative_url }}).
 
 ---
 
@@ -384,7 +384,7 @@ A question is a table. `len`, `shape` and `columns` describe it, `to_pandas`, `t
 ```python
 import polars as pl
 
-strong = cell.cre.where("h3k27ac > 15")
+strong = genome.cre.where("h3k27ac > 15")
 len(strong), strong.shape
 # -> (3, (3, 8))
 strong.to_pandas()["name"].tolist()
@@ -412,7 +412,7 @@ See [Interoperability]({{ '/interoperability/' | relative_url }}).
 | Page | What it covers |
 |---|---|
 | [Concepts]({{ '/concepts/' | relative_url }}) | Genomic blocks, how they are stored, and the three operators |
-| [Cell guide]({{ '/guide/cell/' | relative_url }}) | Every operator with its rules |
+| [Genome guide]({{ '/guide/genome/' | relative_url }}) | Every operator with its rules |
 | [Loci guide]({{ '/guide/loci/' | relative_url }}) | Positions on the genome and their algebra |
 | [Genes guide]({{ '/guide/genes/' | relative_url }}) | Gene records, promoters and isoform selection |
 | [Pairs guide]({{ '/guide/bedpe/' | relative_url }}) | Links between two sets of loci, such as loops |

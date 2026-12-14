@@ -1,4 +1,4 @@
-"""Contacts in a Cell: the cooler reader, measure on relations, edge filters and the anchor window.
+"""Contacts in a Genome: the cooler reader, measure on relations, edge filters and the anchor window.
 
 Every expected value is worked out from a dense numpy matrix of the same pixels."""
 import warnings
@@ -93,10 +93,10 @@ def test_resolutions_and_what_is_not_a_cooler(cool, tmp_path):
         write_cool(f"{cool / 't.mcool'}::resolutions/{RES}", SIZES, RES, [0], [1], [1])
 
 
-# ── a cell with contacts ─────────────────────────────────────────────────
+# ── a genome with contacts ─────────────────────────────────────────────────
 
 @pytest.fixture
-def cell(cool):
+def genome(cool):
     rng = np.random.default_rng(7)
     starts = np.sort(rng.choice(np.arange(0, 100_000, 100), 60, replace=False))
     cre = gb.Loci.from_records([("chr1", int(s), int(s) + 60) for s in starts[:45]]
@@ -111,7 +111,7 @@ def cell(cool):
     frame = pd.DataFrame(sorted(rows), columns=["chrom1", "start1", "end1", "chrom2", "start2", "end2"])
     frame = frame[(frame.chrom1 != frame.chrom2) | (frame.start1 != frame.start2)].reset_index(drop=True)
     frame["score"] = np.arange(len(frame), dtype=float) + 1
-    c = gb.Cell("toy")
+    c = gb.Genome("toy")
     c["cre"] = cre
     c["loops"] = gb.Pairs.from_frame(frame)
     c["hic"] = str(cool / "t.mcool")
@@ -119,48 +119,48 @@ def cell(cool):
     return c
 
 
-def _edges(cell):
-    e = cell.edges("cre", "cre", "loops")
-    cre = cell.data("cre")
+def _edges(genome):
+    e = genome.edges("cre", "cre", "loops")
+    cre = genome.data("cre")
     b = np.array([_bin(c, int(m)) for c, m in zip(cre.chroms, cre.centers)])
     return e, cre, b[e["cre"].to_numpy()], b[e["cre_2"].to_numpy()]
 
 
-def test_a_cooler_path_is_a_contacts_block(cell, cool):
-    assert cell.blocks == {"cre": "loci", "loops": "pairs", "hic": "handle"}
-    assert "handle     contacts (matrix), t.mcool" in repr(cell)
+def test_a_cooler_path_is_a_contacts_block(genome, cool):
+    assert genome.blocks == {"cre": "loci", "loops": "pairs", "hic": "handle"}
+    assert "handle     contacts (matrix), t.mcool" in repr(genome)
     with pytest.raises(TypeError, match="'hic' is a contacts handle: it has no rows"):
-        cell["hic"]
+        genome["hic"]
     with pytest.raises(ValueError, match="key"):
-        gb.Cell("x").add("hic", str(cool / "t.cool"), key="chrom")
+        gb.Genome("x").add("hic", str(cool / "t.cool"), key="chrom")
 
 
-def test_measure_on_a_relation_is_the_pixel_of_the_two_midpoints(cell, pixels):
+def test_measure_on_a_relation_is_the_pixel_of_the_two_midpoints(genome, pixels):
     dense, w = pixels[4], pixels[3]
-    assert cell.measure(("cre", "cre", "loops"), "hic", resolution=RES) is cell
-    e, cre, b1, b2 = _edges(cell)
+    assert genome.measure(("cre", "cre", "loops"), "hic", resolution=RES) is genome
+    e, cre, b1, b2 = _edges(genome)
     assert len(e) > 50 and (e["cre"] < e["cre_2"]).all()
     assert np.array_equal(e["hic"].to_numpy(), dense[b1, b2])
     assert (b1 == b2).any() and np.isinf(e["d"]).any()                       # same-bin and trans edges are read too
-    cell.measure(("cre", "cre", "loops"), "hic", resolution=RES, balance=True, name="balanced")
-    assert np.allclose(cell.edges("cre", "cre", "loops")["balanced"], dense[b1, b2] * w[b1] * w[b2], equal_nan=True)
-    cell.measure(("cre", "cre", "loops"), "hic", resolution=2 * RES, name="wide")
-    assert not np.array_equal(cell.edges("cre", "cre", "loops")["wide"], e["hic"])
+    genome.measure(("cre", "cre", "loops"), "hic", resolution=RES, balance=True, name="balanced")
+    assert np.allclose(genome.edges("cre", "cre", "loops")["balanced"], dense[b1, b2] * w[b1] * w[b2], equal_nan=True)
+    genome.measure(("cre", "cre", "loops"), "hic", resolution=2 * RES, name="wide")
+    assert not np.array_equal(genome.edges("cre", "cre", "loops")["wide"], e["hic"])
     # the edge column is summed and listed like any other
-    cc = cell.cre @ cell.loops @ cell.cre
+    cc = genome.cre @ genome.loops @ genome.cre
     strength = cc.sum("loops.hic").to_pandas()["loops_hic"].to_numpy()
     by_hand = np.bincount(e["cre"], e["hic"], len(cre)) + np.bincount(e["cre_2"], e["hic"], len(cre))
     assert np.allclose(strength, by_hand)
     assert "loops.hic" in cc.collect().columns and "loops.hic" in cc.columns
     # two names are the blocks' own relation: a block meets itself only through a pairs block
     with pytest.raises(ValueError, match=r"'cre' meets itself only through a pairs block \('loops'\)"):
-        cell.measure(("cre", "cre"), "hic", resolution=RES, name="own")
+        genome.measure(("cre", "cre"), "hic", resolution=RES, name="own")
 
 
-def test_share_hands_each_pixel_out_once(cell, pixels):
+def test_share_hands_each_pixel_out_once(genome, pixels):
     dense = pixels[4]
-    cell.measure(("cre", "cre", "loops"), "hic", resolution=RES, share=True)
-    e, _, b1, b2 = _edges(cell)
+    genome.measure(("cre", "cre", "loops"), "hic", resolution=RES, share=True)
+    e, _, b1, b2 = _edges(genome)
     key = np.minimum(b1, b2) * NB + np.maximum(b1, b2)
     n = np.bincount(key, minlength=NB * NB)[key]
     assert (n > 1).any()
@@ -171,19 +171,19 @@ def test_share_hands_each_pixel_out_once(cell, pixels):
     assert np.isclose(e["hic"].sum(), dense[lo, hi].sum())                   # every pixel once
 
 
-def test_measure_on_a_pairs_block_is_a_column_of_the_pairs(cell, pixels):
+def test_measure_on_a_pairs_block_is_a_column_of_the_pairs(genome, pixels):
     dense = pixels[4]
-    cell.measure("loops", "hic", resolution=RES)
-    loops = cell.data("loops")
+    genome.measure("loops", "hic", resolution=RES)
+    loops = genome.data("loops")
     anchors = loops.anchors
     b = np.array([_bin(c, int(m)) for c, m in zip(anchors.chroms, anchors.centers)])
-    got = cell.loops.to_pandas()
+    got = genome.loops.to_pandas()
     assert np.array_equal(got["hic"].to_numpy(), dense[b[loops.a], b[loops.b]])
-    assert len(cell.loops.where("hic >= 20")) == int((dense[b[loops.a], b[loops.b]] >= 20).sum())
+    assert len(genome.loops.where("hic >= 20")) == int((dense[b[loops.a], b[loops.b]] >= 20).sum())
 
 
 def test_rows_off_the_file_and_other_naming_styles(cool):
-    c = gb.Cell("off")
+    c = gb.Genome("off")
     c["cre"] = gb.Loci.from_records([("chr1", 100, 200), ("chr1", 50_000, 50_100), ("chrX", 5, 50)])
     c["loops"] = gb.Pairs.from_frame({"chrom1": ["chr1", "chr1"], "start1": [0, 0], "end1": [1000, 1000],
                                       "chrom2": ["chr1", "chrX"], "start2": [50_000, 0], "end2": [51_000, 1000]})
@@ -194,7 +194,7 @@ def test_rows_off_the_file_and_other_naming_styles(cool):
         c.measure(("cre", "cre", "loops"), "hic")
     assert np.isnan(c.edges("cre", "cre", "loops")["hic"]).tolist() == [False, True]
     assert (c.cre @ c.loops @ c.cre).sum("loops.hic").to_pandas()["loops_hic"].notna().all()       # NaN adds 0
-    bare = gb.Cell("bare")
+    bare = gb.Genome("bare")
     bare["cre"] = gb.Loci.from_records([("1", 100, 200), ("1", 50_000, 50_100)])
     bare["loops"] = gb.Pairs.from_frame({"chrom1": ["1"], "start1": [0], "end1": [1000],
                                          "chrom2": ["1"], "start2": [50_000], "end2": [51_000]})
@@ -204,79 +204,79 @@ def test_rows_off_the_file_and_other_naming_styles(cool):
         bare.measure(("cre", "cre", "loops"), "hic")
 
 
-def test_measuring_twice_under_one_name_is_explicit(cell, pixels):
+def test_measuring_twice_under_one_name_is_explicit(genome, pixels):
     dense = pixels[4]
-    cell["promoters"] = gb.Loci.from_records([(c, int(s) + 20, int(s) + 90) for c, s in
-                                              zip(cell.data("cre").chroms[::3], cell.data("cre").starts[::3])])
+    genome["promoters"] = gb.Loci.from_records([(c, int(s) + 20, int(s) + 90) for c, s in
+                                              zip(genome.data("cre").chroms[::3], genome.data("cre").starts[::3])])
     # the same name on two relations is two columns
-    cell.measure(("cre", "cre", "loops"), "hic", resolution=RES)
-    cell.measure(("cre", "promoters", "loops"), "hic", resolution=RES)
-    e, _, b1, b2 = _edges(cell)
-    assert np.array_equal(e["hic"].to_numpy(), dense[b1, b2]) and "hic" in cell.edges("cre", "promoters", "loops").columns
-    old = (cell.cre @ cell.loops @ cell.cre).where("loops.hic >= 20")
+    genome.measure(("cre", "cre", "loops"), "hic", resolution=RES)
+    genome.measure(("cre", "promoters", "loops"), "hic", resolution=RES)
+    e, _, b1, b2 = _edges(genome)
+    assert np.array_equal(e["hic"].to_numpy(), dense[b1, b2]) and "hic" in genome.edges("cre", "promoters", "loops").columns
+    old = (genome.cre @ genome.loops @ genome.cre).where("loops.hic >= 20")
     rows = old.rows().tolist()
     # the same relation again is a replacement: refused without the flag, before the file is opened
     for again in (dict(resolution=2 * RES), dict(resolution=RES, share=True), dict(resolution=RES, name="d")):
         with pytest.raises(ValueError, match=r"column '(hic|d)' of the relation 'loops' of 'cre' and 'cre' exists; "
                                              r"pass overwrite=True"):
-            cell.measure(("cre", "cre", "loops"), "hic", **again)
+            genome.measure(("cre", "cre", "loops"), "hic", **again)
     with pytest.raises(ValueError, match="column 'hic' of the relation"):
-        cell.measure(("cre", "cre", "loops"), "hic")                         # not "several resolutions"
-    assert np.array_equal(cell.edges("cre", "cre", "loops")["hic"].to_numpy(), dense[b1, b2])
-    cell.measure(("cre", "cre", "loops"), "hic", resolution=2 * RES, overwrite=True)
-    assert not np.array_equal(cell.edges("cre", "cre", "loops")["hic"].to_numpy(), dense[b1, b2])
+        genome.measure(("cre", "cre", "loops"), "hic")                       # not "several resolutions"
+    assert np.array_equal(genome.edges("cre", "cre", "loops")["hic"].to_numpy(), dense[b1, b2])
+    genome.measure(("cre", "cre", "loops"), "hic", resolution=2 * RES, overwrite=True)
+    assert not np.array_equal(genome.edges("cre", "cre", "loops")["hic"].to_numpy(), dense[b1, b2])
     assert old.rows().tolist() == rows                                       # the old chain keeps its rows
     # a pairs block
-    cell.measure("loops", "hic", resolution=RES)
+    genome.measure("loops", "hic", resolution=RES)
     with pytest.raises(ValueError, match="column 'hic' of block 'loops' exists; pass overwrite=True"):
-        cell.measure("loops", "hic", resolution=2 * RES)
+        genome.measure("loops", "hic", resolution=2 * RES)
     with pytest.raises(ValueError, match="column 'score' of block 'loops' exists"):
-        cell.measure("loops", "hic", resolution=RES, name="score")
-    first = cell.loops.to_pandas()["hic"].to_numpy()
-    cell.measure("loops", "hic", resolution=2 * RES, overwrite=True)
-    assert not np.array_equal(cell.loops.to_pandas()["hic"].to_numpy(), first)
+        genome.measure("loops", "hic", resolution=RES, name="score")
+    first = genome.loops.to_pandas()["hic"].to_numpy()
+    genome.measure("loops", "hic", resolution=2 * RES, overwrite=True)
+    assert not np.array_equal(genome.loops.to_pandas()["hic"].to_numpy(), first)
 
 
-def test_measure_names_what_it_cannot_do(cell, bw_path):
-    cell["k27"] = bw_path
+def test_measure_names_what_it_cannot_do(genome, bw_path):
+    genome["k27"] = bw_path
     with pytest.raises(TypeError, match="stat= is an option of a signal handle"):
-        cell.measure(("cre", "cre", "loops"), "hic", stat="max")
+        genome.measure(("cre", "cre", "loops"), "hic", stat="max")
     with pytest.raises(TypeError, match="resolution= is an option of a contacts handle; 'k27' is a signal handle"):
-        cell.measure("cre", "k27", resolution=RES)
+        genome.measure("cre", "k27", resolution=RES)
     with pytest.raises(TypeError, match="flank=, min_distance= are options of a contacts handle; 'k27' is a signal"):
-        cell.measure("cre", "k27", flank=0, min_distance=0)
+        genome.measure("cre", "k27", flank=0, min_distance=0)
     with pytest.raises(TypeError, match="a relation is measured with a contacts handle"):
-        cell.measure(("cre", "cre", "loops"), "k27")
+        genome.measure(("cre", "cre", "loops"), "k27")
     with pytest.raises(TypeError, match=r"a relation \(a, b\) or a pairs block, got 'cre' \(loci\); name a relation"):
-        cell.measure("cre", "hic")
+        genome.measure("cre", "hic")
     with pytest.raises(ValueError, match="several resolutions"):
-        cell.measure(("cre", "cre", "loops"), "hic")
+        genome.measure(("cre", "cre", "loops"), "hic")
     with pytest.raises(TypeError, match="'cre' is loci, not a pairs block"):
-        cell.measure(("cre", "cre", "cre"), "hic", resolution=RES)               # the third name is a pairs block
+        genome.measure(("cre", "cre", "cre"), "hic", resolution=RES)             # the third name is a pairs block
     with pytest.raises(TypeError, match=r"named \(a, b\) or \(a, b, via\)"):
-        cell.measure(("cre",), "hic", resolution=RES)
-    cell["genes"] = {"name": np.array(["A", "B"], object), "site": np.array([0, 1])}
-    cell.relate("genes", "cre", rows="site")
+        genome.measure(("cre",), "hic", resolution=RES)
+    genome["genes"] = {"name": np.array(["A", "B"], object), "site": np.array([0, 1])}
+    genome.relate("genes", "cre", rows="site")
     with pytest.raises(TypeError, match="between rows with positions; 'genes'"):
-        cell.measure(("genes", "cre"), "hic", resolution=RES)
+        genome.measure(("genes", "cre"), "hic", resolution=RES)
 
 
 # ── edge columns and edge filters ────────────────────────────────────────
 
-def test_a_pairs_relation_carries_the_distance_of_its_two_rows(cell):
-    e, cre, _, _ = _edges(cell)
+def test_a_pairs_relation_carries_the_distance_of_its_two_rows(genome):
+    e, cre, _, _ = _edges(genome)
     i, j = e["cre"].to_numpy(), e["cre_2"].to_numpy()
     cis = cre.chroms[i] == cre.chroms[j]
     assert np.array_equal(e["d"].to_numpy(), np.where(cis, np.abs(cre.centers[i] - cre.centers[j]), np.inf))
     assert list(e.columns) == ["cre", "cre_2", "score", "n", "d"]
 
 
-def test_where_filters_the_joined_pairs_on_their_columns(cell):
-    cell.measure(("cre", "cre", "loops"), "hic", resolution=RES)
-    e, cre, _, _ = _edges(cell)
+def test_where_filters_the_joined_pairs_on_their_columns(genome):
+    genome.measure(("cre", "cre", "loops"), "hic", resolution=RES)
+    e, cre, _, _ = _edges(genome)
     keep = e[(e["d"] < 40_000) & (e["hic"] >= 10)]
     assert 0 < len(keep) < len(e)
-    cc = cell.cre @ cell.loops @ cell.cre
+    cc = genome.cre @ genome.loops @ genome.cre
     q = cc.where("loops.d < 40000 and loops.hic >= 10")
     assert sorted(q.rows()) == sorted(set(keep["cre"]) | set(keep["cre_2"]))
     assert len(q) == 2 * len(keep)                                           # each kept pair in both directions
@@ -284,9 +284,9 @@ def test_where_filters_the_joined_pairs_on_their_columns(cell):
     # one row and its filtered partners, both directions of the edge
     row = int(keep["cre"].iloc[0])
     partners = set(keep.loc[keep["cre"] == row, "cre_2"]) | set(keep.loc[keep["cre_2"] == row, "cre"])
-    start = cell.cre.where(f"start == {int(cre.starts[row])}")
-    assert set((start @ cell.loops @ cell.cre).where("loops.d < 40000 and loops.hic >= 10").rows()) == partners
-    assert set(start.join(cell.loops, cell.cre).where("loops.d < 40000").where("loops.hic >= 10").rows()) == partners
+    start = genome.cre.where(f"start == {int(cre.starts[row])}")
+    assert set((start @ genome.loops @ genome.cre).where("loops.d < 40000 and loops.hic >= 10").rows()) == partners
+    assert set(start.join(genome.loops, genome.cre).where("loops.d < 40000").where("loops.hic >= 10").rows()) == partners
     # aggregates and routes see the kept pairs only
     n = q.count().to_pandas()["count"].to_numpy()
     assert np.array_equal(n, np.bincount(np.r_[keep["cre"], keep["cre_2"]], minlength=len(cre)))
@@ -299,12 +299,12 @@ def test_where_filters_the_joined_pairs_on_their_columns(cell):
     assert len(cc.where("loops.d == inf").collect()) == 2 * int(np.isinf(e["d"]).sum())
     # & and - see the kept pairs only: on the right the rows the join ends on, on the left the rows it starts from
     linked = set(keep["cre"]) | set(keep["cre_2"])
-    assert set((cell.cre & q).rows()) == set((q & cell.cre).rows()) == set(q.rows("cre")) == linked
-    assert set((cell.cre - q).rows()) == set((q - cell.cre).rows()) == set(range(len(cre))) - linked
+    assert set((genome.cre & q).rows()) == set((q & genome.cre).rows()) == set(q.rows("cre")) == linked
+    assert set((genome.cre - q).rows()) == set((q - genome.cre).rows()) == set(range(len(cre))) - linked
 
 
-def test_a_pair_filter_names_what_it_cannot_do(cell):
-    cc = cell.cre @ cell.loops @ cell.cre
+def test_a_pair_filter_names_what_it_cannot_do(genome):
+    cc = genome.cre @ genome.loops @ genome.cre
     with pytest.raises(ValueError, match=r"the relation 'loops' of 'cre' and 'cre' has no column 'hic'; it has "
                                          r"'score', 'n', 'd'"):
         cc.where("loops.hic > 1")
@@ -329,7 +329,7 @@ def test_r_meets_rows_within_a_window_of_the_end_midpoints():
              "score": [1.0, 2.0, 4.0]}
 
     def edges(r):
-        c = gb.Cell("w")
+        c = gb.Genome("w")
         c["cre"], c["loops"] = cre, gb.Pairs.from_frame(frame)
         c.relate("cre", "cre", by="loops", r=r)
         e = c.edges("cre", "cre", "loops")
@@ -344,7 +344,7 @@ def test_r_meets_rows_within_a_window_of_the_end_midpoints():
     # r = 3000: windows [0, 3500), [6000, 12000), [17000, 23000); rows 0 and 1 meet the first, 2 and 3 the second
     assert edges(3000) == {(0, 2): (3.0, 2), (0, 3): (3.0, 2), (1, 2): (3.0, 2), (1, 3): (3.0, 2), (2, 4): (4.0, 1),
                            (3, 4): (4.0, 1)}
-    c = gb.Cell("w")
+    c = gb.Genome("w")
     c["cre"], c["loops"] = cre, gb.Pairs.from_frame(frame)
     for bad in (0, -5, 2.5, True):
         with pytest.raises(ValueError, match="positive number of bases"):
@@ -355,37 +355,37 @@ def test_r_meets_rows_within_a_window_of_the_end_midpoints():
 
 # ── relations as tables and matrices ─────────────────────────────────────
 
-def test_a_relation_is_an_edge_table_and_a_matrix(cell):
-    e = cell.edges("cre", "cre", "loops")
-    n = len(cell.data("cre"))
-    m = cell.matrix("cre", "cre", "loops")
+def test_a_relation_is_an_edge_table_and_a_matrix(genome):
+    e = genome.edges("cre", "cre", "loops")
+    n = len(genome.data("cre"))
+    m = genome.matrix("cre", "cre", "loops")
     assert m.shape == (n, n) and m.nnz == 2 * len(e) and (m != m.T).nnz == 0 and m.max() == 1
-    w = cell.matrix("cre", "cre", "loops", weight="score").toarray()
+    w = genome.matrix("cre", "cre", "loops", weight="score").toarray()
     assert np.array_equal(w[e["cre"], e["cre_2"]], e["score"]) and np.array_equal(w, w.T)
     with pytest.raises(ValueError, match="no edge column 'nope'"):
-        cell.matrix("cre", "cre", "loops", weight="nope")
-    for op in (lambda: cell.edges("cre", "cre"), lambda: cell.matrix("cre", "cre")):
+        genome.matrix("cre", "cre", "loops", weight="nope")
+    for op in (lambda: genome.edges("cre", "cre"), lambda: genome.matrix("cre", "cre")):
         with pytest.raises(ValueError, match="meets itself only through a pairs block"):
             op()
     # a column set from outside is one value per edge, in the order of edges()
-    assert cell.column(("cre", "cre", "loops"), "half", e["score"] / 2) is cell
-    assert np.array_equal(cell.edges("cre", "cre", via="loops")["half"], e["score"] / 2)
-    cc = cell.cre @ cell.loops @ cell.cre
+    assert genome.column(("cre", "cre", "loops"), "half", e["score"] / 2) is genome
+    assert np.array_equal(genome.edges("cre", "cre", via="loops")["half"], e["score"] / 2)
+    cc = genome.cre @ genome.loops @ genome.cre
     assert len(cc.where("loops.half > 20").collect()) == 2 * int((e["score"] / 2 > 20).sum())
-    cell.column(("cre", "cre", "loops"), "half", np.zeros(len(e)), overwrite=True)    # replacing it refreshes the filter
+    genome.column(("cre", "cre", "loops"), "half", np.zeros(len(e)), overwrite=True)  # replacing it refreshes the filter
     assert len(cc.where("loops.half > 20").collect()) == 0
     with pytest.raises(ValueError, match="one value per edge"):
-        cell.column(("cre", "cre", "loops"), "half", [1.0])
+        genome.column(("cre", "cre", "loops"), "half", [1.0])
     with pytest.raises(ValueError, match="without '.' or '`', so that where"):
-        cell.column(("cre", "cre", "loops"), "a.b", np.zeros(len(e)))
+        genome.column(("cre", "cre", "loops"), "a.b", np.zeros(len(e)))
     # two blocks: the columns follow the order asked for, the rows stay in edge order; overlap needs no declaration
-    cell["points"] = gb.Loci.from_records([("chr1", int(s), int(s) + 1) for s in cell.data("cre").starts[:5]])
-    ab, ba = cell.edges("points", "cre"), cell.edges("cre", "points")
+    genome["points"] = gb.Loci.from_records([("chr1", int(s), int(s) + 1) for s in genome.data("cre").starts[:5]])
+    ab, ba = genome.edges("points", "cre"), genome.edges("cre", "points")
     assert list(ab.columns) == ["points", "cre"] and list(ba.columns) == ["cre", "points"]
     assert ab["cre"].tolist() == ba["cre"].tolist() and len(ab) == 5
-    assert cell.matrix("cre", "points").shape == (n, 5) and cell.matrix("points", "cre").shape == (5, n)
-    cell["edges"] = cell.data("cre")                         # a name Cell uses: reached as cell["edges"]
-    assert len(cell["edges"]) == n and callable(cell.edges)
+    assert genome.matrix("cre", "points").shape == (n, 5) and genome.matrix("points", "cre").shape == (5, n)
+    genome["edges"] = genome.data("cre")                     # a name Genome uses: reached as genome["edges"]
+    assert len(genome["edges"]) == n and callable(genome.edges)
 
 
 # ── functions on contact columns ─────────────────────────────────────────
@@ -446,7 +446,7 @@ def test_ties_say_what_happens_to_equal_values_at_the_cut():
 
 def test_declaring_a_relation_does_not_drop_what_was_set_on_it():
     import pandas as pd
-    c = gb.Cell("toy")
+    c = gb.Genome("toy")
     c.add("a", gb.Loci.from_records([("chr1", 100, 200), ("chr1", 900, 1000)]))
     c.add("b", gb.Loci.from_records([("chr1", 5000, 5100), ("chr1", 150, 250)]))
     c.add("loops", gb.Pairs.from_frame(pd.DataFrame(

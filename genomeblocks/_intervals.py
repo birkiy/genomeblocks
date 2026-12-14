@@ -680,7 +680,7 @@ def _nonempty(codes, starts, ends):
 
 def complement(codes, starts, ends, sizes):
     """bedtools complement: the gaps between merged intervals within each
-    chromosome ``[0, size)``; ``sizes`` holds one length per genome code (a
+    chromosome ``[0, size)``; ``sizes`` holds one length per chromosome code (a
     chromosome with no interval is one whole gap, a code with size < 0 is left
     out). Returns (codes, starts, ends) in (code, start) order.
 

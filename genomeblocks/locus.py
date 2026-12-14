@@ -11,7 +11,7 @@ import re
 from dataclasses import dataclass
 from typing import Optional, Tuple
 
-from .genome import _check_names, _sort_key
+from .assembly import _check_names, _sort_key
 
 _REGION = re.compile(r"^\s*([^:\s]+)\s*:\s*([\d,._]+)\s*([kKmM][bB])?\s*[-–]\s*([\d,._]+)\s*([kKmM][bB])?\s*$")
 _UNIT = {"kb": 1_000, "mb": 1_000_000}

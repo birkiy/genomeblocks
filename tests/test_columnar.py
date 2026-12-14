@@ -46,6 +46,6 @@ def test_plotting_libraries_take_a_loci(cre):
 
 def test_no_hidden_global_state(cre):
     a = gb.Loci.from_records([("chrZ", 1, 2)])
-    assert "chrZ" not in cre.genome                                   # separate tables, separate Genomes
+    assert "chrZ" not in cre.assembly                                 # separate tables, separate Assemblies
     b = cre.overlaps(a)
     assert len(b) == 0

@@ -1,5 +1,5 @@
-<svg class="gbd" viewBox="0 0 900 432" role="img" aria-label="Every column describing the CREs is aligned by row, and a Cell relation stores pairs of row numbers, so joins are array indexing; a Genes is three record tables that point by row into three interval tables." xmlns="http://www.w3.org/2000/svg">
-<text class="cap" x="20" y="24">CELL RELATION · cre BY loops</text>
+<svg class="gbd" viewBox="0 0 900 432" role="img" aria-label="Every column describing the CREs is aligned by row, and a Genome relation stores pairs of row numbers, so joins are array indexing; a Genes is three record tables that point by row into three interval tables." xmlns="http://www.w3.org/2000/svg">
+<text class="cap" x="20" y="24">GENOME RELATION · cre BY loops</text>
 <text class="s" x="28" y="48">i</text>
 <text class="s" x="62" y="48">j</text>
 <text class="s" x="96" y="48">score</text>
@@ -109,7 +109,7 @@
 <text class="m" x="570" y="220">Intergenic</text>
 <text class="m" x="674" y="220">GENE_C</text>
 <text class="m" x="742" y="220">NaN</text>
-<text class="s" x="566" y="242">genes.labels · genes.nearest · cell.measure</text>
+<text class="s" x="566" y="242">genes.labels · genes.nearest · genome.measure</text>
 <text class="cap" x="20" y="268">GENES · RECORD TABLES POINT BY ROW INTO INTERVAL TABLES</text>
 <rect class="bx navy" x="20" y="280" width="240" height="44" rx="8"></rect>
 <text class="tm" x="140" y="299" text-anchor="middle">genes</text>

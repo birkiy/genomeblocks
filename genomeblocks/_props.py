@@ -39,16 +39,16 @@ def _frozen_error(keys):
 
 
 def held_error(held, keys=()):
-    """The refusal of a table that is a block of a cell: its columns are replaced through the cell."""
-    block, cell = held
+    """The refusal of a table that is a block of a genome: its columns are replaced through the genome."""
+    block, genome = held
     names = ", ".join(repr(k) for k in sorted(keys, key=str))
     what = f"column{'s' if len(keys) > 1 else ''} {names} belong{'' if len(keys) > 1 else 's'}" if keys \
         else "these columns belong"
     name = repr(next(iter(keys))) if len(keys) == 1 else "name"
-    return ValueError(f"{what} to block {block!r} of cell {cell!r}: a column of a block is not replaced or "
-                      f"removed in place. Replace it with cell.column({block!r}, {name}, values, overwrite=True); "
+    return ValueError(f"{what} to block {block!r} of genome {genome!r}: a column of a block is not replaced or "
+                      f"removed in place. Replace it with genome.column({block!r}, {name}, values, overwrite=True); "
                       f"chains written before keep their rows, which were chosen on the old values. A copy of "
-                      f"the table is free of the cell")
+                      f"the table is free of the genome")
 
 
 def _rebuild(cls, mapping, frozen):
@@ -62,7 +62,7 @@ class Props(dict):
     Every stored value goes through ``freeze``; keys named in ``frozen`` cannot
     be rebound or removed (``ValueError``). A refused operation changes nothing.
 
-    The columns of a table that is a block of a :class:`~genomeblocks.Cell` are held:
+    The columns of a table that is a block of a :class:`~genomeblocks.Genome` are held:
     a key can be added, and a key that exists cannot be rebound or removed.
     """
 
@@ -86,7 +86,7 @@ class Props(dict):
         return self._frozen
 
     def to_pandas(self):
-        """The columns as a pandas DataFrame, in their order (a table block: ``cell.data("eqtl")``)."""
+        """The columns as a pandas DataFrame, in their order (a table block: ``genome.data("eqtl")``)."""
         import pandas as pd
         return pd.DataFrame(dict(self))
 
@@ -99,9 +99,9 @@ class Props(dict):
     def __setattr__(self, k, v):
         self[k] = v
 
-    def _hold(self, block: str, cell: str) -> None:
-        """Mark the mapping as the columns of ``block`` of ``cell``: its keys stay as they are."""
-        object.__setattr__(self, "_held", (block, cell))
+    def _hold(self, block: str, genome: str) -> None:
+        """Mark the mapping as the columns of ``block`` of ``genome``: its keys stay as they are."""
+        object.__setattr__(self, "_held", (block, genome))
 
     def _free(self, keys) -> None:
         """Raise when one of ``keys`` cannot be rebound or removed."""

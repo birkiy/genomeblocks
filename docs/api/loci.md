@@ -9,12 +9,12 @@ nav_order: 2
 {: .no_toc }
 
 Genomic intervals as a table of numpy columns on a shared
-[`Genome`](#genome): `codes` (int32 chromosome code), `starts` (int64,
+[`Assembly`](#assembly): `codes` (int32 chromosome code), `starts` (int64,
 0-based), `ends` (int64, exclusive), `strands` (int8: 0 `.`, 1 `+`, 2 `-`) and
 `cols`, the extra columns aligned to the rows. A `Loci` holds each interval
 `(chrom, start, end, strand)` once, and every array it holds is read-only. The
 row number is the join key. An annotation vector, a column a
-[`Cell`]({{ '/api/cell/' | relative_url }}) measures, or any other array
+[`Genome`]({{ '/api/genome/' | relative_url }}) measures, or any other array
 computed from a `Loci` has one row per interval, in this order. See the
 [Loci guide]({{ '/guide/loci/' | relative_url }}) for the workflow and
 [Design: loci]({{ '/design/loci/' | relative_url }}) for the kernels behind
@@ -24,7 +24,7 @@ the interval operations.
 ```python
 import numpy as np
 import genomeblocks as gb
-from genomeblocks import Loci, Genome, Locus
+from genomeblocks import Loci, Assembly, Locus
 ```
 
 Arguments that take a set of intervals (`overlap_pairs`, `nearest`,
@@ -33,7 +33,7 @@ Arguments that take a set of intervals (`overlap_pairs`, `nearest`,
 `overlaps`, `overlap_any`, `overlap_rows` and `difference` also take one
 region: a region string such as `"chr1:1,000-2,000"` or a
 [`Locus`]({{ '/api/locus/' | relative_url }}). When the other table holds
-another `Genome`, the call re-codes it onto this table's `Genome` after the
+another `Assembly`, the call re-codes it onto this table's `Assembly` after the
 [naming check](#the-naming-check).
 
 The examples use a seven-row BED6 (`peaks.bed`, chr1 and chr2, columns
@@ -52,16 +52,16 @@ and a synthetic `genome.fa` with the same two chromosomes.
 {: .sec-navy }
 
 ```python
-Loci(codes=(), starts=(), ends=(), strands=None, *, genome=None, cols=None, filename=None,
+Loci(codes=(), starts=(), ends=(), strands=None, *, assembly=None, cols=None, filename=None,
      is_sorted=None, on_duplicate="raise")
 ```
 
 | Argument | Default | Meaning |
 |---|---|---|
-| `codes` | `()` | Chromosome codes into `genome`. |
+| `codes` | `()` | Chromosome codes into `assembly`. |
 | `starts`, `ends` | `()` | 0-based half-open coordinates. |
 | `strands` | `None` | int8 strand codes; `None` means every row is `.`. |
-| `genome` | `None` | The `Genome` the codes point into, shared as given; `None` creates an empty one. |
+| `assembly` | `None` | The `Assembly` the codes point into, shared as given; `None` creates an empty one. |
 | `cols` | `None` | `{name: array}` of extra columns, one value per row. A key `chrom`, `start`, `end` or `strand` raises `ValueError`. |
 | `filename` | `None` | Stored as is. |
 | `is_sorted` | `None` | Sortedness flag, trusted without a check; `None` computes it when asked. |
@@ -82,14 +82,14 @@ call the constructor: the readers below build a `Loci` from files, frames and
 records.
 
 ```python
-g = Genome(["chr1", "chr2"])
-Loci([0, 0, 1], [5, 50, 10], [9, 60, 20], [1, 0, 2], genome=g).to_records()
+assembly = Assembly(["chr1", "chr2"])
+Loci([0, 0, 1], [5, 50, 10], [9, 60, 20], [1, 0, 2], assembly=assembly).to_records()
 # -> [('chr1', 5, 9, '+'), ('chr1', 50, 60, '.'), ('chr2', 10, 20, '-')]
-Loci([0, 0, 0], [5, 50, 5], [9, 60, 9], genome=g)
+Loci([0, 0, 0], [5, 50, 5], [9, 60, 9], assembly=assembly)
 # -> ValueError: 1 row repeats an earlier interval; the first is chr1:5-9(.) (row 2). A Loci holds each interval once: pass on_duplicate='first' to keep the first row of each interval
-Loci([0, 0, 0], [5, 50, 5], [9, 60, 9], genome=g, on_duplicate="first").to_records()
+Loci([0, 0, 0], [5, 50, 5], [9, 60, 9], assembly=assembly, on_duplicate="first").to_records()
 # -> [('chr1', 5, 9, '.'), ('chr1', 50, 60, '.')]
-Loci([0, 0], [5, 60], [9, 50], genome=g)
+Loci([0, 0], [5, 60], [9, 50], assembly=assembly)
 # -> ValueError: 1 row with end < start or start < 0; the first is row 1: chr1:60-50
 cre = Loci.make("peaks.bed", keep=True)
 cre
@@ -100,22 +100,22 @@ cre.columns, cre.shape
 
 ### Construction
 
-Every reader takes `genome=` (names are added to that `Genome`) and, except
+Every reader takes `assembly=` (names are added to that `Assembly`) and, except
 `tile` and `tile_genome`, `on_duplicate=`.
 
 | Method | Signature | One line |
 |---|---|---|
-| `Loci.make` | `make(filename, *, genome=None, sort=True, keep=False, on_duplicate="raise")` | Read a BED / narrowPeak / broadPeak, bedGraph or VCF file (`.gz` too); rows sorted into genome order unless `sort=False`. |
-| `Loci.from_frame` | `from_frame(df, chrom=None, start=None, end=None, strand=None, *, keep=True, genome=None, on_duplicate="raise")` | From a table (pandas, polars eager or lazy, pyarrow, bioframe or PyRanges frame, dict of columns, narwhals frame); columns found by name; row order kept. |
+| `Loci.make` | `make(filename, *, assembly=None, sort=True, keep=False, on_duplicate="raise")` | Read a BED / narrowPeak / broadPeak, bedGraph or VCF file (`.gz` too); rows sorted into genome order unless `sort=False`. |
+| `Loci.from_frame` | `from_frame(df, chrom=None, start=None, end=None, strand=None, *, keep=True, assembly=None, on_duplicate="raise")` | From a table (pandas, polars eager or lazy, pyarrow, bioframe or PyRanges frame, dict of columns, narwhals frame); columns found by name; row order kept. |
 | `Loci.from_pandas`, `from_polars`, `from_arrow`, `from_bioframe` | `from_polars(df, **kw)`, ... | The same as `from_frame`. |
 | `Loci.from_pyranges` | `from_pyranges(gr, **kw)` | From a PyRanges. |
 | `Loci.from_bedtool` | `from_bedtool(bt, **kw)` | From a pybedtools `BedTool`: a BedTool on a file is read from the file in file order, every extra column kept. |
 | `Loci.from_anndata` | `from_anndata(adata, axis="var", **kw)` | The regions of an AnnData axis, in its order: chrom / start / end columns when present, else parsed from names such as `chr1:100-200`, `chr1-100-200`, `chr1_100_200`. |
-| `Loci.from_records` | `from_records(items, *, genome=None, on_duplicate="raise")` | From `Locus` objects, `(chrom, start, end[, strand])` tuples, region strings or uids, in order. |
-| `Loci.from_uids` | `from_uids(uids, *, genome=None, on_duplicate="raise")` | From `chrom:start-end(strand)` strings (what `uid` makes). |
-| `Loci.tile` | `tile(chrom, size, chrom_sizes, *, genome=None)` | Tiles of `size` bp over one chromosome; the last tile is clipped. |
-| `Loci.tile_genome` | `tile_genome(chrom_sizes, size, chroms=None, *, genome=None)` | Tiles over every chromosome of `chrom_sizes`, or over `chroms` in that order. |
-| `Loci.load` | `load(path, *, genome=None, on_duplicate="raise")` | Read back a parquet file written by [`save`](#persistence). |
+| `Loci.from_records` | `from_records(items, *, assembly=None, on_duplicate="raise")` | From `Locus` objects, `(chrom, start, end[, strand])` tuples, region strings or uids, in order. |
+| `Loci.from_uids` | `from_uids(uids, *, assembly=None, on_duplicate="raise")` | From `chrom:start-end(strand)` strings (what `uid` makes). |
+| `Loci.tile` | `tile(chrom, size, chrom_sizes, *, assembly=None)` | Tiles of `size` bp over one chromosome; the last tile is clipped. |
+| `Loci.tile_genome` | `tile_genome(chrom_sizes, size, chroms=None, *, assembly=None)` | Tiles over every chromosome of `chrom_sizes`, or over `chroms` in that order. |
+| `Loci.load` | `load(path, *, assembly=None, on_duplicate="raise")` | Read back a parquet file written by [`save`](#persistence). |
 
 For a BED-like file, `make` always reads coordinates and strand (column 6 when present).
 `keep=True` also keeps the other columns under their BED / narrowPeak / BED12
@@ -189,7 +189,7 @@ raise `ValueError` unless `on_duplicate="first"` keeps the first, and the
 message points to `gb.Block.make`, which reads every record. FORMAT and
 the sample columns are not read: `Loci.make` reads the sites of a VCF, one
 row per line at POS, and
-[`gb.Block.make`]({{ '/api/cell/' | relative_url }}#gbblockmakesource--samplesnone-keepfalse-fieldsnone-withinnone)
+[`gb.Block.make`]({{ '/api/genome/' | relative_url }}#gbblockmakesource--samplesnone-keepfalse-fieldsnone-withinnone)
 reads its alleles, one record per alternate allele a sample carries.
 [`read_vcf`]({{ '/api/backends/' | relative_url }}#read_vcf) is the reader
 underneath.
@@ -258,7 +258,7 @@ Loci.tile_genome("genome.chrom.sizes", 5000, chroms=["chr2"]).to_records()
 ```
 
 `chrom_sizes` is a length (for `tile`), a `{chrom: length}` dict, a
-`.chrom.sizes` path, a pandas Series, a `Genome` with sizes, or anything with a
+`.chrom.sizes` path, a pandas Series, an `Assembly` with sizes, or anything with a
 `chromsizes` mapping.
 
 ### Copies and selections
@@ -266,7 +266,7 @@ Loci.tile_genome("genome.chrom.sizes", 5000, chroms=["chr2"]).to_records()
 | Method | Signature | One line |
 |---|---|---|
 | `take` | `take(idx) -> Loci` | Rows `idx` (int array, bool mask, slice or list) as a new `Loci`; slices and masks keep the sortedness flag. A repeated row raises `ValueError`; a tuple raises `TypeError`. |
-| `copy` | `copy() -> Loci` | A new table holding the same read-only arrays, the same `Genome`, `filename` and sortedness flag. |
+| `copy` | `copy() -> Loci` | A new table holding the same read-only arrays, the same `Assembly`, `filename` and sortedness flag. |
 | `equals` | `equals(other, cols=False) -> bool` | Same rows (chromosome, start, end, strand) in the same order; `cols=True` also compares the extra columns (NaN equals NaN). |
 | `head`, `tail` | `head(n=5)`, `tail(n=5) -> Loci` | The first / last `n` rows, sharing memory with `self`. |
 
@@ -301,7 +301,7 @@ cre.take([0, 0])
 | `L.head(n)`, `L.tail(n)` | `Loci` | First / last `n` rows. |
 | `L.describe()`, `L.summary()` | `DataFrame` | Rows, chromosomes, bases covered (merged), length quartiles, strand counts, genome-sorted flag. |
 | `L['start']`, `L['score']` | `ndarray` | A core column (`chrom` decoded, `strand` as symbols) or an extra column. `start`, `end` and the extra columns are the table's own read-only arrays. |
-| `L['score'] = values` | | Add or replace a column (one value per row, or a scalar broadcast). A core column name raises `KeyError`. A table that is a block of a `Cell` adds a column and refuses to replace one (`ValueError`). Replace it with `cell.column(block, name, values, overwrite=True)`, or on `L.copy()`. |
+| `L['score'] = values` | | Add or replace a column (one value per row, or a scalar broadcast). A core column name raises `KeyError`. A table that is a block of a `Genome` adds a column and refuses to replace one (`ValueError`). Replace it with `genome.column(block, name, values, overwrite=True)`, or on `L.copy()`. |
 | `L[i]` | `LocusView` | Row `i` (negative counts from the end) as a read-only [`Locus`]({{ '/api/locus/' | relative_url }}) reading the columns. |
 | `L['chr1:900-1100(+)']` | `LocusView` | The row with that uid. |
 | `L[mask]`, `L[rows]`, `L[a:b]`, `L[[uid, ...]]` | `Loci` | A selection (`take`). |
@@ -368,12 +368,12 @@ duckdb.sql("select chrom, count(*) n from cre group by chrom order by chrom").fe
 `codes`, `starts`, `ends`, `strands` and every `cols` array are numpy arrays
 with `writeable=False`. Writing into one raises numpy's `ValueError:
 assignment destination is read-only`, and the four coordinate attributes and
-`genome` have no setter. So a table's cached uids, its sortedness flag and
+`assembly` have no setter. So a table's cached uids, its sortedness flag and
 what it keeps for interval work never go stale, and a slice cannot change its
 parent. Columns are replaced, never edited: `L["x"] = arr` adds or replaces a
 column of that table only, and the caller's `arr` stays writable (a writable
 input is copied once). To change coordinates, build a new table: `slop`,
-`resize`, or `Loci(codes, new_starts, new_ends, strands, genome=L.genome)`.
+`resize`, or `Loci(codes, new_starts, new_ends, strands, assembly=L.assembly)`.
 
 ```python
 t = cre.copy()
@@ -388,10 +388,10 @@ t.starts[0] = 850
 t["start"] = np.zeros(7)
 # -> KeyError: "'start' is a coordinate; build a new Loci instead"
 t.starts = np.zeros(7, dtype=np.int64)
-# -> AttributeError: Loci.starts cannot be assigned: build a new table (slop, resize, rename_chroms, or Loci(codes, starts, ends, strands, genome=...))
+# -> AttributeError: Loci.starts cannot be assigned: build a new table (slop, resize, rename_chroms, or Loci(codes, starts, ends, strands, assembly=...))
 t[0].start = 850
-# -> AttributeError: cannot set 'start': a LocusView is read-only. Build a new table (L.slop(n), L.resize(width), or Loci(codes, new_starts, new_ends, strands, genome=L.genome)); view.copy() gives a Locus you can edit
-Loci(t.codes, t.starts - 50, t.ends, t.strands, genome=t.genome, cols=t.cols).to_records()[:2]
+# -> AttributeError: cannot set 'start': a LocusView is read-only. Build a new table (L.slop(n), L.resize(width), or Loci(codes, new_starts, new_ends, strands, assembly=L.assembly)); view.copy() gives a Locus you can edit
+Loci(t.codes, t.starts - 50, t.ends, t.strands, assembly=t.assembly, cols=t.cols).to_records()[:2]
 # -> [('chr1', 850, 1100, '+'), ('chr1', 1850, 2100, '-')]
 ```
 
@@ -407,9 +407,9 @@ and `uids` are built once and kept).
 |---|---|---|
 | `codes`, `starts`, `ends`, `strands` | `int32`, `int64`, `int64`, `int8` arrays | The stored columns, read-only, no setter. |
 | `cols` | `Props` of read-only arrays | The extra columns, in insertion order. |
-| `genome` | `Genome` | Chromosome names ↔ codes (+ sizes); no setter. |
+| `assembly` | `Assembly` | Chromosome names ↔ codes (+ sizes); no setter. |
 | `filename` | `str` or `None` | Where the table was read from. |
-| `chroms` | `object` array | Chromosome name per row (`genome.decode(codes)`). |
+| `chroms` | `object` array | Chromosome name per row (`assembly.decode(codes)`). |
 | `strand` | `object` array | `'.'`, `'+'`, `'-'` per row. |
 | `centers` | `int64` array | `(start + end) // 2`. |
 | `lengths` | `int64` array | `end - start`. |
@@ -420,7 +420,7 @@ and `uids` are built once and kept).
 
 `chroms`, `strand`, `centers`, `lengths` and `names` are new, writable arrays
 on each access. The rows of one chromosome are a mask away:
-`L.take(L.codes == L.genome["chr2"])`.
+`L.take(L.codes == L.assembly["chr2"])`.
 
 ```python
 cre.chroms[:3], cre.codes[:3], cre.starts[:3], cre.ends[:3], cre.strands[:3], cre.strand[:3]
@@ -431,75 +431,75 @@ cre.centers[:3], cre.lengths[:3]
 # -> (array([1000, 2000, 5000]), array([200, 200, 200]))
 cre.uid[:2].tolist(), cre.names[:2].tolist(), cre.uids["chr2:500-600(+)"]
 # -> (['chr1:900-1100(+)', 'chr1:1900-2100(-)'], ['chr1:900-1100', 'chr1:1900-2100'], 5)
-cre.genome, cre.is_sorted
-# -> (Genome(2 chroms: chr1, chr2), True)
-cre.take(cre.codes == cre.genome["chr2"]).uid.tolist()
+cre.assembly, cre.is_sorted
+# -> (Assembly(2 chroms: chr1, chr2), True)
+cre.take(cre.codes == cre.assembly["chr2"]).uid.tolist()
 # -> ['chr2:500-600(+)', 'chr2:5000-5100(+)']
 ```
 
-### `Genome`
+### `Assembly`
 
 ```python
-Genome(names=(), sizes=None, name=None)
-Genome.from_sizes(sizes, name=None)      # {chrom: length}, a .chrom.sizes path, a Series, a Genome
-Genome.from_fasta(fasta, name=None)      # names and lengths from a FASTA path or a {chrom: str} dict
-Genome.from_bigwig(bigwig, name=None)    # names and lengths from a bigWig header, or several (cell.data("h3k27ac"))
+Assembly(names=(), sizes=None, name=None)
+Assembly.from_sizes(sizes, name=None)      # {chrom: length}, a .chrom.sizes path, a Series, an Assembly
+Assembly.from_fasta(fasta, name=None)      # names and lengths from a FASTA path or a {chrom: str} dict
+Assembly.from_bigwig(bigwig, name=None)    # names and lengths from a bigWig header, or several (genome.data("h3k27ac"))
 ```
 
 Chromosome names ↔ integer codes, plus sizes when known. Codes are
 append-only (`encode` adds unseen names and never renumbers); `rank[code]` is
 the position in natural sort order (chr1, chr2, ..., chr10, chrX), which is
 what `sort` uses, so results never depend on the order names were first
-seen. Tables made from one another share one `Genome` object; tables read
+seen. Tables made from one another share one `Assembly` object; tables read
 separately get their own, and an operation between two of them re-codes the
-right-hand side onto the left one's `Genome`. Pass `genome=g` to several
-readers to share one from the start. Two `Genome` objects compare by
+right-hand side onto the left one's `Assembly`. Pass `assembly=assembly` to several
+readers to share one from the start. Two `Assembly` objects compare by
 identity.
 
 | Name | One line |
 |---|---|
 | `names`, `code` | `list` of names (index = code) and `{name: code}`. |
-| `sizes`, `size(name)`, `set_sizes(sizes)` | A copy of `{chrom: length}` for the chromosomes whose size is known; one size or `None`; add or overwrite sizes (returns the `Genome`). |
+| `sizes`, `size(name)`, `set_sizes(sizes)` | A copy of `{chrom: length}` for the chromosomes whose size is known; one size or `None`; add or overwrite sizes (returns the `Assembly`). |
 | `encode(values)`, `decode(codes)` | Names → int32 codes (adding unseen names) / codes → names. |
 | `rank` | `rank[code]` = position in natural order. |
 | `match_names(names)` | `(verdict, mapping)`: `"same"`, or `"rename"` with the map from another naming style (`1`, `MT`) to this one's (`chr1`, `chrM`). |
 | `is_primary(names)` | `bool` per name: a number, `X`, `Y`, `M` or `MT` after an optional `chr`. |
-| `name in g`, `g[name]`, `len(g)` | Membership, code lookup (`KeyError` for an unknown name), number of chromosomes. |
+| `name in assembly`, `assembly[name]`, `len(assembly)` | Membership, code lookup (`KeyError` for an unknown name), number of chromosomes. |
 
 ```python
-g = Genome.from_sizes("genome.chrom.sizes")
-g, g.sizes
-# -> (Genome(2 chroms: chr1, chr2), {'chr1': 20000, 'chr2': 8000})
-a = Loci.make("peaks.bed", genome=g); b = Loci.from_records(["chr1:1,000-2,000"], genome=g)
-a.genome is b.genome
+assembly = Assembly.from_sizes("genome.chrom.sizes")
+assembly, assembly.sizes
+# -> (Assembly(2 chroms: chr1, chr2), {'chr1': 20000, 'chr2': 8000})
+a = Loci.make("peaks.bed", assembly=assembly); b = Loci.from_records(["chr1:1,000-2,000"], assembly=assembly)
+a.assembly is b.assembly
 # -> True
-h = Genome(["chr2", "chr1"])
+h = Assembly(["chr2", "chr1"])
 h.rank, h.encode(["chr1", "chrX"]), h.names
 # -> (array([1, 0]), array([1, 2], dtype=int32), ['chr2', 'chr1', 'chrX'])
-g.match_names(["1", "2", "MT"]), g.is_primary(["chr1", "chrUn_KI270302v1", "MT"])
+assembly.match_names(["1", "2", "MT"]), assembly.is_primary(["chr1", "chrUn_KI270302v1", "MT"])
 # -> (('rename', {'1': 'chr1', '2': 'chr2'}), array([ True, False,  True]))
 ```
 
 ### The naming check
 
 Wherever two sets of chromosome names meet (two tables, a table and a region,
-a reader given a `genome=` that already codes names, a FASTA, a
+a reader given an `assembly=` that already codes names, a FASTA, a
 `chrom_sizes`), one rule applies. A naming-style mismatch (`chr1` against
 `1`, `chrM` against `MT`) raises `ValueError` naming both styles and the fix,
 `rename_chroms(mapping)`. Under one style, rows on chromosomes outside a known
 chromosome list (a FASTA's names, a `chrom_sizes`, or the sizes the left
-table's `Genome` holds) give one `UserWarning` with their count, and the call
+table's `Assembly` holds) give one `UserWarning` with their count, and the call
 goes on.
 
 | Method | Signature | One line |
 |---|---|---|
-| `rename_chroms` | `rename_chroms(mapping) -> Loci` | The same rows on a **new** `Genome` whose names follow `mapping` (old → new); sizes move with the names. Two chromosomes mapped to one name raise `ValueError`. |
+| `rename_chroms` | `rename_chroms(mapping) -> Loci` | The same rows on a **new** `Assembly` whose names follow `mapping` (old → new); sizes move with the names. Two chromosomes mapped to one name raise `ValueError`. |
 
 ```python
 ens = Loci.from_records([("1", 1000, 1050), ("2", 0, 10_000)])
 cre & ens
 # -> ValueError: chromosome names in another naming style: Ensembl style (1, 2) against UCSC style (chr1, chr2); rename them first with Loci.rename_chroms({'1': 'chr1', '2': 'chr2'})
-ens2 = ens.rename_chroms(cre.genome.match_names(ens.genome.names)[1])
+ens2 = ens.rename_chroms(cre.assembly.match_names(ens.assembly.names)[1])
 ens2.to_records(), (cre & ens2).uid.tolist()
 # -> ([('chr1', 1000, 1050, '.'), ('chr2', 0, 10000, '.')], ['chr1:900-1100(+)', 'chr2:500-600(+)', 'chr2:5000-5100(+)'])
 ```
@@ -526,12 +526,12 @@ as passed. Every operation runs on the genomeblocks numpy kernels.
 | `count_overlaps` | `count_overlaps(o)` | `int64[len(self)]`: the number of rows of `o` overlapping each row (bedtools `intersect -c`). |
 | `coverage` | `coverage(o)` | `int64[len(self)]`: the bases of each row covered by `o`, overlapping rows of `o` counted once (divide by `lengths` for the fraction). |
 | `subtract` | `subtract(o) -> Loci` | Each row minus the bases `o` covers (bedtools `subtract`): a cut row becomes one row per piece, with its strand, its columns and `cols['source_row']`; a fully covered row and every zero-length row disappear. |
-| `complement` | `complement(chrom_sizes=None) -> Loci` | The parts of each sized chromosome no row covers (bedtools `complement`), from `chrom_sizes` or the sizes `self.genome` holds; sorted. |
+| `complement` | `complement(chrom_sizes=None) -> Loci` | The parts of each sized chromosome no row covers (bedtools `complement`), from `chrom_sizes` or the sizes `self.assembly` holds; sorted. |
 | `nearest` | `nearest(other)` | `(row in other, distance)` per row: 0 for an overlap or a book-ended neighbour, else the gap in bases; `(-1, -1)` when `other` has nothing on that chromosome. |
 | `merge` | `merge() -> Loci` | Overlapping or book-ended rows fused, sorted; each block takes the strand of its first row; extra columns dropped. |
-| `slop` | `slop(n) -> Loci` | Every row widened by `n` bp on each side, clipped at 0 and at the chromosome size when `self.genome` holds it; columns kept. |
+| `slop` | `slop(n) -> Loci` | Every row widened by `n` bp on each side, clipped at 0 and at the chromosome size when `self.assembly` holds it; columns kept. |
 | `resize` | `resize(width) -> Loci` | A window of `width` bp around each centre (`start = center - width // 2`), clipped as `slop`; strand and columns kept. |
-| `sort` | `sort() -> Loci` | Genome order: natural chromosome order, start, end, strand; columns follow. |
+| `sort` | `sort() -> Loci` | Rows in genome order: natural chromosome order, start, end, strand; columns follow. |
 
 `x` in `overlaps`, `overlap_any` and `difference` is a `Loci` or one region:
 a region string (`"chr1:1,000-2,000"`, `"chr8:127.7-128.1 Mb"`), a `Locus`
@@ -539,7 +539,7 @@ a region string (`"chr1:1,000-2,000"`, `"chr8:127.7-128.1 Mb"`), a `Locus`
 `start` and `end`. `overlap_rows` takes only the region form. A tuple, a list
 or a frame raises `TypeError`; build `Locus(chrom, start, end)` for one region
 or a `Loci` for many. A region's chromosome is looked up by name and is not
-added to `self.genome`: an unknown one in the table's naming style matches
+added to `self.assembly`: an unknown one in the table's naming style matches
 nothing.
 
 `mode` chooses the overlap rule; strand never counts.
@@ -593,7 +593,7 @@ c.subtract(d).to_records(), c.subtract(d)["source_row"]
 c.complement({"chr1": 1000}).to_records()
 # -> [('chr1', 100, 300, '.'), ('chr1', 400, 500, '.'), ('chr1', 600, 1000, '.')]
 c.complement()
-# -> ValueError: complement needs chromosome sizes: pass chrom_sizes= or use a Genome with sizes
+# -> ValueError: complement needs chromosome sizes: pass chrom_sizes= or use an Assembly with sizes
 ```
 
 ```python
@@ -609,7 +609,7 @@ Loci.from_records([("chr10", 5, 6), ("chr2", 5, 6), ("chr1", 9, 10)]).sort().chr
 ```
 
 `slop` and `resize` clip windows at 0 and at the chromosome size when
-`self.genome` holds sizes. Two rows that would become one interval raise
+`self.assembly` holds sizes. Two rows that would become one interval raise
 `ValueError` naming the rows, the interval and the fix (`merge()` first): for
 `slop`, rows that share an end and both clip at 0, or share a start and both
 clip at the chromosome end; for `resize`, rows with the same chromosome,
@@ -617,7 +617,7 @@ centre and strand, or windows that clipping brings together. A negative `n`
 shrinks rows; one that would end before its start raises `ValueError`.
 
 ```python
-s = Loci.make("peaks.bed", genome=Genome.from_sizes("genome.chrom.sizes"))
+s = Loci.make("peaks.bed", assembly=Assembly.from_sizes("genome.chrom.sizes"))
 s.slop(1000).to_records()[:2], s.slop(1000).to_records()[-1]
 # -> ([('chr1', 0, 2100, '+'), ('chr1', 900, 3100, '-')], ('chr2', 4000, 6100, '+'))
 s.resize(10).to_records()[:2]
@@ -639,7 +639,7 @@ Loci.from_records([("chr1", 0, 10), ("chr1", 2, 8)]).resize(4)
 | `a - b` | `a.difference(b)` | Rows of `a` overlapping no row of `b`. |
 | `a + b`, `a | b` | `a.union(b)` | Set union by uid: every row of `a`, then the rows of `b` whose interval is not in `a`. Only the extra columns both sides have are kept; for a row on both sides `a`'s values win. |
 | `a ^ b` | | `(a - b) | (b - a)`: rows of either side that overlap nothing on the other. |
-| `a @ cell.loops` | | Used inside a [`Chain`]({{ '/api/cell/' | relative_url }}) expression: this table seen through the pairs block `loops` of the cell, as in `cell.cre & a @ cell.loops`. The pairs block on the right handles it, and on its own it computes nothing. |
+| `a @ genome.loops` | | Used inside a [`Chain`]({{ '/api/genome/' | relative_url }}) expression: this table seen through the pairs block `loops` of the genome, as in `genome.cre & a @ genome.loops`. The pairs block on the right handles it, and on its own it computes nothing. |
 
 The operators never clip intervals: `a & b` returns whole rows of `a`. The
 right-hand side is a `Loci`. Half-open rule: `[10, 20)` and `[20, 30)` share
@@ -712,7 +712,7 @@ Loci.from_anndata(A).equals(cre)
 | Method | Signature | One line |
 |---|---|---|
 | `save` | `save(path)` | Parquet of `to_arrow()` (every column, dictionary-encoded chrom / strand). The sortedness flag and `filename` are not stored. |
-| `Loci.load` | `load(path, *, genome=None, on_duplicate="raise")` | Reads it back in file order onto any `Genome`; sets `filename`. |
+| `Loci.load` | `load(path, *, assembly=None, on_duplicate="raise")` | Reads it back in file order onto any `Assembly`; sets `filename`. |
 | `to_bed` | `to_bed(path=None, *, name=None, score=None)` | BED6 text (returned, or written to `path`): name = `cols[name]` or the uid, score = `cols[score]` or 0. |
 | `to_fasta` | `to_fasta(path, fasta, r=None, *, strand=False, **kw)` | The rows' sequences as FASTA, headers = uids (see [Sequences](#sequences-and-liftover)). |
 
@@ -774,7 +774,7 @@ Loci.from_records([("chr1", 0, 10), ("chr3", 0, 10)]).sequences("genome.fa")
 
 `liftover` walks each end inward by up to `1 - min_match` of the length when
 it falls in a chain gap (UCSC's base-fraction rule) and keeps a row only when
-both ends land on one chromosome and strand. The result shares `self.genome`,
+both ends land on one chromosome and strand. The result shares `self.assembly`,
 so the target chromosome names are added to it. Two rows that lift to one
 interval raise `ValueError` (`merge()` first).
 

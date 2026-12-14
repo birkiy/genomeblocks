@@ -18,7 +18,7 @@ from typing import Optional
 
 import numpy as np
 
-from ..genome import _check_names
+from ..assembly import _check_names
 from .tables import _ahead, _pieces
 
 _SUFFIXES = (".pairs", ".allvalidpairs", ".pairs.gz", ".allvalidpairs.gz")
@@ -134,7 +134,7 @@ class ReadPairsHandle:
         index = {n: k for k, n in enumerate(names)}
         hi = np.zeros(len(names), np.int64)                 # the last end of the rows on each chromosome
         for x in (a, b):
-            np.maximum.at(hi, np.array([index.get(n, 0) for n in x.genome.names], np.int64)[x.codes], x.ends)
+            np.maximum.at(hi, np.array([index.get(n, 0) for n in x.assembly.names], np.int64)[x.codes], x.ends)
         lim = hi + flank                                    # an end at or past lim is within flank of no row
         off = np.r_[0, np.cumsum(lim + flank + 1)][:-1]     # more than flank bases between two chromosomes
         sa, ea, ra = _flat(a, index, off, " of a" if two else "")
@@ -204,7 +204,7 @@ def _bases(x, name: str) -> int:
 def _flat(loci, index: dict, off: np.ndarray, which: str):
     """``(starts, ends, rank)``: the rows of ``loci`` on the flat axis, sorted, and the place of
     each row in that order. Two rows that overlap raise."""
-    at = off[np.array([index.get(n, 0) for n in loci.genome.names], np.int64)[loci.codes]]
+    at = off[np.array([index.get(n, 0) for n in loci.assembly.names], np.int64)[loci.codes]]
     s, e = at + loci.starts, at + loci.ends
     order = np.argsort(s, kind="stable")
     s, e = s[order], e[order]

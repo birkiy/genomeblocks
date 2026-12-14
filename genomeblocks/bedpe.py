@@ -13,7 +13,7 @@ from typing import Optional
 import numpy as np
 
 from .backends.tables import _first_data_line, read_text
-from .genome import Genome, _check_names
+from .assembly import Assembly, _check_names
 from ._props import Props, freeze, held_error, own
 from ._table import TableMixin
 from .loci import STRANDS, Loci, _need_loci, _strand_codes
@@ -28,21 +28,21 @@ def _check_on_duplicate(on_duplicate):
         raise ValueError(f"on_duplicate must be 'raise' or 'first', not {on_duplicate!r}")
 
 
-def _anchors_of(genome: Genome, codes, starts, ends, strands):
+def _anchors_of(assembly: Assembly, codes, starts, ends, strands):
     """(the distinct intervals of the anchor ends as a ``Loci`` in genome order, each end's row in it).
 
     One lexsort over (chromosome rank, start, end, strand) of the ends."""
     codes = np.asarray(codes, np.int32)
     starts, ends = np.asarray(starts, np.int64), np.asarray(ends, np.int64)
     strands = np.zeros(len(codes), np.int8) if strands is None else np.asarray(strands, np.int8)
-    order = np.lexsort((strands, ends, starts, genome.rank[codes]))
+    order = np.lexsort((strands, ends, starts, assembly.rank[codes]))
     c, s, e, t = codes[order], starts[order], ends[order], strands[order]
     new = np.ones(len(order), bool)
     if len(order) > 1:
         new[1:] = (c[1:] != c[:-1]) | (s[1:] != s[:-1]) | (e[1:] != e[:-1]) | (t[1:] != t[:-1])
     row = np.empty(len(order), np.int64)
     row[order] = np.cumsum(new) - 1
-    anchors = Loci(own(c[new]), own(s[new]), own(e[new]), own(t[new]), genome=genome, is_sorted=True)
+    anchors = Loci(own(c[new]), own(s[new]), own(e[new]), own(t[new]), assembly=assembly, is_sorted=True)
     return anchors, own(row)
 
 
@@ -149,7 +149,7 @@ class Pairs(TableMixin):
         return P
 
     @classmethod
-    def _from_ends(cls, genome: Genome, end1, end2, cols=None, *, filename=None, on_duplicate="raise",
+    def _from_ends(cls, assembly: Assembly, end1, end2, cols=None, *, filename=None, on_duplicate="raise",
                    fix="pass on_duplicate='first' to keep the first row of each loop") -> "Pairs":
         """A Pairs from per-loop anchor coordinates, ``end1`` / ``end2`` = (codes, starts, ends, strands
         or None), as ``make``, ``from_frame`` and the loop callers have them: the distinct anchors by one
@@ -160,7 +160,7 @@ class Pairs(TableMixin):
         if end1[3] is not None or end2[3] is not None:
             strands = np.concatenate([np.zeros(n, np.int8) if s is None else np.asarray(s, np.int8)
                                       for s in (end1[3], end2[3])])
-        anchors, row = _anchors_of(genome, np.concatenate([end1[0], end2[0]]),
+        anchors, row = _anchors_of(assembly, np.concatenate([end1[0], end2[0]]),
                                    np.concatenate([end1[1], end2[1]]), np.concatenate([end1[2], end2[2]]),
                                    strands)
         a, b = row[:n], row[n:]
@@ -177,7 +177,7 @@ class Pairs(TableMixin):
 
     # ── construction ──────────────────────────────────────────────────────
     @classmethod
-    def make(cls, filename: str, *, genome: Optional[Genome] = None, min_score: Optional[float] = None,
+    def make(cls, filename: str, *, assembly: Optional[Assembly] = None, min_score: Optional[float] = None,
              max_distance: Optional[float] = None, on_duplicate: str = "raise", verbose: bool = True) -> "Pairs":
         """Read a BEDPE (``.gz`` too, FitHiChIP IGV BEDPE included): the six anchor columns, then
         name, score, strand1, strand2 when present; further columns are kept as ``col11`` ...
@@ -187,10 +187,10 @@ class Pairs(TableMixin):
         count, and one ``UserWarning`` says it unless ``verbose=False``). A repeated loop (the same
         two anchors, in either order) raises, or with ``on_duplicate="first"`` only its first row is kept."""
         _check_on_duplicate(on_duplicate)
-        g = genome if genome is not None else Genome()
+        a = assembly if assembly is not None else Assembly()
         skip, first = _first_data_line(filename, None, is_header=_names_line, eol="\r\n")
         if not first:
-            P = cls._new(Loci(genome=g), own(np.zeros(0, np.int64)), own(np.zeros(0, np.int64)),
+            P = cls._new(Loci(assembly=a), own(np.zeros(0, np.int64)), own(np.zeros(0, np.int64)),
                          filename=str(filename), meta={"truncated": 0})
             return P
         ncol = len(first)
@@ -210,7 +210,7 @@ class Pairs(TableMixin):
             warnings.warn(f"{filename}: {truncated} BEDPE row(s) have non-integer coordinates; "
                           f"truncated to integers", UserWarning, stacklevel=2)
         n = df.height
-        codes = g.encode(np.concatenate([df["c0"].to_numpy(), df["c3"].to_numpy()]))
+        codes = a.encode(np.concatenate([df["c0"].to_numpy(), df["c3"].to_numpy()]))
 
         def strand(i):
             return _strand_codes(df[f"c{i}"].to_numpy()) if i < df.width else None
@@ -221,7 +221,7 @@ class Pairs(TableMixin):
             cols["score"] = df["c7"].cast(pl.Float64, strict=False).to_numpy()
         for i in range(10, ncol):
             cols[f"col{i + 1}"] = df[f"c{i}"].to_numpy()
-        P = cls._from_ends(g, (codes[:n], s1, e1, strand(8)), (codes[n:], s2, e2, strand(9)), cols,
+        P = cls._from_ends(a, (codes[:n], s1, e1, strand(8)), (codes[n:], s2, e2, strand(9)), cols,
                            filename=str(filename), on_duplicate=on_duplicate)
         P.meta["truncated"] = truncated
         F = P.filter(min_score=min_score, max_distance=max_distance)
@@ -239,7 +239,7 @@ class Pairs(TableMixin):
                           self.filename, self.meta)
 
     @classmethod
-    def from_frame(cls, df, *, genome: Optional[Genome] = None, on_duplicate: str = "raise") -> "Pairs":
+    def from_frame(cls, df, *, assembly: Optional[Assembly] = None, on_duplicate: str = "raise") -> "Pairs":
         """From a pandas / polars / pyarrow frame with BEDPE columns (chrom1, start1, end1, chrom2,
         start2, end2 by name, else the first six), one loop per row; ``strand1`` / ``strand2`` are read
         as symbols and every other column goes into ``cols`` as is."""
@@ -256,16 +256,16 @@ class Pairs(TableMixin):
         else:
             raise ValueError(f"a BEDPE frame needs the columns {list(need)} (by name, or as its first six "
                              f"columns); got {cols}")
-        g = genome if genome is not None else Genome()
+        a = assembly if assembly is not None else Assembly()
         n = len(pdf)
-        codes = g.encode(np.concatenate([pdf[names[0]].to_numpy(object), pdf[names[3]].to_numpy(object)]))
+        codes = a.encode(np.concatenate([pdf[names[0]].to_numpy(object), pdf[names[3]].to_numpy(object)]))
 
         def strand(k):
             c = low.get(k)
             return None if c is None else _strand_codes(pdf[c], as_text=True)
         used = set(names) | {low.get("strand1"), low.get("strand2")}
         extra = {str(k): pdf[k].to_numpy() for k in cols if k not in used}
-        return cls._from_ends(g, (codes[:n], pdf[names[1]].to_numpy(np.int64), pdf[names[2]].to_numpy(np.int64),
+        return cls._from_ends(a, (codes[:n], pdf[names[1]].to_numpy(np.int64), pdf[names[2]].to_numpy(np.int64),
                                   strand("strand1")),
                               (codes[n:], pdf[names[4]].to_numpy(np.int64), pdf[names[5]].to_numpy(np.int64),
                                strand("strand2")), extra, on_duplicate=on_duplicate)
@@ -329,8 +329,8 @@ class Pairs(TableMixin):
         return self._b
 
     @property
-    def genome(self) -> Genome:
-        return self._anchors.genome
+    def assembly(self) -> Assembly:
+        return self._anchors.assembly
 
     @property
     def mids1(self) -> np.ndarray:
@@ -368,29 +368,29 @@ class Pairs(TableMixin):
         return self if keep.all() else self.take(keep)
 
     def _known_names(self) -> list:
-        """The chromosome names the anchors' rows use, and the names with a size in ``genome``."""
-        g = self.genome
-        used = np.flatnonzero(np.bincount(self._anchors.codes, minlength=len(g.names)))
-        return [g.names[c] for c in used] + list(g.sizes)
+        """The chromosome names the anchors' rows use, and the names with a size in ``assembly``."""
+        a = self.assembly
+        used = np.flatnonzero(np.bincount(self._anchors.codes, minlength=len(a.names)))
+        return [a.names[c] for c in used] + list(a.sizes)
 
     def _codes_of(self, loci: Loci, caller: str) -> np.ndarray:
-        """The codes of ``loci``'s rows on ``genome``, after the naming check (request 1.1): names in
-        another style raise; when ``genome`` holds sizes, rows on names without a size warn once.
-        ``genome`` gains loci's names."""
-        g = self.genome
-        if loci.genome is g:
+        """The codes of ``loci``'s rows on ``assembly``, after the naming check (request 1.1): names in
+        another style raise; when ``assembly`` holds sizes, rows on names without a size warn once.
+        ``assembly`` gains loci's names."""
+        a = self.assembly
+        if loci.assembly is a:
             return loci.codes
-        lg = loci.genome
-        names = [lg.names[c] for c in np.flatnonzero(np.bincount(loci.codes, minlength=len(lg.names)))]
+        la = loci.assembly
+        names = [la.names[c] for c in np.flatnonzero(np.bincount(loci.codes, minlength=len(la.names)))]
         _check_names(names, self._known_names())                       # another naming style raises
-        sizes = g.sizes
+        sizes = a.sizes
         missing = [m for m in names if m not in sizes] if sizes else []
         if missing:
-            n_rows = int(np.isin(loci.codes, [lg.code[m] for m in missing]).sum())
+            n_rows = int(np.isin(loci.codes, [la.code[m] for m in missing]).sum())
             warnings.warn(f"{caller}: {n_rows} row(s) of loci lie on chromosomes without a size in the "
-                          f"genome ({', '.join(missing[:3])}{', ...' if len(missing) > 3 else ''}); they "
+                          f"assembly ({', '.join(missing[:3])}{', ...' if len(missing) > 3 else ''}); they "
                           f"overlap nothing", UserWarning, stacklevel=3)
-        return g.encode(lg.names)[loci.codes] if lg.names else loci.codes
+        return a.encode(la.names)[loci.codes] if la.names else loci.codes
 
     def anchors_overlap(self, loci: Loci, *, r: int = 0):
         """(anchor a overlaps ``loci``, anchor b overlaps ``loci``), one bool per loop; anchors widened
@@ -413,7 +413,7 @@ class Pairs(TableMixin):
         elif not isinstance(region, Locus):
             raise TypeError(f"overlaps takes one region, a string 'chr1:1,000-2,000' or a Locus, not "
                             f"{type(region).__name__}; for a Loci use anchors_overlap")
-        if region.chrom not in self.genome:
+        if region.chrom not in self.assembly:
             _check_names([region.chrom], self._known_names())          # another naming style raises
             return self.take(slice(0, 0))
         m = np.zeros(len(self._anchors), bool)
@@ -482,10 +482,10 @@ class Pairs(TableMixin):
         pq.write_table(self.to_arrow(), path)
 
     @classmethod
-    def load(cls, path: str, *, genome: Optional[Genome] = None, on_duplicate: str = "raise") -> "Pairs":
+    def load(cls, path: str, *, assembly: Optional[Assembly] = None, on_duplicate: str = "raise") -> "Pairs":
         """Read a Parquet file written by ``save`` (through ``from_frame``)."""
         import pyarrow.parquet as pq
-        return cls.from_frame(pq.read_table(path), genome=genome, on_duplicate=on_duplicate)
+        return cls.from_frame(pq.read_table(path), assembly=assembly, on_duplicate=on_duplicate)
 
     def __repr__(self):
         n = len(self)

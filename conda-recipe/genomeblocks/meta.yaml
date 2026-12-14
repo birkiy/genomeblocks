@@ -39,7 +39,7 @@ test:
     - pip
   imports:
     - genomeblocks
-    - genomeblocks.cell
+    - genomeblocks.genome
     - genomeblocks.loci
     - genomeblocks.bedpe
     - genomeblocks.genes
@@ -56,7 +56,7 @@ about:
     else it holds. A Loci is a set of positions, a Pairs maps two sets of
     positions onto each other, and a Genes is a gene model. A table without
     positions is a block too, and it reaches the genome through a key. Blocks that
-    are put in one Cell work together. Three operators keep the rows that meet
+    are put in one Genome work together. Three operators keep the rows that meet
     another block, drop them, or join the two, and every column a block carries
     can filter the answer or be summed over it.
   license: MIT

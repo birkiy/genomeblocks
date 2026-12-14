@@ -22,7 +22,7 @@ holds this class only, and it is the one BEDPE reader of the package.
 <figure class="gb-fig"><div class="gb-fig-body">
 {% include diagrams/bedpe-reader.svg %}
 </div><figcaption>
-<strong>Every loop file goes through <code>Pairs.make</code>.</strong> The anchor columns are parsed with polars; the <code>2n</code> anchor ends of <code>n</code> loops are reduced to the distinct intervals with one lexsort, stored once in <code>P.anchors</code>, and each loop keeps the rows of its two anchors in <code>P.a</code> and <code>P.b</code>. Name, score and any further columns sit in <code>P.cols</code>. A <code>Cell</code> relation takes that table and never parses BEDPE itself, and <code>P.anchors_overlap</code> and <code>P.overlaps</code> select loops through its anchors.
+<strong>Every loop file goes through <code>Pairs.make</code>.</strong> The anchor columns are parsed with polars; the <code>2n</code> anchor ends of <code>n</code> loops are reduced to the distinct intervals with one lexsort, stored once in <code>P.anchors</code>, and each loop keeps the rows of its two anchors in <code>P.a</code> and <code>P.b</code>. Name, score and any further columns sit in <code>P.cols</code>. A <code>Genome</code> relation takes that table and never parses BEDPE itself, and <code>P.anchors_overlap</code> and <code>P.overlaps</code> select loops through its anchors.
 </figcaption></figure>
 
 | Attribute | What it holds |
@@ -33,7 +33,7 @@ holds this class only, and it is the one BEDPE reader of the package.
 | `P.is_cis` | `anchors.codes[a] == anchors.codes[b]` |
 | `P.distance` | `|mid2 − mid1|` for cis loops, `inf` for trans |
 | `P.mids1`, `P.mids2` | anchor centres, computed per anchor and indexed by `a` / `b` |
-| `P.genome` | the anchors' `Genome` |
+| `P.assembly` | the anchors' `Assembly` |
 
 ```python
 import genomeblocks as gb
@@ -71,7 +71,7 @@ earlier one raises: `on_duplicate="first"` keeps the first row of each loop.
 
 **Reading.** `Pairs.make` skips leading blank, `#`, `track` and `browser`
 lines and a column-name header, reads the columns it needs with polars,
-encodes both chromosome columns into one `Genome`, applies `min_score` /
+encodes both chromosome columns into one `Assembly`, applies `min_score` /
 `max_distance` as a row filter, and builds `anchors` from the loops that
 stay. `.gz` files are read directly. A non-integer coordinate (FitHiChIP's
 IGV files carry `.5` on an odd last bin) is truncated, with one warning.
@@ -117,15 +117,15 @@ P.take([0, 3]).anchors is P.anchors
 ## Who consumes a Pairs
 {: .sec-purple }
 
-- **A `Cell` join.** `a @ cell.loops @ b` joins a row of `a` to a row of
+- **A `Genome` join.** `a @ genome.loops @ b` joins a row of `a` to a row of
   `b` when one end of a loop overlaps each. The overlaps run once
   against `P.anchors`, and the loops are crossed through `P.a` and `P.b` in
   both orientations. A loop joins two rows once, and each pair of rows
   carries the sum of every numeric loop column, the loop count `n` and the
   distance `d` between the midpoints of the two rows. With `r=`, each
   distinct anchor midpoint becomes a window of `r` bases on each side before
-  the overlaps run, as `cell.relate(a, b, by="loops", r=)` declares. See the [Cell guide]({{ '/guide/cell/' | relative_url }}).
-- **A contact matrix handle of a `Cell`.** `cell.measure("loops", "hic")` reads, for each
+  the overlaps run, as `genome.relate(a, b, by="loops", r=)` declares. See the [Genome guide]({{ '/guide/genome/' | relative_url }}).
+- **A contact matrix handle of a `Genome`.** `genome.measure("loops", "hic")` reads, for each
   loop, the pixel of a contact matrix at the midpoints of its two anchors and
   keeps it as a column of the pairs block.
 - **`P.bin_size()`** reads the bin size of the matrix the loops were called
@@ -133,11 +133,11 @@ P.take([0, 3]).anchors is P.anchors
   1 or 2 bp, the most common gap between anchor centres.
 
 ```python
-cell = gb.Cell("demo")
-cell.add("cre", cre)
-cell.add("loops", P)
-cc = cell.cre @ cell.loops @ cell.cre
-(cell.cre & cc).rows(), (cell.cre - cc).rows()
+genome = gb.Genome("demo")
+genome.add("cre", cre)
+genome.add("loops", P)
+cc = genome.cre @ genome.loops @ genome.cre
+(genome.cre & cc).rows(), (genome.cre - cc).rows()
 # -> (array([0, 1, 2, 4, 5, 6]), array([3]))
 cc.count().to_pandas()["count"].tolist()
 # -> [2, 1, 1, 0, 1, 2, 1]

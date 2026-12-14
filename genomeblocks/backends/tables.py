@@ -456,11 +456,11 @@ def read_vcf_records(path, *, name=None, samples=None, keep=False, fields=None, 
     fixed = [k for k in keep if k in ("id", "qual", "filter")]
     info = [k for k in keep if k not in VCF_FIXED]
     if within is not None:
-        from ..genome import _check_names
+        from ..assembly import _check_names
         from ..loci import Loci
         if not isinstance(within, Loci):
             raise TypeError(f"within= is a Loci, not {type(within).__name__}")
-        windex = {n: k for k, n in enumerate(within.genome.names)}
+        windex = {n: k for k, n in enumerate(within.assembly.names)}
         lim = np.zeros(len(windex) + 1, np.int64)       # past the last end on each chromosome; the last: none
         np.maximum.at(lim, within.codes, within.ends)
         woff = np.r_[0, np.cumsum(lim + 1)][:-1]        # the chromosomes one after another on one axis

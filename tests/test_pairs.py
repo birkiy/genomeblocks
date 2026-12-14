@@ -11,7 +11,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from genomeblocks import Genome, Loci, Locus, Pairs
+from genomeblocks import Assembly, Loci, Locus, Pairs
 from genomeblocks._props import Props
 
 SYM = np.array([".", "+", "-"], dtype=object)
@@ -53,10 +53,10 @@ def bedpe(*rows):
 
 
 def anchors4():
-    """Four distinct anchors on one Genome: rows 0..3."""
-    g = Genome(["chr1", "chr2"])
+    """Four distinct anchors on one Assembly: rows 0..3."""
+    a = Assembly(["chr1", "chr2"])
     return Loci(np.array([0, 0, 0, 1], np.int32), [100, 500, 900, 100], [200, 600, 1000, 200],
-                np.array([0, 1, 0, 2], np.int8), genome=g)
+                np.array([0, 1, 0, 2], np.int8), assembly=a)
 
 
 def brute_any(anchor_rows, query_rows, r=0):
@@ -77,7 +77,7 @@ def anchor_rows(P):
 def test_init_stores_anchors_by_reference_and_pointers_as_int64():
     L = anchors4()
     P = Pairs(L, [0, 1, 2], [3, 3, 0])
-    assert P.anchors is L and P.genome is L.genome
+    assert P.anchors is L and P.assembly is L.assembly
     assert P.a.dtype == np.int64 and P.b.dtype == np.int64
     assert P.a.tolist() == [0, 1, 2] and P.b.tolist() == [3, 3, 0]
     assert len(P) == 3 and P.filename is None and P.meta == {}
@@ -178,7 +178,7 @@ def test_pointers_are_read_only_and_have_no_setter(bedpe_path):
     assert P.a.tolist() == FIXTURE_A and P.b.tolist() == FIXTURE_B
 
 
-@pytest.mark.parametrize("name", ["genome", "mids1", "mids2", "is_cis", "distance", "columns", "shape"])
+@pytest.mark.parametrize("name", ["assembly", "mids1", "mids2", "is_cis", "distance", "columns", "shape"])
 def test_derived_attributes_have_no_setter(bedpe_path, name):
     P = Pairs.make(bedpe_path)
     with pytest.raises(AttributeError):
@@ -206,7 +206,7 @@ def test_cols_filename_meta_are_plain_settable_attributes(bedpe_path):
 
 def test_derived_columns_on_anchors(bedpe_path):
     P = Pairs.make(bedpe_path)
-    assert P.genome is P.anchors.genome
+    assert P.assembly is P.anchors.assembly
     assert P.mids1.dtype == np.int64 and P.mids1.tolist() == [1000, 2000, 1000, 550]
     assert P.mids2.tolist() == [5000, 11000, 550, 5050]
     assert P.is_cis.dtype == bool and P.is_cis.tolist() == [True, True, False, True]
@@ -380,13 +380,13 @@ def test_make_passes_min_score_and_max_distance_to_filter(bedpe_path, kw, names)
     assert uids(P.anchors) == [x for x in FIXTURE_ANCHORS if x in used]
 
 
-def test_make_genome_argument_is_used_and_gains_names(bedpe_path):
-    g = Genome(["chr2"])
-    P = Pairs.make(bedpe_path, genome=g)
-    assert P.genome is g and P.anchors.genome is g and "chr1" in g.names
+def test_make_assembly_argument_is_used_and_gains_names(bedpe_path):
+    a = Assembly(["chr2"])
+    P = Pairs.make(bedpe_path, assembly=a)
+    assert P.assembly is a and P.anchors.assembly is a and "chr1" in a.names
     assert uids(P.anchors) == FIXTURE_ANCHORS                     # genome order is natural, not code order
     Q, R = Pairs.make(bedpe_path), Pairs.make(bedpe_path)
-    assert Q.genome is not R.genome
+    assert Q.assembly is not R.assembly
 
 
 # ── from_frame ───────────────────────────────────────────────────────────────
@@ -457,10 +457,10 @@ def test_from_frame_on_duplicate():
         Pairs.from_frame(df, on_duplicate="drop")
 
 
-def test_from_frame_genome_argument():
-    g = Genome(["chr2"])
-    P = Pairs.from_frame(frame(), genome=g)
-    assert P.genome is g and "chr1" in g.names and uids(P.anchors) == FRAME_ANCHORS
+def test_from_frame_assembly_argument():
+    a = Assembly(["chr2"])
+    P = Pairs.from_frame(frame(), assembly=a)
+    assert P.assembly is a and "chr1" in a.names and uids(P.anchors) == FRAME_ANCHORS
 
 
 # ── take ─────────────────────────────────────────────────────────────────────
@@ -468,7 +468,7 @@ def test_from_frame_genome_argument():
 def test_take_slice_shares_anchors_and_views_the_arrays(bedpe_path):
     P = Pairs.make(bedpe_path)
     S = P.take(slice(1, 3))
-    assert S.anchors is P.anchors and S.genome is P.genome
+    assert S.anchors is P.anchors and S.assembly is P.assembly
     assert S.filename == P.filename and S.meta == P.meta
     assert S.a.tolist() == [2, 1] and S.b.tolist() == [4, 5] and S.cols["name"].tolist() == ["l2", "l3"]
     for x, y in ((S.a, P.a), (S.b, P.b), (S.cols["score"], P.cols["score"])):
@@ -581,11 +581,11 @@ def test_filter_min_score_without_score_column_raises(tmp_path):
 # ── anchors_overlap ──────────────────────────────────────────────────────────
 
 def query_loci():
-    """Query intervals on a Genome of its own, coded chr2 first."""
-    g = Genome(["chr2", "chr1"])
+    """Query intervals on an Assembly of its own, coded chr2 first."""
+    a = Assembly(["chr2", "chr1"])
     rows = [("chr1", 1000, 1950), ("chr2", 5100, 5200), ("chr2", 0, 50)]
-    codes = np.array([g.code[c] for c, _, _ in rows], np.int32)
-    return Loci(codes, [s for _, s, _ in rows], [e for _, _, e in rows], genome=g), rows
+    codes = np.array([a.code[c] for c, _, _ in rows], np.int32)
+    return Loci(codes, [s for _, s, _ in rows], [e for _, _, e in rows], assembly=a), rows
 
 
 @pytest.mark.parametrize("r", [0, 1, 500])
@@ -625,25 +625,25 @@ def test_anchors_overlap_requires_a_loci(bedpe_path, bad):
 
 
 def test_anchors_overlap_naming_style_mismatch_raises(bedpe_path):
-    g = Genome(["1"])
-    Q = Loci(np.array([0], np.int32), [1000], [1950], genome=g)
+    a = Assembly(["1"])
+    Q = Loci(np.array([0], np.int32), [1000], [1950], assembly=a)
     with pytest.raises(ValueError, match="rename_chroms"):
         Pairs.make(bedpe_path).anchors_overlap(Q)
 
 
 def test_anchors_overlap_warns_on_names_the_anchors_lack(bedpe_path):
-    P = Pairs.make(bedpe_path, genome=Genome.from_sizes({"chr1": 20_000, "chr2": 8_000}))
-    g = Genome(["chr1", "chr9"])
-    Q = Loci(np.array([0, 1], np.int32), [1000, 0], [1950, 100], genome=g)
+    P = Pairs.make(bedpe_path, assembly=Assembly.from_sizes({"chr1": 20_000, "chr2": 8_000}))
+    a = Assembly(["chr1", "chr9"])
+    Q = Loci(np.array([0, 1], np.int32), [1000, 0], [1950, 100], assembly=a)
     with pytest.warns(UserWarning):
         m1, m2 = P.anchors_overlap(Q)
     assert m1.tolist() == [True, True, True, False] and m2.tolist() == [False] * 4
 
 
 def test_anchors_overlap_without_sizes_runs_the_style_check_only(bedpe_path):
-    P = Pairs.make(bedpe_path)                                     # its Genome holds no sizes
-    g = Genome(["chr1", "chr9"])
-    Q = Loci(np.array([0, 1], np.int32), [1000, 0], [1950, 100], genome=g)
+    P = Pairs.make(bedpe_path)                                     # its Assembly holds no sizes
+    a = Assembly(["chr1", "chr9"])
+    Q = Loci(np.array([0, 1], np.int32), [1000, 0], [1950, 100], assembly=a)
     m1, m2 = no_warning(lambda: P.anchors_overlap(Q))
     assert m1.tolist() == [True, True, True, False] and m2.tolist() == [False] * 4
 
@@ -692,9 +692,9 @@ def test_overlaps_rejects_a_loci(bedpe_path):
 
 def bins_pairs(chroms, starts, ends, strands=None):
     """A Pairs over the given anchors (genome order as given), loops (0, 1), (1, 2), ..."""
-    g = Genome(sorted(set(chroms)))
-    L = Loci(np.array([g.code[c] for c in chroms], np.int32), starts, ends,
-             None if strands is None else np.array(strands, np.int8), genome=g)
+    a = Assembly(sorted(set(chroms)))
+    L = Loci(np.array([a.code[c] for c in chroms], np.int32), starts, ends,
+             None if strands is None else np.array(strands, np.int8), assembly=a)
     n = len(L)
     return Pairs(L, np.arange(n - 1), np.arange(1, n))
 
@@ -860,15 +860,15 @@ def test_save_load_round_trip(tmp_path, bedpe_path):
     assert Q.cols["name"].tolist() == ["l1", "l2", "l3", "l4"]
     assert Q.cols["score"].dtype == np.float64 and Q.cols["score"].tolist() == [5.0, 3.0, 1.0, 2.0]
     assert Q.cols["q"].tolist() == [0.5, 1.5, 2.5, 3.5]
-    assert Q.filename is None and Q.meta == {} and Q.genome is not P.genome
+    assert Q.filename is None and Q.meta == {} and Q.assembly is not P.assembly
 
 
-def test_load_genome_argument(tmp_path, bedpe_path):
+def test_load_assembly_argument(tmp_path, bedpe_path):
     path = str(tmp_path / "p.parquet")
     Pairs.make(bedpe_path).save(path)
-    g = Genome(["chr2"])
-    Q = Pairs.load(path, genome=g)
-    assert Q.genome is g and "chr1" in g.names and uids(Q.anchors) == FIXTURE_ANCHORS
+    a = Assembly(["chr2"])
+    Q = Pairs.load(path, assembly=a)
+    assert Q.assembly is a and "chr1" in a.names and uids(Q.anchors) == FIXTURE_ANCHORS
 
 
 def test_save_writes_only_the_anchors_the_loops_use(tmp_path, bedpe_path):
@@ -958,8 +958,8 @@ def test_describe_quartiles_use_linear_interpolation(tmp_path):
 
 
 def test_describe_chromosomes_counts_the_loops_chromosomes_only(bedpe_path):
-    P = Pairs.make(bedpe_path, genome=Genome(["chr1", "chr2", "chr3", "chrX"]))
-    assert float(P.describe().loc["chromosomes", "value"]) == 2           # the Genome codes 4 names
+    P = Pairs.make(bedpe_path, assembly=Assembly(["chr1", "chr2", "chr3", "chrX"]))
+    assert float(P.describe().loc["chromosomes", "value"]) == 2           # the Assembly codes 4 names
     S = P.take(np.array([0, 1]))                                           # l1, l2: chr1 only
     d = S.describe()
     assert float(d.loc["chromosomes", "value"]) == 1 and float(d.loc["anchors", "value"]) == 7

@@ -1,12 +1,12 @@
 """Loci: genomic intervals as a table of numpy columns.
 
-    codes    int32   chromosome code into the shared Genome
+    codes    int32   chromosome code into the shared Assembly
     starts   int64   0-based start (BED)
     ends     int64   end, exclusive
     strands  int8    0 '.', 1 '+', 2 '-'
     cols     Props   any other columns (name, score, gene_name, ...), aligned to the rows
 
-The row number is the key: a column, a relation of a Cell or a pointer held
+The row number is the key: a column, a relation of a Genome or a pointer held
 by a record names an interval by its row. A table holds each interval ``(chrom, start, end,
 strand)`` once, so a ``uid`` names exactly one row, and every array it holds is
 read-only: coordinates and columns are replaced by building a new table or a
@@ -26,7 +26,7 @@ import numpy as np
 from . import _intervals as K
 from ._props import Props, freeze, held_error, own
 from ._table import TableMixin
-from .genome import Genome, _check_names, _factorize, read_sizes
+from .assembly import Assembly, _check_names, _factorize, read_sizes
 from .locus import Locus
 
 STRANDS = freeze(np.array([".", "+", "-"], dtype=object))
@@ -43,7 +43,7 @@ class LocusView(Locus):
         self.__dict__["_o"] = owner
         self.__dict__["_i"] = int(i)
 
-    chrom = property(lambda s: s._o._genome.names[s._o._codes[s._i]])
+    chrom = property(lambda s: s._o._assembly.names[s._o._codes[s._i]])
     start = property(lambda s: int(s._o._starts[s._i]))
     end = property(lambda s: int(s._o._ends[s._i]))
     strand = property(lambda s: STRANDS[s._o._strands[s._i]])
@@ -64,7 +64,7 @@ class LocusView(Locus):
     def __setattr__(self, name, value):
         raise AttributeError(
             f"cannot set {name!r}: a LocusView is read-only. Build a new table (L.slop(n), L.resize(width), "
-            f"or Loci(codes, new_starts, new_ends, strands, genome=L.genome)); view.copy() gives a Locus "
+            f"or Loci(codes, new_starts, new_ends, strands, assembly=L.assembly)); view.copy() gives a Locus "
             f"you can edit")
 
     def __delattr__(self, name):
@@ -80,12 +80,12 @@ def _locked(name: str, doc: str):
     def refuse(self, value):
         raise AttributeError(
             f"Loci.{name} cannot be assigned: build a new table (slop, resize, rename_chroms, or "
-            f"Loci(codes, starts, ends, strands, genome=...))")
+            f"Loci(codes, starts, ends, strands, assembly=...))")
     return property(operator.attrgetter("_" + name), refuse, doc=doc)
 
 
 class Loci(TableMixin):
-    """Genomic intervals as columns sharing one :class:`~genomeblocks.Genome`.
+    """Genomic intervals as columns sharing one :class:`~genomeblocks.Assembly`.
 
     Build one with :meth:`make` (BED-like files), :meth:`from_frame` (pandas, polars, pyarrow,
     bioframe, PyRanges, dicts of columns), :meth:`from_records` or the constructor. It behaves like
@@ -93,22 +93,22 @@ class Loci(TableMixin):
     hands itself to pandas / polars / Arrow / seaborn / plotly / altair through the standard
     protocols. Each interval is held once and every array is read-only."""
 
-    genome = _locked("genome", "The shared code <-> name map; ``codes`` point into its ``names``.")
+    assembly = _locked("assembly", "The shared code <-> name map; ``codes`` point into its ``names``.")
     codes = _locked("codes", "int32 chromosome code per row (read-only).")
     starts = _locked("starts", "int64 0-based starts (read-only).")
     ends = _locked("ends", "int64 exclusive ends (read-only).")
     strands = _locked("strands", "int8 strand code per row: 0 '.', 1 '+', 2 '-' (read-only).")
 
-    def __init__(self, codes=(), starts=(), ends=(), strands=None, *, genome: Optional[Genome] = None,
+    def __init__(self, codes=(), starts=(), ends=(), strands=None, *, assembly: Optional[Assembly] = None,
                  cols: Optional[Dict[str, np.ndarray]] = None, filename: Optional[str] = None,
                  is_sorted: Optional[bool] = None, on_duplicate: str = "raise"):
         if on_duplicate not in ("raise", "first"):
             raise ValueError(f"on_duplicate is 'raise' or 'first', not {on_duplicate!r}")
-        self._build(codes, starts, ends, strands, genome, cols, filename, is_sorted, on_duplicate)
+        self._build(codes, starts, ends, strands, assembly, cols, filename, is_sorted, on_duplicate)
 
-    def _build(self, codes, starts, ends, strands, genome, cols, filename, is_sorted, on_duplicate):
+    def _build(self, codes, starts, ends, strands, assembly, cols, filename, is_sorted, on_duplicate):
         """Store the columns read-only and check them; ``on_duplicate=None`` skips the repeat check."""
-        g = genome if genome is not None else Genome()
+        a = assembly if assembly is not None else Assembly()
         codes = freeze(codes, np.int32)
         starts, ends = freeze(starts, np.int64), freeze(ends, np.int64)
         n = len(starts)
@@ -116,8 +116,8 @@ class Loci(TableMixin):
         if not (len(codes) == len(ends) == len(strands) == n):
             raise ValueError("codes, starts, ends and strands must have the same length")
         props = _columns(cols, n)
-        _check_coordinates(g, codes, starts, ends)
-        self._genome, self._codes, self._starts, self._ends, self._strands = g, codes, starts, ends, strands
+        _check_coordinates(a, codes, starts, ends)
+        self._assembly, self._codes, self._starts, self._ends, self._strands = a, codes, starts, ends, strands
         self._cols = props
         self.filename = filename
         self._sorted = is_sorted
@@ -128,9 +128,9 @@ class Loci(TableMixin):
 
     def _resolve_repeats(self, on_duplicate):
         """One interval, one row: raise on a repeated interval, or keep the first row of each."""
-        g, codes = self._genome, self._codes
-        coded = 0 <= int(codes.min()) and int(codes.max()) < len(g.names)
-        rank = g.rank if coded else None                 # codes that index no name still tell rows apart
+        assembly, codes = self._assembly, self._codes
+        coded = 0 <= int(codes.min()) and int(codes.max()) < len(assembly.names)
+        rank = assembly.rank if coded else None          # codes that index no name still tell rows apart
         form = K.IntervalForm.build(rank[codes] if coded else codes, self._starts, self._ends,
                                     is_sorted=True if self._sorted else None)
         rep = _repeats(form, self._strands)
@@ -150,11 +150,11 @@ class Loci(TableMixin):
         self._cols = Props({k: v[keep] for k, v in self._cols.items()})
 
     @classmethod
-    def _new(cls, genome, codes, starts, ends, strands, cols=None, *, filename=None, is_sorted=None) -> "Loci":
+    def _new(cls, assembly, codes, starts, ends, strands, cols=None, *, filename=None, is_sorted=None) -> "Loci":
         """Internal: a table from columns that are already valid (read-only arrays of the table's
         dtypes, checked coordinates, distinct intervals). Nothing is copied or checked."""
         self = object.__new__(cls)
-        self._genome, self._codes, self._starts, self._ends, self._strands = genome, codes, starts, ends, strands
+        self._assembly, self._codes, self._starts, self._ends, self._strands = assembly, codes, starts, ends, strands
         self._cols = cols if type(cols) is Props else Props(cols or {})
         self.filename = filename
         self._sorted = is_sorted
@@ -185,7 +185,7 @@ class Loci(TableMixin):
 
     # ── construction ──────────────────────────────────────────────────────
     @classmethod
-    def make(cls, filename: str, *, genome: Optional[Genome] = None, sort: bool = True, keep=False,
+    def make(cls, filename: str, *, assembly: Optional[Assembly] = None, sort: bool = True, keep=False,
              on_duplicate: str = "raise") -> "Loci":
         """Read a BED / narrowPeak / broadPeak, bedGraph or VCF file (``.gz`` too).
 
@@ -219,12 +219,12 @@ class Loci(TableMixin):
         if low.endswith(".bedpe"):
             raise ValueError("this is a BEDPE file: use Pairs.make()")
         if low.endswith(".vcf"):
-            return cls._make_vcf(filename, genome, sort, new or keep, on_duplicate)
+            return cls._make_vcf(filename, assembly, sort, new or keep, on_duplicate)
         bedgraph = low.endswith((".bedgraph", ".bdg"))
         fields = first_fields(filename)
         ncol = len(fields)
         if ncol == 0:                                  # empty or header-only file
-            return cls(genome=genome, filename=str(filename))
+            return cls(assembly=assembly, filename=str(filename))
         if ncol < 3:
             raise ValueError(f"{filename}: expected a tab-separated BED with at least 3 columns "
                              f"(chrom, start, end); the first data line has {ncol}")
@@ -246,9 +246,9 @@ class Loci(TableMixin):
         ints = [1, 2] + [i for i in wanted if names[i] in ("peak", "thickStart", "thickEnd", "blockCount")]
         floats = [i for i in wanted if names[i] in ("score", "signalValue", "pValue", "qValue", "value")]
         d = read_columns(filename, use, ints=ints, floats=floats)
-        g = genome if genome is not None else Genome()
+        a = assembly if assembly is not None else Assembly()
         try:
-            L = cls(_encode(g, d[0], stacklevel=4), d[1], d[2], _strand_codes(d[5]) if 5 in d else None, genome=g,
+            L = cls(_encode(a, d[0], stacklevel=4), d[1], d[2], _strand_codes(d[5]) if 5 in d else None, assembly=a,
                     cols={new.get(names[i], names[i]): d[i] for i in wanted}, filename=str(filename),
                     on_duplicate=on_duplicate)
         except ValueError as e:
@@ -256,12 +256,12 @@ class Loci(TableMixin):
         return L.sort() if sort else L
 
     @classmethod
-    def _make_vcf(cls, filename, genome, sort, keep, on_duplicate) -> "Loci":
+    def _make_vcf(cls, filename, assembly, sort, keep, on_duplicate) -> "Loci":
         from .backends.tables import read_vcf
         chrom, pos, cols = read_vcf(filename, keep)
-        g = genome if genome is not None else Genome()
+        a = assembly if assembly is not None else Assembly()
         try:
-            L = cls(_encode(g, chrom, stacklevel=5), pos - 1, pos, genome=g, cols=cols, filename=str(filename),
+            L = cls(_encode(a, chrom, stacklevel=5), pos - 1, pos, assembly=a, cols=cols, filename=str(filename),
                     on_duplicate=on_duplicate)
         except ValueError as e:
             more = ". Block.make reads every record, those at one position too" if "earlier interval" in str(e) else ""
@@ -270,7 +270,7 @@ class Loci(TableMixin):
 
     @classmethod
     def from_frame(cls, df, chrom=None, start=None, end=None, strand=None, *, keep=True,
-                   genome: Optional[Genome] = None, on_duplicate: str = "raise") -> "Loci":
+                   assembly: Optional[Assembly] = None, on_duplicate: str = "raise") -> "Loci":
         """From any table: pandas, polars (eager or lazy), pyarrow, or bioframe / pyranges frames.
         Columns are found by name (chrom / chromosome / Chromosome / seqnames / chr, start / Start /
         chromStart, end / End / chromEnd, strand / Strand) or else taken as the first three.
@@ -278,7 +278,7 @@ class Loci(TableMixin):
         keeps its keys under the names given as values). A name the table lacks raises. Row order
         is kept."""
         from . import interop
-        return interop.loci_from_frame(df, chrom, start, end, strand, keep=keep, genome=genome,
+        return interop.loci_from_frame(df, chrom, start, end, strand, keep=keep, assembly=assembly,
                                        on_duplicate=on_duplicate)
 
     from_pandas = from_frame
@@ -314,9 +314,9 @@ class Loci(TableMixin):
         return interop.loci_from_anndata(adata, axis=axis, **kw)
 
     @classmethod
-    def from_records(cls, items, *, genome: Optional[Genome] = None, on_duplicate: str = "raise") -> "Loci":
+    def from_records(cls, items, *, assembly: Optional[Assembly] = None, on_duplicate: str = "raise") -> "Loci":
         """From Locus objects, ``(chrom, start, end[, strand])`` tuples or region strings, in order."""
-        g = genome if genome is not None else Genome()
+        a = assembly if assembly is not None else Assembly()
         ch, st, en, sd = [], [], [], []
         for x in items:
             if isinstance(x, str):
@@ -331,24 +331,24 @@ class Loci(TableMixin):
             st.append(s)
             en.append(e)
             sd.append(_SCODE.get(d, 0))
-        return cls(_encode(g, ch), np.asarray(st, np.int64), np.asarray(en, np.int64), np.asarray(sd, np.int8),
-                   genome=g, on_duplicate=on_duplicate)
+        return cls(_encode(a, ch), np.asarray(st, np.int64), np.asarray(en, np.int64), np.asarray(sd, np.int8),
+                   assembly=a, on_duplicate=on_duplicate)
 
     @classmethod
-    def from_uids(cls, uids, *, genome: Optional[Genome] = None, on_duplicate: str = "raise") -> "Loci":
+    def from_uids(cls, uids, *, assembly: Optional[Assembly] = None, on_duplicate: str = "raise") -> "Loci":
         """From ``chrom:start-end(strand)`` strings (what :attr:`uid` makes)."""
-        return cls.from_records([Locus.from_uid(u) for u in uids], genome=genome, on_duplicate=on_duplicate)
+        return cls.from_records([Locus.from_uid(u) for u in uids], assembly=assembly, on_duplicate=on_duplicate)
 
     @classmethod
-    def tile(cls, chrom: str, size: int, chrom_sizes, *, genome: Optional[Genome] = None) -> "Loci":
+    def tile(cls, chrom: str, size: int, chrom_sizes, *, assembly: Optional[Assembly] = None) -> "Loci":
         """Uniform ``size``-bp tiles across one chromosome (the last one clipped). ``chrom_sizes`` is a
-        length, a dict, a .chrom.sizes path, a Series or a Genome."""
+        length, a dict, a .chrom.sizes path, a Series or an Assembly."""
         n = (int(chrom_sizes) if isinstance(chrom_sizes, (int, np.integer))
              else read_sizes(chrom_sizes)[chrom])
-        return cls.tile_genome({chrom: n}, size, genome=genome)
+        return cls.tile_genome({chrom: n}, size, assembly=assembly)
 
     @classmethod
-    def tile_genome(cls, chrom_sizes, size: int, chroms=None, *, genome: Optional[Genome] = None) -> "Loci":
+    def tile_genome(cls, chrom_sizes, size: int, chroms=None, *, assembly: Optional[Assembly] = None) -> "Loci":
         """Uniform ``size``-bp tiles over every chromosome of ``chrom_sizes`` (or just ``chroms``, in
         that order)."""
         sizes = read_sizes(chrom_sizes)
@@ -359,10 +359,10 @@ class Loci(TableMixin):
                 raise ValueError(f"chromosome {c!r} is listed twice in chroms: its tiles would repeat")
             seen.add(c)
         lengths = [sizes[c] for c in chroms]             # KeyError for a chromosome without a size
-        g = genome if genome is not None else Genome()
+        a = assembly if assembly is not None else Assembly()
         if not chroms:
-            return cls(genome=g)
-        codes = _encode(g, chroms)
+            return cls(assembly=a)
+        codes = _encode(a, chroms)
         parts_c, parts_s, parts_e = [], [], []
         for code, n in zip(codes.tolist(), lengths):
             s = np.arange(0, n, size, dtype=np.int64)
@@ -370,15 +370,15 @@ class Loci(TableMixin):
             parts_e.append(np.minimum(s + size, n))
             parts_c.append(np.full(len(s), code, np.int32))
         self = object.__new__(cls)                       # tiles of distinct chromosomes are distinct
-        self._build(np.concatenate(parts_c), np.concatenate(parts_s), np.concatenate(parts_e), None, g,
+        self._build(np.concatenate(parts_c), np.concatenate(parts_s), np.concatenate(parts_e), None, a,
                     None, None, None, None)
         return self
 
     @classmethod
-    def load(cls, path: str, *, genome: Optional[Genome] = None, on_duplicate: str = "raise") -> "Loci":
+    def load(cls, path: str, *, assembly: Optional[Assembly] = None, on_duplicate: str = "raise") -> "Loci":
         """A table written by :meth:`save` (parquet), in file order with every column."""
         import pyarrow.parquet as pq
-        L = cls.from_frame(pq.read_table(path), keep=True, genome=genome, on_duplicate=on_duplicate)
+        L = cls.from_frame(pq.read_table(path), keep=True, assembly=assembly, on_duplicate=on_duplicate)
         L.filename = str(path)
         return L
 
@@ -390,7 +390,7 @@ class Loci(TableMixin):
             raise TypeError("take: rows are an int array, a bool mask, a slice or a list, not a tuple")
         if isinstance(idx, slice):
             keeps_order = idx.step is None or idx.step > 0
-            return Loci._new(self._genome, self._codes[idx], self._starts[idx], self._ends[idx],
+            return Loci._new(self._assembly, self._codes[idx], self._starts[idx], self._ends[idx],
                              self._strands[idx], {k: v[idx] for k, v in self._cols.items()},
                              is_sorted=self._sorted if keeps_order else None)
         if isinstance(idx, list):
@@ -418,13 +418,13 @@ class Loci(TableMixin):
 
     def _take_rows(self, idx, is_sorted=None) -> "Loci":
         """Rows ``idx`` (a mask, or row numbers already known to be distinct), copied."""
-        return Loci._new(self._genome, own(self._codes[idx]), own(self._starts[idx]),
+        return Loci._new(self._assembly, own(self._codes[idx]), own(self._starts[idx]),
                          own(self._ends[idx]), own(self._strands[idx]),
                          {k: own(v[idx]) for k, v in self._cols.items()}, is_sorted=is_sorted)
 
     def copy(self) -> "Loci":
         """A new table on the same read-only arrays, with its own ``cols`` mapping."""
-        out = Loci._new(self._genome, self._codes, self._starts, self._ends, self._strands,
+        out = Loci._new(self._assembly, self._codes, self._starts, self._ends, self._strands,
                         Props(self._cols), filename=self.filename, is_sorted=self._sorted)
         out._uid, out._uids = self._uid, self._uids
         if "form" in self._indexes:
@@ -551,7 +551,7 @@ class Loci(TableMixin):
     # ── derived columns ──────────────────────────────────────────────────
     @property
     def chroms(self) -> np.ndarray:
-        return self._genome.decode(self._codes)
+        return self._assembly.decode(self._codes)
 
     @property
     def centers(self) -> np.ndarray:
@@ -587,7 +587,7 @@ class Loci(TableMixin):
 
     def _uid_of(self, i: int) -> str:
         code = int(self._codes[i])
-        names = self._genome.names
+        names = self._assembly.names
         chrom = names[code] if 0 <= code < len(names) else f"<code {code}>"
         return f"{chrom}:{int(self._starts[i])}-{int(self._ends[i])}({STRANDS[self._strands[i]]})"
 
@@ -604,16 +604,16 @@ class Loci(TableMixin):
                 f = hit[1]
                 self._sorted = f.order is None and _ties_in_strand_order(f.gs, f.ge, self._strands)
             else:
-                gs = self._genome.rank[self._codes] << K.STRIDE_BITS
+                gs = self._assembly.rank[self._codes] << K.STRIDE_BITS
                 gs += self._starts
                 self._sorted = _key_sorted(gs, self._ends, self._strands)
         return self._sorted
 
     def _form(self) -> K.IntervalForm:
         """What the table keeps for interval work (start order, axis columns, nesting, layers), with
-        the axis positions on the Genome's current ranks: built on first use, moved when the Genome
+        the axis positions on the Assembly's current ranks: built on first use, moved when the Assembly
         has gained names since (ranks shift; the order of the rows does not)."""
-        rank = self._genome.rank
+        rank = self._assembly.rank
         hit = self._indexes.get("form")
         if hit is not None:
             used, form = hit
@@ -633,62 +633,62 @@ class Loci(TableMixin):
         """Codes of the chromosomes the rows use, ascending (kept)."""
         used = self._indexes.get("used")
         if used is None:
-            used = (np.flatnonzero(np.bincount(self._codes, minlength=len(self._genome.names)))
+            used = (np.flatnonzero(np.bincount(self._codes, minlength=len(self._assembly.names)))
                     if len(self._codes) else np.zeros(0, np.intp))
             self._indexes["used"] = used
         return used
 
     def _used_names(self) -> list:
         """Names of the chromosomes the rows use, in code order."""
-        names = self._genome.names
+        names = self._assembly.names
         return [names[c] for c in self._used_codes().tolist()]
 
     def _known_names(self) -> list:
         """The names another table's or a region's chromosomes are checked against: those the rows
-        use, and those with a size in the Genome."""
+        use, and those with a size in the Assembly."""
         known = dict.fromkeys(self._used_names())
-        known.update(dict.fromkeys(self._genome._sizes))
+        known.update(dict.fromkeys(self._assembly._sizes))
         return list(known)
 
     def _check(self, o) -> "Loci":
-        """Another table on this Genome, for a two-table operation.
+        """Another table on this Assembly, for a two-table operation.
 
         Runs the naming check (another naming style raises before any name is added; rows on names
-        outside a sized Genome give one warning), adds the other Genome's names to this one, and
+        outside a sized Assembly give one warning), adds the other Assembly's names to this one, and
         returns the other table re-coded: a twin that shares its arrays and what it keeps for interval
         work, kept on the other table for the next call."""
         if not isinstance(o, Loci):
             raise TypeError(f"expected a Loci, not {type(o).__name__}; build one with {_BUILD}")
-        g = self._genome
-        if o._genome is g:
+        a = self._assembly
+        if o._assembly is a:
             return o
-        o_names = o._genome.names
+        o_names = o._assembly.names
         used = o._used_codes()
         if len(used):
             lacking = _check_names([o_names[c] for c in used.tolist()], self._known_names())
-            if lacking and g._sizes:
-                rows = int(np.isin(o._codes, [o._genome.code[n] for n in lacking]).sum())
+            if lacking and a._sizes:
+                rows = int(np.isin(o._codes, [o._assembly.code[n] for n in lacking]).sum())
                 warnings.warn(f"{rows} row{'s' if rows != 1 else ''} of the other table on chromosomes "
-                              f"without a size in this table's Genome ({_some(lacking)}): they match "
+                              f"without a size in this table's Assembly ({_some(lacking)}): they match "
                               f"nothing", UserWarning, stacklevel=3)
         hit = o._indexes.get("twin")
-        if hit is not None and hit[0] is g:
+        if hit is not None and hit[0] is a:
             twin, coded = hit[1], hit[2]
-            for name in o_names[coded:]:                 # names the other Genome has gained since
-                g._add(name)
+            for name in o_names[coded:]:                 # names the other Assembly has gained since
+                a._add(name)
             if coded != len(o_names):
-                o._indexes["twin"] = (g, twin, len(o_names))
+                o._indexes["twin"] = (a, twin, len(o_names))
             twin._cols = o._cols
             return twin
-        lut = np.fromiter((g._add(name) for name in o_names), np.int32, len(o_names))
-        twin = Loci._new(g, own(lut[o._codes]) if len(o._codes) else o._codes, o._starts, o._ends,
+        lut = np.fromiter((a._add(name) for name in o_names), np.int32, len(o_names))
+        twin = Loci._new(a, own(lut[o._codes]) if len(o._codes) else o._codes, o._starts, o._ends,
                          o._strands, o._cols, is_sorted=o._sorted)
         form = o._form()                                 # same rows: only the chromosome keys change
-        rank, o_rank = g.rank, o._genome.rank
+        rank, o_rank = a.rank, o._assembly.rank
         key = np.empty(len(o_rank), np.int64)
         key[o_rank] = rank[lut]
         twin._indexes["form"] = (rank, form.on_keys(key))
-        o._indexes["twin"] = (g, twin, len(o_names))
+        o._indexes["twin"] = (a, twin, len(o_names))
         return twin
 
     def _region(self, x) -> Locus:
@@ -702,12 +702,12 @@ class Loci(TableMixin):
 
     def _rows_in(self, chrom: str, start: int, end: int, mode: str = "any", fraction=None) -> np.ndarray:
         """Rows overlapping ``[start, end)`` on ``chrom`` under ``mode``, ascending (kept layers)."""
-        g = self._genome
-        code = g.code.get(chrom)
-        if code is None:                                 # not added to the Genome; another style raises
+        a = self._assembly
+        code = a.code.get(chrom)
+        if code is None:                                 # not added to the Assembly; another style raises
             _check_names([chrom], self._known_names())
             return np.zeros(0, np.int64)
-        form, rank = self._form(), int(g.rank[code])
+        form, rank = self._form(), int(a.rank[code])
         if mode == "center":                             # one base lower catches a zero-length row at start
             if end <= start:
                 return np.zeros(0, np.int64)
@@ -747,7 +747,7 @@ class Loci(TableMixin):
         if mode == "center":
             if n == 0 or len(o) == 0:
                 return np.zeros(n, bool)
-            point = self._genome.rank[self._codes] << K.STRIDE_BITS
+            point = self._assembly.rank[self._codes] << K.STRIDE_BITS
             point += (self._starts + self._ends) // 2
             return o._form().contains(point)
         mask = np.zeros(n, bool)
@@ -803,36 +803,36 @@ class Loci(TableMixin):
             a, b = hit
             raise ValueError(
                 f"subtract: rows {int(row[a])} and {int(row[b])} overlap and both leave the piece "
-                f"{self._genome.names[codes[b]]}:{int(s[b])}-{int(e[b])}({STRANDS[strands[b]]}); a Loci holds "
+                f"{self._assembly.names[codes[b]]}:{int(s[b])}-{int(e[b])}({STRANDS[strands[b]]}); a Loci holds "
                 f"each interval once: merge() first")
         cols = {k: own(v[row]) for k, v in self._cols.items() if k != "source_row"}
         cols["source_row"] = own(row.astype(np.int64, copy=False))
-        return Loci._new(self._genome, own(codes), own(s), own(e), own(strands), cols)
+        return Loci._new(self._assembly, own(codes), own(s), own(e), own(strands), cols)
 
     def complement(self, chrom_sizes=None) -> "Loci":
         """The genome not covered by any row (bedtools complement), one row per gap.
 
         ``chrom_sizes`` (a ``{chrom: length}`` dict, a .chrom.sizes path, or anything
-        :meth:`Genome.from_sizes` takes) defaults to the Genome's sizes; chromosomes without a size
+        :meth:`Assembly.from_sizes` takes) defaults to the Assembly's sizes; chromosomes without a size
         are left out, chromosomes with a size and no row come back whole."""
-        known = read_sizes(chrom_sizes) if chrom_sizes is not None else self._genome.sizes
+        known = read_sizes(chrom_sizes) if chrom_sizes is not None else self._assembly.sizes
         if not known:
-            raise ValueError("complement needs chromosome sizes: pass chrom_sizes= or use a Genome with sizes")
-        g = self._genome
-        lacking = _check_names([g.names[c] for c in self._used_codes().tolist()], known)
+            raise ValueError("complement needs chromosome sizes: pass chrom_sizes= or use an Assembly with sizes")
+        a = self._assembly
+        lacking = _check_names([a.names[c] for c in self._used_codes().tolist()], known)
         if lacking:
-            rows = int(np.isin(self._codes, [g.code[n] for n in lacking]).sum())
+            rows = int(np.isin(self._codes, [a.code[n] for n in lacking]).sum())
             warnings.warn(f"{rows} row{'s' if rows != 1 else ''} on chromosomes without a size "
                           f"({_some(lacking)}): left out of the complement", UserWarning, stacklevel=2)
         for name in known:
-            g._add(name)
-        lens = np.full(len(g.names), -1, np.int64)
+            a._add(name)
+        lens = np.full(len(a.names), -1, np.int64)
         for name, v in known.items():
-            lens[g.code[name]] = int(v)
+            lens[a.code[name]] = int(v)
         c, s, e = K.complement(self._codes, self._starts, self._ends, lens)
         # (code, start) order -> genome order: a stable reorder of whole chromosomes, no re-sort of the gaps
-        o = np.argsort(g.rank[c], kind="stable") if len(c) else np.zeros(0, np.int64)
-        return Loci._new(g, own(c[o].astype(np.int32)), own(s[o]), own(e[o]),
+        o = np.argsort(a.rank[c], kind="stable") if len(c) else np.zeros(0, np.int64)
+        return Loci._new(a, own(c[o].astype(np.int32)), own(s[o]), own(e[o]),
                          own(np.zeros(len(o), np.int8)), is_sorted=True)
 
     def __add__(self, other: "Loci") -> "Loci":
@@ -844,18 +844,18 @@ class Loci(TableMixin):
         starts, ends = np.concatenate([self._starts, o._starts]), np.concatenate([self._ends, o._ends])
         strands = np.concatenate([self._strands, o._strands])
         cols = {k: np.concatenate([self._cols[k], o._cols[k]]) for k in keys}
-        g = self._genome
-        form = K.IntervalForm.build(g.rank[codes], starts, ends)
+        a = self._assembly
+        form = K.IntervalForm.build(a.rank[codes], starts, ends)
         rep = _repeats(form, strands)
         if rep is not None:
             keep = np.ones(len(codes), bool)
             keep[rep] = False
             codes, starts, ends, strands = codes[keep], starts[keep], ends[keep], strands[keep]
             cols = {k: v[keep] for k, v in cols.items()}
-        out = Loci._new(g, own(codes), own(starts), own(ends), own(strands),
+        out = Loci._new(a, own(codes), own(starts), own(ends), own(strands),
                         {k: own(v) for k, v in cols.items()})
         if rep is None:
-            out._indexes["form"] = (g.rank, form)
+            out._indexes["form"] = (a.rank, form)
         return out
 
     __or__ = __add__
@@ -868,32 +868,32 @@ class Loci(TableMixin):
 
     # ── new coordinates ───────────────────────────────────────────────────
     def _sizes_per_row(self):
-        """Chromosome size per row (-1 where the Genome holds none); None when it holds no size."""
-        g = self._genome
-        if not g._sizes:
+        """Chromosome size per row (-1 where the Assembly holds none); None when it holds no size."""
+        a = self._assembly
+        if not a._sizes:
             return None
-        lim = np.full(len(g.names), -1, np.int64)
-        for name, v in g._sizes.items():
-            lim[g.code[name]] = v
+        lim = np.full(len(a.names), -1, np.int64)
+        for name, v in a._sizes.items():
+            lim[a.code[name]] = v
         return lim[self._codes]
 
     def _moved(self, what, starts, ends, check: bool) -> "Loci":
         """A table with these coordinates and this table's codes, strands and columns (shared)."""
-        _check_coordinates(self._genome, self._codes, starts, ends)
+        _check_coordinates(self._assembly, self._codes, starts, ends)
         if check:
             hit = _repeated(self._codes, starts, ends, self._strands)
             if hit is not None:
                 a, b = hit
                 raise ValueError(
-                    f"{what}: rows {a} and {b} would both become {self._genome.names[self._codes[b]]}:"
+                    f"{what}: rows {a} and {b} would both become {self._assembly.names[self._codes[b]]}:"
                     f"{int(starts[b])}-{int(ends[b])}({STRANDS[self._strands[b]]}); a Loci holds each "
                     f"interval once: merge() first")
-        return Loci._new(self._genome, self._codes, own(starts), own(ends), self._strands,
+        return Loci._new(self._assembly, self._codes, own(starts), own(ends), self._strands,
                          Props(self._cols))
 
     def slop(self, n: int) -> "Loci":
         """Every interval widened by ``n`` bp on each side, clipped at 0 and at the chromosome size
-        where the Genome holds one."""
+        where the Assembly holds one."""
         n = operator.index(n)
         s, e = self._starts - n, self._ends + n
         clipped = bool(len(s)) and int(s.min()) < 0
@@ -932,20 +932,20 @@ class Loci(TableMixin):
             order[pos] = rows[np.lexsort((rows, self._strands[rows], group))]
         out = self._take_rows(order, True)
         out.filename = self.filename
-        out._indexes["form"] = (self._genome.rank, f.in_start_order())
+        out._indexes["form"] = (self._assembly.rank, f.in_start_order())
         return out
 
     def merge(self) -> "Loci":
         """bedtools merge: overlapping or book-ended rows fuse (strand of the first)."""
-        g = self._genome
+        a = self._assembly
         gs, ge, row = self._form().merged()
         rank = gs >> K.STRIDE_BITS
         base = rank << K.STRIDE_BITS
-        code = np.empty(len(g.names), np.int32)
-        code[g.rank] = np.arange(len(g.names), dtype=np.int32)
-        out = Loci._new(g, own(code[rank]), own(gs - base), own(ge - base),
+        code = np.empty(len(a.names), np.int32)
+        code[a.rank] = np.arange(len(a.names), dtype=np.int32)
+        out = Loci._new(a, own(code[rank]), own(gs - base), own(ge - base),
                         own(self._strands[row]), is_sorted=True)
-        out._indexes["form"] = (g.rank, K.IntervalForm(len(gs), None, own(gs), own(ge), False))
+        out._indexes["form"] = (a.rank, K.IntervalForm(len(gs), None, own(gs), own(ge), False))
         return out
 
     def nearest(self, other: "Loci"):
@@ -966,22 +966,22 @@ class Loci(TableMixin):
         return liftover(self, chain_file, min_match=min_match, verbose=verbose)
 
     def rename_chroms(self, mapping) -> "Loci":
-        """The same rows on a new Genome whose names are this Genome's with ``mapping`` applied
+        """The same rows on a new Assembly whose names are this Assembly's with ``mapping`` applied
         (old name -> new name): the fix for a naming-style error."""
         mapping = dict(mapping)
         for k, v in mapping.items():
             if not isinstance(k, str) or not isinstance(v, str):
                 raise TypeError(f"rename_chroms maps names to names (str -> str), got {k!r}: {v!r}")
-        g = self._genome
+        a = self._assembly
         names, taken = [], {}
-        for old in g.names:
+        for old in a.names:
             new = mapping.get(old, old)
             if new in taken:
                 raise ValueError(f"rename_chroms would give {taken[new]!r} and {old!r} one name, {new!r}: "
                                  f"two chromosomes cannot share a code")
             taken[new] = old
             names.append(new)
-        renamed = Genome(names, sizes={mapping.get(k, k): v for k, v in g._sizes.items()}, name=g.name)
+        renamed = Assembly(names, sizes={mapping.get(k, k): v for k, v in a._sizes.items()}, name=a.name)
         return Loci._new(renamed, self._codes, self._starts, self._ends, self._strands, Props(self._cols))
 
     # ── sequences ─────────────────────────────────────────────────────────
@@ -1033,7 +1033,7 @@ class Loci(TableMixin):
         return path
 
     def save(self, path: str):
-        """Parquet (needs pyarrow); :meth:`load` reads it back on any Genome."""
+        """Parquet (needs pyarrow); :meth:`load` reads it back on any Assembly."""
         import pyarrow.parquet as pq
         pq.write_table(self.to_arrow(), path)
 
@@ -1048,7 +1048,7 @@ class Loci(TableMixin):
         rows = list(range(min(5, len(self))))
         if len(self) > 10:
             rows += list(range(len(self) - 3, len(self)))
-        body = [[str(i), self._genome.names[self._codes[i]], f"{self._starts[i]:,}", f"{self._ends[i]:,}",
+        body = [[str(i), self._assembly.names[self._codes[i]], f"{self._starts[i]:,}", f"{self._ends[i]:,}",
                  STRANDS[self._strands[i]]] + [str(v[i]) for v in self._cols.values()] for i in rows]
         head = ["row", "chrom", "start", "end", "strand"] + list(self._cols)
         nch = len(np.unique(self._codes)) if len(self) else 0
@@ -1078,13 +1078,13 @@ def _columns(cols, n: int) -> Props:
     return props
 
 
-def _check_coordinates(genome, codes, starts, ends):
+def _check_coordinates(assembly, codes, starts, ends):
     """``start >= 0`` and ``start <= end`` on every row, or ``ValueError`` naming the count and the first row."""
     if not len(starts) or (int(starts.min()) >= 0 and not (ends < starts).any()):
         return
     bad = np.flatnonzero((ends < starts) | (starts < 0))
     i = int(bad[0])
-    code, names = int(codes[i]), genome.names
+    code, names = int(codes[i]), assembly.names
     chrom = names[code] if 0 <= code < len(names) else f"<code {code}>"
     raise ValueError(f"{len(bad)} row{'s' if len(bad) != 1 else ''} with end < start or start < 0; the first "
                      f"is row {i}: {chrom}:{int(starts[i])}-{int(ends[i])}")
@@ -1228,24 +1228,24 @@ def _strand_codes(symbols, *, as_text: bool = False, numeric: bool = False) -> n
     return out
 
 
-def _encode(genome: Genome, names, *, stacklevel: int = 3) -> np.ndarray:
-    """int32 codes of chromosome names on ``genome``; unseen names are added.
+def _encode(assembly: Assembly, names, *, stacklevel: int = 3) -> np.ndarray:
+    """int32 codes of chromosome names on ``assembly``; unseen names are added.
 
-    When the Genome already codes names, the incoming ones pass the naming check first: another
-    naming style raises before any name is added, and rows on names without a size in a Genome that
+    When the Assembly already codes names, the incoming ones pass the naming check first: another
+    naming style raises before any name is added, and rows on names without a size in an Assembly that
     holds sizes give one ``UserWarning`` with their count."""
     inv, uniq = _factorize(names)
     if not uniq:
         return np.zeros(0, np.int32)
-    if genome.names:
-        _check_names(uniq, genome)
-        if genome._sizes:
-            lacking = [k for k, u in enumerate(uniq) if u not in genome._sizes]
+    if assembly.names:
+        _check_names(uniq, assembly)
+        if assembly._sizes:
+            lacking = [k for k, u in enumerate(uniq) if u not in assembly._sizes]
             if lacking:
                 rows = int(np.isin(inv, lacking).sum())
                 warnings.warn(f"{rows} row{'s' if rows != 1 else ''} on chromosomes without a size in the "
-                              f"Genome ({_some([uniq[k] for k in lacking])})", UserWarning, stacklevel=stacklevel)
-    lut = np.fromiter((genome._add(u) for u in uniq), np.int32, len(uniq))
+                              f"Assembly ({_some([uniq[k] for k in lacking])})", UserWarning, stacklevel=stacklevel)
+    lut = np.fromiter((assembly._add(u) for u in uniq), np.int32, len(uniq))
     return lut[inv]
 
 

@@ -28,14 +28,14 @@ from genomeblocks import Genes, Loci
 PEAKS = DATA / "peaks_A_1000000.bed"
 
 
-def read_peaks(path, genome) -> Loci:
-    """The peaks as a Loci on ``genome``, each interval once (first row kept)."""
+def read_peaks(path, assembly) -> Loci:
+    """The peaks as a Loci on ``assembly``, each interval once (first row kept)."""
     f = pd.read_csv(path, sep="\t", header=None, usecols=[0, 1, 2], names=["c", "s", "e"])
-    codes = genome.encode(f.c.to_numpy(object))
+    codes = assembly.encode(f.c.to_numpy(object))
     s, e = f.s.to_numpy(np.int64), f.e.to_numpy(np.int64)
     _, first = np.unique(np.stack([codes.astype(np.int64), s, e], 1), axis=0, return_index=True)
     keep = np.sort(first)
-    return Loci(codes[keep], s[keep], e[keep], genome=genome)
+    return Loci(codes[keep], s[keep], e[keep], assembly=assembly)
 
 
 def build_annot(G):
@@ -61,7 +61,7 @@ if __name__ == "__main__":
     t = timeit(lambda: build_annot(G), repeat=3)
     rec.add(step="annot (first build)", seconds=t["median"], runs=t["runs"])
 
-    peaks = read_peaks(PEAKS, G.spans.genome)
+    peaks = read_peaks(PEAKS, G.spans.assembly)
     n = len(peaks)
     G.annot
     t = timeit(lambda: G.labels(peaks, r=1000), repeat=3)

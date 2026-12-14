@@ -11,7 +11,7 @@ nav_order: 7
 Two positions per row as one table. A `Pairs` maps two sets of loci onto
 each other, and chromatin loops are one case. Read loop files into `Pairs`,
 filter them, intersect their anchors with `Loci` (bedtools `pairtobed`), and
-hand them to a `Cell` to join the rows of two loci blocks.
+hand them to a `Genome` to join the rows of two loci blocks.
 {: .fs-5 .fw-300 }
 
 ## Table of contents
@@ -39,7 +39,7 @@ An anchor that several loops share is stored once. Loop *i* joins anchor
 <figure class="gb-fig"><div class="gb-fig-body">
 {% include diagrams/bedpe-reader.svg %}
 </div><figcaption>
-<strong>One BEDPE reader, anchors held once.</strong> <code>Pairs.make</code> reads the file with polars, keeps each distinct anchor interval once in <code>P.anchors</code> and records, per loop, the rows of its two anchors in <code>P.a</code> and <code>P.b</code>; the name and score columns go to <code>P.cols</code>. <code>is_cis</code>, <code>distance</code> and the anchor overlaps are computed once per anchor and indexed by those rows. A <code>Cell</code> join (<code>a @ cell.loops @ b</code>), <code>P.anchors_overlap</code> and <code>P.overlaps</code> take the <code>Pairs</code>. A frame becomes one through <code>Pairs.from_frame</code>.
+<strong>One BEDPE reader, anchors held once.</strong> <code>Pairs.make</code> reads the file with polars, keeps each distinct anchor interval once in <code>P.anchors</code> and records, per loop, the rows of its two anchors in <code>P.a</code> and <code>P.b</code>; the name and score columns go to <code>P.cols</code>. <code>is_cis</code>, <code>distance</code> and the anchor overlaps are computed once per anchor and indexed by those rows. A <code>Genome</code> join (<code>a @ genome.loops @ b</code>), <code>P.anchors_overlap</code> and <code>P.overlaps</code> take the <code>Pairs</code>. A frame becomes one through <code>Pairs.from_frame</code>.
 </figcaption></figure>
 
 ```python
@@ -92,7 +92,7 @@ P
 |---|---|---|
 | `min_score` | `None` | drop loops with `score` below this (needs a score column) |
 | `max_distance` | `None` | drop cis loops whose anchor midpoints are farther apart, and every trans loop, whose distance is `inf` |
-| `genome` | `None` | a `Genome` to share with other tables |
+| `assembly` | `None` | an `Assembly` to share with other tables |
 | `on_duplicate` | `"raise"` | a loop that repeats an earlier row, in either order of its two anchors, raises `ValueError`; `"first"` keeps the first row of each loop |
 
 The six anchor columns are required (fewer raises); `name`, `score`,
@@ -133,7 +133,7 @@ gb.Loci.make("loops.bedpe")
 
 `Pairs.load` reads the Parquet file `P.save` writes. There is one constructor
 per input kind: `Pairs.make` for a BEDPE path, `Pairs.from_frame` for a frame,
-`Pairs.load` for Parquet. A [`Cell`]({{ '/guide/cell/' | relative_url }})
+`Pairs.load` for Parquet. A [`Genome`]({{ '/guide/genome/' | relative_url }})
 takes the `Pairs`, not a path. Read the file first.
 
 ---
@@ -290,11 +290,11 @@ BEDPE row per loop, with each anchor taken from `P.anchors` by row.
 
 ---
 
-## Hand-off to Cell
+## Hand-off to Genome
 {: .sec-purple }
 
-A `Pairs` is a pairs block of a [`Cell`]({{ '/guide/cell/' | relative_url }}).
-It is named between the two blocks it joins. `cell.cre @ cell.loops @ cell.promoters`
+A `Pairs` is a pairs block of a [`Genome`]({{ '/guide/genome/' | relative_url }}).
+It is named between the two blocks it joins. `genome.cre @ genome.loops @ genome.promoters`
 joins a row of `cre` to a row of `promoters` when a loop has one end
 overlapping each row. Nothing is declared for it. Each pair of rows carries
 the numeric loop columns, summed over the loops that join the two rows,
@@ -303,11 +303,11 @@ rows. Filter the loops before you add the block.
 
 ```python
 genes = gb.Genes.make("genes.gtf")
-cell = gb.Cell("demo")
-cell.add("cre", "peaks.bed", keep=["name"])
-cell.add("genes", genes)                                  # gene records, and their promoters
-cell.add("loops", gb.Pairs.make("loops.bedpe").filter(min_score=2))
-(cell.cre @ cell.loops @ cell.genes).collect("promoters", "genes", cre="name")
+genome = gb.Genome("demo")
+genome.add("cre", "peaks.bed", keep=["name"])
+genome.add("genes", genes)                                  # gene records, and their promoters
+genome.add("loops", gb.Pairs.make("loops.bedpe").filter(min_score=2))
+(genome.cre @ genome.loops @ genome.genes).collect("promoters", "genes", cre="name")
 # ->    cre cre.name  loops.score  loops.n  loops.d  promoters  genes genes.gene_name
 # -> 0    1       p2          3.0        1   8999.0          1      1          GENE_B
 # -> 1    2       p3          5.0        1   4000.0          0      0          GENE_A
@@ -319,8 +319,8 @@ goes through `promoters`. `p3` reaches `GENE_A` through loop `l1`, whose
 other end overlaps the `GENE_A` window. The trans loop `l3` (score 1) was
 filtered out, so `p6` reaches no gene.
 
-A block meets itself through a pairs block. `cell.cre @ cell.loops @ cell.cre`
-joins the CREs at the two ends of each loop. `cell.relate(a, b, by="loops", r=)`
+A block meets itself through a pairs block. `genome.cre @ genome.loops @ genome.cre`
+joins the CREs at the two ends of each loop. `genome.relate(a, b, by="loops", r=)`
 declares a window of `r` bases on each side of the midpoints of the loop ends,
 for anchors that are bins or single bases.
 
@@ -366,5 +366,5 @@ a column; `P.cols["name"] = arr` writes one).
 
 - [BEDPE API]({{ '/api/bedpe/' | relative_url }}) — every method and argument of `Pairs`.
 - [Design: BEDPE]({{ '/design/bedpe/' | relative_url }}) — anchors held once, loops by row.
-- [Cell]({{ '/guide/cell/' | relative_url }}) — loops as a pairs block that joins the rows of two loci blocks.
+- [Genome]({{ '/guide/genome/' | relative_url }}) — loops as a pairs block that joins the rows of two loci blocks.
 - [Loci]({{ '/guide/loci/' | relative_url }}) — the anchor table.

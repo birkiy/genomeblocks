@@ -32,7 +32,7 @@ DuckDB, seaborn, plotly and altair take it as it is.
 polars frame, a pyarrow Table, a bioframe or PyRanges object, a dict of
 columns or a file path all have a reader, and column names may be `chrom` /
 `chr` / `Chromosome` / `seqnames`. Internally there is one representation:
-numpy columns on one `Genome`, 0-based half-open, strict names, one row per
+numpy columns on one `Assembly`, 0-based half-open, strict names, one row per
 interval. A function that takes a set of intervals takes a `Loci` and raises
 `TypeError` naming the readers for anything else; a function that takes one
 region takes a region string or a `Locus`. Outputs are explicit too:
@@ -81,10 +81,10 @@ L.to_polars().shape  # -> (3, 6)   the same rows, chrom and strand as categorica
 | any object with `__arrow_c_stream__` or `__dataframe__` (DuckDB relations, modin, cuDF, ...) | `Loci.from_frame(obj)`, through narwhals |
 | an AnnData | `Loci.from_anndata(adata, axis="var")`: chrom / start / end columns, else parsed from the names |
 | `Locus` objects, `(chrom, start, end[, strand])` tuples, region strings, uids | `Loci.from_records(items)`, `Loci.from_uids(uids)` |
-| numpy arrays of codes, starts and ends | `Loci(codes, starts, ends, strands, genome=g)` |
-| a `.chrom.sizes` file, a FASTA, a bigWig | `Genome.from_sizes(path)`, `Genome.from_fasta(path)`, `Genome.from_bigwig(path)` (or the paths of a signal handle, `cell.data("h3k27ac")`), then `Loci.tile_genome(...)` |
+| numpy arrays of codes, starts and ends | `Loci(codes, starts, ends, strands, assembly=assembly)` |
+| a `.chrom.sizes` file, a FASTA, a bigWig | `Assembly.from_sizes(path)`, `Assembly.from_fasta(path)`, `Assembly.from_bigwig(path)` (or the paths of a signal handle, `genome.data("h3k27ac")`), then `Loci.tile_genome(...)` |
 
-Every reader takes `genome=` (to code chromosomes on a shared `Genome`) and,
+Every reader takes `assembly=` (to code chromosomes on a shared `Assembly`) and,
 except `tile` / `tile_genome`, `on_duplicate=` (`"raise"`, the default, or
 `"first"` to keep the first row of a repeated interval). `keep=True` (the
 default of the frame readers) keeps every other column; a list keeps those and a string keeps one;
@@ -159,12 +159,12 @@ converts.
 Wherever two sets of chromosome names meet (two tables, a table and a FASTA, a
 bigWig or a `chrom_sizes`), a naming-style mismatch (`chr1` against
 `1`, `chrM` against `MT`) raises `ValueError` naming both styles and the fix.
-Rename a table once with `rename_chroms`; `Genome.match_names` gives the
+Rename a table once with `rename_chroms`; `Assembly.match_names` gives the
 mapping:
 
 ```python
 ens = gb.Loci.from_frame(pd.DataFrame({"chrom": ["1", "2"], "start": [1000, 0], "end": [1050, 1000]}))
-mapping = L.genome.match_names(ens.genome.names)[1]
+mapping = L.assembly.match_names(ens.assembly.names)[1]
 mapping, (L & ens.rename_chroms(mapping)).uid.tolist()
 # -> ({'1': 'chr1', '2': 'chr2'}, ['chr1:900-1100(.)', 'chr2:500-600(.)'])
 ```
@@ -181,11 +181,11 @@ mapping, (L & ens.rename_chroms(mapping)).uid.tolist()
 | BEDPE (`.gz`) | `Pairs.make(path)` | six anchor columns, then name, score, strand1, strand2 |
 | GTF / GFF3 (`.gz`), GENCODE / Ensembl / RefSeq | `Genes.make(path)` | 1-based starts become 0-based |
 | UCSC genePred (refGene, refFlat, knownGene) | `Genes.make_ucsc(path)` | already 0-based |
-| FASTA (`.fai` built when missing; `.gz` / `.bgz` read into memory) | `Loci.sequences`, `Loci.gc`, `gb.read_fasta`, `Genome.from_fasta` | a path or a `{chrom: str}` dict |
-| bigWig | a `Cell` handle (`cell.measure`), `Genes.promoter_signal`, `Genes.select_isoforms` | a path for a `Cell`; paths, a `{name: path}` dict or open pybigtools handles for `Genes` |
-| `.cool`, `.mcool` | a `Cell` handle (`cell.measure` on a relation or a pairs block) | a path. `"file.mcool::resolutions/5000"` names one matrix of the file |
-| `.pairs`, `.allValidPairs`, gzip too | a `Cell` handle (`cell.measure` on a relation or a pairs block) | a path. HiC-Pro, Juicer medium and 4DN layouts are read as they are |
-| `.chrom.sizes` | `Genome.from_sizes`, `Loci.tile_genome` | also a dict, a Series or a `Genome` |
+| FASTA (`.fai` built when missing; `.gz` / `.bgz` read into memory) | `Loci.sequences`, `Loci.gc`, `gb.read_fasta`, `Assembly.from_fasta` | a path or a `{chrom: str}` dict |
+| bigWig | a `Genome` handle (`genome.measure`), `Genes.promoter_signal`, `Genes.select_isoforms` | a path for a `Genome`; paths, a `{name: path}` dict or open pybigtools handles for `Genes` |
+| `.cool`, `.mcool` | a `Genome` handle (`genome.measure` on a relation or a pairs block) | a path. `"file.mcool::resolutions/5000"` names one matrix of the file |
+| `.pairs`, `.allValidPairs`, gzip too | a `Genome` handle (`genome.measure` on a relation or a pairs block) | a path. HiC-Pro, Juicer medium and 4DN layouts are read as they are |
+| `.chrom.sizes` | `Assembly.from_sizes`, `Loci.tile_genome` | also a dict, a Series or an `Assembly` |
 | UCSC chain | `Loci.liftover` | needs pyliftover |
 
 ```python
@@ -206,12 +206,12 @@ gb.Loci.load("peaks.parquet")                                           # what L
 | `Loci` | chrom, start, end, strand + extra columns | `to_pandas(uid=False)`, `to_polars`, `to_arrow`, `to_numpy`, `to_records`, `to_bed(path, name=, score=)`, `to_fasta(path, fasta)`, `save(path)` (parquet) |
 | `Genes` | one of its record tables (`"genes"` by default; `"transcripts"`, `"links"`); the interval tables `spans`, `tss`, `features` are `Loci` | `to_pandas(table)`, `to_polars(table)`, `to_arrow(table)`, `to_gtf(path)`, `to_bed12(path)`, `save(dir)` |
 | `Pairs` | the BEDPE table | `to_pandas`, `to_polars`, `to_arrow`, `to_numpy`, `to_bedpe(path)`, `save(path)`; `P.anchors` is a `Loci` |
-| `Chain` | the rows a question over a `Cell` selects, with `row` first and the columns `count` and `sum` add | `to_pandas(at=None)`, `to_polars`, `to_arrow`, `np.asarray(chain)`, and `collect()` for the routes |
+| `Chain` | the rows a question over a `Genome` selects, with `row` first and the columns `count` and `sum` add | `to_pandas(at=None)`, `to_polars`, `to_arrow`, `np.asarray(chain)`, and `collect()` for the routes |
 
 Every container also has `shape`, `columns`, `head()`, `tail()`,
 `describe()`, a short `repr` and an HTML table in notebooks. A chain has the
 same except `describe()`, and its `repr` shows the route before the rows. A
-`Cell` itself is not a table. Its answers are chains.
+`Genome` itself is not a table. Its answers are chains.
 
 ```python
 L.to_pandas().dtypes.to_dict()
@@ -267,7 +267,7 @@ cis loops of a `Pairs`.
 
 | Library / object | In | Out |
 |---|---|---|
-| **pandas** DataFrame | `Loci.from_frame(df)`, `Genes.from_frame(gtf_df)`, `Pairs.from_frame(bedpe_df)`, a table block of a `Cell` | `to_pandas()` on every container; `Loci.to_pandas(uid=True)` adds the uid; `chain.to_pandas()`, `chain.collect()` |
+| **pandas** DataFrame | `Loci.from_frame(df)`, `Genes.from_frame(gtf_df)`, `Pairs.from_frame(bedpe_df)`, a table block of a `Genome` | `to_pandas()` on every container; `Loci.to_pandas(uid=True)` adds the uid; `chain.to_pandas()`, `chain.collect()` |
 | **polars** DataFrame / LazyFrame | the same readers (a LazyFrame is collected once) | `to_polars()` (through Arrow; numeric columns are not copied) |
 | **pyarrow** Table | the same readers, `Loci.from_arrow` | `to_arrow()`, `save()` (parquet) |
 | **bioframe** | `Loci.from_bioframe(df)` | `L.to_pandas()`: bioframe's column names (`chrom`, `start`, `end`), read by every `bioframe` function |
@@ -348,7 +348,7 @@ cre.sequences(gb.read_fasta("genome.fa")) == cre.sequences("genome.fa")    # a {
 A bigWig is a path, a `{name: path}` dict or an open pybigtools handle; a
 FASTA is a path or a `{chrom: str}` dict. A source that genomeblocks opens from
 a path is closed before the call returns; one you pass in is left open. A
-bigWig handle of a `Cell` is a path, which `cell.measure` opens and closes.
+bigWig handle of a `Genome` is a path, which `genome.measure` opens and closes.
 
 ---
 
@@ -402,7 +402,7 @@ keeps:
 | `Pairs.to_bedpe` → `Pairs.make` | both anchors and strands | name, score | kept |
 
 Chromosome names round-trip as given (`chr1` stays `chr1`, `1` stays `1`); a
-`Genome` only maps names to codes.
+`Assembly` only maps names to codes.
 
 ### The pyranges 0.x row-order caveat
 
@@ -419,7 +419,7 @@ gb.Loci.from_frame(U.to_pandas()).equals(U)                          # -> True
 ```
 
 {: .tip }
-> Everything computed from a `Loci` (labels, nearest genes, a column a `Cell`
+> Everything computed from a `Loci` (labels, nearest genes, a column a `Genome`
 > measures) is aligned to its rows. Convert the `Loci` last, or carry the uid
 > (`to_pandas(uid=True)`) when you must reorder.
 
@@ -434,11 +434,11 @@ gb.Loci.from_frame(U.to_pandas()).equals(U)                          # -> True
 import anndata, numpy as np
 adata = anndata.read_h5ad("atac.h5ad")             # var names like chr1:100-200
 peaks = gb.Loci.from_anndata(adata)                # var order kept
-cell = gb.Cell("scATAC")
-cell.add("peaks", peaks)
-cell.add("h3k27ac", "k27ac.bw")
-cell.measure("peaks", "h3k27ac")                   # the mean signal over each peak
-adata.var["H3K27ac"] = cell["peaks"].to_pandas()["h3k27ac"].to_numpy()   # row i is var i
+genome = gb.Genome("scATAC")
+genome.add("peaks", peaks)
+genome.add("h3k27ac", "k27ac.bw")
+genome.measure("peaks", "h3k27ac")                   # the mean signal over each peak
+adata.var["H3K27ac"] = genome["peaks"].to_pandas()["h3k27ac"].to_numpy()   # row i is var i
 adata.var
 # ->                  H3K27ac
 #    chr1:900-1100   6.598316
@@ -464,6 +464,6 @@ tidy.select("name", "tss_distance").rows()
 ```
 
 Related pages: [Loci guide]({{ '/guide/loci/' | relative_url }}),
-[Cell guide]({{ '/guide/cell/' | relative_url }}),
+[Genome guide]({{ '/guide/genome/' | relative_url }}),
 [API → interop]({{ '/api/interop/' | relative_url }}),
 [Concepts → Tables]({{ '/design/tables/' | relative_url }}).

@@ -26,7 +26,7 @@ isoform selection from your own ATAC data.
 {: .sec-navy }
 
 A `Genes` object holds three record tables and three interval tables on one
-`Genome`. The record tables say what the annotation contains; the interval
+`Assembly`. The record tables say what the annotation contains; the interval
 tables hold each interval once; records point to intervals, and to each other,
 by row number.
 
@@ -95,7 +95,7 @@ genes.tss[genes.genes.tss[1]]
 <figure class="gb-fig"><div class="gb-fig-body">
 {% include diagrams/genes-tss-rule.svg %}
 </div><figcaption>
-<strong>The TSS is the 1-bp interval <code>[t, t+1)</code>, with <code>t = start</code> on '+' and <code>t = end − 1</code> on '−'.</strong> A GTF row <code>1001 5000 +</code> is stored as <code>[1000, 5000)</code>: the 1-based start loses one, the end stays. Its TSS is <code>[1000, 1001)</code> at the left edge. A '−' gene <code>10001 11000</code> is stored as <code>[10000, 11000)</code> and its TSS is <code>[10999, 11000)</code>, the last base, at the right edge. No promoter window is stored: <code>genes.promoters(r)</code> builds <code>[t − r, t + r + 1)</code> around that base on each call, <code>[0, 2001)</code> and <code>[9999, 12000)</code> for <code>r = 1000</code>, clipped at 0 and at a chromosome size the <code>Genome</code> holds. The 1-bp boxes are drawn wider than scale.
+<strong>The TSS is the 1-bp interval <code>[t, t+1)</code>, with <code>t = start</code> on '+' and <code>t = end − 1</code> on '−'.</strong> A GTF row <code>1001 5000 +</code> is stored as <code>[1000, 5000)</code>: the 1-based start loses one, the end stays. Its TSS is <code>[1000, 1001)</code> at the left edge. A '−' gene <code>10001 11000</code> is stored as <code>[10000, 11000)</code> and its TSS is <code>[10999, 11000)</code>, the last base, at the right edge. No promoter window is stored: <code>genes.promoters(r)</code> builds <code>[t − r, t + r + 1)</code> around that base on each call, <code>[0, 2001)</code> and <code>[9999, 12000)</code> for <code>r = 1000</code>, clipped at 0 and at a chromosome size the <code>Assembly</code> holds. The 1-bp boxes are drawn wider than scale.
 </figcaption></figure>
 
 As a table, the object is its genes frame, `to_pandas("genes")`: `len`,
@@ -141,7 +141,7 @@ genes = gb.Genes.make("genes.gtf")
 |---|---|---|
 | `gene_name_key`, `gene_type_key` | `'gene_name'`, `'gene_type'` | the attributes that hold the symbol and the biotype in a GTF (Ensembl GTFs use `gene_biotype`) |
 | `chr_map` | `None` | rename chromosomes while parsing: `{'1': 'chr1', 'MT': 'chrM'}` |
-| `genome` | `None` | a `Genome` to share with other tables |
+| `assembly` | `None` | an `Assembly` to share with other tables |
 | `cre`, `bw`, `r`, `kw` | `None`, `None`, `1000`, `None` | run `select_isoforms` right after parsing ([below](#picking-the-isoform-your-cells-use-select_isoforms)) |
 
 The file is read with polars. The format is decided by the extension
@@ -215,7 +215,7 @@ ref.to_pandas("transcripts")[["chrom", "start", "end", "strand", "transcript_id"
 - A transcript id repeated within one gene (MHC paralogs) gets a `__2`,
   `__3` suffix, so nothing is dropped silently.
 - Only lines that start with `#` are skipped.
-- `chr_map`, `genome`, `cre` / `bw` / `r` / `kw` work as in `make`.
+- `chr_map`, `assembly`, `cre` / `bw` / `r` / `kw` work as in `make`.
 
 A GTF handed to `make_ucsc` raises a `ValueError` that names `Genes.make`.
 
@@ -361,9 +361,9 @@ n_peaks[genes.genes.tss]                                 # one count per gene
 # -> array([2, 2, 0])
 ```
 
-### Genes in a `Cell`
+### Genes in a `Genome`
 
-A [`Cell`]({{ '/guide/cell/' | relative_url }}) takes a `Genes` as it is and
+A [`Genome`]({{ '/guide/genome/' | relative_url }}) takes a `Genes` as it is and
 makes two blocks of it. `genes` is a table of the gene records, with
 `gene_name` as the key, and `promoters` is a loci block with one window per
 gene. A gene record stands at
@@ -371,10 +371,10 @@ its promoter, so a question joins a gene to the peaks around its start with
 nothing declared. The same count per gene comes back by name.
 
 ```python
-cell = gb.Cell("demo")
-cell.add("cre", "peaks.bed")
-cell.add("genes", genes)
-(cell.genes @ cell.cre).count().to_pandas()[["gene_name", "count"]]
+genome = gb.Genome("demo")
+genome.add("cre", "peaks.bed")
+genome.add("genes", genes)
+(genome.genes @ genome.cre).count().to_pandas()[["gene_name", "count"]]
 # ->   gene_name  count
 #    0    GENE_A      2
 #    1    GENE_B      2
@@ -391,9 +391,9 @@ of the transcript with the longest body. `GENE_A` has two isoforms. After
 ```python
 picked = genes.select_isoforms(gb.Loci.from_records([("chr1", 2500, 2600)]), verbose=False)
 picked.genes["canonical"]                 # -> array([1, 2, 3])   transcript rows
-cell = gb.Cell("demo")
-cell.add("genes", picked)
-cell.promoters.to_pandas()
+genome = gb.Genome("demo")
+genome.add("genes", picked)
+genome.promoters.to_pandas()
 # ->    row chrom  start    end strand
 #    0    0  chr1   9999  12000      -
 #    1    1  chr2  19000  21001      +
@@ -401,7 +401,7 @@ cell.promoters.to_pandas()
 ```
 
 A gene record without a transcript uses its own start, and two genes that
-start at the same base share one window. The [Cell guide]({{ '/guide/cell/' | relative_url }}#genes-and-promoters)
+start at the same base share one window. The [Genome guide]({{ '/guide/genome/' | relative_url }}#genes-and-promoters)
 has the rest.
 
 ### Signal at promoters: `promoter_signal`
@@ -668,7 +668,7 @@ gb.Genes.load("genes_dir").genes.canonical
 returns the text; `canonical=False` always draws the longest isoform.
 `to_gtf` writes each shared interval once per record that points to it, so
 the file reads back with `make` to the same tables. Saved tables load onto any
-`Genome` (`load(path, genome=g)`) with the columns of `select_isoforms` and
+`Assembly` (`load(path, assembly=assembly)`) with the columns of `select_isoforms` and
 the source filename restored.
 
 ---
@@ -693,7 +693,7 @@ cre.save("cre_annotated.parquet")                     # columns included
 ```
 
 Three columns, one per row of the catalogue. Filter or group the rows by
-region class or by gene, here or as columns of a `Cell` block.
+region class or by gene, here or as columns of a `Genome` block.
 
 ---
 
@@ -703,4 +703,4 @@ region class or by gene, here or as columns of a `Cell` block.
 - [Genes API]({{ '/api/genes/' | relative_url }}) — every method and argument.
 - [Design: Genes]({{ '/design/genes/' | relative_url }}) — the six-table model and the parsers.
 - [Loci]({{ '/guide/loci/' | relative_url }}) — the tables underneath.
-- [Cell]({{ '/guide/cell/' | relative_url }}) — gene records and promoter windows as blocks, related by row.
+- [Genome]({{ '/guide/genome/' | relative_url }}) — gene records and promoter windows as blocks, related by row.

@@ -16,7 +16,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from genomeblocks import Genome, Loci, Locus
+from genomeblocks import Assembly, Loci, Locus
 from genomeblocks._props import Props
 from genomeblocks.loci import STRANDS, LocusView
 
@@ -25,9 +25,9 @@ from genomeblocks.loci import STRANDS, LocusView
 
 def _table(**kw):
     """chr1:10-20(+), chr1:30-40(-), chr2:5-15(.) with three extra columns (genome order)."""
-    g = Genome(["chr1", "chr2"])
+    a = Assembly(["chr1", "chr2"])
     return Loci(np.array([0, 0, 1]), np.array([10, 30, 5]), np.array([20, 40, 15]),
-                np.array([1, 2, 0]), genome=g,
+                np.array([1, 2, 0]), assembly=a,
                 cols={"score": np.array([1.5, 2.5, 3.5]),
                       "name": np.array(["a", "b", "c"], dtype=object),
                       "n": np.array([7, 8, 9])}, **kw)
@@ -35,9 +35,9 @@ def _table(**kw):
 
 def _unsorted():
     """chr2:5-15(.), chr1:30-40(-), chr1:10-20(+): not in genome order."""
-    g = Genome(["chr1", "chr2"])
+    a = Assembly(["chr1", "chr2"])
     return Loci(np.array([1, 0, 0]), np.array([5, 30, 10]), np.array([15, 40, 20]),
-                np.array([0, 2, 1]), genome=g, cols={"score": np.array([3.5, 2.5, 1.5])})
+                np.array([0, 2, 1]), assembly=a, cols={"score": np.array([3.5, 2.5, 1.5])})
 
 
 def _flag_shown(L) -> bool:
@@ -127,11 +127,11 @@ def test_protocols_leave_the_table_unchanged():
 # ── Loci: class invariants and state ─────────────────────────────────────────
 
 def test_core_dtypes_are_fixed():
-    L = Loci([0, 0], [1, 5], [3, 9], [1, 2], genome=Genome(["chr1"]))
+    L = Loci([0, 0], [1, 5], [3, 9], [1, 2], assembly=Assembly(["chr1"]))
     assert L.codes.dtype == np.int32
     assert L.starts.dtype == np.int64 and L.ends.dtype == np.int64
     assert L.strands.dtype == np.int8
-    assert Loci([0], [1], [3], genome=Genome(["chr1"])).strands.tolist() == [0]   # None means '.'
+    assert Loci([0], [1], [3], assembly=Assembly(["chr1"])).strands.tolist() == [0]  # None means '.'
 
 
 def test_core_arrays_are_read_only():
@@ -146,10 +146,10 @@ def test_core_arrays_are_read_only():
     assert L.ends.tolist() == [20, 40, 15]
 
 
-@pytest.mark.parametrize("name", ["codes", "starts", "ends", "strands", "genome"])
+@pytest.mark.parametrize("name", ["codes", "starts", "ends", "strands", "assembly"])
 def test_core_attributes_have_no_setter(name):
     L = _table()
-    value = Genome(["chr1", "chr2"]) if name == "genome" else np.zeros(3, dtype=getattr(L, name).dtype)
+    value = Assembly(["chr1", "chr2"]) if name == "assembly" else np.zeros(3, dtype=getattr(L, name).dtype)
     with pytest.raises(AttributeError):
         setattr(L, name, value)
     assert L.to_records() == RECORDS
@@ -172,7 +172,7 @@ def test_init_copies_writable_inputs_once():
     starts = np.array([10, 30], dtype=np.int64)
     ends = np.array([20, 40], dtype=np.int64)
     score = np.array([1.0, 2.0])
-    L = Loci(np.zeros(2, np.int32), starts, ends, genome=Genome(["chr1"]), cols={"score": score})
+    L = Loci(np.zeros(2, np.int32), starts, ends, assembly=Assembly(["chr1"]), cols={"score": score})
     assert not np.shares_memory(L.starts, starts) and not np.shares_memory(L["score"], score)
     starts[0] = 99
     score[0] = 99.0                                      # the caller's arrays stay writable
@@ -181,74 +181,74 @@ def test_init_copies_writable_inputs_once():
 
 def test_init_shares_read_only_inputs_of_the_target_dtype():
     L = _table()
-    M = Loci(L.codes, L.starts, L.ends, L.strands, genome=L.genome, cols={"score": L.cols["score"]})
+    M = Loci(L.codes, L.starts, L.ends, L.strands, assembly=L.assembly, cols={"score": L.cols["score"]})
     for name in ("codes", "starts", "ends", "strands"):
         assert np.shares_memory(getattr(M, name), getattr(L, name))
     assert np.shares_memory(M["score"], L["score"])
-    assert M.genome is L.genome
+    assert M.assembly is L.assembly
 
 
-def test_init_genome_is_shared_or_new():
-    g = Genome(["chr1"])
-    assert Loci([0], [1], [2], genome=g).genome is g
+def test_init_assembly_is_shared_or_new():
+    assembly = Assembly(["chr1"])
+    assert Loci([0], [1], [2], assembly=assembly).assembly is assembly
     a, b = Loci(), Loci()
-    assert isinstance(a.genome, Genome) and len(a.genome) == 0
-    assert a.genome is not b.genome
+    assert isinstance(a.assembly, Assembly) and len(a.assembly) == 0
+    assert a.assembly is not b.assembly
     assert len(a) == 0
 
 
 def test_init_length_checks():
-    g = Genome(["chr1"])
+    a = Assembly(["chr1"])
     with pytest.raises(ValueError):
-        Loci([0, 0], [1, 5], [3], genome=g)
+        Loci([0, 0], [1, 5], [3], assembly=a)
     with pytest.raises(ValueError):
-        Loci([0, 0], [1, 5], [3, 9], [0], genome=g)
+        Loci([0, 0], [1, 5], [3, 9], [0], assembly=a)
     with pytest.raises(ValueError):
-        Loci([0, 0], [1, 5], [3, 9], genome=g, cols={"x": np.arange(3)})
+        Loci([0, 0], [1, 5], [3, 9], assembly=a, cols={"x": np.arange(3)})
 
 
 @pytest.mark.parametrize("key", ["chrom", "start", "end", "strand"])
 def test_init_rejects_core_named_cols_keys(key):
     with pytest.raises(ValueError, match=key):
-        Loci([0], [1], [3], genome=Genome(["chr1"]), cols={key: np.array([1])})
+        Loci([0], [1], [3], assembly=Assembly(["chr1"]), cols={key: np.array([1])})
 
 
 def test_init_rejects_unknown_on_duplicate():
     with pytest.raises(ValueError):
-        Loci([0], [1], [3], genome=Genome(["chr1"]), on_duplicate="last")
+        Loci([0], [1], [3], assembly=Assembly(["chr1"]), on_duplicate="last")
 
 
 def test_init_checks_coordinates_and_counts_offenders():
-    g = Genome(["chr1"])
+    a = Assembly(["chr1"])
     starts = [100, 200, 300, 400, 900, -5, 700]
     ends = [150, 250, 350, 450, 800, 10, 600]               # rows 4, 5, 6 are bad: 3 offenders
     with pytest.raises(ValueError) as e:
-        Loci([0] * 7, starts, ends, genome=g)
+        Loci([0] * 7, starts, ends, assembly=a)
     assert re.search(r"\b3\b", str(e.value))
     with pytest.raises(ValueError):
-        Loci([0], [-1], [5], genome=g)                       # start < 0 alone
+        Loci([0], [-1], [5], assembly=a)                     # start < 0 alone
     with pytest.raises(ValueError):
-        Loci([0], [6], [5], genome=g)                        # end < start alone
-    assert len(Loci([0], [5], [5], genome=g)) == 1           # zero-length rows are valid
+        Loci([0], [6], [5], assembly=a)                      # end < start alone
+    assert len(Loci([0], [5], [5], assembly=a)) == 1         # zero-length rows are valid
 
 
 def test_coordinate_error_wins_over_duplicate_error():
-    g = Genome(["chr1"])
+    a = Assembly(["chr1"])
     for on_duplicate in ("raise", "first"):
         with pytest.raises(ValueError) as e:
-            Loci([0, 0], [9, 9], [5, 5], genome=g, on_duplicate=on_duplicate)
+            Loci([0, 0], [9, 9], [5, 5], assembly=a, on_duplicate=on_duplicate)
         assert "on_duplicate" not in str(e.value)
 
 
 def test_init_duplicate_interval_raises_naming_count_uid_and_fix():
-    g = Genome(["chr1", "chr2"])
+    a = Assembly(["chr1", "chr2"])
     # rows 2 and 3 repeat row 0: two repeated rows, one repeated uid
     codes = [0, 1, 0, 0, 0]
     starts = [10, 10, 10, 10, 50]
     ends = [20, 20, 20, 20, 60]
     strands = [1, 1, 1, 1, 1]
     with pytest.raises(ValueError) as e:
-        Loci(codes, starts, ends, strands, genome=g)
+        Loci(codes, starts, ends, strands, assembly=a)
     msg = str(e.value)
     assert "chr1:10-20(+)" in msg
     assert 'on_duplicate="first"' in msg or "on_duplicate='first'" in msg
@@ -256,13 +256,13 @@ def test_init_duplicate_interval_raises_naming_count_uid_and_fix():
 
 
 def test_strand_is_part_of_the_interval():
-    L = Loci([0, 0, 0], [1, 1, 1], [5, 5, 5], [0, 1, 2], genome=Genome(["chr1"]))
+    L = Loci([0, 0, 0], [1, 1, 1], [5, 5, 5], [0, 1, 2], assembly=Assembly(["chr1"]))
     assert L.uid.tolist() == ["chr1:1-5(.)", "chr1:1-5(+)", "chr1:1-5(-)"]
 
 
 def test_init_on_duplicate_first_keeps_the_first_row_and_its_cols():
-    g = Genome(["chr1"])
-    L = Loci([0, 0, 0, 0], [10, 30, 10, 30], [20, 40, 20, 40], [1, 1, 1, 2], genome=g,
+    a = Assembly(["chr1"])
+    L = Loci([0, 0, 0, 0], [10, 30, 10, 30], [20, 40, 20, 40], [1, 1, 1, 2], assembly=a,
              cols={"score": np.array([1.0, 2.0, 3.0, 4.0])}, on_duplicate="first")
     assert L.to_records() == [("chr1", 10, 20, "+"), ("chr1", 30, 40, "+"), ("chr1", 30, 40, "-")]
     assert L.cols["score"].tolist() == [1.0, 2.0, 4.0]
@@ -272,7 +272,7 @@ def test_init_on_duplicate_first_keeps_the_first_row_and_its_cols():
 def test_init_is_sorted_argument_is_trusted():
     L = _unsorted()
     assert not L.is_sorted
-    M = Loci(L.codes, L.starts, L.ends, L.strands, genome=L.genome, is_sorted=True)
+    M = Loci(L.codes, L.starts, L.ends, L.strands, assembly=L.assembly, is_sorted=True)
     assert M.is_sorted                                   # wrong, but trusted without a check
 
 
@@ -499,26 +499,26 @@ def test_make_refuses_other_formats(tmp_path, suffix, fix):
         Loci.make(p)
 
 
-def test_make_adds_names_to_the_given_genome(tmp_path):
-    g = Genome(["chr1"])
-    L = Loci.make(_write(tmp_path / "x.bed", "chr1\t1\t5\nchr3\t1\t5\n"), genome=g)
-    assert L.genome is g and g.names == ["chr1", "chr3"]
+def test_make_adds_names_to_the_given_assembly(tmp_path):
+    a = Assembly(["chr1"])
+    L = Loci.make(_write(tmp_path / "x.bed", "chr1\t1\t5\nchr3\t1\t5\n"), assembly=a)
+    assert L.assembly is a and a.names == ["chr1", "chr3"]
 
 
 def test_make_naming_style_mismatch_raises_before_adding_names(tmp_path):
-    g = Genome(["chr1", "chr2"])
+    a = Assembly(["chr1", "chr2"])
     p = _write(tmp_path / "ensembl.bed", "1\t1\t5\n2\t1\t5\n")
     with pytest.raises(ValueError, match="rename_chroms"):
-        Loci.make(p, genome=g)
-    assert g.names == ["chr1", "chr2"]
+        Loci.make(p, assembly=a)
+    assert a.names == ["chr1", "chr2"]
 
 
 def test_make_rows_without_a_size_warn_once_with_the_count(tmp_path):
-    g = Genome.from_sizes({"chr1": 1000})
+    a = Assembly.from_sizes({"chr1": 1000})
     p = _write(tmp_path / "x.bed", "chr1\t1\t5\nchr5\t1\t5\nchr5\t10\t15\n")
     with warnings.catch_warnings(record=True) as rec:
         warnings.simplefilter("always")
-        L = Loci.make(p, genome=g)
+        L = Loci.make(p, assembly=a)
     user = [w for w in rec if issubclass(w.category, UserWarning)]
     assert len(user) == 1
     assert re.search(r"\b2\b", str(user[0].message)) and "chr5" in str(user[0].message)
@@ -632,13 +632,13 @@ def test_from_frame_duplicates():
     assert L.uid.tolist() == ["chr1:1-5(.)", "chr1:7-9(.)"] and L.cols["v"].tolist() == [10, 20]
 
 
-def test_from_frame_genome_and_naming_check():
-    g = Genome(["chr1"])
-    L = Loci.from_frame(pd.DataFrame({"chrom": ["chr2", "chr1"], "start": [1, 2], "end": [5, 6]}), genome=g)
-    assert L.genome is g and g.names == ["chr1", "chr2"]
+def test_from_frame_assembly_and_naming_check():
+    a = Assembly(["chr1"])
+    L = Loci.from_frame(pd.DataFrame({"chrom": ["chr2", "chr1"], "start": [1, 2], "end": [5, 6]}), assembly=a)
+    assert L.assembly is a and a.names == ["chr1", "chr2"]
     with pytest.raises(ValueError, match="rename_chroms"):
-        Loci.from_frame(pd.DataFrame({"chrom": ["1", "3"], "start": [1, 2], "end": [5, 6]}), genome=g)
-    assert g.names == ["chr1", "chr2"]
+        Loci.from_frame(pd.DataFrame({"chrom": ["1", "3"], "start": [1, 2], "end": [5, 6]}), assembly=a)
+    assert a.names == ["chr1", "chr2"]
 
 
 # ── Loci.from_polars / from_arrow / from_bioframe / from_pyranges / from_bedtool ──
@@ -651,8 +651,8 @@ def test_from_polars_and_from_arrow_are_from_frame():
     assert Loci.from_polars(pl.DataFrame(cols)).equals(ref, cols=True)
     assert Loci.from_arrow(pa.table(cols)).equals(ref, cols=True)
     assert list(Loci.from_polars(pl.DataFrame(cols), keep=False).cols) == []
-    g = Genome(["chr1"])
-    assert Loci.from_arrow(pa.table(cols), genome=g).genome is g
+    a = Assembly(["chr1"])
+    assert Loci.from_arrow(pa.table(cols), assembly=a).assembly is a
 
 
 def test_from_polars_forwards_on_duplicate():
@@ -693,9 +693,9 @@ def test_from_bedtool_file_backed_reads_like_make_in_file_order(tmp_path):
     ref = Loci.make(p, keep=True, sort=False)
     assert L.equals(ref, cols=True)
     assert L.columns == ["chrom", "start", "end", "strand", "name", "score"]   # keep defaults to True
-    g = Genome(["chr1"])
-    M = Loci.from_bedtool(pybedtools.BedTool(p), genome=g, keep=False)
-    assert M.genome is g and list(M.cols) == []
+    a = Assembly(["chr1"])
+    M = Loci.from_bedtool(pybedtools.BedTool(p), assembly=a, keep=False)
+    assert M.assembly is a and list(M.cols) == []
 
 
 def test_from_bedtool_forwards_on_duplicate_to_the_reader(tmp_path):
@@ -734,8 +734,8 @@ def test_from_anndata_reads_columns_and_the_obs_axis():
     assert L.to_records() == [("chr3", 1, 5, "."), ("chr1", 2, 6, ".")]
     assert L.cols["gene"].tolist() == ["g1", "g2"]
     assert "gene" not in Loci.from_anndata(a, axis="obs", keep=False).cols
-    g = Genome(["chr1"])
-    assert Loci.from_anndata(a, axis="obs", genome=g).genome is g and "chr3" in g
+    assembly = Assembly(["chr1"])
+    assert Loci.from_anndata(a, axis="obs", assembly=assembly).assembly is assembly and "chr3" in assembly
 
 
 def test_from_anndata_errors():
@@ -783,13 +783,13 @@ def test_from_records_duplicates():
     assert Loci.from_records(items, on_duplicate="first").uid.tolist() == ["chr1:1-5(+)", "chr1:7-9(.)"]
 
 
-def test_from_records_genome_and_naming_check():
-    g = Genome(["chr1"])
-    L = Loci.from_records([("chr4", 1, 5)], genome=g)
-    assert L.genome is g and g.names == ["chr1", "chr4"]
+def test_from_records_assembly_and_naming_check():
+    a = Assembly(["chr1"])
+    L = Loci.from_records([("chr4", 1, 5)], assembly=a)
+    assert L.assembly is a and a.names == ["chr1", "chr4"]
     with pytest.raises(ValueError, match="rename_chroms"):
-        Loci.from_records([("1", 1, 5)], genome=g)
-    assert g.names == ["chr1", "chr4"]
+        Loci.from_records([("1", 1, 5)], assembly=a)
+    assert a.names == ["chr1", "chr4"]
 
 
 def test_from_uids_inverts_uid_without_cols():
@@ -808,8 +808,8 @@ def test_from_uids_errors_and_duplicates():
     with pytest.raises(ValueError, match="on_duplicate"):
         Loci.from_uids(uids)
     assert Loci.from_uids(uids, on_duplicate="first").uid.tolist() == uids[:2]
-    g = Genome(["chr1"])
-    assert Loci.from_uids(["chr2:1-5(.)"], genome=g).genome is g and "chr2" in g
+    a = Assembly(["chr1"])
+    assert Loci.from_uids(["chr2:1-5(.)"], assembly=a).assembly is a and "chr2" in a
 
 
 # ── Loci.tile / Loci.tile_genome ─────────────────────────────────────────────
@@ -844,30 +844,30 @@ def test_tile_genome_chroms_subset_and_errors():
         Loci.tile_genome(sizes, 5, chroms=["chr1", "chr2", "chr1"])
 
 
-def test_tile_genome_reads_sizes_from_a_path_and_a_genome(tmp_path):
+def test_tile_genome_reads_sizes_from_a_path_and_an_assembly(tmp_path):
     p = _write(tmp_path / "g.chrom.sizes", "chr1\t7\nchr2\t3\n")
     expected = [("chr1", 0, 5, "."), ("chr1", 5, 7, "."), ("chr2", 0, 3, ".")]
     assert Loci.tile_genome(p, 5).to_records() == expected
-    assert Loci.tile_genome(Genome.from_sizes({"chr1": 7, "chr2": 3}), 5).to_records() == expected
+    assert Loci.tile_genome(Assembly.from_sizes({"chr1": 7, "chr2": 3}), 5).to_records() == expected
 
 
-def test_tile_genome_and_the_given_genome():
-    g = Genome(["chr5"])
-    T = Loci.tile_genome({"chr1": 4}, 5, genome=g)
-    assert T.genome is g and g.names == ["chr5", "chr1"]
+def test_tile_genome_and_the_given_assembly():
+    a = Assembly(["chr5"])
+    T = Loci.tile_genome({"chr1": 4}, 5, assembly=a)
+    assert T.assembly is a and a.names == ["chr5", "chr1"]
     with pytest.raises(ValueError, match="rename_chroms"):
-        Loci.tile_genome({"1": 4}, 5, genome=g)
+        Loci.tile_genome({"1": 4}, 5, assembly=a)
     with pytest.raises(ValueError, match="rename_chroms"):
-        Loci.tile("1", 5, 10, genome=g)
-    assert g.names == ["chr5", "chr1"]
+        Loci.tile("1", 5, 10, assembly=a)
+    assert a.names == ["chr5", "chr1"]
 
 
 # ── Loci.save / Loci.load ────────────────────────────────────────────────────
 
 def _rich():
-    g = Genome(["chr1", "chr2", "chrUnused"], sizes={"chr1": 1000})
+    a = Assembly(["chr1", "chr2", "chrUnused"], sizes={"chr1": 1000})
     return Loci(np.array([1, 0, 0]), np.array([5, 30, 10]), np.array([15, 40, 20]), np.array([0, 2, 1]),
-                genome=g, cols={"f": np.array([1.5, np.nan, 3.0]),
+                assembly=a, cols={"f": np.array([1.5, np.nan, 3.0]),
                                 "o": np.array(["a", "b", "c"], dtype=object),
                                 "i": np.array([1, 2, 3], dtype=np.int64)})
 
@@ -883,7 +883,7 @@ def test_save_load_round_trip_in_file_order(tmp_path):
     assert M.equals(L, cols=True)
     assert M.cols["i"].dtype == np.int64 and M.cols["f"].dtype == np.float64
     assert M.filename == p
-    assert M.genome is not L.genome
+    assert M.assembly is not L.assembly
 
 
 def test_save_stores_only_the_used_names_and_no_flag(tmp_path):
@@ -894,21 +894,21 @@ def test_save_stores_only_the_used_names_and_no_flag(tmp_path):
     L.save(str(p))
     M = Loci.load(p)                                     # a path object is a path too
     assert not _flag_shown(M)
-    assert sorted(M.genome.names) == ["chr1", "chr2"]
-    assert M.genome.size("chr1") is None
+    assert sorted(M.assembly.names) == ["chr1", "chr2"]
+    assert M.assembly.size("chr1") is None
     assert M.filename is not None
 
 
-def test_load_with_a_genome_and_the_naming_check(tmp_path):
+def test_load_with_an_assembly_and_the_naming_check(tmp_path):
     pytest.importorskip("pyarrow")
     p = str(tmp_path / "x.parquet")
     _rich().save(p)
-    g = Genome(["chr9"])
-    M = Loci.load(p, genome=g)
-    assert M.genome is g and set(g.names) == {"chr9", "chr1", "chr2"}
-    e = Genome(["1", "2"])
+    a = Assembly(["chr9"])
+    M = Loci.load(p, assembly=a)
+    assert M.assembly is a and set(a.names) == {"chr9", "chr1", "chr2"}
+    e = Assembly(["1", "2"])
     with pytest.raises(ValueError, match="rename_chroms"):
-        Loci.load(p, genome=e)
+        Loci.load(p, assembly=e)
     assert e.names == ["1", "2"]
 
 
@@ -938,7 +938,7 @@ def test_take_slice_shares_read_only_views_and_keeps_the_flag():
     for a, b in zip(_all_arrays(S), _all_arrays(L)):
         assert np.shares_memory(a, b) and not a.flags.writeable
     assert _flag_shown(S)
-    assert S.genome is L.genome
+    assert S.assembly is L.assembly
     assert S.filename is None
     assert list(S.cols) == ["score", "name", "n"]
 
@@ -951,7 +951,7 @@ def test_take_mask_copies_and_keeps_the_flag():
         assert M.cols["name"].tolist() == ["a", "c"]
         for a, b in zip(_all_arrays(M), _all_arrays(L)):
             assert not np.shares_memory(a, b) and not a.flags.writeable
-        assert _flag_shown(M) and M.genome is L.genome
+        assert _flag_shown(M) and M.assembly is L.assembly
 
 
 def test_take_int_rows_copy_reorder_and_reset_the_flag():
@@ -988,7 +988,7 @@ def test_copy_shares_arrays_under_a_new_cols():
     assert C.cols is not L.cols and isinstance(C.cols, Props)
     for a, b in zip(_all_arrays(C), _all_arrays(L)):
         assert np.shares_memory(a, b) and not a.flags.writeable
-    assert C.genome is L.genome and C.filename == "src.bed" and _flag_shown(C)
+    assert C.assembly is L.assembly and C.filename == "src.bed" and _flag_shown(C)
     assert C.equals(L, cols=True)
 
 
@@ -1010,7 +1010,7 @@ def test_head_and_tail():
     assert L.head(20).to_records() == rows and L.tail(20).to_records() == rows
     for part in (L.head(3), L.tail(3)):
         assert np.shares_memory(part.starts, L.starts) and not part.starts.flags.writeable
-        assert _flag_shown(part) and part.genome is L.genome
+        assert _flag_shown(part) and part.assembly is L.assembly
 
 
 # ── Loci.equals ──────────────────────────────────────────────────────────────
@@ -1055,14 +1055,14 @@ def test_equals_length_mismatch_adds_no_names():
     L = _table()
     other = Loci.from_records([("chr9", 1, 5)])
     assert not L.equals(other)
-    assert "chr9" not in L.genome
+    assert "chr9" not in L.assembly
 
 
 def test_equals_adds_the_other_names_when_lengths_match():
     L = _table()
     other = Loci.from_records([("chr1", 10, 20, "+"), ("chr1", 30, 40, "-"), ("chrX", 5, 15, ".")])
     assert not L.equals(other)
-    assert "chrX" in L.genome
+    assert "chrX" in L.assembly
     assert L.to_records() == RECORDS
 
 
@@ -1071,7 +1071,7 @@ def test_equals_naming_style_mismatch_raises():
     other = Loci.from_records([("1", 10, 20, "+"), ("1", 30, 40, "-"), ("2", 5, 15, ".")])
     with pytest.raises(ValueError, match="rename_chroms"):
         L.equals(other)
-    assert L.genome.names == ["chr1", "chr2"]
+    assert L.assembly.names == ["chr1", "chr2"]
 
 
 # ── Loci.row ─────────────────────────────────────────────────────────────────
@@ -1085,16 +1085,16 @@ def test_row_is_exact():
 
 # ── Loci.rename_chroms ───────────────────────────────────────────────────────
 
-def test_rename_chroms_builds_a_new_genome():
-    g = Genome(["1", "2", "MT"], sizes={"1": 100, "MT": 16}, name="GRCh38")
-    L = Loci([0, 2, 1], [1, 2, 3], [5, 6, 7], genome=g, cols={"v": np.array([1, 2, 3])})
+def test_rename_chroms_builds_a_new_assembly():
+    a = Assembly(["1", "2", "MT"], sizes={"1": 100, "MT": 16}, name="GRCh38")
+    L = Loci([0, 2, 1], [1, 2, 3], [5, 6, 7], assembly=a, cols={"v": np.array([1, 2, 3])})
     R = L.rename_chroms({"1": "chr1", "MT": "chrM", "17": "chr17"})     # "17" is not coded: ignored
-    assert R.genome is not g
-    assert R.genome.names == ["chr1", "2", "chrM"]
-    assert R.genome.sizes == {"chr1": 100, "chrM": 16} and R.genome.name == "GRCh38"
+    assert R.assembly is not a
+    assert R.assembly.names == ["chr1", "2", "chrM"]
+    assert R.assembly.sizes == {"chr1": 100, "chrM": 16} and R.assembly.name == "GRCh38"
     assert R.chroms.tolist() == ["chr1", "chrM", "2"] and R.starts.tolist() == [1, 2, 3]
     assert R.cols["v"].tolist() == [1, 2, 3]
-    assert g.names == ["1", "2", "MT"] and g.sizes == {"1": 100, "MT": 16}       # self.genome unchanged
+    assert a.names == ["1", "2", "MT"] and a.sizes == {"1": 100, "MT": 16}       # self.assembly unchanged
     assert L.chroms.tolist() == ["1", "MT", "2"]
 
 
@@ -1115,7 +1115,7 @@ def test_rename_chroms_fixes_a_naming_style_error():
     ens = Loci.from_records([("1", 1, 5), ("MT", 2, 6)])
     with pytest.raises(ValueError, match="rename_chroms"):
         ucsc.equals(ens)
-    fixed = ens.rename_chroms(ucsc.genome.match_names(ens.genome.names)[1])
+    fixed = ens.rename_chroms(ucsc.assembly.match_names(ens.assembly.names)[1])
     assert fixed.chroms.tolist() == ["chr1", "chrM"]
     assert ucsc.equals(fixed)
 
@@ -1130,16 +1130,16 @@ def test_rename_chroms_errors():
         L.rename_chroms({1: "chr1"})
     with pytest.raises(TypeError):
         L.rename_chroms({"chr1": 1})
-    assert L.genome.names == ["chr1", "chr2"]
+    assert L.assembly.names == ["chr1", "chr2"]
 
 
 # ── Loci.to_pandas / to_arrow / to_records / to_numpy ────────────────────────
 
 def _natural():
-    """Rows on chr10, chr2, chr1 of a Genome that also codes an unused chrX."""
-    g = Genome(["chr10", "chrX", "chr2", "chr1"])
+    """Rows on chr10, chr2, chr1 of an Assembly that also codes an unused chrX."""
+    a = Assembly(["chr10", "chrX", "chr2", "chr1"])
     return Loci(np.array([0, 2, 3]), np.array([1, 2, 3]), np.array([5, 6, 7]), np.array([2, 0, 1]),
-                genome=g, cols={"v": np.array([0.5, 1.5, 2.5])})
+                assembly=a, cols={"v": np.array([0.5, 1.5, 2.5])})
 
 
 def test_to_pandas_columns_types_and_categories():
@@ -1263,9 +1263,9 @@ def test_to_bed_writes_overwrites_and_reads_back(tmp_path):
 # ── Loci.describe ────────────────────────────────────────────────────────────
 
 def test_describe_rows_and_values():
-    g = Genome(["chr1", "chr2"])
+    a = Assembly(["chr1", "chr2"])
     # chr1 [0,10) and [5,25) merge to 25 bases; chr2 [0,4): 29 bases covered; lengths 10, 20, 4
-    L = Loci([0, 0, 1], [0, 5, 0], [10, 25, 4], [1, 1, 2], genome=g)
+    L = Loci([0, 0, 1], [0, 5, 0], [10, 25, 4], [1, 1, 2], assembly=a)
     D = L.describe()
     # rows, chromosomes, bases covered, six length rows, one strand row, genome-sorted
     assert isinstance(D, pd.DataFrame) and D.shape == (11, 1)
@@ -1276,7 +1276,7 @@ def test_describe_rows_and_values():
     assert col["bases covered (merged)"] == 29
     assert bool(col["genome-sorted"]) is True
     assert L.summary().equals(D)
-    assert Loci([1, 0], [0, 0], [4, 10], genome=g).describe().iloc[:, 0]["genome-sorted"] == False  # noqa: E712
+    assert Loci([1, 0], [0, 0], [4, 10], assembly=a).describe().iloc[:, 0]["genome-sorted"] == False  # noqa: E712
 
 
 # ── Loci container protocol ──────────────────────────────────────────────────
@@ -1446,7 +1446,7 @@ def test_view_copy_is_a_detached_plain_locus():
     c.start = 0
     c.chrom = "chr9"
     assert v.start == 30 and L.to_records() == RECORDS
-    assert "chr9" not in L.genome
+    assert "chr9" not in L.assembly
 
 
 def test_view_repr_and_no_container_protocol():

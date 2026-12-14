@@ -18,7 +18,7 @@ from typing import Optional
 
 import numpy as np
 
-from ..genome import _check_names
+from ..assembly import _check_names
 
 _GAP = 1 << 16      # pixels: a gap this long between two needed matrix rows is skipped, not read
 _CHUNK = 1 << 21    # pixels: one read never starts a new row past this many pixels of the previous chunk
@@ -124,7 +124,7 @@ class CoolerHandle:
         A bin is numbered over the whole genome. A midpoint past the end of its chromosome falls in
         the chromosome's last bin, and a row on a chromosome the file lacks gets -1. Chromosome
         names in another style than the file's (``chr1`` against ``1``) raise."""
-        names = loci.genome.names
+        names = loci.assembly.names
         used = np.flatnonzero(np.bincount(loci.codes, minlength=len(names)))
         lacking = _check_names([names[c] for c in used], set(self._sizes))
         first = np.full(len(names), -1, np.int64)

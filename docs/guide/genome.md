@@ -1,15 +1,15 @@
 ---
-title: Cell
+title: Genome
 parent: User Guide
 layout: default
 nav_order: 1
-permalink: /guide/cell/
+permalink: /guide/genome/
 ---
 
-# Cell
+# Genome
 {: .no_toc }
 
-A `Cell` holds the datasets of one cell type as named blocks. Three operators ask questions of them. `a & b` keeps the rows of `a` that meet `b`, `a - b` keeps the rows that meet none, and `a @ b` joins the two.
+A `Genome` holds named blocks on one assembly: the datasets of a cell type, a sample or a cohort. Three operators ask questions of them. `a & b` keeps the rows of `a` that meet `b`, `a - b` keeps the rows that meet none, and `a @ b` joins the two.
 {: .fs-5 .fw-300 }
 
 ## Table of contents
@@ -25,10 +25,10 @@ The examples run on the small files that the [Quickstart]({{ '/quickstart/' | re
 ## The idea
 {: .sec-green }
 
-A question about regulation selects some elements, follows how they relate to elements of another dataset, and counts what it finds. A `Cell` writes that shape down directly.
+A question about regulation selects some elements, follows how they relate to elements of another dataset, and counts what it finds. A `Genome` writes that shape down directly.
 
 - A **block** is one dataset under a name. It sits on the genome and keeps whatever else it holds. Its rows are numbered, and the row number is the key.
-- Two blocks **meet** row by row. Rows with positions meet by overlap, a pairs block joins the rows at its two ends, and tables meet on a key column. The cell reads how from the blocks themselves.
+- Two blocks **meet** row by row. Rows with positions meet by overlap, a pairs block joins the rows at its two ends, and tables meet on a key column. The genome reads how from the blocks themselves.
 - A **question** is an expression over blocks. `&` and `-` answer with rows of the block on the left, and `@` answers with the pairs of rows that meet. Each step is computed as it is written.
 
 No operator knows which assay produced a block. A question written for ATAC peaks works on ChIP peaks, and a question written for HiChIP loops works on any other set of pairs.
@@ -38,7 +38,7 @@ No operator knows which assay produced a block. A question written for ATAC peak
 ## Blocks
 {: .sec-green }
 
-Read the files, then give each dataset a name with `cell.add`.
+Read the files, then give each dataset a name with `genome.add`.
 
 ```python
 import pandas as pd
@@ -50,52 +50,52 @@ sites = gb.Loci.make("gwas.vcf", keep=["id", "P"])
 cpgs  = gb.Loci.make("cpgs.bedGraph", keep=True)
 loops = gb.Pairs.make("loops.bedpe")
 
-cell = gb.Cell("LNCaP", genome="hg38")
-cell.add("cre", cre)
-cell.add("genes", genes)                                   # two blocks, genes and promoters
-cell.add("snps", sites, key="id")
-cell.add("cpgs", cpgs)
-cell.add("loops", loops)
-cell.add("expression", "expression.tsv", key="gene_name")  # a path is read by its extension
-cell.add("h3k27ac", "h3k27ac.bw")
-cell.add("hic", "hic.cool")
+genome = gb.Genome("LNCaP", assembly="hg38")
+genome.add("cre", cre)
+genome.add("genes", genes)                                   # two blocks, genes and promoters
+genome.add("snps", sites, key="id")
+genome.add("cpgs", cpgs)
+genome.add("loops", loops)
+genome.add("expression", "expression.tsv", key="gene_name")  # a path is read by its extension
+genome.add("h3k27ac", "h3k27ac.bw")
+genome.add("hic", "hic.cool")
 
-cell.blocks
+genome.blocks
 # -> {'cre': 'loci', 'genes': 'table', 'promoters': 'loci', 'snps': 'loci', 'cpgs': 'loci',
 # ->  'loops': 'pairs', 'expression': 'table', 'h3k27ac': 'handle', 'hic': 'handle'}
 ```
 
-`cell.blocks` says how each block sits on the genome. A block keeps every column it came with, whatever it sits on.
+`genome.blocks` says how each block sits on the genome. A block keeps every column it came with, whatever it sits on.
 
-| A block that | Add it from | `cell.blocks` says | Rows |
+| A block that | Add it from | `genome.blocks` says | Rows |
 |---|---|---|---|
 | sits on positions | a `Loci`, of single bases or longer intervals | `loci` | one per distinct position |
 | sits on two positions | a `Pairs` | `pairs` | one per pair of positions |
 | has no position of its own | a DataFrame, a dict of columns or a `Props` | `table` | one per record. It reaches the genome through a key |
 | is a gene model | a `Genes` | `table` and `loci` | one block of gene records and one block of promoters. See [Genes and promoters](#genes-and-promoters) |
 | is of your own making | a `gb.Block`, or an object with a `__genomeblock__` method | `table` and `loci` | one block of records and one block of the positions they stand at. See [A block of your own](#a-block-of-your-own) |
-| has a value everywhere | a bigWig path or a list of them, a `.cool` or `.mcool` path, or a `.pairs` or `.allValidPairs` path | `handle` | none. `cell.measure` reads a bigWig onto the rows of a loci block, and a contact matrix or read pairs onto the pairs of rows that a pairs block joins |
+| has a value everywhere | a bigWig path or a list of them, a `.cool` or `.mcool` path, or a `.pairs` or `.allValidPairs` path | `handle` | none. `genome.measure` reads a bigWig onto the rows of a loci block, and a contact matrix or read pairs onto the pairs of rows that a pairs block joins |
 
-A few rules keep a cell consistent.
+A few rules keep a genome consistent.
 
 - A block is added once. Questions rest on its rows, so adding an existing name raises `ValueError`.
-- `key` names the column that `cell.genes["KLK3"]` looks a value up in. It is also the column that other tables meet this one by.
+- `key` names the column that `genome.genes["KLK3"]` looks a value up in. It is also the column that other tables meet this one by.
 - A path is read by its extension. `.gtf`, `.gff` and `.gff3` go to `Genes.make`, `.bedpe` to `Pairs.make`, `.tsv`, `.txt` and `.csv` to a table, and any other path to `Loci.make`. A bigWig path, a `.cool` or `.mcool` path and a `.pairs` or `.allValidPairs` path (gzipped or not) are kept as they are, as handles.
-- Options of the reader go after the data, as in `cell.add("cre", "atac.narrowPeak", keep=["name"])`. Reader options with data that is not a path raise `TypeError`.
-- `cell[name] = data` is a short form of `cell.add(name, data)`.
-- `cell.data(name)` returns the object that was stored.
-- `genome` is a label. A block whose `Genome` carries another name is refused.
+- Options of the reader go after the data, as in `genome.add("cre", "atac.narrowPeak", keep=["name"])`. Reader options with data that is not a path raise `TypeError`.
+- `genome[name] = data` is a short form of `genome.add(name, data)`.
+- `genome.data(name)` returns the object that was stored.
+- `assembly` is a label. A block whose `Assembly` carries another name is refused.
 
-### Columns added through the cell
+### Columns added through the genome
 
-`cell.measure` reads a bigWig handle over every row of a loci block and keeps the result as a column of that block. `cell.column` adds any array with one value per row. A contact matrix and read pairs are measured on pairs of rows instead, as [Contacts](#contacts) shows.
+`genome.measure` reads a bigWig handle over every row of a loci block and keeps the result as a column of that block. `genome.column` adds any array with one value per row. A contact matrix and read pairs are measured on pairs of rows instead, as [Contacts](#contacts) shows.
 
 ```python
-cell.measure("cre", "h3k27ac", stat="mean")                        # column "h3k27ac"
-cell.measure("cre", "h3k27ac", stat="max", name="h3k27ac_max")
-cell.column("cre", "width", cre.lengths)
+genome.measure("cre", "h3k27ac", stat="mean")                        # column "h3k27ac"
+genome.measure("cre", "h3k27ac", stat="max", name="h3k27ac_max")
+genome.column("cre", "width", cre.lengths)
 
-cell.cre.columns
+genome.cre.columns
 # -> ['row', 'chrom', 'start', 'end', 'strand', 'name', 'signalValue', 'h3k27ac', 'h3k27ac_max', 'width']
 cre.columns
 # -> ['chrom', 'start', 'end', 'strand', 'name', 'signalValue']
@@ -105,30 +105,30 @@ A name the block already has raises. Replacing a column is said with `overwrite=
 
 ```python
 try:
-    cell.column("cre", "width", cre.lengths // 2)
+    genome.column("cre", "width", cre.lengths // 2)
 except ValueError as error:
     print(error)
 # -> column 'width' of block 'cre' exists; pass overwrite=True to replace it. Chains written before keep their rows, which were chosen on the old values
 
-wide = cell.cre.where("width >= 600")
+wide = genome.cre.where("width >= 600")
 len(wide)                                                          # -> 4
-cell.column("cre", "width", cre.lengths // 2, overwrite=True)
-len(wide), len(cell.cre.where("width >= 600"))                    # -> (4, 0)
-cell.column("cre", "width", cre.lengths, overwrite=True)
+genome.column("cre", "width", cre.lengths // 2, overwrite=True)
+len(wide), len(genome.cre.where("width >= 600"))                    # -> (4, 0)
+genome.column("cre", "width", cre.lengths, overwrite=True)
 ```
 
-A question written before the replacement keeps its rows. They were chosen on the old values, and its table now shows the new ones. `cell.measure` follows the same rule and checks the name before it reads a file.
+A question written before the replacement keeps its rows. They were chosen on the old values, and its table now shows the new ones. `genome.measure` follows the same rule and checks the name before it reads a file.
 
-The stored table follows the same rule. Once `cre` is a block, `cre["signalValue"] = values` raises and names `cell.column("cre", "signalValue", values, overwrite=True)`. A new column can still be added to the table, and `cre.copy()` gives a table that is free of the cell.
+The stored table follows the same rule. Once `cre` is a block, `cre["signalValue"] = values` raises and names `genome.column("cre", "signalValue", values, overwrite=True)`. A new column can still be added to the table, and `cre.copy()` gives a table that is free of the genome.
 
-The columns live in the cell. The stored `Loci` is not changed. `stat` is `mean`, `min`, `max`, `sum`, `std` or `coverage` over the bases of each row, and a row without data gets NaN, or the value `missing=` gives. Several bigWig paths in one handle are averaged with NaN left out, so `missing=0` counts a file without data as 0. `r=500` reads the 500 bases on each side of each row's midpoint in place of the row, and two rows that share a midpoint each get that window. A large read runs in several processes, up to 8 and no more than the cpus this process may use, and `workers=16` asks for sixteen. The values are the same, bit for bit, for any number. `verbose=False` leaves out the warning for rows on chromosomes a file lacks.
+The columns live in the genome. The stored `Loci` is not changed. `stat` is `mean`, `min`, `max`, `sum`, `std` or `coverage` over the bases of each row, and a row without data gets NaN, or the value `missing=` gives. Several bigWig paths in one handle are averaged with NaN left out, so `missing=0` counts a file without data as 0. `r=500` reads the 500 bases on each side of each row's midpoint in place of the row, and two rows that share a midpoint each get that window. A large read runs in several processes, up to 8 and no more than the cpus this process may use, and `workers=16` asks for sixteen. The values are the same, bit for bit, for any number. `verbose=False` leaves out the warning for rows on chromosomes a file lacks.
 
-Records that stand at positions are measured through them. `cell.measure("genes", "h3k27ac", r=2500)` reads the 2.5 kb around each gene's promoter midpoint and puts the value on the gene record, so two genes that share a start each get it and no gene-to-promoter map is kept by hand. The records of a `gb.Block(..., at=)` are measured the same way.
+Records that stand at positions are measured through them. `genome.measure("genes", "h3k27ac", r=2500)` reads the 2.5 kb around each gene's promoter midpoint and puts the value on the gene record, so two genes that share a start each get it and no gene-to-promoter map is kept by hand. The records of a `gb.Block(..., at=)` are measured the same way.
 
-`cell.profile` reads the signal of every row in bins, as an array of rows by bins. A row on the `-` strand reads 5' to 3'. The array is not kept in the cell, since a column holds one value per row.
+`genome.profile` reads the signal of every row in bins, as an array of rows by bins. A row on the `-` strand reads 5' to 3'. The array is not kept in the genome, since a column holds one value per row.
 
 ```python
-p = cell.profile("cre", "h3k27ac", bins=4, r=1000)                  # 4 bins over the 2 kb around each midpoint
+p = genome.profile("cre", "h3k27ac", bins=4, r=1000)                  # 4 bins over the 2 kb around each midpoint
 p.shape                                                            # -> (6, 4)
 ```
 
@@ -137,17 +137,17 @@ p.shape                                                            # -> (6, 4)
 ## Three operators
 {: .sec-navy }
 
-`cell.cre` and `cell["cre"]` stand for every row of a block. A block whose name holds spaces, as `cell["H3K27ac ChIP"]`, is reached only the second way, and an expression writes such a name in backticks, as in `` where("`H3K27ac ChIP` > 5") ``. `where` keeps the rows for which an expression over the columns holds, and `chain[value]` looks a value up in the key column.
+`genome.cre` and `genome["cre"]` stand for every row of a block. A block whose name holds spaces, as `genome["H3K27ac ChIP"]`, is reached only the second way, and an expression writes such a name in backticks, as in `` where("`H3K27ac ChIP` > 5") ``. `where` keeps the rows for which an expression over the columns holds, and `chain[value]` looks a value up in the key column.
 
 ```python
-cell.cre.where("h3k27ac > 15 and start < 60_000").rows()      # -> array([1, 2])
-cell.cre.where("chrom == 'chr19' and length > 600").rows()    # -> array([2])
-cell.cre.where(name="e2").rows()                              # -> array([1])     a keyword tests equality
-cell.cre.where(name=["e1", "e3"]).rows()                      # -> array([0, 4])  a list tests membership
-cell.genes["KLK3"].rows()                                     # -> array([0])     the key column
-cell.genes[["KLK3", "KLK4"]].rows()                           # -> array([0, 2])
-cell.cre.where(name=["e1", "e3"]).column("name")              # -> array(['e1', 'e3'], dtype=object)
-cell.cre.where("h3k27ac > 15 and start < 60_000").mask()      # -> array([False,  True,  True, False, False, False])
+genome.cre.where("h3k27ac > 15 and start < 60_000").rows()      # -> array([1, 2])
+genome.cre.where("chrom == 'chr19' and length > 600").rows()    # -> array([2])
+genome.cre.where(name="e2").rows()                              # -> array([1])     a keyword tests equality
+genome.cre.where(name=["e1", "e3"]).rows()                      # -> array([0, 4])  a list tests membership
+genome.genes["KLK3"].rows()                                     # -> array([0])     the key column
+genome.genes[["KLK3", "KLK4"]].rows()                           # -> array([0, 2])
+genome.cre.where(name=["e1", "e3"]).column("name")              # -> array(['e1', 'e3'], dtype=object)
+genome.cre.where("h3k27ac > 15 and start < 60_000").mask()      # -> array([False,  True,  True, False, False, False])
 ```
 
 A loci block also has `chrom`, `start`, `end`, `strand` and `length`. Every step returns a new value and computes its rows as it is written, so a wrong block or column name raises on the line that names it.
@@ -157,7 +157,7 @@ A loci block also has `chrom`, `start`, `end`, `strand` and `length`. Every step
 `a & b` keeps the rows of `a` that meet a row of `b`. The answer is rows of `a`, the block on the left. Printing shows the question, then the rows.
 
 ```python
-cell.cre & cell.snps
+genome.cre & genome.snps
 # -> Chain(LNCaP: cre [& snps])
 # -> 3 rows of cre
 # ->  row chrom  start    end strand name  signalValue  h3k27ac  h3k27ac_max  width
@@ -165,9 +165,9 @@ cell.cre & cell.snps
 # ->    1 chr19  31000  31600      .   e2         25.0     22.0         22.0    600
 # ->    4 chr19 121000 121500      .   e3          6.0      1.5          1.5    500
 
-(cell.snps & cell.cre).to_pandas()["id"].tolist()                  # -> ['rs1', 'rs2', 'rs4']
-(cell.cre & cell.snps.where("P < 5e-8")).rows()                    # -> array([0, 1])
-cell.cre.having(cell.snps).rows()                                  # -> array([0, 1, 4])   the same as a method
+(genome.snps & genome.cre).to_pandas()["id"].tolist()                  # -> ['rs1', 'rs2', 'rs4']
+(genome.cre & genome.snps.where("P < 5e-8")).rows()                    # -> array([0, 1])
+genome.cre.having(genome.snps).rows()                                  # -> array([0, 1, 4])   the same as a method
 ```
 
 ### Drop rows with `-`
@@ -175,9 +175,9 @@ cell.cre.having(cell.snps).rows()                                  # -> array([0
 `a - b` keeps the rows of `a` that meet no row of `b`.
 
 ```python
-(cell.cre - cell.promoters).to_pandas()["name"].tolist()           # -> ['e1', 'e2', 'e3', 'e4']
-cell.cre.lacking(cell.promoters).rows()                            # -> array([0, 1, 4, 5])
-(cell.cre - cell.promoters & cell.snps).rows()                     # -> array([0, 1, 4])   off every promoter, with a SNP
+(genome.cre - genome.promoters).to_pandas()["name"].tolist()           # -> ['e1', 'e2', 'e3', 'e4']
+genome.cre.lacking(genome.promoters).rows()                            # -> array([0, 1, 4, 5])
+(genome.cre - genome.promoters & genome.snps).rows()                     # -> array([0, 1, 4])   off every promoter, with a SNP
 ```
 
 ### Join with `@`
@@ -185,7 +185,7 @@ cell.cre.lacking(cell.promoters).rows()                            # -> array([0
 `a @ b` is the pairs of rows that meet, one row of `a` and one row of `b`. A join is a table of its pairs.
 
 ```python
-cell.snps @ cell.cre
+genome.snps @ genome.cre
 # -> Chain(LNCaP: snps @ cre)
 # -> 3 pairs of snps and cre
 # ->  snps snps.id snps.chrom  snps.start  snps.end  cre cre.chrom  cre.start  cre.end
@@ -193,7 +193,7 @@ cell.snps @ cell.cre
 # ->     1     rs2      chr19       31200     31201    1     chr19      31000    31600
 # ->     3     rs4      chr19      121100    121101    4     chr19     121000   121500
 
-len(cell.snps.join(cell.cre))                                      # -> 3   the same as a method
+len(genome.snps.join(genome.cre))                                      # -> 3   the same as a method
 ```
 
 A join reads on through more blocks, as `a @ b @ c`. It is what `count`, `sum` and `collect` work on, as [Aggregates](#aggregates) and [Routes](#routes-with-collect) show.
@@ -203,7 +203,7 @@ A join reads on through more blocks, as `a @ b @ c`. It is what `count`, `sum` a
 A pairs block is named between the two blocks it joins. One end of a pair meets a row of `a`, and the other end meets a row of `b`.
 
 ```python
-cell.cre @ cell.loops @ cell.promoters
+genome.cre @ genome.loops @ genome.promoters
 # -> Chain(LNCaP: cre @ loops @ promoters)
 # -> 3 pairs of cre and promoters
 # ->  cre cre.chrom  cre.start  cre.end  loops.score  loops.n  loops.d  promoters promoters.chrom  promoters.start  promoters.end
@@ -211,41 +211,41 @@ cell.cre @ cell.loops @ cell.promoters
 # ->    1     chr19      31000    31600          5.0        1  20700.0          0           chr19            51000          53001
 # ->    1     chr19      31000    31600          3.0        1  40700.0          1           chr19            71000          73001
 
-cell.cre.join(cell.loops, cell.promoters).rows()                   # -> array([0, 1])   the same as a method
+genome.cre.join(genome.loops, genome.promoters).rows()                   # -> array([0, 1])   the same as a method
 ```
 
-Left open, `a @ cell.loops` is `a` seen through its pairs. `(a @ cell.loops) & b` and `a & b @ cell.loops` both keep the rows of `a` that a pair joins to a row of `b`. `@` binds tighter than `&` and `-`, so the second needs no brackets.
+Left open, `a @ genome.loops` is `a` seen through its pairs. `(a @ genome.loops) & b` and `a & b @ genome.loops` both keep the rows of `a` that a pair joins to a row of `b`. `@` binds tighter than `&` and `-`, so the second needs no brackets.
 
 ```python
-((cell.cre @ cell.loops) & cell.promoters).rows()                  # -> array([0, 1])   regions that loop to a promoter
-(cell.cre & cell.promoters @ cell.loops).rows()                    # -> array([0, 1])
-(cell.promoters - cell.cre @ cell.loops).rows()                    # -> array([2])      promoters with no looping region
-(cell.cre - cell.promoters & cell.promoters @ cell.loops).rows()   # -> array([0, 1])   off every promoter, looped to one
+((genome.cre @ genome.loops) & genome.promoters).rows()                  # -> array([0, 1])   regions that loop to a promoter
+(genome.cre & genome.promoters @ genome.loops).rows()                    # -> array([0, 1])
+(genome.promoters - genome.cre @ genome.loops).rows()                    # -> array([2])      promoters with no looping region
+(genome.cre - genome.promoters & genome.promoters @ genome.loops).rows()   # -> array([0, 1])   off every promoter, looped to one
 ```
 
 `where` on an open join filters the pairs it is closed with. The expression names columns of the pairs, each written after the name of the pairs block, as [Pairs tables](#pairs-tables) shows.
 
 ```python
-((cell.cre @ cell.loops).where("loops.d < 30_000") & cell.promoters).rows()   # -> array([1])      a loop shorter than 30 kb to a promoter
-(cell.promoters - (cell.cre @ cell.loops).where("loops.d < 30_000")).rows()   # -> array([1, 2])   promoters with no such loop
+((genome.cre @ genome.loops).where("loops.d < 30_000") & genome.promoters).rows()   # -> array([1])      a loop shorter than 30 kb to a promoter
+(genome.promoters - (genome.cre @ genome.loops).where("loops.d < 30_000")).rows()   # -> array([1, 2])   promoters with no such loop
 ```
 
-A block meets itself only through a pairs block. `cell.cre @ cell.loops @ cell.cre` joins the regions at the two ends of each loop, and a region is never joined to itself.
+A block meets itself only through a pairs block. `genome.cre @ genome.loops @ genome.cre` joins the regions at the two ends of each loop, and a region is never joined to itself.
 
 ### A join inside `&` and `-`
 
 A join on the left of `&` or `-` answers with the rows of the block it starts from. A join on the right is tested on the rows it ends on. The answer of `&`, `-`, `|` and `^` is always rows of the block on the left.
 
 ```python
-((cell.cre @ cell.loops @ cell.cre) & cell.snps).rows()            # -> array([2, 3, 5])   regions that loop to a region with a SNP
-((cell.cre @ cell.loops @ cell.cre) - cell.snps).rows()            # -> array([0, 1, 4])   regions that loop to no such region
-((cell.snps @ cell.cre) - cell.cre.where(name="e1")).to_pandas()["id"].tolist()   # -> ['rs2', 'rs3', 'rs4']
+((genome.cre @ genome.loops @ genome.cre) & genome.snps).rows()            # -> array([2, 3, 5])   regions that loop to a region with a SNP
+((genome.cre @ genome.loops @ genome.cre) - genome.snps).rows()            # -> array([0, 1, 4])   regions that loop to no such region
+((genome.snps @ genome.cre) - genome.cre.where(name="e1")).to_pandas()["id"].tolist()   # -> ['rs2', 'rs3', 'rs4']
 
-near = (cell.cre @ cell.loops @ cell.promoters).where("loops.d < 30_000")
-(cell.promoters - near).rows()                                     # -> array([1, 2])      promoters with no loop shorter than 30 kb
+near = (genome.cre @ genome.loops @ genome.promoters).where("loops.d < 30_000")
+(genome.promoters - near).rows()                                     # -> array([1, 2])      promoters with no loop shorter than 30 kb
 ```
 
-`-` also keeps the rows that the join reaches nothing from. `rs3` sits in no region and is kept. `near` ends on the promoters, so the promoters are tested against the rows it ends on. It asks the question of the open join above, `cell.promoters - (cell.cre @ cell.loops).where("loops.d < 30_000")`, and gives the same rows.
+`-` also keeps the rows that the join reaches nothing from. `rs3` sits in no region and is kept. `near` ends on the promoters, so the promoters are tested against the rows it ends on. It asks the question of the open join above, `genome.promoters - (genome.cre @ genome.loops).where("loops.d < 30_000")`, and gives the same rows.
 
 ### The operators and their methods
 
@@ -254,26 +254,26 @@ near = (cell.cre @ cell.loops @ cell.promoters).where("loops.d < 30_000")
 | `a & b` | `a.having(b)` | the rows of `a` that meet a row of `b` |
 | `a - b` | `a.lacking(b)` | the rows of `a` that meet no row of `b` |
 | `a @ b` | `a.join(b)` | the pairs of rows of `a` and `b` that meet |
-| `a @ cell.loops @ b` | `a.join(cell.loops, b)` | the pairs of rows that a pair of `loops` joins |
+| `a @ genome.loops @ b` | `a.join(genome.loops, b)` | the pairs of rows that a pair of `loops` joins |
 | `a | b` | `a.either(b)` | the rows of either |
 | `a ^ b` | | the rows of either that the other does not match |
 
-Python sets the order of the operators. `@` binds tighter than `-`, and `-` binds tighter than `&`. So `cell.promoters - cell.cre @ cell.loops` is `cell.promoters - (cell.cre @ cell.loops)`, and `a & b - c` is `a & (b - c)`. Write `(a & b) - c` for the rows of `a & b` that miss `c`.
+Python sets the order of the operators. `@` binds tighter than `-`, and `-` binds tighter than `&`. So `genome.promoters - genome.cre @ genome.loops` is `genome.promoters - (genome.cre @ genome.loops)`, and `a & b - c` is `a & (b - c)`. Write `(a & b) - c` for the rows of `a & b` that miss `c`.
 
 ```python
-expressed = cell.genes & cell.expression.where("tpm > 1")
-(expressed - cell.cpgs.where("value > 0.8")).to_pandas()["gene_name"].tolist()      # -> ['KLK3']
+expressed = genome.genes & genome.expression.where("tpm > 1")
+(expressed - genome.cpgs.where("value > 0.8")).to_pandas()["gene_name"].tolist()      # -> ['KLK3']
 ```
 
-Without the brackets, `cell.expression.where("tpm > 1") - cell.cpgs.where(...)` comes first. A table and a loci block do not meet by themselves, so that raises `ValueError`.
+Without the brackets, `genome.expression.where("tpm > 1") - genome.cpgs.where(...)` comes first. A table and a loci block do not meet by themselves, so that raises `ValueError`.
 
 ### Combine rows with `|` and `^`
 
 `a | b` is the rows of either, and `a ^ b` the rows of either that the other does not match. On one block they combine rows.
 
 ```python
-strong   = cell.cre.where("h3k27ac > 15")
-with_snp = cell.cre & cell.snps
+strong   = genome.cre.where("h3k27ac > 15")
+with_snp = genome.cre & genome.snps
 
 (strong & with_snp).rows()        # -> array([1])
 (strong - with_snp).rows()        # -> array([2, 3])
@@ -281,37 +281,37 @@ with_snp = cell.cre & cell.snps
 (strong ^ with_snp).rows()        # -> array([0, 2, 3, 4])
 ```
 
-Two cells compare the same way. Loci blocks compare by overlap and tables by key, with nothing declared. `|` then makes a new table, the rows on the left followed by the rows on the right that match none of them.
+Two genomes compare the same way. Loci blocks compare by overlap and tables by key, with nothing declared. `|` then makes a new table, the rows on the left followed by the rows on the right that match none of them.
 
 ```python
-vcap = gb.Cell("VCaP", genome="hg38")
+vcap = gb.Genome("VCaP", assembly="hg38")
 vcap.add("cre", gb.Loci.from_records([("chr19", 11_200, 11_900), ("chr19", 51_800, 52_300), ("chr19", 180_000, 180_500)]))
 
-(cell.cre - vcap.cre).to_pandas()["name"].tolist()       # -> ['e2', 'p_klk2', 'e3', 'e4']   open here only
-(cell.cre & vcap.cre).to_pandas()["name"].tolist()       # -> ['e1', 'p_klk3']
-len(cell.cre | vcap.cre)                                 # -> 7
+(genome.cre - vcap.cre).to_pandas()["name"].tolist()       # -> ['e2', 'p_klk2', 'e3', 'e4']   open here only
+(genome.cre & vcap.cre).to_pandas()["name"].tolist()       # -> ['e1', 'p_klk3']
+len(genome.cre | vcap.cre)                                 # -> 7
 ```
 
-`@` joins blocks of one cell, and a join between two cells raises `ValueError`. `|` and `^` combine rows, so a join on either side of them raises too. Cells whose `genome` labels differ are not combined.
+`@` joins blocks of one genome, and a join between two genomes raises `ValueError`. `|` and `^` combine rows, so a join on either side of them raises too. Genomes whose `assembly` labels differ are not combined.
 
 ### A Loci that is not a block
 
-A `Loci` that is not a block of the cell can stand where a block stands. The cell holds what several questions share, and a set of positions for a single test is passed in directly.
+A `Loci` that is not a block of the genome can stand where a block stands. The genome holds what several questions share, and a set of positions for a single test is passed in directly.
 
 ```python
 ar = gb.Loci.from_records([("chr19", 11_100, 11_300), ("chr19", 121_200, 121_400)])    # two sites, read from anywhere
 
-(cell.cre & ar).to_pandas()["name"].tolist()                       # -> ['e1', 'e3']   regions that overlap a site
-(cell.cre - ar).to_pandas()["name"].tolist()                       # -> ['e2', 'p_klk3', 'p_klk2', 'e4']
-cell.cre.having(ar).rows()                                         # -> array([0, 4])
-(cell.promoters & ar @ cell.loops).rows()                          # -> array([0])   promoters that loop to a site
-(cell.genes & ar @ cell.loops).to_pandas()["gene_name"].tolist()   # -> ['KLK3']
+(genome.cre & ar).to_pandas()["name"].tolist()                       # -> ['e1', 'e3']   regions that overlap a site
+(genome.cre - ar).to_pandas()["name"].tolist()                       # -> ['e2', 'p_klk3', 'p_klk2', 'e4']
+genome.cre.having(ar).rows()                                         # -> array([0, 4])
+(genome.promoters & ar @ genome.loops).rows()                          # -> array([0])   promoters that loop to a site
+(genome.genes & ar @ genome.loops).to_pandas()["gene_name"].tolist()   # -> ['KLK3']
 ```
 
 A join can end on the `Loci`. It is called `loci` in the table of pairs.
 
 ```python
-cell.promoters @ cell.loops @ ar
+genome.promoters @ genome.loops @ ar
 # -> Chain(LNCaP: promoters @ loops @ loci)
 # -> 1 pair of promoters and loci
 # ->  promoters promoters.chrom  promoters.start  promoters.end  loops.score  loops.n  loops.d  loci loci.chrom  loci.start  loci.end
@@ -321,57 +321,57 @@ cell.promoters @ cell.loops @ ar
 A join can start from the `Loci` too, with the pairs block after it.
 
 ```python
-(ar @ cell.loops @ cell.cre).rows()                                # -> array([2, 5])   regions that loop to a site
+(ar @ genome.loops @ genome.cre).rows()                                # -> array([2, 5])   regions that loop to a site
 ```
 
 What to know about a `Loci` that is not a block.
 
-- It must be on the genome of the cell. A `Loci` whose `Genome` carries another name raises `ValueError`, and so does another naming style of the chromosomes.
+- It must be on the assembly of the genome. A `Loci` whose `Assembly` carries another name raises `ValueError`, and so does another naming style of the chromosomes.
 - The test and the join are by overlap, or through the pairs block named with `@`.
-- `|` and `^` make the union of the block and the `Loci`, as they do for two cells.
-- Nothing is added to the cell. The match is made again each time the expression is written, while a block keeps what it has built. A block also has a name, which `collect`, `to_pandas(at=)` and `sum("block.column")` use. Add what several questions share.
+- `|` and `^` make the union of the block and the `Loci`, as they do for two genomes.
+- Nothing is added to the genome. The match is made again each time the expression is written, while a block keeps what it has built. A block also has a name, which `collect`, `to_pandas(at=)` and `sum("block.column")` use. Add what several questions share.
 
 ---
 
 ## How blocks meet
 {: .sec-purple }
 
-Nothing has to be declared for the common cases. The cell reads how two blocks meet from the blocks.
+Nothing has to be declared for the common cases. The genome reads how two blocks meet from the blocks.
 
 | Blocks | Meet by | Example |
 |---|---|---|
-| two blocks with positions | overlap, rows that share a base | `cell.cre & cell.snps` |
-| two blocks with positions and the pairs block between them | a pair with one end on each row | `cell.cre @ cell.loops @ cell.promoters` |
-| a table with a `key`, and a table that holds that column | equal values in the column | `cell.genes & cell.expression` |
-| gene records and a block with positions | the promoter of each gene | `cell.genes & cell.cpgs` |
+| two blocks with positions | overlap, rows that share a base | `genome.cre & genome.snps` |
+| two blocks with positions and the pairs block between them | a pair with one end on each row | `genome.cre @ genome.loops @ genome.promoters` |
+| a table with a `key`, and a table that holds that column | equal values in the column | `genome.genes & genome.expression` |
+| gene records and a block with positions | the promoter of each gene | `genome.genes & genome.cpgs` |
 
 A table of eQTL records holds `id`, the key of `snps`, and `gene_name`, the key of `genes`. It meets both with nothing declared.
 
 ```python
 eqtl = pd.DataFrame({"id": ["rs1", "rs2", "rs2"], "gene_name": ["KLK3", "KLK2", "KLK4"], "beta": [0.4, -0.2, 0.1]})
-cell.add("eqtl", eqtl)
+genome.add("eqtl", eqtl)
 
-(cell.eqtl & cell.snps.where("P < 5e-8")).rows()                   # -> array([0, 1, 2])
-(cell.genes & (cell.eqtl & cell.snps["rs1"])).to_pandas()["gene_name"].tolist()   # -> ['KLK3']
+(genome.eqtl & genome.snps.where("P < 5e-8")).rows()                   # -> array([0, 1, 2])
+(genome.genes & (genome.eqtl & genome.snps["rs1"])).to_pandas()["gene_name"].tolist()   # -> ['KLK3']
 ```
 
 A relation read from the blocks is built the first time a question needs it, and then kept.
 
 ### Declaring with `relate`
 
-`cell.relate(a, b, ...)` declares how two blocks meet where the blocks do not say it.
+`genome.relate(a, b, ...)` declares how two blocks meet where the blocks do not say it.
 
 ```python
 motifs = pd.DataFrame({"motif": ["AR", "FOXA1", "AR"], "peak": [2, 2, 0]})      # rows of cre
 gwas   = pd.DataFrame({"rsid": ["rs1", "rs3"], "trait": ["prostate cancer", "height"]})
-cell.add("motifs", motifs)
-cell.add("gwas", gwas)
+genome.add("motifs", motifs)
+genome.add("gwas", gwas)
 
-cell.relate("motifs", "cre", rows="peak")
-cell.relate("gwas", "snps", by=("rsid", "id"))
+genome.relate("motifs", "cre", rows="peak")
+genome.relate("gwas", "snps", by=("rsid", "id"))
 
-(cell.cre & cell.motifs.where(motif="AR")).rows()                  # -> array([0, 2])
-(cell.cre & (cell.snps & cell.gwas.where(trait="prostate cancer"))).rows()   # -> array([0])
+(genome.cre & genome.motifs.where(motif="AR")).rows()                  # -> array([0, 2])
+(genome.cre & (genome.snps & genome.gwas.where(trait="prostate cancer"))).rows()   # -> array([0])
 ```
 
 | Argument | The rows that meet | Name of the relation |
@@ -383,28 +383,28 @@ cell.relate("gwas", "snps", by=("rsid", "id"))
 
 What to know about relations.
 
-- `a` and `b` take block names or the blocks themselves, as in `cell.relate(cell.gwas, cell.snps, by=("rsid", "id"))`.
+- `a` and `b` take block names or the blocks themselves, as in `genome.relate(genome.gwas, genome.snps, by=("rsid", "id"))`.
 - Two blocks have one relation of their own, and one more for each pairs block. A declared relation takes the place of the one read from the blocks.
 - A table that can meet another by two key columns raises `ValueError` and asks for `relate(..., by=)`.
-- A relation is walked in both directions. `cell.motifs @ cell.cre` and `cell.cre @ cell.motifs` use the same one.
+- A relation is walked in both directions. `genome.motifs @ genome.cre` and `genome.cre @ genome.motifs` use the same one.
 - A relation that holds columns set or measured on it is not replaced. `relate` raises `ValueError` then, as [The anchor window](#the-anchor-window) shows. Declare a relation before you add columns to it. A relation that questions have only used is replaced.
 
 ```python
-cell.relations
+genome.relations
 # -> [('genes', 'promoters', 'promoter'), ('motifs', 'cre', 'peak'), ('gwas', 'snps', 'rsid=id')]
 ```
 
-`cell.relations` lists the declared relations. The first came with the genes, and the other two were declared above. The relations the cell reads from its blocks are not listed, since they hold whether or not a question has used them.
+`genome.relations` lists the declared relations. The first came with the genes, and the other two were declared above. The relations the genome reads from its blocks are not listed, since they hold whether or not a question has used them.
 
 ---
 
 ## Genes and promoters
 {: .sec-purple }
 
-`cell.add("genes", genes)` with a `Genes` adds two blocks. `genes` is a table with one record per gene, with `gene_name` as the key. `promoters` is a loci block with one window per gene, 1,000 bases on each side of the start of its transcript.
+`genome.add("genes", genes)` with a `Genes` adds two blocks. `genes` is a table with one record per gene, with `gene_name` as the key. `promoters` is a loci block with one window per gene, 1,000 bases on each side of the start of its transcript.
 
 ```python
-cell.promoters.to_pandas()
+genome.promoters.to_pandas()
 # ->    row  chrom  start    end strand
 # -> 0    0  chr19  51000  53001      +
 # -> 1    1  chr19  71000  73001      +
@@ -414,10 +414,10 @@ cell.promoters.to_pandas()
 A gene record has no position of its own. It stands at its promoter wherever a question meets it with positions, and it meets other tables by its key.
 
 ```python
-(cell.genes & cell.cpgs.where("value > 0.8")).to_pandas()["gene_name"].tolist()          # -> ['KLK2']
-(cell.cre & cell.genes["KLK3"] @ cell.loops).to_pandas()["name"].tolist()                # -> ['e1', 'e2']
-(cell.cre & cell.genes).to_pandas()["name"].tolist()                                     # -> ['p_klk3', 'p_klk2']
-(cell.genes & cell.expression.where("tpm > 1")).to_pandas()["gene_name"].tolist()        # -> ['KLK3', 'KLK2']
+(genome.genes & genome.cpgs.where("value > 0.8")).to_pandas()["gene_name"].tolist()          # -> ['KLK2']
+(genome.cre & genome.genes["KLK3"] @ genome.loops).to_pandas()["name"].tolist()                # -> ['e1', 'e2']
+(genome.cre & genome.genes).to_pandas()["name"].tolist()                                     # -> ['p_klk3', 'p_klk2']
+(genome.genes & genome.expression.where("tpm > 1")).to_pandas()["gene_name"].tolist()        # -> ['KLK3', 'KLK2']
 ```
 
 The second line is the regions that loop to the promoter of KLK3, and the third the regions in a promoter window. The gene records keep the coordinates of the gene body as columns, for `where`. They take no part in overlap.
@@ -432,7 +432,7 @@ The promoters block is set by `promoters=`.
 
 The start is that of the canonical transcript when isoforms were selected with `Genes.select_isoforms`, and else that of the transcript with the longest body. A gene record without a transcript uses its own start. Two genes that start at the same base share one window.
 
-A `Genes` added under another name gives `<name>_promoters`. A block named `promoters` that is already in the cell is used as it is, when it holds the key column. It then meets the gene records by that column.
+A `Genes` added under another name gives `<name>_promoters`. A block named `promoters` that is already in the genome is used as it is, when it holds the key column. It then meets the gene records by that column.
 
 ---
 
@@ -445,13 +445,13 @@ Gene records are not the only records that stand somewhere on the genome. Motif 
 hits = pd.DataFrame({"tf":     ["AR", "FOXA1", "AR", "HOXB13"],
                      "region": [0, 0, 1, 4],                          # rows of cre
                      "score":  [11.2, 9.4, 8.1, 7.7]})
-cell.add("hits", gb.Block(hits, at="cre", rows="region", key="tf"))
+genome.add("hits", gb.Block(hits, at="cre", rows="region", key="tf"))
 
-cell.blocks["hits"]                                                   # -> 'table'
-(cell.hits & cell.snps.where("P < 5e-8")).to_pandas()["tf"].tolist()  # -> ['AR', 'FOXA1', 'AR']
-(cell.cre & cell.hits["AR"]).to_pandas()["name"].tolist()             # -> ['e1', 'e2']
-(cell.genes & cell.hits["AR"] @ cell.loops).to_pandas()["gene_name"].tolist()    # -> ['KLK3', 'KLK2']
-(cell.hits["AR"] @ cell.loops.score @ cell.genes).sum(0)              # -> array([13.,  3.,  0.])
+genome.blocks["hits"]                                                   # -> 'table'
+(genome.hits & genome.snps.where("P < 5e-8")).to_pandas()["tf"].tolist()  # -> ['AR', 'FOXA1', 'AR']
+(genome.cre & genome.hits["AR"]).to_pandas()["name"].tolist()             # -> ['e1', 'e2']
+(genome.genes & genome.hits["AR"] @ genome.loops).to_pandas()["gene_name"].tolist()    # -> ['KLK3', 'KLK2']
+(genome.hits["AR"] @ genome.loops.score @ genome.genes).sum(0)              # -> array([13.,  3.,  0.])
 ```
 
 The records stand at their rows of `cre`, the way gene records stand at their promoter. So they meet every block that has positions, and a pairs block joins them. The third question is the genes that loop to a region with an AR hit, and the last is the loop score each gene receives from AR hits. Every column of the table is still there for `where`, and `key` works as it does for any table.
@@ -460,8 +460,8 @@ The records stand at their rows of `cre`, the way gene records stand at their pr
 
 | `at` | Where a record stands |
 |---|---|
-| the name of a loci block of the cell, or the block itself, with `rows=` | at the row of that block that `rows` gives. `rows` is a column of the table or an array of row numbers, with `-1` for a record that stands nowhere |
-| a `Loci`, with `rows=` | the same. The `Loci` comes into the cell as the block `<name>_loci`, or under the name that `place=` gives. A `Loci` that is a block already keeps its name |
+| the name of a loci block of the genome, or the block itself, with `rows=` | at the row of that block that `rows` gives. `rows` is a column of the table or an array of row numbers, with `-1` for a record that stands nowhere |
+| a `Loci`, with `rows=` | the same. The `Loci` comes into the genome as the block `<name>_loci`, or under the name that `place=` gives. A `Loci` that is a block already keeps its name |
 | a `Loci`, without `rows` | at the row with its own number. The table and the `Loci` have the same length |
 | `("chrom", "start", "end")` | at the position that its own columns give. A fourth name is a strand column. Each distinct position is kept once, as the block `<name>_loci` |
 
@@ -470,11 +470,11 @@ The last form is for records that repeat a position, which a `Loci` refuses.
 ```python
 calls = pd.DataFrame({"chrom": ["chr19"] * 4, "start": [11300, 11300, 31200, 121100], "end": [11301, 11301, 31201, 121101],
                       "sample": ["P1", "P2", "P2", "P1"], "genotype": ["0/1", "1/1", "0/1", "0/1"]})
-cell.add("calls", gb.Block(calls, at=("chrom", "start", "end"), key="sample"))
+genome.add("calls", gb.Block(calls, at=("chrom", "start", "end"), key="sample"))
 
-len(cell.calls), len(cell.calls_loci)                                 # -> (4, 3)
-(cell.cre & cell.calls["P2"]).to_pandas()["name"].tolist()            # -> ['e1', 'e2']
-(cell.calls & cell.cre.where(name="e1")).to_pandas()["sample"].tolist()          # -> ['P1', 'P2']
+len(genome.calls), len(genome.calls_loci)                                 # -> (4, 3)
+(genome.cre & genome.calls["P2"]).to_pandas()["name"].tolist()            # -> ['e1', 'e2']
+(genome.calls & genome.cre.where(name="e1")).to_pandas()["sample"].tolist()          # -> ['P1', 'P2']
 ```
 
 Variant calls usually come as a VCF, with one sample column per patient. `gb.Block.make` reads it as such a block. Each record is one alternate allele that a sample carries. It stands at the reference bases that the allele changes, and `sample` is the key. `Loci.make` reads the sites of a VCF, one row per line at POS. `Block.make` reads the alleles.
@@ -488,7 +488,7 @@ Path("cohort.vcf").write_text(
     "chr19\t31201\t.\tCAG\tC,CA\t.\tPASS\t.\tGT\t1/2\t./.\t0|2\n"
     "chr19\t121101\t.\tT\tTA\t.\tPASS\t.\tGT\t0/0\t0/0\t0/1\n")
 cohort = gb.Block.make("cohort.vcf")
-cell.add("cohort", cohort)
+genome.add("cohort", cohort)
 
 pd.DataFrame(cohort.data)[["sample", "start", "end", "pos", "ref", "alt", "type", "dosage"]]
 # ->   sample   start     end     pos  ref alt       type  dosage
@@ -498,12 +498,12 @@ pd.DataFrame(cohort.data)[["sample", "start", "end", "pos", "ref", "alt", "type"
 #    3     P1   31202   31203   31201  CAG  CA   deletion       1
 #    4     P3   31202   31203   31201  CAG  CA   deletion       1
 #    5     P3  121100  121101  121101    T  TA  insertion       1
-(cell.cre & cell.cohort["P3"]).to_pandas()["name"].tolist()          # -> ['e2', 'e3']
+(genome.cre & genome.cohort["P3"]).to_pandas()["name"].tolist()          # -> ['e2', 'e3']
 ```
 
 The genotype `1/2` gives two records, one per allele, and `dosage` counts the copies of the allele. Homozygous reference and missing genotypes give none, so the records are the genotype matrix without its zeros. `ref`, `alt` and `pos` are as the file writes them. `start` and `end` come from the alleles cut to their shortest form, so the deletion `CAG>CA` stands at the one base it deletes. `samples=` chooses sample columns. `keep=` and `fields=` add INFO and FORMAT keys, and a key with one value per allele gives the record's own value. `within=` keeps the records that overlap a `Loci` and drops the rest as the file is read. A mapping `{sample: path}` reads one file per sample, as in `gb.Block.make({"P1": "p1.vcf.gz", "P2": "p2.vcf.gz"}, samples="TUMOR")`.
 
-A class of your own becomes a block when it has a `__genomeblock__` method. `cell.add` calls it and adds what it returns, which is a `gb.Block`, or a `Loci`, a `Pairs` or a table as it is.
+A class of your own becomes a block when it has a `__genomeblock__` method. `genome.add` calls it and adds what it returns, which is a `gb.Block`, or a `Loci`, a `Pairs` or a table as it is.
 
 ```python
 class Screen:
@@ -518,9 +518,9 @@ class Screen:
 
 targets = gb.Loci.from_frame(pd.DataFrame({"chrom": ["chr19", "chr19"], "start": [11200, 121200], "end": [11400, 121400]}))
 guides  = pd.DataFrame({"guide": ["g1", "g2", "g3"], "target": [0, 0, 1], "effect": [-0.8, -0.6, 0.1]})
-cell.add("screen", Screen(guides, targets))
+genome.add("screen", Screen(guides, targets))
 
-(cell.cre & cell.screen.where("effect < -0.5")).to_pandas()["name"].tolist()     # -> ['e1']
+(genome.cre & genome.screen.where("effect < -0.5")).to_pandas()["name"].tolist()     # -> ['e1']
 genes.__genomeblock__()                                               # -> Block(dict, at=Loci[3], key='gene_name')
 ```
 
@@ -528,11 +528,11 @@ A `Genes` is a block in the same way, as the last line shows. Its method gives t
 
 What to know about a block of your own.
 
-- The records are a `table` block. Their positions are a `loci` block that can be asked on its own, as `cell.calls_loci`.
-- `cell.relations` lists the relation between the two, named `position`.
+- The records are a `table` block. Their positions are a `loci` block that can be asked on its own, as `genome.calls_loci`.
+- `genome.relations` lists the relation between the two, named `position`.
 - `at` is one position per record. A dataset that sits on two positions is a `Pairs`, and a `Pairs` carries its own columns.
 - A record with `-1` stands nowhere. It meets no block with positions, and `-` keeps it.
-- `cell.relate(a, b, rows=...)` relates two blocks that are already in the cell and leaves the records where they are. They meet the other block and no more. `gb.Block` makes them stand at their positions, so they meet everything.
+- `genome.relate(a, b, rows=...)` relates two blocks that are already in the genome and leaves the records where they are. They meet the other block and no more. `gb.Block` makes them stand at their positions, so they meet everything.
 
 ---
 
@@ -542,8 +542,8 @@ What to know about a block of your own.
 A join is the table of its pairs. Each pair gives the row of the block the join starts from and the row of the block it ends on, each with its key and its coordinates. When the two blocks are joined directly, the columns of the pair come between them. A block met twice is named `name_2` the second time.
 
 ```python
-cell.measure(("cre", "cre", "loops"), "hic", resolution=5000)
-cc = cell.cre @ cell.loops @ cell.cre
+genome.measure(("cre", "cre", "loops"), "hic", resolution=5000)
+cc = genome.cre @ genome.loops @ genome.cre
 cc
 # -> Chain(LNCaP: cre @ loops @ cre)
 # -> 8 pairs of cre and cre
@@ -566,16 +566,16 @@ A pair of rows that a pairs block joins carries columns of its own.
 | `n` | the number of those pairs |
 | `d` | the distance between the midpoints of the two rows, `inf` when they lie on two chromosomes |
 
-`cell.measure` adds the contacts of a matrix, as `hic` above, and `cell.column` adds any array. See [Contacts](#contacts).
+`genome.measure` adds the contacts of a matrix, as `hic` above, and `genome.column` adds any array. See [Contacts](#contacts).
 
 `where` on a join keeps the rows of the block it ends on. An expression that names columns of the pairs, each written after the name of the pairs block, filters the pairs instead.
 
 ```python
 cc.where("h3k27ac > 20").rows()                                     # -> array([1, 2])   rows the join ends on
 cc.where("loops.d < 35_000").rows()                                 # -> array([1, 2, 4, 5])
-((cell.cre @ cell.loops).where("loops.d < 35_000") @ cell.cre).rows()   # -> array([1, 2, 4, 5])   the same, on the open join
+((genome.cre @ genome.loops).where("loops.d < 35_000") @ genome.cre).rows()   # -> array([1, 2, 4, 5])   the same, on the open join
 cc.where("loops.d < 35_000 and loops.hic >= 10").rows("cre")        # -> array([1, 2])   rows it starts from
-(cell.cre.where(name="e2") @ cell.loops @ cell.cre).where("loops.hic >= 10").rows()   # -> array([2])
+(genome.cre.where(name="e2") @ genome.loops @ genome.cre).where("loops.hic >= 10").rows()   # -> array([2])
 cc.where("loops.d == inf").rows()                                   # -> array([], dtype=int64)   the toy locus is one chromosome
 ```
 
@@ -598,7 +598,7 @@ A row is selected when it lies on a complete route. A filter at the end of a joi
 `count` and `sum` reduce a join to one value per row of the block it starts from. The result is the rows of that block with one more column.
 
 ```python
-per_gene = cell.genes @ cell.loops @ cell.cre
+per_gene = genome.genes @ genome.loops @ genome.cre
 
 per_gene.count().to_pandas()[["gene_name", "count"]]
 # ->   gene_name  count
@@ -622,7 +622,7 @@ per_gene.sum("loops.score", name="contact").to_pandas()[["gene_name", "contact"]
 # -> 1      KLK2      3.0
 # -> 2      KLK4      0.0
 
-(per_gene @ cell.snps).sum("cre.h3k27ac").to_pandas()[["gene_name", "cre_h3k27ac"]]  # a column of another block of the join
+(per_gene @ genome.snps).sum("cre.h3k27ac").to_pandas()[["gene_name", "cre_h3k27ac"]]  # a column of another block of the join
 # ->   gene_name  cre_h3k27ac
 # -> 0      KLK3         36.0
 # -> 1      KLK2         22.0
@@ -640,7 +640,7 @@ Each row and each pair counts once per starting row, however many routes lead to
 `by=` names another block of the join to aggregate on, and `name=` names the column.
 
 ```python
-route = cell.snps @ cell.cre @ cell.loops @ cell.genes
+route = genome.snps @ genome.cre @ genome.loops @ genome.genes
 route.count(by="cre", name="n_genes").to_pandas()[["name", "n_genes"]]
 # ->   name  n_genes
 # -> 0   e1        1
@@ -668,12 +668,12 @@ cc.sum("loops.score").top(2).to_pandas()[["name", "loops_score"]]
 ## A join as a matrix
 {: .sec-navy }
 
-A join is also a matrix, with one row per row of the block it starts from and one column per row of the block it ends on. `cell.loops.score` picks a numeric column of a pairs block as the weight of a join through it. `matrix()` hands the join to scipy as a CSR matrix, and from there it is plain linear algebra.
+A join is also a matrix, with one row per row of the block it starts from and one column per row of the block it ends on. `genome.loops.score` picks a numeric column of a pairs block as the weight of a join through it. `matrix()` hands the join to scipy as a CSR matrix, and from there it is plain linear algebra.
 
 ```python
 import numpy as np
 
-w = cell.cre @ cell.loops.score @ cell.cre
+w = genome.cre @ genome.loops.score @ genome.cre
 m = w.matrix()
 m.shape, m.nnz                    # -> ((6, 6), 8)
 m.toarray()[1]                    # -> array([0., 0., 5., 3., 0., 0.])
@@ -698,15 +698,15 @@ cc.matrix("loops.hic").toarray()[1]                            # -> array([ 0., 
 A longer join gives the matrix between its two ends. Gene records stand at their promoters, so this one is genes by regions. Multiplied by a column of `cre`, it gives the `abc` column of [Aggregates](#aggregates).
 
 ```python
-g = (cell.genes @ cell.loops.score @ cell.cre).matrix()
+g = (genome.genes @ genome.loops.score @ genome.cre).matrix()
 g.toarray()
 # -> array([[8., 5., 0., 0., 0., 0.],
 # ->        [0., 3., 0., 0., 0., 0.],
 # ->        [0., 0., 0., 0., 0., 0.]])
-g @ cell.cre.to_pandas()["h3k27ac"].to_numpy()                 # -> array([222.,  66.,   0.])
+g @ genome.cre.to_pandas()["h3k27ac"].to_numpy()                 # -> array([222.,  66.,   0.])
 ```
 
-`cell.matrix("cre", "cre", "loops", weight="score")` gives the same matrix as `w.matrix()`. It reads the pairs of two blocks that a pairs block joins, whole. `join.matrix()` takes a join of any length, and keeps only the rows the join was written with. `matrix()` on the rows of one block, or on a join left open after a pairs block, raises `ValueError`.
+`genome.matrix("cre", "cre", "loops", weight="score")` gives the same matrix as `w.matrix()`. It reads the pairs of two blocks that a pairs block joins, whole. `join.matrix()` takes a join of any length, and keeps only the rows the join was written with. `matrix()` on the rows of one block, or on a join left open after a pairs block, raises `ValueError`.
 
 ---
 
@@ -716,7 +716,7 @@ g @ cell.cre.to_pandas()["h3k27ac"].to_numpy()                 # -> array([222.,
 A join gives the pairs of its two ends. `collect` gives every block walked, one row per route.
 
 ```python
-q = cell.snps.where("P < 5e-8") @ cell.cre @ cell.loops @ expressed
+q = genome.snps.where("P < 5e-8") @ genome.cre @ genome.loops @ expressed
 
 q.rows()                                   # -> array([0, 1])   genes
 q.rows("cre")                              # -> array([0, 1])   regions on a complete route
@@ -756,38 +756,38 @@ q.collect("promoters", "genes", snps="id", cre="name")
 Routes are a DataFrame, so a condition between two ends of a route is one more line of pandas. This keeps the eQTL records whose variant sits in a region that loops to the promoter of the same gene.
 
 ```python
-t = (cell.eqtl @ cell.snps @ cell.cre @ cell.loops @ cell.genes).collect("genes", eqtl=["id", "gene_name"])
+t = (genome.eqtl @ genome.snps @ genome.cre @ genome.loops @ genome.genes).collect("genes", eqtl=["id", "gene_name"])
 t[t["eqtl.gene_name"] == t["genes.gene_name"]]
 # ->    eqtl eqtl.id eqtl.gene_name  genes genes.gene_name
 # -> 0     0     rs1           KLK3      0            KLK3
 # -> 2     1     rs2           KLK2      1            KLK2
 ```
 
-A question is a value. It holds the rows it had when it was written. When the cell gains a column later, a question written before can filter on it. A question is a table and not a sequence of rows, so `iter(chain)` raises `TypeError`.
+A question is a value. It holds the rows it had when it was written. When the genome gains a column later, a question written before can filter on it. A question is a table and not a sequence of rows, so `iter(chain)` raises `TypeError`.
 
 ---
 
 ## Contacts
 {: .sec-purple }
 
-A contact matrix gives a value to a pair of positions, and so do the read pairs of a Hi-C or HiChIP run. In a cell each is a handle, like a bigWig. It has no rows of its own, and `cell.measure` reads it onto pairs of rows, either the pairs of rows that a pairs block joins or the pairs of the pairs block itself.
+A contact matrix gives a value to a pair of positions, and so do the read pairs of a Hi-C or HiChIP run. In a genome each is a handle, like a bigWig. It has no rows of its own, and `genome.measure` reads it onto pairs of rows, either the pairs of rows that a pairs block joins or the pairs of the pairs block itself.
 
 ### The contact matrix
 
-A `.cool` or `.mcool` path added to a cell is a handle on a contact matrix. The file is opened when it is measured. An `.mcool` holds one matrix per resolution, and `"file.mcool::resolutions/5000"` names one group of it. The quickstart's `hic.cool` is a 5 kb matrix with one pixel at each loop.
+A `.cool` or `.mcool` path added to a genome is a handle on a contact matrix. The file is opened when it is measured. An `.mcool` holds one matrix per resolution, and `"file.mcool::resolutions/5000"` names one group of it. The quickstart's `hic.cool` is a 5 kb matrix with one pixel at each loop.
 
 ```python
-cell.blocks["hic"]                                   # -> 'handle'
+genome.blocks["hic"]                                   # -> 'handle'
 ```
 
 ### Measure on joined rows
 
-`cell.measure((a, b, "loops"), contacts)` gives one value per pair of rows that `loops` joins, and keeps it as a column of those pairs, named after the handle. The third name is the pairs block. `cre` and `cre` were measured in [Pairs tables](#pairs-tables). The regions and the promoters are measured the same way.
+`genome.measure((a, b, "loops"), contacts)` gives one value per pair of rows that `loops` joins, and keeps it as a column of those pairs, named after the handle. The third name is the pairs block. `cre` and `cre` were measured in [Pairs tables](#pairs-tables). The regions and the promoters are measured the same way.
 
 ```python
-cell.measure(("cre", "promoters", "loops"), "hic", resolution=5000)
+genome.measure(("cre", "promoters", "loops"), "hic", resolution=5000)
 
-cell.edges("cre", "promoters", "loops")
+genome.edges("cre", "promoters", "loops")
 # ->    cre  promoters  score  n        d   hic
 # -> 0    0          0    8.0  1  40700.0  30.0
 # -> 1    1          0    5.0  1  20700.0  20.0
@@ -815,15 +815,15 @@ per_gene.sum("loops.hic").to_pandas()[["gene_name", "loops_hic"]]
 # -> 2      KLK4        0.0
 ```
 
-`per_gene` was written before `hic` was measured on the regions and the promoters. It reads the column all the same, because the column lives in the cell.
+`per_gene` was written before `hic` was measured on the regions and the promoters. It reads the column all the same, because the column lives in the genome.
 
 ### Measure on a pairs block
 
 On a pairs block, contacts give a column of that block. Each pair reads the pixel of the midpoints of its two ends.
 
 ```python
-cell.measure("loops", "hic", resolution=5000)
-cell.loops.where("hic >= 10").to_pandas()[["name", "score", "hic"]]
+genome.measure("loops", "hic", resolution=5000)
+genome.loops.where("hic >= 10").to_pandas()[["name", "score", "hic"]]
 # ->   name  score   hic
 # -> 0   l1    8.0  30.0
 # -> 1   l2    5.0  20.0
@@ -831,12 +831,12 @@ cell.loops.where("hic >= 10").to_pandas()[["name", "score", "hic"]]
 
 ### Read pairs
 
-A `.pairs` or `.allValidPairs` path, gzipped or not, is a handle on read pairs, the valid pairs of a Hi-C or HiChIP run. `cell.measure` counts the read pairs between two rows straight from the file, at base-pair resolution and with no bins. An end of a read pair belongs to the row that holds it, else to the nearest row within `flank` bases, else to no row. The value of two rows is the number of read pairs with one end belonging to each. The quickstart's `hichip.allValidPairs` holds thirteen read pairs.
+A `.pairs` or `.allValidPairs` path, gzipped or not, is a handle on read pairs, the valid pairs of a Hi-C or HiChIP run. `genome.measure` counts the read pairs between two rows straight from the file, at base-pair resolution and with no bins. An end of a read pair belongs to the row that holds it, else to the nearest row within `flank` bases, else to no row. The value of two rows is the number of read pairs with one end belonging to each. The quickstart's `hichip.allValidPairs` holds thirteen read pairs.
 
 ```python
-cell.add("hichip", "hichip.allValidPairs")
-cell.measure(("cre", "promoters", "loops"), "hichip", flank=500)
-cell.edges("cre", "promoters", "loops")[["cre", "promoters", "hic", "hichip"]]
+genome.add("hichip", "hichip.allValidPairs")
+genome.measure(("cre", "promoters", "loops"), "hichip", flank=500)
+genome.edges("cre", "promoters", "loops")[["cre", "promoters", "hic", "hichip"]]
 # ->    cre  promoters   hic  hichip
 # -> 0    0          0  30.0     6.0
 # -> 1    1          0  20.0     4.0
@@ -855,20 +855,20 @@ The counts are raw: a read pair counts for at most one pair of rows of a block, 
 
 ### The anchor window
 
-A row meets an end of a pair when it overlaps the end's interval. With `r=` it meets the end when it overlaps the window of `r` bases on each side of the end's midpoint. That suits pairs whose ends are bins of a fixed size, or single bases. `r` is declared with `relate`, before any column is set or measured on those pairs. In `cell` the pairs of `cre` and `cre` already hold `hic`, so the declaration raises.
+A row meets an end of a pair when it overlaps the end's interval. With `r=` it meets the end when it overlaps the window of `r` bases on each side of the end's midpoint. That suits pairs whose ends are bins of a fixed size, or single bases. `r` is declared with `relate`, before any column is set or measured on those pairs. In `genome` the pairs of `cre` and `cre` already hold `hic`, so the declaration raises.
 
 ```python
 try:
-    cell.relate("cre", "cre", by="loops", r=1000)
+    genome.relate("cre", "cre", by="loops", r=1000)
 except ValueError as error:
     print(error)
 # -> the relation 'loops' of 'cre' and 'cre' already holds 'hic', set or measured on it; declare a relation before columns are added to it
 ```
 
-A new cell takes the declaration.
+A new genome takes the declaration.
 
 ```python
-narrow = gb.Cell("LNCaP", genome="hg38")
+narrow = gb.Genome("LNCaP", assembly="hg38")
 narrow.add("cre", cre)
 narrow.add("loops", loops)
 narrow.relate("cre", "cre", by="loops", r=1000)
@@ -883,15 +883,15 @@ The pair of `e3` and `e4` is gone. The window of the loop end near `e3` is 121,5
 
 ### Joined rows as a table and a matrix
 
-`cell.edges(a, b, "loops")` is a DataFrame with one row per pair of rows that `loops` joins. The two row columns are named after the blocks. A block joined to itself gives `cre` and `cre_2`, the lower row first, then the columns of the pairs. `cell.matrix(a, b, "loops", weight=None)` is the same as a scipy CSR matrix over the rows of `a` and `b`. It holds 1 for every pair, or the column `weight`, and a block joined to itself gives a symmetric matrix. It is the matrix of `cell.a @ cell.loops @ cell.b`, which [A join as a matrix](#a-join-as-a-matrix) writes as `join.matrix()`. Two blocks that meet without a pairs block are named as `(a, b)`, as in `cell.edges("motifs", "cre")`.
+`genome.edges(a, b, "loops")` is a DataFrame with one row per pair of rows that `loops` joins. The two row columns are named after the blocks. A block joined to itself gives `cre` and `cre_2`, the lower row first, then the columns of the pairs. `genome.matrix(a, b, "loops", weight=None)` is the same as a scipy CSR matrix over the rows of `a` and `b`. It holds 1 for every pair, or the column `weight`, and a block joined to itself gives a symmetric matrix. It is the matrix of `genome.a @ genome.loops @ genome.b`, which [A join as a matrix](#a-join-as-a-matrix) writes as `join.matrix()`. Two blocks that meet without a pairs block are named as `(a, b)`, as in `genome.edges("motifs", "cre")`.
 
 ```python
-m = cell.matrix("cre", "cre", "loops", weight="hic")
+m = genome.matrix("cre", "cre", "loops", weight="hic")
 m.shape, m.nnz                        # -> ((6, 6), 8)
 m.toarray()[2]                        # -> array([30., 20.,  0.,  0.,  0.,  0.])
 ```
 
-`cell.column((a, b, "loops"), name, values)` sets a column of those pairs. `values` holds one value per pair, in the order of `cell.edges`. A name the pairs already have raises unless `overwrite=True` is passed. The regions and the promoters can each hold a column of the same name.
+`genome.column((a, b, "loops"), name, values)` sets a column of those pairs. `values` holds one value per pair, in the order of `genome.edges`. A name the pairs already have raises unless `overwrite=True` is passed. The regions and the promoters can each hold a column of the same name.
 
 ### Functions on contact columns
 
@@ -900,9 +900,9 @@ m.toarray()[2]                        # -> array([30., 20.,  0.,  0.,  0.,  0.])
 ```python
 from genomeblocks.contacts import observed_over_expected, rank_cutoff
 
-e = cell.edges("cre", "cre", "loops")
-cell.column(("cre", "cre", "loops"), "oe", observed_over_expected(e["hic"], e["d"]))
-cell.edges("cre", "cre", "loops").round(2)
+e = genome.edges("cre", "cre", "loops")
+genome.column(("cre", "cre", "loops"), "oe", observed_over_expected(e["hic"], e["d"]))
+genome.edges("cre", "cre", "loops").round(2)
 # ->    cre  cre_2  score  n        d   hic    oe
 # -> 0    0      2    8.0  1  40750.0  30.0  1.97
 # -> 1    1      2    5.0  1  20750.0  20.0  1.20
@@ -929,13 +929,13 @@ strength["name"].to_numpy()[order[:cutoff]]
 ## One question, any assay
 {: .sec-green }
 
-A question names blocks, never file formats. A function over a cell therefore works on every cell that has blocks of those names.
+A question names blocks, never file formats. A function over a genome therefore works on every genome that has blocks of those names.
 
 ```python
-def variants_reaching(cell, gene):
-    return cell.snps & (cell.cre & cell.genes[gene] @ cell.loops)
+def variants_reaching(genome, gene):
+    return genome.snps & (genome.cre & genome.genes[gene] @ genome.loops)
 
-variants_reaching(cell, "KLK2").to_pandas()["id"].tolist()      # -> ['rs2']
+variants_reaching(genome, "KLK2").to_pandas()["id"].tolist()      # -> ['rs2']
 ```
 
 Swap the peaks behind `cre`, or the loops behind `loops`, and the function is unchanged.
@@ -949,22 +949,22 @@ Errors name the fix.
 
 | Situation | What the error says |
 |---|---|
-| a block name as a string, as in `cell.cre & "snps"` | the block to write, `cell.snps` |
+| a block name as a string, as in `genome.cre & "snps"` | the block to write, `genome.snps` |
 | `>>`, the hop of earlier versions | that `@` joins and `&` keeps rows |
 | two blocks that do not meet by themselves | how blocks meet, and the `relate` call to add |
 | two tables that can meet by two key columns | the two columns, and `relate(..., by=)` |
-| a block joined to itself without a pairs block | `cell.cre @ cell.loops @ cell.cre`, or `("cre", "cre", "loops")` for `edges` and `measure` |
+| a block joined to itself without a pairs block | `genome.cre @ genome.loops @ genome.cre`, or `("cre", "cre", "loops")` for `edges` and `measure` |
 | a third name in `measure` or `edges` that is not a pairs block | that the block is not a pairs block |
 | `relate` on a relation that holds columns set or measured on it | the columns, and to declare a relation before columns are added to it |
-| a pairs block tested as a block, as in `cell.cre & cell.loops` | the join to write, `cell.cre @ cell.loops @ b` |
+| a pairs block tested as a block, as in `genome.cre & genome.loops` | the join to write, `genome.cre @ genome.loops @ b` |
 | a pairs block filtered before a join | to filter the joined pairs instead |
 | an unknown column in `where` | the columns of the block, or of the pairs |
 | one `where` on columns of the pairs and of the block | to filter each in its own `where` |
 | `count` or `sum` on rows of one block, or on a join left open | the join to write |
 | reader options with data that is not a path | that the options belong to a file reader |
-| a contact matrix measured on a loci block | to measure a relation of that block, `cell.measure((a, b, ...), ...)` |
+| a contact matrix measured on a loci block | to measure a relation of that block, `genome.measure((a, b, ...), ...)` |
 | an `.mcool` with several resolutions and no `resolution=` | the resolutions the file holds |
 | read pairs measured without `flank=` | the rule an end follows, and that `flank=0` counts inside the rows only |
 | an option of a contact matrix on read pairs, or the other way round | the options of the handle given |
 
-See the [Cell API]({{ '/api/cell/' | relative_url }}) for every signature.
+See the [Genome API]({{ '/api/genome/' | relative_url }}) for every signature.

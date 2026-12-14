@@ -133,7 +133,7 @@
   {
    "part": "pairs",
    "case": "peaksA x peaksB",
-   "genomes": "one Genome",
+   "assemblies": "one Assembly",
    "method": "overlap_pairs",
    "n": 999990,
    "m": 999995,
@@ -152,7 +152,7 @@
   {
    "part": "pairs",
    "case": "peaksA x peaksB",
-   "genomes": "one Genome",
+   "assemblies": "one Assembly",
    "method": "overlap_any",
    "n": 999990,
    "m": 999995,
@@ -171,7 +171,7 @@
   {
    "part": "pairs",
    "case": "peaksA x peaksB",
-   "genomes": "one Genome",
+   "assemblies": "one Assembly",
    "method": "count_overlaps",
    "n": 999990,
    "m": 999995,
@@ -190,7 +190,7 @@
   {
    "part": "pairs",
    "case": "peaksA x peaksB",
-   "genomes": "one Genome",
+   "assemblies": "one Assembly",
    "method": "nearest",
    "n": 999990,
    "m": 999995,
@@ -209,7 +209,7 @@
   {
    "part": "pairs",
    "case": "peaksA x peaksB",
-   "genomes": "two Genomes",
+   "assemblies": "two Assemblies",
    "method": "overlap_pairs",
    "n": 999990,
    "m": 999995,
@@ -228,7 +228,7 @@
   {
    "part": "pairs",
    "case": "peaksA x peaksB",
-   "genomes": "two Genomes",
+   "assemblies": "two Assemblies",
    "method": "overlap_any",
    "n": 999990,
    "m": 999995,
@@ -247,7 +247,7 @@
   {
    "part": "pairs",
    "case": "peaksA x peaksB",
-   "genomes": "two Genomes",
+   "assemblies": "two Assemblies",
    "method": "count_overlaps",
    "n": 999990,
    "m": 999995,
@@ -266,7 +266,7 @@
   {
    "part": "pairs",
    "case": "peaksA x peaksB",
-   "genomes": "two Genomes",
+   "assemblies": "two Assemblies",
    "method": "nearest",
    "n": 999990,
    "m": 999995,
@@ -285,7 +285,7 @@
   {
    "part": "pairs",
    "case": "peaksA x transcripts",
-   "genomes": "one Genome",
+   "assemblies": "one Assembly",
    "method": "overlap_pairs",
    "n": 999990,
    "m": 243768,
@@ -304,7 +304,7 @@
   {
    "part": "pairs",
    "case": "peaksA x transcripts",
-   "genomes": "one Genome",
+   "assemblies": "one Assembly",
    "method": "overlap_any",
    "n": 999990,
    "m": 243768,
@@ -323,7 +323,7 @@
   {
    "part": "pairs",
    "case": "peaksA x transcripts",
-   "genomes": "one Genome",
+   "assemblies": "one Assembly",
    "method": "count_overlaps",
    "n": 999990,
    "m": 243768,
@@ -342,7 +342,7 @@
   {
    "part": "pairs",
    "case": "peaksA x transcripts",
-   "genomes": "one Genome",
+   "assemblies": "one Assembly",
    "method": "nearest",
    "n": 999990,
    "m": 243768,
@@ -361,7 +361,7 @@
   {
    "part": "pairs",
    "case": "peaksA x transcripts",
-   "genomes": "two Genomes",
+   "assemblies": "two Assemblies",
    "method": "overlap_pairs",
    "n": 999990,
    "m": 243768,
@@ -380,7 +380,7 @@
   {
    "part": "pairs",
    "case": "peaksA x transcripts",
-   "genomes": "two Genomes",
+   "assemblies": "two Assemblies",
    "method": "overlap_any",
    "n": 999990,
    "m": 243768,
@@ -399,7 +399,7 @@
   {
    "part": "pairs",
    "case": "peaksA x transcripts",
-   "genomes": "two Genomes",
+   "assemblies": "two Assemblies",
    "method": "count_overlaps",
    "n": 999990,
    "m": 243768,
@@ -418,7 +418,7 @@
   {
    "part": "pairs",
    "case": "peaksA x transcripts",
-   "genomes": "two Genomes",
+   "assemblies": "two Assemblies",
    "method": "nearest",
    "n": 999990,
    "m": 243768,
@@ -437,7 +437,7 @@
   {
    "part": "pairs",
    "case": "peaksA x fragments",
-   "genomes": "one Genome",
+   "assemblies": "one Assembly",
    "method": "overlap_pairs",
    "n": 999990,
    "m": 7138168,
@@ -456,7 +456,7 @@
   {
    "part": "pairs",
    "case": "peaksA x fragments",
-   "genomes": "one Genome",
+   "assemblies": "one Assembly",
    "method": "overlap_any",
    "n": 999990,
    "m": 7138168,
@@ -475,7 +475,7 @@
   {
    "part": "pairs",
    "case": "peaksA x fragments",
-   "genomes": "one Genome",
+   "assemblies": "one Assembly",
    "method": "count_overlaps",
    "n": 999990,
    "m": 7138168,
@@ -494,7 +494,7 @@
   {
    "part": "pairs",
    "case": "peaksA x fragments",
-   "genomes": "one Genome",
+   "assemblies": "one Assembly",
    "method": "nearest",
    "n": 999990,
    "m": 7138168,
@@ -513,7 +513,7 @@
   {
    "part": "pairs",
    "case": "peaksA x fragments",
-   "genomes": "two Genomes",
+   "assemblies": "two Assemblies",
    "method": "overlap_pairs",
    "n": 999990,
    "m": 7138168,
@@ -532,7 +532,7 @@
   {
    "part": "pairs",
    "case": "peaksA x fragments",
-   "genomes": "two Genomes",
+   "assemblies": "two Assemblies",
    "method": "overlap_any",
    "n": 999990,
    "m": 7138168,
@@ -551,7 +551,7 @@
   {
    "part": "pairs",
    "case": "peaksA x fragments",
-   "genomes": "two Genomes",
+   "assemblies": "two Assemblies",
    "method": "count_overlaps",
    "n": 999990,
    "m": 7138168,
@@ -570,7 +570,7 @@
   {
    "part": "pairs",
    "case": "peaksA x fragments",
-   "genomes": "two Genomes",
+   "assemblies": "two Assemblies",
    "method": "nearest",
    "n": 999990,
    "m": 7138168,
@@ -589,7 +589,7 @@
   {
    "part": "pairs",
    "case": "atlas_query x atlas",
-   "genomes": "one Genome",
+   "assemblies": "one Assembly",
    "method": "overlap_pairs",
    "n": 20000,
    "m": 4108886,
@@ -608,7 +608,7 @@
   {
    "part": "pairs",
    "case": "atlas_query x atlas",
-   "genomes": "one Genome",
+   "assemblies": "one Assembly",
    "method": "overlap_any",
    "n": 20000,
    "m": 4108886,
@@ -627,7 +627,7 @@
   {
    "part": "pairs",
    "case": "atlas_query x atlas",
-   "genomes": "one Genome",
+   "assemblies": "one Assembly",
    "method": "count_overlaps",
    "n": 20000,
    "m": 4108886,
@@ -646,7 +646,7 @@
   {
    "part": "pairs",
    "case": "atlas_query x atlas",
-   "genomes": "one Genome",
+   "assemblies": "one Assembly",
    "method": "nearest",
    "n": 20000,
    "m": 4108886,
@@ -665,7 +665,7 @@
   {
    "part": "pairs",
    "case": "atlas_query x atlas",
-   "genomes": "two Genomes",
+   "assemblies": "two Assemblies",
    "method": "overlap_pairs",
    "n": 20000,
    "m": 4108886,
@@ -684,7 +684,7 @@
   {
    "part": "pairs",
    "case": "atlas_query x atlas",
-   "genomes": "two Genomes",
+   "assemblies": "two Assemblies",
    "method": "overlap_any",
    "n": 20000,
    "m": 4108886,
@@ -703,7 +703,7 @@
   {
    "part": "pairs",
    "case": "atlas_query x atlas",
-   "genomes": "two Genomes",
+   "assemblies": "two Assemblies",
    "method": "count_overlaps",
    "n": 20000,
    "m": 4108886,
@@ -722,7 +722,7 @@
   {
    "part": "pairs",
    "case": "atlas_query x atlas",
-   "genomes": "two Genomes",
+   "assemblies": "two Assemblies",
    "method": "nearest",
    "n": 20000,
    "m": 4108886,

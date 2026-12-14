@@ -56,7 +56,7 @@ which build `anchors` for you.
 |---|---|---|
 | `P.anchors` | `Loci` | The distinct anchor intervals `(chrom, start, end, strand)`, in genome order. An anchor shared by several loops is one row. Two anchors with the same coordinates and different strands are two rows. |
 | `P.a`, `P.b` | read-only `int64` arrays | Row in `P.anchors` of each loop's first / second anchor. |
-| `P.cols` | `Props` of read-only arrays | Loop columns: `name`, `score`, `col11`, ... Add or replace a column with `P.cols[name] = arr`; writing into an array raises. A `Pairs` that is a block of a `Cell` adds a column and refuses to replace one (`ValueError`). Replace it with `cell.column(block, name, values, overwrite=True)`. |
+| `P.cols` | `Props` of read-only arrays | Loop columns: `name`, `score`, `col11`, ... Add or replace a column with `P.cols[name] = arr`; writing into an array raises. A `Pairs` that is a block of a `Genome` adds a column and refuses to replace one (`ValueError`). Replace it with `genome.column(block, name, values, overwrite=True)`. |
 | `P.filename`, `P.meta` | `str` or `None`, `dict` | The source path from `make`; read notes (`meta["truncated"]`). |
 
 `anchors`, `a` and `b` cannot be reassigned and the arrays are read-only, so
@@ -89,13 +89,13 @@ anchor of loop 3; it is stored once.
 
 | Method | Signature | One line |
 |---|---|---|
-| `Pairs.make` | `make(filename, *, genome=None, min_score=None, max_distance=None, on_duplicate="raise", verbose=True)` | Read a BEDPE (`.gz` too): the six anchor columns, then `name`, `score`, `strand1`, `strand2` when present; further columns are kept as `col11`, `col12`, ... (strings). |
-| `Pairs.from_frame` | `from_frame(df, *, genome=None, on_duplicate="raise")` | From a pandas / polars / pyarrow frame with BEDPE columns (`chrom1 ... end2` by name, case-insensitive, else the first six); `strand1` / `strand2` are read by name and every other column is kept, in frame order. |
-| `Pairs.load` | `load(path, *, genome=None, on_duplicate="raise")` | Read back a Parquet file written by `save`. |
+| `Pairs.make` | `make(filename, *, assembly=None, min_score=None, max_distance=None, on_duplicate="raise", verbose=True)` | Read a BEDPE (`.gz` too): the six anchor columns, then `name`, `score`, `strand1`, `strand2` when present; further columns are kept as `col11`, `col12`, ... (strings). |
+| `Pairs.from_frame` | `from_frame(df, *, assembly=None, on_duplicate="raise")` | From a pandas / polars / pyarrow frame with BEDPE columns (`chrom1 ... end2` by name, case-insensitive, else the first six); `strand1` / `strand2` are read by name and every other column is kept, in frame order. |
+| `Pairs.load` | `load(path, *, assembly=None, on_duplicate="raise")` | Read back a Parquet file written by `save`. |
 
 `make`, `from_frame` and `load` build `anchors` from the loops they keep, so
-`anchors` holds exactly the intervals those loops use. `genome` is a
-[`Genome`]({{ '/api/loci/' | relative_url }}) to share with other tables; by
+`anchors` holds exactly the intervals those loops use. `assembly` is a
+[`Assembly`]({{ '/api/loci/' | relative_url }}) to share with other tables; by
 default each call makes a new one.
 
 `Pairs.make` skips leading blank lines, `track` and `browser` lines, `#`
@@ -127,7 +127,7 @@ Pairs.load("loops.parquet")
 # -> Pairs(n=4, anchors=7, cis=3, trans=1, cols=[name, score])
 Pairs.make("x.bedpe")                           # a three-column file
 # -> ValueError: x.bedpe: a BEDPE needs at least 6 columns (chrom1 start1 end1 chrom2 start2 end2), found 3 on line 1
-Pairs.make("fithichip_IGV.bedpe", genome=gb.Genome()).meta
+Pairs.make("fithichip_IGV.bedpe", assembly=gb.Assembly()).meta
 # -> UserWarning: fithichip_IGV.bedpe: 1 BEDPE row(s) have non-integer coordinates; truncated to integers
 #    {'truncated': 1}
 dup = pd.concat([P.to_pandas(), P.to_pandas().head(1)])
@@ -148,7 +148,7 @@ Pairs.from_frame(dup, on_duplicate="first")
 | `for a, b in P` | | Iterate the anchor pairs. |
 | `take(idx)` | `Pairs` | Loops `idx` (int array, mask or slice). The result shares `P.anchors`; an int array that repeats a row raises `ValueError`, because it would repeat a loop. |
 | `head(n=5)`, `tail(n=5)` | `Pairs` | First / last loops. |
-| `genome` | `Genome` | `P.anchors.genome`. |
+| `assembly` | `Assembly` | `P.anchors.assembly`. |
 | `mids1`, `mids2` | `int64` arrays | Anchor midpoints `(start + end) // 2`, computed on the anchors and indexed by `a` / `b`. |
 | `is_cis` | `bool` array | Both anchors on one chromosome. |
 | `distance` | `float` array | `abs(mid2 - mid1)` for cis loops, `inf` for trans. |
@@ -166,8 +166,8 @@ for a, b in P.head(2):
     print(a.uid, b.uid)
 # -> chr1:900-1100(+) chr1:4900-5100(-)
 #    chr1:1900-2100(+) chr1:10900-11100(+)
-P.genome, P.is_cis, P.distance
-# -> (Genome(2 chroms: chr1, chr2), array([ True,  True, False,  True]), array([4000., 9000.,   inf, 4500.]))
+P.assembly, P.is_cis, P.distance
+# -> (Assembly(2 chroms: chr1, chr2), array([ True,  True, False,  True]), array([4000., 9000.,   inf, 4500.]))
 P.mids1, P.mids2
 # -> (array([1000, 2000, 1000,  550]), array([ 5000, 11000,   550,  5050]))
 P.bin_size()
@@ -267,11 +267,11 @@ pl.DataFrame(P).shape                           # the Arrow protocol
 ```
 
 {: .note }
-A [`Cell`]({{ '/api/cell/' | relative_url }}) takes a `Pairs`, or the path
-of a BEDPE file, as a pairs block (`cell.add("loops", P)`).
-`a @ cell.loops @ b` joins a row of loci block `a` to a row of loci block `b`
+A [`Genome`]({{ '/api/genome/' | relative_url }}) takes a `Pairs`, or the path
+of a BEDPE file, as a pairs block (`genome.add("loops", P)`).
+`a @ genome.loops @ b` joins a row of loci block `a` to a row of loci block `b`
 when one end of a loop overlaps each. Each pair of rows carries the numeric
 loop columns, summed over the loops that join the two rows, their number in
 `n` and the distance `d` between the midpoints of the two rows.
-`cell.measure` reads a contact matrix onto those pairs of rows, or onto the
+`genome.measure` reads a contact matrix onto those pairs of rows, or onto the
 loops of the pairs block.

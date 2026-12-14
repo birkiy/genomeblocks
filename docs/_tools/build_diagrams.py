@@ -38,16 +38,16 @@ def row_label(d, y, title, sub=None, x=88):
 @fig
 def overview():
     d = Diagram("overview", 960, 602,
-                "Package map. A Cell holds datasets as named blocks, reads how they meet and asks questions of "
-                "them with three operators. Genes and Pairs are built on Genome, Loci and Locus. Whole-set work "
+                "Package map. A Genome holds datasets as named blocks, reads how they meet and asks questions of "
+                "them with three operators. Genes and Pairs are built on Assembly, Loci and Locus. Whole-set work "
                 "runs on one library per family. Readers turn each kind of input into a table once, and tables "
                 "leave through to_* methods and the Arrow and dataframe protocols.")
     X0, X1, LX = 110, 940, 98
-    # ── the Cell: blocks, how they meet, questions
-    row_label(d, 52, "Cell", "questions", x=LX)
+    # ── the Genome: blocks, how they meet, questions
+    row_label(d, 52, "Genome", "questions", x=LX)
     d.rect(X0, 14, X1 - X0, 96, "bx navy")
-    d.text(X0 + 16, 36, "Cell", "t", "start")
-    d.text(X0 + 56, 36, "named blocks on one genome · how they meet · questions over them",
+    d.text(X0 + 16, 36, "Genome", "t", "start")
+    d.text(X0 + 76, 36, "named blocks on one assembly · how they meet · questions over them",
            "s", "start")
     for k, (cap, s) in enumerate((
             ("blocks", "loci (a Loci) · pairs (a Pairs) · table (columns and a key) · "
@@ -73,12 +73,12 @@ def overview():
         d.line([(x + half / 2, 204), (x + half / 2, 214)])
     d.line([(X0 + half / 2, 214), (X1 - half / 2, 214)])
     d.arrow([(525, 214), (525, 240)])
-    d.text(533, 233, "built on Genome · Loci · Locus", "lbl", "start")
+    d.text(533, 233, "built on Assembly · Loci · Locus", "lbl", "start")
     # ── core row
     cy = 242
     row_label(d, cy + 44, "Core", "numpy columns", x=LX)
     d.rect(X0, cy, 190, 100, "bx")
-    d.text(X0 + 95, cy + 24, "Genome", "t")
+    d.text(X0 + 95, cy + 24, "Assembly", "t")
     d.text(X0 + 95, cy + 40, "names ↔ int codes · sizes", "s")
     d.chip(X0 + 20, cy + 50, 150, 22, "codes[i] → names", "white")
     d.text(X0 + 95, cy + 88, "one per family of tables", "s")
@@ -260,7 +260,7 @@ def genes_model():
     d = Diagram("genes-model", 940, 500,
                 "Genes.make reads a GTF with polars into three record tables, genes, transcripts and links, "
                 "whose pointer columns hold row numbers into three Loci of distinct intervals, spans, tss and "
-                "features, on one Genome; records that share an interval point to the same row.")
+                "features, on one Assembly; records that share an interval point to the same row.")
     d.rect(20, 12, 404, 26, "bx dark")
     d.text(32, 29, 'chr1  x  gene  1001  5000  .  +  .  gene_id "G1"; …', "m w", "start")
     d.arrow([(430, 25), (462, 25)])
@@ -436,7 +436,7 @@ def bedpe_reader():
     d = Diagram("bedpe-reader", 940, 284,
                 "Pairs.make reads a BEDPE with polars, keeps each distinct anchor interval once in P.anchors "
                 "(a Loci) and stores, per loop, the rows of its two anchors in P.a and P.b, with name and score "
-                "in P.cols; a Cell relation, P.anchors_overlap and P.overlaps take that table.")
+                "in P.cols; a Genome relation, P.anchors_overlap and P.overlaps take that table.")
     # the file: loops.bedpe of the guide
     d.rect(20, 30, 262, 224, "bx dark")
     d.text(34, 50, "LOOPS.BEDPE", "cap", "start")
@@ -496,7 +496,7 @@ def bedpe_reader():
     d.text(lx - 6, ry + 4 * rh + 48, "two read-only pointers", "s", "start")
     d.text(ax, 240, "is_cis, distance: once per anchor, indexed by P.a / P.b", "s", "start")
     # who reads it
-    for i, (t, s) in enumerate((("a @ cell.loops @ b", "rows joined by a loop"),
+    for i, (t, s) in enumerate((("a @ genome.loops @ b", "rows joined by a loop"),
                                 ("P.anchors_overlap", "both ends against a Loci"),
                                 ("P.overlaps(region)", "loops touching the region"))):
         y = 30 + i * 85
@@ -512,12 +512,12 @@ def bedpe_reader():
 @fig
 def columnar_rows():
     d = Diagram("columnar-rows", 900, 432,
-                "Every column describing the CREs is aligned by row, and a Cell relation stores pairs of "
+                "Every column describing the CREs is aligned by row, and a Genome relation stores pairs of "
                 "row numbers, so joins are array indexing; a Genes is three record tables that point by "
                 "row into three interval tables.")
     y0, rh = 62, 24
-    # a relation of a Cell (left): cre to cre through the loops of loops.bedpe
-    d.text(20, 24, "CELL RELATION · cre BY loops", "cap", "start")
+    # a relation of a Genome (left): cre to cre through the loops of loops.bedpe
+    d.text(20, 24, "GENOME RELATION · cre BY loops", "cap", "start")
     for h, x in (("i", 28), ("j", 62), ("score", 96)):
         d.text(x, 48, h, "s", "start")
     E = [(0, 2, 5), (0, 5, 1), (1, 4, 3), (5, 6, 2)]
@@ -569,7 +569,7 @@ def columnar_rows():
         d.text(ax + 4, y + 14, a, "m", "start")
         d.text(ax + 108, y + 14, g, "m", "start")
         d.text(ax + 176, y + 14, st, "m", "start")
-    d.text(ax, y0 + 7 * rh + 12, "genes.labels · genes.nearest · cell.measure", "s", "start")
+    d.text(ax, y0 + 7 * rh + 12, "genes.labels · genes.nearest · genome.measure", "s", "start")
     # genes: three record tables pointing into three interval tables
     gy = 268
     d.text(20, gy, "GENES · RECORD TABLES POINT BY ROW INTO INTERVAL TABLES", "cap", "start")
@@ -666,17 +666,17 @@ def coords_tss():
 
 
 @fig
-def genome_recode():
-    d = Diagram("genome-recode", 940, 306,
-                "Two tables read separately carry their own Genome and codes; when they meet, Loci._check "
+def assembly_recode():
+    d = Diagram("assembly-recode", 940, 306,
+                "Two tables read separately carry their own Assembly and codes; when they meet, Loci._check "
                 "first runs the naming check, then maps the right-hand names onto the left-hand codes, "
-                "appends unseen names to the left Genome, and builds a re-coded twin of the right-hand "
-                "table that shares its coordinates, so the kernels compare integers on one Genome.")
+                "appends unseen names to the left Assembly, and builds a re-coded twin of the right-hand "
+                "table that shares its coordinates, so the kernels compare integers on one Assembly.")
     top, h = 20, 196
     # a
     d.rect(20, top, 230, h, "bx green")
     d.text(36, 44, "a", "tm", "start")
-    d.text(56, 44, "Loci · its own Genome", "s", "start")
+    d.text(56, 44, "Loci · its own Assembly", "s", "start")
     d.chip(36, 56, 198, 22, "chr2 → 0 · chr1 → 1", "white", "ms")
     for x, hd in ((36, "code"), (90, "start"), (146, "end")):
         d.text(x, 104, hd, "s", "start")
@@ -688,7 +688,7 @@ def genome_recode():
     # b
     d.rect(690, top, 230, h, "bx")
     d.text(706, 44, "b", "tm", "start")
-    d.text(726, 44, "Loci · another Genome", "s", "start")
+    d.text(726, 44, "Loci · another Assembly", "s", "start")
     d.chip(706, 56, 198, 22, "chr1 → 0 · chrX → 1", "white", "ms")
     for x, hd in ((706, "code"), (760, "start"), (816, "end")):
         d.text(x, 104, hd, "s", "start")
@@ -705,7 +705,7 @@ def genome_recode():
     d.text(mx + 32, 68, "naming check: both sides in one style (chr…)", "s", "start")
     d.text(mx + 32, 84, "1 vs chr1 would raise ValueError → rename_chroms", "ms", "start")
     d.text(mx + 16, 110, "2", "t", "start")
-    d.text(mx + 32, 110, "lut[c] = a.genome._add(b.genome.names[c])", "m", "start")
+    d.text(mx + 32, 110, "lut[c] = a.assembly._add(b.assembly.names[c])", "m", "start")
     d.chip(mx + 32, 120, 150, 22, "chr1 → 1  (in a)", "white", "ms")
     d.chip(mx + 190, 120, 154, 22, "chrX → 2  (appended)", "white", "ms")
     d.text(mx + 16, 168, "3", "t", "start")
@@ -719,11 +719,11 @@ def genome_recode():
     # results
     ry = 236
     d.rect(20, ry, 230, 54, "bx green")
-    d.text(36, ry + 20, "Genome a, after", "s", "start")
+    d.text(36, ry + 20, "Assembly a, after", "s", "start")
     d.text(36, ry + 40, "chr2 → 0 · chr1 → 1 · chrX → 2", "m", "start")
     d.arrow([(60, top + h + 2), (60, ry - 2)], "green")
     d.rect(mx, ry, mw, 54, "bx green")
-    d.text(mx + 16, ry + 20, "b′ = b on a's Genome, same rows; b itself unchanged", "s", "start")
+    d.text(mx + 16, ry + 20, "b′ = b on a's Assembly, same rows; b itself unchanged", "s", "start")
     d.text(mx + 16, ry + 40, "codes [1, 2] · starts [1, 1] · ends [6, 6]", "m", "start")
     d.arrow([(mx + mw / 2, top + h + 2), (mx + mw / 2, ry - 2)], "navy")
     d.rect(690, ry, 230, 54, "bx")
@@ -772,7 +772,7 @@ def interop_path():
     d.rect(806, 32, 114, 103, "bx green")
     d.text(863, 68, "Loci", "t")
     d.text(863, 88, "numpy columns", "s")
-    d.text(863, 104, "one Genome", "s")
+    d.text(863, 104, "one Assembly", "s")
     d.text(863, 120, "input row order", "s")
     d.text(20, 160, "a function handed a frame raises TypeError naming Loci.make · Loci.from_frame · "
                     "Loci.from_records", "s", "start")

@@ -29,13 +29,13 @@ the rules each one is held to, and how the objects you hand in are used.
 
 | Family | What it does | Library | Where you meet it |
 |---|---|---|---|
-| intervals | overlap, count, nearest, merge, subtract, complement, coverage, single-region lookups | genomeblocks' own numpy kernels | every `Loci` method that takes another `Loci` or a region; `Genes`, `Pairs`, `Cell` relations by overlap and through pairs |
-| bigWig | reading signal | pybigtools (`>=0.3.0`), through `PyBigToolsHandle` | `Cell.measure`, `Genes.promoter_signal`, `Genes.select_isoforms` |
-| contacts | reading the pixels of `.cool` and `.mcool` files | h5py (`>=3.0`), through `CoolerHandle` | `Cell.measure` on a relation or a pairs block |
-| read pairs | counting the read pairs of `.pairs` and `.allValidPairs` files, gzip too, between rows | pyarrow's CSV reader and genomeblocks' numpy kernels, through `ReadPairsHandle` | `Cell.measure` on a relation or a pairs block |
-| FASTA | fetching sequence | genomeblocks' `.fai` + mmap reader (`IndexedSource`); in memory (`MemorySource`) for dicts and gzip files | `Genome.from_fasta`, `Locus.sequence`, `Loci.sequences`, `Loci.gc`, `Loci.to_fasta` |
+| intervals | overlap, count, nearest, merge, subtract, complement, coverage, single-region lookups | genomeblocks' own numpy kernels | every `Loci` method that takes another `Loci` or a region; `Genes`, `Pairs`, `Genome` relations by overlap and through pairs |
+| bigWig | reading signal | pybigtools (`>=0.3.0`), through `PyBigToolsHandle` | `Genome.measure`, `Genes.promoter_signal`, `Genes.select_isoforms` |
+| contacts | reading the pixels of `.cool` and `.mcool` files | h5py (`>=3.0`), through `CoolerHandle` | `Genome.measure` on a relation or a pairs block |
+| read pairs | counting the read pairs of `.pairs` and `.allValidPairs` files, gzip too, between rows | pyarrow's CSV reader and genomeblocks' numpy kernels, through `ReadPairsHandle` | `Genome.measure` on a relation or a pairs block |
+| FASTA | fetching sequence | genomeblocks' `.fai` + mmap reader (`IndexedSource`); in memory (`MemorySource`) for dicts and gzip files | `Assembly.from_fasta`, `Locus.sequence`, `Loci.sequences`, `Loci.gc`, `Loci.to_fasta` |
 | text tables | parsing BED, narrowPeak, bedGraph, VCF, BEDPE, GTF / GFF3, UCSC genePred | polars | `Loci.make`, `Pairs.make`, `Genes.make`, `Genes.make_ucsc` |
-| relations | walking the joins of a `Cell` | scipy.sparse | `&`, `-`, `@`, `count`, `sum`, `matrix`, `collect`, `Cell.matrix` |
+| relations | walking the joins of a `Genome` | scipy.sparse | `&`, `-`, `@`, `count`, `sum`, `matrix`, `collect`, `Genome.matrix` |
 
 Every library above is a requirement and installs with genomeblocks (see
 [Installation]({{ '/installation/' | relative_url }})). Each library is
@@ -248,12 +248,12 @@ long session can open a file once and pass it to many calls.
 | bigWig | a path (`str` or `os.PathLike`), a `PyBigToolsHandle`, an open pybigtools reader | `TypeError` |
 | FASTA | a path, a `{chrom: str}` dict, a FASTA source (`IndexedSource`, `MemorySource`) | `TypeError` (pysam, pyfaidx and Biopython objects included; a dict holding bytes or `SeqRecord` values names the key) |
 
-A handle of a `Cell` is narrower. A bigWig handle is a path that ends in
-`.bw` or `.bigWig`, or a list of such paths, and `cell.measure` opens and
+A handle of a `Genome` is narrower. A bigWig handle is a path that ends in
+`.bw` or `.bigWig`, or a list of such paths, and `genome.measure` opens and
 closes each file. A contact matrix handle is a path that ends in `.cool` or
-`.mcool`, with or without a `::group` suffix, and `cell.measure` opens and
+`.mcool`, with or without a `::group` suffix, and `genome.measure` opens and
 closes it the same way. A read-pairs handle is a path that ends in `.pairs`
-or `.allValidPairs`, with `.gz` or not, and `cell.measure` reads it once per
+or `.allValidPairs`, with `.gz` or not, and `genome.measure` reads it once per
 call.
 
 ```python

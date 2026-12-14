@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""``cell.measure`` on a bigWig handle: one value per row, on two real workloads.
+"""``genome.measure`` on a bigWig handle: one value per row, on two real workloads.
 
   nodes   the intervals of a table (a network's nodes, peaks): scattered rows of a few hundred bases
   bins    5 kb tiles of the genome (``Loci.tile_genome``): adjacent rows of one width
@@ -11,7 +11,7 @@ For each bigWig and workload this times, with the mean of each row (``stat="mean
                 the rows cut into ``workers`` even ranges, each read row by row in a forked
                 process into a shared-memory array. Written out here on the 3.0 handle, so the
                 two readers differ only in how they read
-  measure       ``cell.measure(block, handle, workers=)``: rows grouped by chromosome and read in
+  measure       ``genome.measure(block, handle, workers=)``: rows grouped by chromosome and read in
                 order, a run of adjacent tiles read with one binned call, ``workers`` processes
 
 and checks that every result equals ``per_row`` bit for bit.
@@ -116,9 +116,9 @@ def main(loci_path: str, bigwigs: list):
         nodes = read_loci(loci_path)
         nodes = nodes.take(np.isin(nodes.chroms, list(sizes)))
         for work, L in (("nodes", nodes), ("bins", gb.Loci.tile_genome(sizes, TILE))):
-            cell = gb.Cell("bench")
-            cell.add("rows", L)
-            cell.add("track", bw)
+            genome = gb.Genome("bench")
+            genome.add("rows", L)
+            genome.add("track", bw)
             want = per_row(bw, L)
             base = timeit(lambda: per_row(bw, L), repeat=3, warmup=0)
             rec.add(bigwig=Path(bw).name, workload=work, rows=len(L), impl="per_row", workers=1,
@@ -131,9 +131,9 @@ def main(loci_path: str, bigwigs: list):
                     t = timeit(lambda: reader_2x(bw, L, w), repeat=3, warmup=0)
                 rec.add(bigwig=Path(bw).name, workload=work, rows=len(L), impl="2x_reader", workers=w,
                         equal=bool(np.array_equal(got, want, equal_nan=True)), seconds=t["median"], runs=t["runs"])
-                cell.measure("rows", "track", workers=w, overwrite=True, verbose=False)
-                got = cell.rows.to_pandas()["track"].to_numpy()
-                t = timeit(lambda: cell.measure("rows", "track", workers=w, overwrite=True, verbose=False),
+                genome.measure("rows", "track", workers=w, overwrite=True, verbose=False)
+                got = genome.rows.to_pandas()["track"].to_numpy()
+                t = timeit(lambda: genome.measure("rows", "track", workers=w, overwrite=True, verbose=False),
                            repeat=3, warmup=0)
                 rec.add(bigwig=Path(bw).name, workload=work, rows=len(L), impl="measure", workers=w,
                         equal=bool(np.array_equal(got, want, equal_nan=True)), seconds=t["median"], runs=t["runs"])

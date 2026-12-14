@@ -16,11 +16,11 @@ import warnings
 import numpy as np
 import pytest
 
-from genomeblocks import Genome, Locus, Loci
+from genomeblocks import Assembly, Locus, Loci
 
 # ── tables and oracles ───────────────────────────────────────────────────────
 
-NATURAL = ["chr1", "chr2", "chr10", "chrX", "chrY"]          # natural order (page 01, `Genome`)
+NATURAL = ["chr1", "chr2", "chr10", "chrX", "chrY"]          # natural order (page 01, `Assembly`)
 RANK = {c: i for i, c in enumerate(NATURAL)}
 INSERT = ["chr10", "chrX", "chr2", "chr1"]                    # a non-natural insertion order
 OTHER_INSERT = ["chrX", "chr1", "chr10", "chr2"]              # the same names in another order
@@ -30,14 +30,14 @@ SCODE = {".": 0, "+": 1, "-": 2}
 CONSTRUCTOR = r"make|from_frame|from_records"
 
 
-def build(rows, genome=None, cols=None, **kw):
-    """A `Loci` from `(chrom, start, end[, strand])` records on `genome`."""
-    g = Genome(INSERT) if genome is None else genome
-    codes = g.encode([r[0] for r in rows])
+def build(rows, assembly=None, cols=None, **kw):
+    """A `Loci` from `(chrom, start, end[, strand])` records on `assembly`."""
+    a = Assembly(INSERT) if assembly is None else assembly
+    codes = a.encode([r[0] for r in rows])
     starts = np.array([r[1] for r in rows], dtype=np.int64)
     ends = np.array([r[2] for r in rows], dtype=np.int64)
     strands = np.array([SCODE[r[3]] if len(r) > 3 else 0 for r in rows], dtype=np.int8)
-    return Loci(codes, starts, ends, strands, genome=g, cols=cols, **kw)
+    return Loci(codes, starts, ends, strands, assembly=a, cols=cols, **kw)
 
 
 def recs(L):
@@ -247,7 +247,7 @@ def arrange(rows, order, seed):
     return [rows[i] for i in perm]
 
 
-# (seed, kind, order of self, order of other, same Genome object)
+# (seed, kind, order of self, order of other, same Assembly object)
 PAIR_CASES = [
     (0, "similar", "sorted", "sorted", True),
     (1, "similar", "sorted", "sorted", False),
@@ -288,9 +288,9 @@ def pair_tables(case):
     seed, kind, order_a, order_b, same = case
     A, B = pair_rows(seed, kind)
     A, B = arrange(A, order_a, seed), arrange(B, order_b, seed + 1)
-    g = Genome(INSERT)
-    L = build(A, g)
-    O = build(B, g if same else Genome(OTHER_INSERT))
+    a = Assembly(INSERT)
+    L = build(A, a)
+    O = build(B, a if same else Assembly(OTHER_INSERT))
     return L, O, A, B
 
 
@@ -329,7 +329,7 @@ def test_is_sorted_matches_the_full_sort_key(rows):
 def test_is_sorted_hand_cases(rows, expected):
     # bug: the 2.0.1 key (no end), a strand order other than . + -, lexicographic chromosomes
     assert build(rows).is_sorted is expected
-    assert build(rows, Genome(OTHER_INSERT)).is_sorted is expected   # insertion order is irrelevant
+    assert build(rows, Assembly(OTHER_INSERT)).is_sorted is expected  # insertion order is irrelevant
 
 
 # ── sort ─────────────────────────────────────────────────────────────────────
@@ -346,16 +346,16 @@ def test_sort_orders_by_rank_start_end_strand_and_carries_columns(rows):
     assert recs(L) == full(rows)                                    # self unchanged
 
 
-def test_sort_sets_the_flag_keeps_filename_and_genome_and_copies():
-    # bug: flag left unknown, filename dropped, genome copied, the sorted input returned as is
-    g = Genome(INSERT)
-    L = build(sorted(rand_rows(3), key=natural_key), g)
+def test_sort_sets_the_flag_keeps_filename_and_assembly_and_copies():
+    # bug: flag left unknown, filename dropped, assembly copied, the sorted input returned as is
+    a = Assembly(INSERT)
+    L = build(sorted(rand_rows(3), key=natural_key), a)
     L.filename = "peaks.bed"
     S = L.sort()
     assert "sorted" in repr(S)                  # the flag is set, not computed (repr does not compute it)
     assert S.is_sorted is True
     assert S.filename == "peaks.bed"
-    assert S.genome is g
+    assert S.assembly is a
     assert S is not L
     assert not np.shares_memory(S.starts, L.starts)
     assert not np.shares_memory(S.ends, L.ends)
@@ -366,7 +366,7 @@ def test_sort_sets_the_flag_keeps_filename_and_genome_and_copies():
 @pytest.mark.parametrize("case", PAIR_CASES, ids=PAIR_IDS)
 def test_overlap_pairs_matches_brute_force(case):
     # bug: pairs lost between nested rows or in a deep layer, zero-length rows paired at an
-    # edge, pairs not sorted by (self row, other row), rows of `other` mis-coded across genomes
+    # edge, pairs not sorted by (self row, other row), rows of `other` mis-coded across assemblies
     L, O, A, B = pair_tables(case)
     a, b = L.overlap_pairs(O)
     assert a.dtype == np.int64 and b.dtype == np.int64
@@ -376,7 +376,7 @@ def test_overlap_pairs_matches_brute_force(case):
 def test_overlap_pairs_zero_length_rows_follow_the_half_open_rule():
     # bug: a zero-length row paired at an edge or with a zero-length row at the same point
     L = build([("chr1", 5, 5), ("chr1", 0, 10), ("chr1", 10, 10)])
-    O = build([("chr1", 0, 10), ("chr1", 5, 5), ("chr1", 5, 8), ("chr1", 0, 5), ("chr1", 10, 20)], L.genome)
+    O = build([("chr1", 0, 10), ("chr1", 5, 5), ("chr1", 5, 8), ("chr1", 0, 5), ("chr1", 10, 20)], L.assembly)
     a, b = L.overlap_pairs(O)
     # [5,5) pairs with [0,10) only; [0,10) with the four rows inside it; [10,10) with nothing
     assert list(zip(a.tolist(), b.tolist())) == [(0, 0), (1, 0), (1, 1), (1, 2), (1, 3)]
@@ -413,7 +413,7 @@ def test_overlaps_and_difference_split_the_rows_whole(case, mode, f):
     # bug: rows clipped instead of kept whole, order or columns lost, the two halves not complementary
     L, O, A, B = pair_tables(case)
     score = np.arange(len(A), dtype=np.float64) / 2
-    L = build(A, L.genome, cols={"score": score})
+    L = build(A, L.assembly, cols={"score": score})
     hit = bf_any(A, B, mode, f)
     R = L.overlaps(O, mode=mode, **_kw(f))
     D = L.difference(O, mode=mode, **_kw(f))
@@ -428,26 +428,26 @@ def test_overlaps_and_difference_split_the_rows_whole(case, mode, f):
 
 def test_fraction_is_measured_per_interval_of_x_not_on_their_union():
     # bug: the union of x counted (A17), the comparison strict, a zero-length row true
-    g = Genome(INSERT)
-    L = build([("chr1", 0, 10), ("chr1", 20, 30), ("chr1", 40, 50), ("chr1", 7, 7)], g)
-    X = build([("chr1", 0, 5), ("chr1", 5, 10), ("chr1", 25, 30), ("chr1", 44, 60), ("chr1", 0, 20)], g)
+    a = Assembly(INSERT)
+    L = build([("chr1", 0, 10), ("chr1", 20, 30), ("chr1", 40, 50), ("chr1", 7, 7)], a)
+    X = build([("chr1", 0, 5), ("chr1", 5, 10), ("chr1", 25, 30), ("chr1", 44, 60), ("chr1", 0, 20)], a)
     # row 0: [0,5) and [5,10) each cover 5 of 10, [0,20) covers 10 of 10; row 1: [25,30) covers 5 of 10
     # row 2: [44,60) covers 6 of 10; row 3 has no base
     assert L.overlap_any(X, mode="fraction", min_fraction=0.5).tolist() == [True, True, True, False]
     assert L.overlap_any(X, mode="fraction", min_fraction=0.6).tolist() == [True, False, True, False]
     assert L.overlap_any(X, mode="fraction", min_fraction=0.61).tolist() == [True, False, False, False]
-    Y = build([("chr1", 0, 5), ("chr1", 5, 10)], g)
+    Y = build([("chr1", 0, 5), ("chr1", 5, 10)], a)
     assert L.overlap_any(Y, mode="fraction", min_fraction=0.6).tolist() == [False, False, False, False]
     assert L.overlap_any(Y, mode="any").tolist() == [True, False, False, True]
 
 
 def test_center_mode_uses_the_floor_centre_and_a_half_open_interval():
     # bug: centre as (start + end) / 2, or `s <= c <= e`
-    g = Genome(INSERT)
-    L = build([("chr1", 0, 9), ("chr1", 10, 20), ("chr1", 30, 30)], g)   # centres 4, 15, 30
-    assert L.overlap_any(build([("chr1", 4, 5)], g), mode="center").tolist() == [True, False, False]
-    assert L.overlap_any(build([("chr1", 5, 15)], g), mode="center").tolist() == [False, False, False]
-    assert L.overlap_any(build([("chr1", 15, 16), ("chr1", 30, 31)], g), mode="center").tolist() == [False, True, True]
+    a = Assembly(INSERT)
+    L = build([("chr1", 0, 9), ("chr1", 10, 20), ("chr1", 30, 30)], a)   # centres 4, 15, 30
+    assert L.overlap_any(build([("chr1", 4, 5)], a), mode="center").tolist() == [True, False, False]
+    assert L.overlap_any(build([("chr1", 5, 15)], a), mode="center").tolist() == [False, False, False]
+    assert L.overlap_any(build([("chr1", 15, 16), ("chr1", 30, 31)], a), mode="center").tolist() == [False, True, True]
 
 
 # ── region queries: overlap_rows and the region forms ───────────────────────
@@ -488,11 +488,11 @@ def test_region_forms_match_brute_force(order, mode, f):
 
 
 def test_overlap_rows_takes_the_rows_of_another_table():
-    # bug: a LocusView refused or read through another table's genome codes
+    # bug: a LocusView refused or read through another table's assembly codes
     rows = arrange(DEEP + rand_rows(2), "shuffled", 2)
     L = build(rows)
     U_rows = rand_rows(11, n=10, base=[("chr1", 44, 56, "-"), ("chr1", 30, 30, ".")])
-    U = build(U_rows, Genome(OTHER_INSERT))
+    U = build(U_rows, Assembly(OTHER_INSERT))
     for view, rec in zip(U, full(U_rows)):
         assert L.overlap_rows(view).tolist() == np.flatnonzero(bf_any(rows, [rec])).tolist()
 
@@ -510,9 +510,9 @@ def test_region_results_are_new_writable_arrays():
 
 
 def test_region_on_an_unknown_chromosome_matches_nothing_and_adds_no_name():
-    # bug: the region's chromosome added to self.genome (2.0.1), or a KeyError
+    # bug: the region's chromosome added to self.assembly (2.0.1), or a KeyError
     L = build(rand_rows(1))
-    names = list(L.genome.names)
+    names = list(L.assembly.names)
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         assert not L.overlap_any("chr9:0-10").any()
@@ -521,21 +521,21 @@ def test_region_on_an_unknown_chromosome_matches_nothing_and_adds_no_name():
         assert len(L.overlaps("chr9:0-10")) == 0
         assert recs(L.difference("chr9:0-10")) == recs(L)
         assert len(L & "chr9:0-10") == 0
-    assert L.genome.names == names
+    assert L.assembly.names == names
 
 
-def test_overlaps_and_difference_keep_order_columns_flag_and_genome_and_drop_filename():
-    # bug: the region form resets the sortedness flag (2.0.1), filename carried, genome copied
-    g = Genome(INSERT)
+def test_overlaps_and_difference_keep_order_columns_flag_and_assembly_and_drop_filename():
+    # bug: the region form resets the sortedness flag (2.0.1), filename carried, assembly copied
+    a = Assembly(INSERT)
     rows = sorted(rand_rows(5), key=natural_key)
-    S = build(rows, g, cols={"score": np.arange(len(rows), dtype=np.int64)}).sort()
+    S = build(rows, a, cols={"score": np.arange(len(rows), dtype=np.int64)}).sort()
     S.filename = "peaks.bed"
-    X = build([("chr1", 0, 30), ("chr2", 10, 20)], Genome(OTHER_INSERT))
+    X = build([("chr1", 0, 30), ("chr2", 10, 20)], Assembly(OTHER_INSERT))
     for R in (S.overlaps("chr1:0-30"), S.difference("chr1:0-30"), S.overlaps(X), S.difference(X),
               S & "chr1:0-30", S - X):
         assert "sorted" in repr(R)          # flag kept, not computed (repr does not compute it)
         assert R.filename is None
-        assert R.genome is g
+        assert R.assembly is a
         assert list(R.cols) == ["score"]
         idx = R.cols["score"]
         assert recs(R) == [rows[i] for i in idx]
@@ -560,7 +560,7 @@ def test_overlaps_and_difference_keep_order_columns_flag_and_genome_and_drop_fil
 def test_mode_and_min_fraction_errors(call, form):
     # bug: a bad mode silently read as "any", a min_fraction ignored or out of (0, 1] accepted
     L = build(rand_rows(2))
-    x = {"loci": build([("chr1", 0, 10)], L.genome), "region": "chr1:0-10", "locus": Locus("chr1", 0, 10)}[form]
+    x = {"loci": build([("chr1", 0, 10)], L.assembly), "region": "chr1:0-10", "locus": Locus("chr1", 0, 10)}[form]
     with pytest.raises(ValueError):
         call(L, x)
 
@@ -595,9 +595,9 @@ def test_count_overlaps_is_the_number_of_pairs(case):
 
 def test_count_overlaps_zero_length_hand_case():
     # bug: -1 for a zero-length row against a zero-length row at the same point
-    g = Genome(INSERT)
-    L = build([("chr1", 5, 5), ("chr1", 5, 6), ("chr1", 0, 10)], g)
-    O = build([("chr1", 5, 5), ("chr1", 5, 5, "+"), ("chr1", 0, 10), ("chr1", 2, 8), ("chr1", 4, 5)], g)
+    a = Assembly(INSERT)
+    L = build([("chr1", 5, 5), ("chr1", 5, 6), ("chr1", 0, 10)], a)
+    O = build([("chr1", 5, 5), ("chr1", 5, 5, "+"), ("chr1", 0, 10), ("chr1", 2, 8), ("chr1", 4, 5)], a)
     # [5,5): only [0,10) and [2,8); [5,6): [0,10), [2,8), and neither zero-length row at its edge
     # [0,10): every row, the zero-length ones at 5 included
     assert L.count_overlaps(O).tolist() == [2, 2, 5]
@@ -615,9 +615,9 @@ def test_coverage_counts_covered_bases_once(case):
 
 
 def test_coverage_hand_case():
-    g = Genome(INSERT)
-    L = build([("chr1", 0, 10), ("chr1", 5, 5), ("chr1", 20, 30), ("chr2", 0, 10)], g)
-    O = build([("chr1", 2, 6), ("chr1", 4, 8), ("chr1", 9, 9), ("chr1", 25, 40), ("chr1", 5, 5, "-")], g)
+    a = Assembly(INSERT)
+    L = build([("chr1", 0, 10), ("chr1", 5, 5), ("chr1", 20, 30), ("chr2", 0, 10)], a)
+    O = build([("chr1", 2, 6), ("chr1", 4, 8), ("chr1", 9, 9), ("chr1", 25, 40), ("chr1", 5, 5, "-")], a)
     # [0,10): bases 2..7 = 6; [5,5): 0; [20,30): 25..29 = 5; chr2: 0
     assert L.coverage(O).tolist() == [6, 0, 5, 0]
 
@@ -630,7 +630,7 @@ def test_subtract_matches_a_per_base_mask(case):
     # source_row wrong or not int64, a collision of pieces not refused
     L, O, A, B = pair_tables(case)
     score = np.arange(len(A), dtype=np.int64) * 10
-    L = build(A, L.genome, cols={"score": score, "source_row": np.full(len(A), 99)})
+    L = build(A, L.assembly, cols={"score": score, "source_row": np.full(len(A), 99)})
     exp = bf_subtract(A, B)
     if exp is None:
         with pytest.raises(ValueError, match="merge"):
@@ -643,17 +643,17 @@ def test_subtract_matches_a_per_base_mask(case):
     assert R.cols["source_row"].tolist() == src
     assert R.cols["score"].tolist() == score[src].tolist()
     assert R.is_sorted == bf_is_sorted(pieces)
-    assert R.genome is L.genome
+    assert R.assembly is L.assembly
 
 
 def test_subtract_hand_case():
     # bug: a row cut into one piece only, a covered row kept, a zero-length row kept, the strand
     # of o honoured, filename carried
-    g = Genome(INSERT)
+    a = Assembly(INSERT)
     L = build([("chr1", 0, 100, "+"), ("chr1", 200, 300, "-"), ("chr1", 400, 500), ("chr1", 450, 450),
-               ("chr2", 0, 10)], g, cols={"name": np.array(["a", "b", "c", "d", "e"], dtype=object)})
+               ("chr2", 0, 10)], a, cols={"name": np.array(["a", "b", "c", "d", "e"], dtype=object)})
     L.filename = "x.bed"
-    O = build([("chr1", 20, 30, "-"), ("chr1", 50, 60, "+"), ("chr1", 190, 310), ("chr1", 0, 0)], g)
+    O = build([("chr1", 20, 30, "-"), ("chr1", 50, 60, "+"), ("chr1", 190, 310), ("chr1", 0, 0)], a)
     R = L.subtract(O)
     assert recs(R) == [("chr1", 0, 20, "+"), ("chr1", 30, 50, "+"), ("chr1", 60, 100, "+"),
                        ("chr1", 400, 500, "."), ("chr2", 0, 10, ".")]
@@ -664,12 +664,12 @@ def test_subtract_hand_case():
 
 def test_subtract_refuses_one_piece_from_two_rows():
     # bug: the page's example returns [0, 50) twice (origin/main builds the result unchecked)
-    g = Genome(INSERT)
-    O = build([("chr1", 50, 200)], g)
+    a = Assembly(INSERT)
+    O = build([("chr1", 50, 200)], a)
     with pytest.raises(ValueError, match="merge"):
-        build([("chr1", 0, 100), ("chr1", 0, 150)], g).subtract(O)
+        build([("chr1", 0, 100), ("chr1", 0, 150)], a).subtract(O)
     # the same piece on two strands is two intervals
-    R = build([("chr1", 0, 100, "+"), ("chr1", 0, 150, "-")], g).subtract(O)
+    R = build([("chr1", 0, 100, "+"), ("chr1", 0, 150, "-")], a).subtract(O)
     assert recs(R) == [("chr1", 0, 50, "+"), ("chr1", 0, 50, "-")]
 
 
@@ -682,20 +682,20 @@ SIZES = {"chr1": 120, "chr2": 90, "chr10": 95, "chrX": 88, "chrY": 30}
 def test_complement_matches_a_per_base_mask(rows):
     # bug: zero-length rows taken as covering, strand splitting a block, a sized chromosome with
     # no row left out, gaps not in genome order, cols carried
-    g = Genome(INSERT, sizes=SIZES)
-    L = build(rows, g, cols={"score": np.arange(len(rows), dtype=np.int64)})
+    a = Assembly(INSERT, sizes=SIZES)
+    L = build(rows, a, cols={"score": np.arange(len(rows), dtype=np.int64)})
     C = L.complement()
     assert recs(C) == bf_complement(rows, SIZES)
     assert list(C.cols) == []
     assert "sorted" in repr(C)              # flag set True, not computed
-    assert C.genome is g
-    D = build(rows, Genome(INSERT)).complement(chrom_sizes=SIZES)
+    assert C.assembly is a
+    D = build(rows, Assembly(INSERT)).complement(chrom_sizes=SIZES)
     assert recs(D) == bf_complement(rows, SIZES)
 
 
 def test_complement_hand_case_and_sizes_from_a_path(tmp_path):
-    g = Genome(INSERT)
-    L = build([("chr1", 0, 5, "+"), ("chr1", 3, 8, "-"), ("chr1", 12, 12), ("chr1", 15, 20), ("chr2", 10, 30)], g)
+    a = Assembly(INSERT)
+    L = build([("chr1", 0, 5, "+"), ("chr1", 3, 8, "-"), ("chr1", 12, 12), ("chr1", 15, 20), ("chr2", 10, 30)], a)
     exp = [("chr1", 8, 15, "."), ("chr2", 0, 10, "."), ("chr2", 30, 40, ".")]
     assert recs(L.complement({"chr1": 20, "chr2": 40})) == exp
     p = tmp_path / "g.chrom.sizes"
@@ -703,15 +703,15 @@ def test_complement_hand_case_and_sizes_from_a_path(tmp_path):
     assert recs(L.complement(str(p))) == exp
 
 
-def test_complement_adds_size_names_to_the_genome_without_sizes():
-    # bug: names of chrom_sizes not added, or their sizes written into the shared Genome
-    g = Genome(INSERT)
-    L = build([("chr1", 0, 5)], g)
+def test_complement_adds_size_names_to_the_assembly_without_sizes():
+    # bug: names of chrom_sizes not added, or their sizes written into the shared Assembly
+    a = Assembly(INSERT)
+    L = build([("chr1", 0, 5)], a)
     C = L.complement(chrom_sizes={"chr1": 10, "chr7": 4})
     assert recs(C) == [("chr1", 5, 10, "."), ("chr7", 0, 4, ".")]
-    assert "chr7" in g.names
-    assert g.size("chr7") is None and g.size("chr1") is None
-    assert C.genome is g
+    assert "chr7" in a.names
+    assert a.size("chr7") is None and a.size("chr1") is None
+    assert C.assembly is a
 
 
 def test_complement_warns_once_for_rows_without_a_size():
@@ -726,16 +726,16 @@ def test_complement_warns_once_for_rows_without_a_size():
 
 def test_complement_errors():
     # bug: an empty result instead of an error when no size is known; another naming style accepted
-    g = Genome(INSERT)
-    L = build([("chr1", 0, 5)], g)
+    a = Assembly(INSERT)
+    L = build([("chr1", 0, 5)], a)
     with pytest.raises(ValueError, match="sizes"):
         L.complement()
     with pytest.raises(TypeError):
         L.complement(chrom_sizes=object())
-    names = list(g.names)
+    names = list(a.names)
     with pytest.raises(ValueError, match="rename_chroms"):
         L.complement(chrom_sizes={"1": 10, "2": 20})
-    assert g.names == names                 # refused before any name is added
+    assert a.names == names                 # refused before any name is added
 
 
 # ── merge ────────────────────────────────────────────────────────────────────
@@ -755,7 +755,7 @@ def test_merge_matches_a_per_base_mask(rows):
             assert g_row[3] == e_row[3]
     assert list(M.cols) == []
     assert "sorted" in repr(M)
-    assert M.genome is L.genome
+    assert M.assembly is L.assembly
 
 
 def test_merge_hand_case_with_zero_length_rows_inside_and_at_edges():
@@ -770,15 +770,15 @@ def test_merge_hand_case_with_zero_length_rows_inside_and_at_edges():
 
 def _cols_pair(L, O, A, B):
     na, nb = len(A), len(B)
-    L = build(A, L.genome, cols={"a": np.arange(na, dtype=np.int64), "b": np.arange(na) * 10.0})
-    O = build(B, O.genome, cols={"b": -np.arange(nb) - 1.0, "c": np.arange(nb, dtype=np.int64)})
+    L = build(A, L.assembly, cols={"a": np.arange(na, dtype=np.int64), "b": np.arange(na) * 10.0})
+    O = build(B, O.assembly, cols={"b": -np.arange(nb) - 1.0, "c": np.arange(nb, dtype=np.int64)})
     return L, O
 
 
 @pytest.mark.parametrize("case", PAIR_CASES, ids=PAIR_IDS)
 def test_union_is_a_set_union_by_interval(case):
     # bug: rows merged, a shared interval repeated, other's values kept for a shared row,
-    # a one-sided column kept, other's rows not re-coded onto self.genome
+    # a one-sided column kept, other's rows not re-coded onto self.assembly
     L, O, A, B = pair_tables(case)
     L, O = _cols_pair(L, O, A, B)
     rows, origin = bf_union(A, B)
@@ -788,14 +788,14 @@ def test_union_is_a_set_union_by_interval(case):
         assert recs(U) == rows
         assert list(U.cols) == ["b"]
         assert U.cols["b"].tolist() == exp_b
-        assert U.genome is L.genome
+        assert U.assembly is L.assembly
         assert U.is_sorted == bf_is_sorted(rows)
 
 
 def test_union_hand_case():
-    g = Genome(INSERT)
-    L = build([("chr1", 0, 10), ("chr1", 20, 30, "+")], g, cols={"v": np.array([1, 2])})
-    O = build([("chr1", 5, 15), ("chr1", 20, 30, "+"), ("chr1", 20, 30, "-")], Genome(OTHER_INSERT),
+    a = Assembly(INSERT)
+    L = build([("chr1", 0, 10), ("chr1", 20, 30, "+")], a, cols={"v": np.array([1, 2])})
+    O = build([("chr1", 5, 15), ("chr1", 20, 30, "+"), ("chr1", 20, 30, "-")], Assembly(OTHER_INSERT),
               cols={"v": np.array([7, 8, 9])})
     U = L | O
     assert recs(U) == [("chr1", 0, 10, "."), ("chr1", 20, 30, "+"), ("chr1", 5, 15, "."), ("chr1", 20, 30, "-")]
@@ -813,13 +813,13 @@ def test_xor_matches_brute_force(case):
     assert list(X.cols) == ["b"]
     lb, ob = L.cols["b"], O.cols["b"]
     assert X.cols["b"].tolist() == [lb[i] if side == "a" else ob[i] for side, i in origin]
-    assert X.genome is L.genome
+    assert X.assembly is L.assembly
 
 
 def test_xor_lists_an_identical_zero_length_row_once():
-    g = Genome(INSERT)
-    L = build([("chr1", 5, 5), ("chr1", 0, 3)], g)
-    O = build([("chr1", 5, 5), ("chr1", 1, 2), ("chr1", 7, 9)], g)
+    a = Assembly(INSERT)
+    L = build([("chr1", 5, 5), ("chr1", 0, 3)], a)
+    O = build([("chr1", 5, 5), ("chr1", 1, 2), ("chr1", 7, 9)], a)
     assert recs(L ^ O) == [("chr1", 5, 5, "."), ("chr1", 7, 9, ".")]
 
 
@@ -842,8 +842,8 @@ def _row_transform_case(L, rows, exp, call):
 def test_slop_matches_brute_force(rows, n):
     # bug: ends not clipped at a known size (2.0.1), clipped on an unsized chromosome,
     # a negative n not checked, a collision not refused, the flag copied, filename carried
-    g = Genome(INSERT, sizes=SLOP_SIZES)
-    L = build(rows, g, cols={"score": np.arange(len(rows), dtype=np.int64)})
+    a = Assembly(INSERT, sizes=SLOP_SIZES)
+    L = build(rows, a, cols={"score": np.arange(len(rows), dtype=np.int64)})
     L.filename = "x.bed"
     exp = bf_slop(rows, n, SLOP_SIZES)
     R = _row_transform_case(L, rows, exp, lambda T: T.slop(n))
@@ -852,7 +852,7 @@ def test_slop_matches_brute_force(rows, n):
     assert recs(R) == exp
     assert R.is_sorted == bf_is_sorted(exp)
     assert R.filename is None
-    assert R.genome is g
+    assert R.assembly is a
     if len(rows):
         assert np.shares_memory(R.codes, L.codes)
         assert np.shares_memory(R.strands, L.strands)
@@ -860,16 +860,16 @@ def test_slop_matches_brute_force(rows, n):
 
 
 def test_slop_collisions_and_inversions():
-    g = Genome(INSERT, sizes=SLOP_SIZES)
+    a = Assembly(INSERT, sizes=SLOP_SIZES)
     with pytest.raises(ValueError, match="merge"):          # share an end, both clip at 0
-        build([("chr1", 2, 10), ("chr1", 5, 10)], g).slop(6)
+        build([("chr1", 2, 10), ("chr1", 5, 10)], a).slop(6)
     with pytest.raises(ValueError, match="merge"):          # share a start, both clip at the size
-        build([("chr1", 100, 115), ("chr1", 100, 118)], g).slop(5)
-    R = build([("chr1", 2, 10, "+"), ("chr1", 5, 10, "-")], g).slop(6)   # two strands: no collision
+        build([("chr1", 100, 115), ("chr1", 100, 118)], a).slop(5)
+    R = build([("chr1", 2, 10, "+"), ("chr1", 5, 10, "-")], a).slop(6)   # two strands: no collision
     assert recs(R) == [("chr1", 0, 16, "+"), ("chr1", 0, 16, "-")]
     with pytest.raises(ValueError):                         # a negative n that inverts a row
-        build([("chr1", 0, 3)], g).slop(-2)
-    R = build([("chr1", 0, 10), ("chr1", 1, 11)], g).slop(-4)          # moves both ends, no collision
+        build([("chr1", 0, 3)], a).slop(-2)
+    R = build([("chr1", 0, 10), ("chr1", 1, 11)], a).slop(-4)          # moves both ends, no collision
     assert recs(R) == [("chr1", 4, 6, "."), ("chr1", 5, 7, ".")]
 
 
@@ -884,8 +884,8 @@ def test_slop_resets_the_sortedness_flag():
 @pytest.mark.parametrize("rows", TABLES)
 def test_resize_matches_brute_force(rows, width):
     # bug: start from a float centre, end clipped on an unsized chromosome, cols or strand dropped
-    g = Genome(INSERT, sizes=SLOP_SIZES)
-    L = build(rows, g, cols={"score": np.arange(len(rows), dtype=np.int64)})
+    a = Assembly(INSERT, sizes=SLOP_SIZES)
+    L = build(rows, a, cols={"score": np.arange(len(rows), dtype=np.int64)})
     L.filename = "x.bed"
     exp = bf_resize(rows, width, SLOP_SIZES)
     R = _row_transform_case(L, rows, exp, lambda T: T.resize(width))
@@ -894,7 +894,7 @@ def test_resize_matches_brute_force(rows, width):
     assert recs(R) == exp
     assert R.is_sorted == bf_is_sorted(exp)
     assert R.filename is None
-    assert R.genome is g
+    assert R.assembly is a
     if len(rows):
         assert np.shares_memory(R.codes, L.codes)
         assert np.shares_memory(R.strands, L.strands)
@@ -902,21 +902,21 @@ def test_resize_matches_brute_force(rows, width):
 
 
 def test_resize_hand_case_and_errors():
-    g = Genome(INSERT, sizes=SLOP_SIZES)
+    a = Assembly(INSERT, sizes=SLOP_SIZES)
     L = build([("chr1", 0, 10, "+"), ("chr1", 7, 8, "-"), ("chr1", 1, 2), ("chr1", 118, 120),
-               ("chr10", 200, 202)], g)
+               ("chr10", 200, 202)], a)
     assert recs(L.resize(6)) == [("chr1", 2, 8, "+"), ("chr1", 4, 10, "-"), ("chr1", 0, 4, "."),
                                  ("chr1", 116, 120, "."), ("chr10", 198, 204, ".")]
     assert recs(L.resize(5)) == [("chr1", 3, 8, "+"), ("chr1", 5, 10, "-"), ("chr1", 0, 4, "."),
                                  ("chr1", 117, 120, "."), ("chr10", 199, 204, ".")]
     with pytest.raises(ValueError, match="merge"):          # same chromosome, centre and strand
-        build([("chr1", 0, 10), ("chr1", 2, 8)], g).resize(4)
-    R = build([("chr1", 0, 10, "+"), ("chr1", 2, 8, "-")], g).resize(4)
+        build([("chr1", 0, 10), ("chr1", 2, 8)], a).resize(4)
+    R = build([("chr1", 0, 10, "+"), ("chr1", 2, 8, "-")], a).resize(4)
     assert recs(R) == [("chr1", 3, 7, "+"), ("chr1", 3, 7, "-")]
     with pytest.raises(ValueError, match="merge"):          # clipping brings two windows together
-        build([("chr2", 40, 41), ("chr2", 50, 51)], g).resize(200)
+        build([("chr2", 40, 41), ("chr2", 50, 51)], a).resize(200)
     with pytest.raises(ValueError):
-        build([("chr1", 0, 10)], g).resize(-1)
+        build([("chr1", 0, 10)], a).resize(-1)
 
 
 def test_resize_resets_the_sortedness_flag():
@@ -961,7 +961,7 @@ NEAREST_CASES = [
 @pytest.mark.parametrize("query, others, expected", NEAREST_CASES)
 def test_nearest_hand_cases(query, others, expected):
     L = build([query])
-    O = build(others, Genome(OTHER_INSERT))
+    O = build(others, Assembly(OTHER_INSERT))
     rows, dist = L.nearest(O)
     assert (rows.tolist(), dist.tolist()) == ([expected[0]], [expected[1]])
     assert bf_nearest(full([query]), full(others))[0].tolist() == [expected[0]]   # the oracle agrees
@@ -997,23 +997,23 @@ REGION_TAKERS = {"overlaps", "and", "overlap_any", "difference", "minus"}
 @pytest.mark.parametrize("call", TWO_CALLS, ids=TWO_IDS)
 def test_two_table_calls_refuse_another_naming_style(call, theirs):
     # bug: "1" coded as a new chromosome beside "chr1" (rows silently never overlap), or the
-    # name added to the shared Genome before the error
-    g = Genome(INSERT)
-    L = build([("chr1", 0, 10), ("chrM", 5, 8)], g)
-    O = build(theirs, Genome())
-    names = list(g.names)
+    # name added to the shared Assembly before the error
+    a = Assembly(INSERT)
+    L = build([("chr1", 0, 10), ("chrM", 5, 8)], a)
+    O = build(theirs, Assembly())
+    names = list(a.names)
     with pytest.raises(ValueError, match="rename_chroms"):
         call(L, O)
-    assert g.names == names
+    assert a.names == names
 
 
 @pytest.mark.parametrize("call", TWO_CALLS, ids=TWO_IDS)
 def test_two_table_calls_warn_once_for_rows_on_chromosomes_self_does_not_know(call):
     # bug: no warning (rows on a chromosome missing from the sizes pass silently), one per row,
     # or the call stopped
-    g = Genome(INSERT, sizes={"chr1": 100, "chr2": 100})
-    L = build([("chr1", 0, 10), ("chr1", 20, 30), ("chr2", 0, 5)], g)
-    O = build([("chr1", 5, 25), ("chrZ", 0, 10), ("chrZ", 20, 30)], Genome(["chrZ", "chr1"]))
+    a = Assembly(INSERT, sizes={"chr1": 100, "chr2": 100})
+    L = build([("chr1", 0, 10), ("chr1", 20, 30), ("chr2", 0, 5)], a)
+    O = build([("chr1", 5, 25), ("chrZ", 0, 10), ("chrZ", 20, 30)], Assembly(["chrZ", "chr1"]))
     with pytest.warns(UserWarning) as rec:
         call(L, O)
     user = [w for w in rec if issubclass(w.category, UserWarning)]
@@ -1025,12 +1025,12 @@ def test_two_table_calls_warn_once_for_rows_on_chromosomes_self_does_not_know(ca
 
 @pytest.mark.parametrize("call", TWO_CALLS, ids=TWO_IDS)
 def test_two_table_calls_without_sizes_check_the_style_only(call):
-    # bug: a warning for a chromosome a BED file merely lacks, or for tables on one Genome
-    L = build([("chr1", 0, 10), ("chr2", 0, 5)], Genome(INSERT))
-    O = build([("chr1", 5, 25), ("chrZ", 0, 10)], Genome(["chrZ", "chr1"]))
-    g = Genome(INSERT, sizes={"chr1": 100})
-    L2 = build([("chr1", 0, 10), ("chr1", 20, 30)], g)
-    O2 = build([("chr1", 5, 25), ("chr5", 0, 10)], g)
+    # bug: a warning for a chromosome a BED file merely lacks, or for tables on one Assembly
+    L = build([("chr1", 0, 10), ("chr2", 0, 5)], Assembly(INSERT))
+    O = build([("chr1", 5, 25), ("chrZ", 0, 10)], Assembly(["chrZ", "chr1"]))
+    a = Assembly(INSERT, sizes={"chr1": 100})
+    L2 = build([("chr1", 0, 10), ("chr1", 20, 30)], a)
+    O2 = build([("chr1", 5, 25), ("chr5", 0, 10)], a)
     with warnings.catch_warnings():
         warnings.simplefilter("error", UserWarning)
         call(L, O)
@@ -1038,15 +1038,15 @@ def test_two_table_calls_without_sizes_check_the_style_only(call):
 
 
 @pytest.mark.parametrize("call", TWO_CALLS, ids=TWO_IDS)
-def test_two_table_calls_add_the_other_names_to_self_genome(call):
-    # bug: self.genome rebound or copied, so other tables sharing it miss the new name
-    g = Genome(INSERT)
-    L = build([("chr1", 0, 10), ("chr2", 0, 10)], g)
+def test_two_table_calls_add_the_other_names_to_self_assembly(call):
+    # bug: self.assembly rebound or copied, so other tables sharing it miss the new name
+    a = Assembly(INSERT)
+    L = build([("chr1", 0, 10), ("chr2", 0, 10)], a)
     before = recs(L)
-    O = build([("chr1", 5, 6), ("chr7", 0, 3)], Genome(["chr7", "chr1"]))
+    O = build([("chr1", 5, 6), ("chr7", 0, 3)], Assembly(["chr7", "chr1"]))
     call(L, O)
-    assert L.genome is g
-    assert "chr7" in g.names
+    assert L.assembly is a
+    assert "chr7" in a.names
     assert recs(L) == before
 
 
@@ -1091,19 +1091,19 @@ def test_region_queries_refuse_a_tuple(name, call, region):
 def test_overlap_rows_refuses_a_loci():
     L = build([("chr1", 0, 10)])
     with pytest.raises(TypeError):
-        L.overlap_rows(build([("chr1", 0, 10)], L.genome))
+        L.overlap_rows(build([("chr1", 0, 10)], L.assembly))
 
 
 @pytest.mark.parametrize("region", ["1:0-10", Locus("1", 0, 10), "M:1-2"], ids=["string", "locus", "M"])
 @pytest.mark.parametrize("name, call", REGION_CALLS, ids=REGION_IDS)
 def test_region_queries_refuse_another_naming_style(name, call, region):
     # bug: an Ensembl region on a UCSC table answered as an unknown chromosome (empty), silently
-    g = Genome(INSERT)
-    L = build([("chr1", 0, 10), ("chrM", 0, 10)], g)
-    names = list(g.names)
+    a = Assembly(INSERT)
+    L = build([("chr1", 0, 10), ("chrM", 0, 10)], a)
+    names = list(a.names)
     with pytest.raises(ValueError, match="rename_chroms"):
         call(L, region)
-    assert g.names == names
+    assert a.names == names
 
 
 # ── liftover ─────────────────────────────────────────────────────────────────
@@ -1142,31 +1142,31 @@ def _chain(tmp_path, name="map.chain", q0=500):
 
 def test_liftover_maps_drops_and_keeps_source_rows(tmp_path):
     # bug: rows that fail kept, a row in a gap not walked inward, ends on two chromosomes joined,
-    # other cols kept, the strand of a minus chain lost, target names added to a copied genome
+    # other cols kept, the strand of a minus chain lost, target names added to a copied assembly
     pytest.importorskip("pyliftover")
-    g = Genome(["chr1", "chr2", "chr9"])
-    L = build(LIFT_ROWS, g, cols={"score": np.arange(len(LIFT_ROWS), dtype=np.float64)})
+    a = Assembly(["chr1", "chr2", "chr9"])
+    L = build(LIFT_ROWS, a, cols={"score": np.arange(len(LIFT_ROWS), dtype=np.float64)})
     R = L.liftover(_chain(tmp_path), verbose=False)
     assert recs(R) == [("chrT", 600, 700, "+"), ("chrT", 1500, 1695, "."),
                        ("chrV", 4800, 4900, "-"), ("chrV", 4600, 4700, ".")]
     assert list(R.cols) == ["source_row"]
     assert R.cols["source_row"].dtype == np.int64
     assert R.cols["source_row"].tolist() == [0, 1, 5, 6]
-    assert R.genome is g
-    assert {"chrT", "chrV"} <= set(g.names)
+    assert R.assembly is a
+    assert {"chrT", "chrV"} <= set(a.names)
 
 
 def test_liftover_min_match_is_the_walking_budget(tmp_path):
     # bug: min_match ignored (row 1 needs 5 bp of a 200 bp row: kept at 0.95, dropped at 0.99)
     pytest.importorskip("pyliftover")
-    L = build(LIFT_ROWS, Genome(["chr1", "chr2", "chr9"]))
+    L = build(LIFT_ROWS, Assembly(["chr1", "chr2", "chr9"]))
     R = L.liftover(_chain(tmp_path), min_match=0.99, verbose=False)
     assert R.cols["source_row"].tolist() == [0, 5, 6]
 
 
 def test_liftover_verbose_prints_one_info_line(tmp_path, capsys):
     pytest.importorskip("pyliftover")
-    L = build(LIFT_ROWS, Genome(["chr1", "chr2", "chr9"]))
+    L = build(LIFT_ROWS, Assembly(["chr1", "chr2", "chr9"]))
     L.liftover(_chain(tmp_path), verbose=False)
     assert capsys.readouterr().out == ""
     L.liftover(_chain(tmp_path))
@@ -1177,7 +1177,7 @@ def test_liftover_verbose_prints_one_info_line(tmp_path, capsys):
 def test_liftover_rereads_a_rewritten_chain(tmp_path):
     # bug: the cached chain kept after the file changed (the cache key holds mtime and size)
     pytest.importorskip("pyliftover")
-    L = build([("chr1", 100, 200, "+")], Genome(["chr1"]))
+    L = build([("chr1", 100, 200, "+")], Assembly(["chr1"]))
     path = _chain(tmp_path)
     assert recs(L.liftover(path, verbose=False)) == [("chrT", 600, 700, "+")]
     _chain(tmp_path, q0=1500)
@@ -1189,7 +1189,7 @@ def test_liftover_refuses_two_rows_onto_one_interval(tmp_path):
     p = tmp_path / "two.chain"
     p.write_text("chain 1000 chr3 5000 + 0 1000 chrT 10000 + 6000 7000 4\n1000\n\n"
                  "chain 1000 chr4 5000 + 0 1000 chrT 10000 + 6000 7000 5\n1000\n\n")
-    L = build([("chr3", 100, 200), ("chr4", 100, 200)], Genome(["chr3", "chr4"]))
+    L = build([("chr3", 100, 200), ("chr4", 100, 200)], Assembly(["chr3", "chr4"]))
     with pytest.raises(ValueError, match="merge"):
         L.liftover(str(p), verbose=False)
 
@@ -1197,7 +1197,7 @@ def test_liftover_refuses_two_rows_onto_one_interval(tmp_path):
 def test_liftover_needs_pyliftover(tmp_path, monkeypatch):
     import sys
     monkeypatch.setitem(sys.modules, "pyliftover", None)
-    L = build([("chr1", 100, 200)], Genome(["chr1"]))
+    L = build([("chr1", 100, 200)], Assembly(["chr1"]))
     with pytest.raises(ImportError):
         L.liftover(_chain(tmp_path, name="fresh.chain"), verbose=False)
 
@@ -1238,7 +1238,7 @@ def test_sequences_warn_once_for_rows_on_chromosomes_the_fasta_lacks():
                                   lambda L, p="unused.fa": L.to_fasta(p, FA)], ids=["sequences", "gc", "to_fasta"])
 def test_fasta_reads_refuse_another_naming_style(call, tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
-    L = build([("1", 0, 4), ("2", 0, 4)], Genome())
+    L = build([("1", 0, 4), ("2", 0, 4)], Assembly())
     with pytest.raises(ValueError, match="rename_chroms"):
         call(L)
 
@@ -1299,9 +1299,9 @@ def _bw_records(path):
         bw.close()
 
 
-def _bw_table(genome=None):
-    g = Genome(INSERT, sizes={"chr1": 100, "chr2": 50}) if genome is None else genome
-    return build([("chr1", 10, 20, "+"), ("chr1", 0, 10, "-"), ("chr1", 30, 40), ("chr2", 5, 6)], g,
+def _bw_table(assembly=None):
+    a = Assembly(INSERT, sizes={"chr1": 100, "chr2": 50}) if assembly is None else assembly
+    return build([("chr1", 10, 20, "+"), ("chr1", 0, 10, "-"), ("chr1", 30, 40), ("chr2", 5, 6)], a,
                  cols={"v": np.array([2.0, 1.0, np.nan, 3.5])})
 
 

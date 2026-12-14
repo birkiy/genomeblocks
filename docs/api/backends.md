@@ -70,7 +70,7 @@ open_bigwig(src) -> PyBigToolsHandle
 the same. Only a handle built from a path owns its file, and `close()`
 closes owned files only, so a reader you wrapped stays open. Chromosome
 names are taken as stored in the file, and the methods run no naming check.
-The calls that read through a handle run it (`Cell.measure`,
+The calls that read through a handle run it (`Genome.measure`,
 `Genes.promoter_signal`, `Genes.select_isoforms`).
 
 ### `PyBigToolsHandle`
@@ -106,7 +106,7 @@ arguments of `stats_array`. It reads the windows grouped by chromosome and in
 order, reads a run of adjacent windows of one width with one binned call, and
 with `workers > 1` reads in that many processes, each opening the file by its
 path. `workers=None` (the default) chooses the number as
-[`cell.measure`]({{ '/api/cell/' | relative_url }}#measure) describes, and one process for a handle
+[`genome.measure`]({{ '/api/genome/' | relative_url }}#measure) describes, and one process for a handle
 of an open pybigtools reader. Every bin is computed by pybigtools from the records under it alone, so
 the result does not depend on the runs or on `workers`. Calls from several threads that read in
 processes take turns, one pool of processes at a time. A window on a
@@ -142,10 +142,10 @@ open_bigwig(object())
 ## `backends.cooler`
 {: .sec-green }
 
-The reader behind a contact matrix handle of a `Cell`. It reads `.cool` and `.mcool`
+The reader behind a contact matrix handle of a `Genome`. It reads `.cool` and `.mcool`
 files with h5py. A cooler stores one matrix as its non-zero pixels
 `(bin1, bin2, count)` sorted by bin, the bins numbering the genome
-chromosome by chromosome. `cell.measure` opens the file, finds the bin of
+chromosome by chromosome. `genome.measure` opens the file, finds the bin of
 each row's midpoint and reads the pixels it needs.
 
 ### `open_cooler(path, resolution=None)`
@@ -211,7 +211,7 @@ returns `path`.
 ### `is_cooler(x)`
 
 `True` for a path (`str` or `os.PathLike`) that ends in `.cool` or `.mcool`,
-any case, with or without a `::group` suffix. This is how a `Cell` tells a
+any case, with or without a `::group` suffix. This is how a `Genome` tells a
 contact matrix handle from other paths. The file is not opened.
 
 ```python
@@ -251,9 +251,9 @@ is_cooler("toy.mcool::resolutions/4000"), is_cooler("TOY.COOL"), is_cooler("sign
 ## `backends.readpairs`
 {: .sec-green }
 
-The reader behind a read-pairs handle of a `Cell`: the valid pairs of a Hi-C
+The reader behind a read-pairs handle of a `Genome`: the valid pairs of a Hi-C
 or HiChIP run, as `.pairs` and `.allValidPairs` files, gzipped or not.
-`cell.measure` counts the read pairs between two rows straight from the
+`genome.measure` counts the read pairs between two rows straight from the
 file, at base-pair resolution, with no bins. The text is streamed once, in
 blocks, with pyarrow's CSV reader, reading only the chromosome and position
 columns, and every end is placed with one bisect on one flat genome axis.
@@ -322,7 +322,7 @@ layout raises and does not miscount. A missing file raises
 ### `is_read_pairs(x)`
 
 `True` for a path (`str` or `os.PathLike`) that ends in `.pairs` or
-`.allValidPairs`, any case, with `.gz` or not. This is how a `Cell` tells a
+`.allValidPairs`, any case, with `.gz` or not. This is how a `Genome` tells a
 read-pairs handle from other paths. The file is not opened.
 
 ```python
@@ -378,7 +378,7 @@ open_fasta(src) -> IndexedSource | MemorySource
 | any other path | an `IndexedSource`, which owns the file |
 | anything else | `TypeError` (pysam, pyfaidx and Biopython objects included) |
 
-`Genome.from_fasta`, `Locus.sequence`, `Loci.sequences`, `Loci.gc` and
+`Assembly.from_fasta`, `Locus.sequence`, `Loci.sequences`, `Loci.gc` and
 `Loci.to_fasta` read through `open_fasta`. A source they open from a path is closed before they
 return; a source or dict you pass is left open.
 
@@ -425,8 +425,8 @@ type(m).__name__, m.fetch("chr1", 2, 6)
 # -> ('MemorySource', 'gtAC')
 open_fasta({"chr1": b"ACGT"})
 # -> TypeError: a FASTA mapping holds str sequences; 'chr1' holds bytes
-gb.Genome.from_fasta("genome.fa")
-# -> Genome(2 chroms: chr1, chr2)
+gb.Assembly.from_fasta("genome.fa")
+# -> Assembly(2 chroms: chr1, chr2)
 ```
 
 ---
@@ -495,7 +495,7 @@ read_vcf_records(path, *, name=None, samples=None, keep=False, fields=None, with
 The alleles of a VCF (`.gz` and `.bgz` too) as records, a dict of numpy
 columns with one record per alternate allele that a sample carries.
 `gb.Block.make` calls it once per file, and its
-[table]({{ '/api/cell/' | relative_url }}#gbblockmakesource--samplesnone-keepfalse-fieldsnone-withinnone)
+[table]({{ '/api/genome/' | relative_url }}#gbblockmakesource--samplesnone-keepfalse-fieldsnone-withinnone)
 gives the columns, where each record stands, and the options. `name` is the
 sample of every record, which `Block.make` sets to the key of a mapping. With
 `name` the file gives at most one sample column after `samples=`, or none, and

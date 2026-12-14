@@ -33,7 +33,7 @@ from typing import Optional
 
 import numpy as np
 
-from .genome import Genome, _check_names
+from .assembly import Assembly, _check_names
 
 _CHROM = ("chrom", "chromosome", "chr", "seqnames", "seqname", "seqid", "contig", "#chrom",
           "chrom_name", "chromosome_name", "ref", "reference")
@@ -147,7 +147,7 @@ def _col(df, name) -> np.ndarray:
 
 
 def loci_from_frame(df, chrom=None, start=None, end=None, strand=None, *, keep=True,
-                    genome: Optional[Genome] = None, on_duplicate: str = "raise"):
+                    assembly: Optional[Assembly] = None, on_duplicate: str = "raise"):
     """Loci from any table :func:`frame` accepts; row order kept.
 
     Columns are found by name (case-insensitive: chrom / chromosome / chr /
@@ -171,7 +171,7 @@ def loci_from_frame(df, chrom=None, start=None, end=None, strand=None, *, keep=T
     if f is None:
         raise TypeError(f"expected a table (pandas / polars / pyarrow / dict of columns), "
                         f"got {type(df).__name__}")
-    g = genome if genome is not None else Genome()
+    a = assembly if assembly is not None else Assembly()
     cols = list(f.columns)
     c, s, e = _find(cols, _CHROM, chrom), _find(cols, _START, start), _find(cols, _END, end)
     if c is None or s is None or e is None:
@@ -201,10 +201,10 @@ def loci_from_frame(df, chrom=None, start=None, end=None, strand=None, *, keep=T
             raise ValueError(f"keep= names {', '.join(map(repr, lost))}, not "
                              f"{'a column' if len(lost) == 1 else 'columns'} of the table; it has {cols}")
         extra = list(keep)
-    codes = _encode(g, _col(f, c).astype(object), stacklevel=5) if len(f) else np.zeros(0, np.int32)
+    codes = _encode(a, _col(f, c).astype(object), stacklevel=5) if len(f) else np.zeros(0, np.int32)
     return Loci(codes, _col(f, s).astype(np.int64), _col(f, e).astype(np.int64),
                 _strand_codes(_col(f, d), numeric=True) if d is not None else None,
-                genome=g, cols={str(new.get(k, k)): _col(f, k) for k in extra}, on_duplicate=on_duplicate)
+                assembly=a, cols={str(new.get(k, k)): _col(f, k) for k in extra}, on_duplicate=on_duplicate)
 
 
 def loci_from_pyranges(gr, **kw):
@@ -219,12 +219,12 @@ def loci_from_bedtool(bt, **kw):
     fn = getattr(bt, "fn", None)
     named = any(kw.get(k) is not None for k in ("chrom", "start", "end", "strand"))
     if isinstance(fn, str) and os.path.isfile(fn) and not named and bt.file_type in ("bed", "empty"):
-        return _read_path(fn, genome=kw.get("genome"), keep=kw.get("keep", True),
+        return _read_path(fn, assembly=kw.get("assembly"), keep=kw.get("keep", True),
                           on_duplicate=kw.get("on_duplicate", "raise"))
     return loci_from_frame(bt, **kw)
 
 
-def loci_from_anndata(adata, axis: str = "var", *, genome: Optional[Genome] = None, keep=True,
+def loci_from_anndata(adata, axis: str = "var", *, assembly: Optional[Assembly] = None, keep=True,
                       on_duplicate: str = "raise"):
     """The regions of an AnnData axis ('var' for scATAC peaks), in its order:
     chrom/start/end columns when present, else parsed from the names."""
@@ -232,7 +232,7 @@ def loci_from_anndata(adata, axis: str = "var", *, genome: Optional[Genome] = No
     fr = adata.var if axis == "var" else adata.obs
     cols = list(fr.columns)
     if all(_find(cols, w, None) is not None for w in (_CHROM, _START, _END)):
-        return loci_from_frame(fr.reset_index(drop=True), keep=keep, genome=genome, on_duplicate=on_duplicate)
+        return loci_from_frame(fr.reset_index(drop=True), keep=keep, assembly=assembly, on_duplicate=on_duplicate)
     names = pd.Series(fr.index.astype(str))
     parts = names.str.extract(_NAME_RE)
     if parts["chrom"].isna().any():
@@ -250,10 +250,10 @@ def loci_from_anndata(adata, axis: str = "var", *, genome: Optional[Genome] = No
                          f"{'a column' if len(lost) == 1 else 'columns'} of .{axis}; it has {cols}")
     for k in (cols if keep is True else keep):
         data[new.get(k, k)] = fr[k].to_numpy()
-    return loci_from_frame(data, keep=True, genome=genome, on_duplicate=on_duplicate)
+    return loci_from_frame(data, keep=True, assembly=assembly, on_duplicate=on_duplicate)
 
 
-def _read_table_file(path: str, *, genome=None, keep=True, on_duplicate: str = "raise"):
+def _read_table_file(path: str, *, assembly=None, keep=True, on_duplicate: str = "raise"):
     """CSV / TSV with a header row (a UCSC ``#chrom  chromStart ...`` header
     counts), or a header-less BED-like .txt / .tsv whose columns then get the
     BED names (name, score, strand, ...). Leading ``#`` / track / browser /
@@ -278,7 +278,7 @@ def _read_table_file(path: str, *, genome=None, keep=True, on_duplicate: str = "
     if not fields or len(fields) < 3:
         if not first:
             return loci_from_frame({"chrom": np.zeros(0, object), "start": np.zeros(0, np.int64),
-                                    "end": np.zeros(0, np.int64)}, genome=genome)
+                                    "end": np.zeros(0, np.int64)}, assembly=assembly)
         raise ValueError(f"{path}: expected at least 3 {'comma' if sep == ',' else 'tab'}-separated "
                          f"columns (chrom, start, end), found {len(fields)}")
     headerless = fields[1].strip().lstrip("-").isdigit() and fields[2].strip().lstrip("-").isdigit()
@@ -293,19 +293,19 @@ def _read_table_file(path: str, *, genome=None, keep=True, on_duplicate: str = "
         if names is None:
             names = _bed_names(low, len(fields), [f.strip() for f in fields])
         df = pd.read_csv(path, sep=sep, header=None, skiprows=skip, names=names)
-    return loci_from_frame(df, keep=keep, genome=genome, on_duplicate=on_duplicate)
+    return loci_from_frame(df, keep=keep, assembly=assembly, on_duplicate=on_duplicate)
 
 
-def _read_path(path: str, *, genome=None, keep=True, on_duplicate: str = "raise"):
+def _read_path(path: str, *, assembly=None, keep=True, on_duplicate: str = "raise"):
     """A table of intervals from a file, in file order: parquet through ``Loci.load``, ``.csv`` /
     ``.tsv`` / ``.txt`` through the delimited-table reader, anything else through ``Loci.make``."""
     from .loci import Loci
     low = path.lower().removesuffix(".gz")
     if low.endswith((".parquet", ".pq")):
-        return Loci.load(path, genome=genome, on_duplicate=on_duplicate)
+        return Loci.load(path, assembly=assembly, on_duplicate=on_duplicate)
     if low.endswith((".csv", ".tsv", ".txt")):
-        return _read_table_file(path, genome=genome, keep=keep, on_duplicate=on_duplicate)
-    return Loci.make(path, genome=genome, keep=keep, sort=False, on_duplicate=on_duplicate)
+        return _read_table_file(path, assembly=assembly, keep=keep, on_duplicate=on_duplicate)
+    return Loci.make(path, assembly=assembly, keep=keep, sort=False, on_duplicate=on_duplicate)
 
 
 # ── out of Loci ────────────────────────────────────────────────────────────
@@ -313,11 +313,11 @@ def _read_path(path: str, *, genome=None, keep=True, on_duplicate: str = "raise"
 def _chrom_categorical(L):
     import pandas as pd
     used = np.unique(L.codes) if len(L) else np.zeros(0, np.int32)
-    used = used[np.argsort(L.genome.rank[used])] if len(used) else used
-    pos = np.full(len(L.genome), -1, np.int64)
+    used = used[np.argsort(L.assembly.rank[used])] if len(used) else used
+    pos = np.full(len(L.assembly), -1, np.int64)
     pos[used] = np.arange(len(used))
     return pd.Categorical.from_codes(pos[L.codes] if len(L) else np.zeros(0, np.int64),
-                                     [L.genome.names[c] for c in used])
+                                     [L.assembly.names[c] for c in used])
 
 
 def loci_to_pandas(L, uid: bool = False):
@@ -383,7 +383,7 @@ def _fetch(L, fasta, r, missing: str, stacklevel: int) -> list:
     src = open_fasta(fasta)
     try:
         sizes = src.sizes()
-        names = L.genome.names
+        names = L.assembly.names
         lacking = _check_names([names[c] for c in L._used_codes().tolist()], sizes)
         a, b = windows(L, r)
         lim = np.array([sizes.get(n, -1) for n in names], np.int64)
@@ -501,8 +501,8 @@ def liftover(L, chain_file: str, *, min_match: float = 0.95, verbose: bool = Tru
         en.append(b)
         sd.append(_SCODE[s_hit[2]] if d in ("+", "-") else 0)
         src.append(i)
-    g = L.genome
-    codes = g.encode(ch) if ch else np.zeros(0, np.int32)
+    assembly = L.assembly
+    codes = assembly.encode(ch) if ch else np.zeros(0, np.int32)
     starts, ends = np.asarray(st, np.int64), np.asarray(en, np.int64)
     strands, rows = np.asarray(sd, np.int8), np.asarray(src, np.int64)
     hit = _repeated(codes, starts, ends, strands)
@@ -511,7 +511,7 @@ def liftover(L, chain_file: str, *, min_match: float = 0.95, verbose: bool = Tru
         raise ValueError(f"liftover: rows {int(rows[a])} and {int(rows[b])} both lift to "
                          f"{ch[b]}:{st[b]}-{en[b]}({STRANDS[strands[b]]}); a Loci holds each interval once: "
                          f"merge() first")
-    out = Loci._new(g, own(codes), own(starts), own(ends), own(strands), {"source_row": own(rows)})
+    out = Loci._new(assembly, own(codes), own(starts), own(ends), own(strands), {"source_row": own(rows)})
     if verbose:
         print(f"[INFO] liftover: {len(L)} → {len(out)} ({len(L) - len(out)} dropped, min_match={min_match})")
     return out

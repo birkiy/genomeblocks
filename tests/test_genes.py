@@ -12,7 +12,7 @@ import pandas as pd
 import pytest
 
 import genomeblocks.genes as gm
-from genomeblocks import Genes, Genome, Loci, Locus
+from genomeblocks import Genes, Assembly, Loci, Locus
 
 SIZES = {"chr1": 20_000, "chr2": 8_000}
 STRAND = ".+-"
@@ -181,7 +181,7 @@ def main_gtf(tmp_path):
 
 @pytest.fixture
 def G(main_gtf):
-    return Genes.make(main_gtf, genome=Genome(sizes=SIZES))
+    return Genes.make(main_gtf, assembly=Assembly(sizes=SIZES))
 
 
 # TSS windows at r = 100 (in brackets), and the values two bigWigs hold there:
@@ -251,13 +251,13 @@ def test_make_column_dtypes_and_read_only(G):
             assert isinstance(col, np.ndarray) and not col.flags.writeable, name
 
 
-def test_make_genome_shared_and_extended(main_gtf):
-    gn = Genome(["chrX"], sizes=SIZES)
-    G = Genes.make(main_gtf, genome=gn)
-    assert G.spans.genome is gn and G.tss.genome is gn and G.features.genome is gn
-    assert {"chr1", "chr2", "chrX"} <= set(gn.names)
+def test_make_assembly_shared_and_extended(main_gtf):
+    a = Assembly(["chrX"], sizes=SIZES)
+    G = Genes.make(main_gtf, assembly=a)
+    assert G.spans.assembly is a and G.tss.assembly is a and G.features.assembly is a
+    assert {"chr1", "chr2", "chrX"} <= set(a.names)
     fresh = Genes.make(main_gtf)
-    assert fresh.spans.genome is fresh.tss.genome is fresh.features.genome
+    assert fresh.spans.assembly is fresh.tss.assembly is fresh.features.assembly
 
 
 def test_make_chr_map_and_path_argument(tmp_path):
@@ -386,9 +386,9 @@ def _ucsc_links(G):
 
 def test_make_ucsc_refflat(tmp_path):
     path = write(tmp_path, "refFlat.txt", REFFLAT)
-    gn = Genome()
-    G = Genes.make_ucsc(path, genome=gn)
-    assert G.spans.genome is gn and "chr1" in gn.names
+    a = Assembly()
+    G = Genes.make_ucsc(path, assembly=a)
+    assert G.spans.assembly is a and "chr1" in a.names
     s, links = _ucsc_links(G)
     assert G.filename == path
     assert s["genes"] == [("GENE_U", "GENE_U", "", 1, "chr1:1000-6000(+)", "chr1:1000-1001(+)"),
@@ -468,8 +468,8 @@ def test_from_frame_matches_make(G):
     assert snap(Genes.from_frame(up)) == snap(G)                    # case-insensitive names
     import polars as pl
     assert snap(Genes.from_frame(pl.from_pandas(df))) == snap(G)
-    gn = Genome(["chrZ"])
-    assert Genes.from_frame(df, genome=gn).spans.genome is gn and "chr2" in gn.names
+    a = Assembly(["chrZ"])
+    assert Genes.from_frame(df, assembly=a).spans.assembly is a and "chr2" in a.names
 
 
 def test_from_frame_missing_strand_and_errors():
@@ -496,10 +496,10 @@ def test_from_frame_transcript_id_repeated_across_genes():
 # ── Genes.__init__ ───────────────────────────────────────────────────────────
 
 def _parts(**over):
-    gn = Genome(["chr1"])
-    spans = Loci([0, 0], [100, 100], [500, 300], [1, 1], genome=gn)       # gene/t0 body, t1 body
-    tss = Loci([0], [100], [101], [1], genome=gn)
-    feats = Loci([0, 0], [100, 200], [200, 300], [1, 1], genome=gn)
+    a = Assembly(["chr1"])
+    spans = Loci([0, 0], [100, 100], [500, 300], [1, 1], assembly=a)      # gene/t0 body, t1 body
+    tss = Loci([0], [100], [101], [1], assembly=a)
+    feats = Loci([0, 0], [100, 200], [200, 300], [1, 1], assembly=a)
     genes = {"gene_id": np.array(["g1"], object), "gene_name": np.array(["N1"], object),
              "gene_type": np.array(["t"], object), "strand": np.array([1], np.int8),
              "span": np.array([0]), "tss": np.array([0])}
@@ -563,8 +563,8 @@ def test_init_errors():
         _build({**p, "links": {**p["links"], "feature": np.array([0, 1, 2])}})
     with pytest.raises(ValueError, match="gene"):                  # transcripts.gene >= number of genes
         _build({**p, "transcripts": {**p["transcripts"], "gene": np.array([0, 1])}})
-    with pytest.raises(ValueError):                                # Loci on another Genome object
-        _build({**p, "tss": Loci([0], [100], [101], [1], genome=Genome(["chr1"]))})
+    with pytest.raises(ValueError):                                # Loci on another Assembly object
+        _build({**p, "tss": Loci([0], [100], [101], [1], assembly=Assembly(["chr1"]))})
 
 
 # ── class invariants: read-only columns, frozen keys, no setters ─────────────
@@ -700,7 +700,7 @@ def test_take_rows_renumbers_and_keeps_intervals_in_order(G):
     assert s["sizes"] == (5, 5, 18)
     for name in ("spans", "tss", "features"):
         assert _in_order(uids(getattr(T, name)), uids(getattr(G, name))), name
-    assert T.spans.genome is G.spans.genome and T.filename == G.filename
+    assert T.spans.assembly is G.spans.assembly and T.filename == G.filename
     assert snap(G)["genes"] == EXP_GENES                           # source unchanged
 
 
@@ -757,7 +757,7 @@ def test_promoters_aligned_to_tss_and_clipped(G):
         P = G.promoters(r)
         t = G.tss.starts
         size = np.array([SIZES[c] for c in G.tss.chroms])
-        assert len(P) == len(G.tss) and P.genome is G.tss.genome and len(P.cols) == 0
+        assert len(P) == len(G.tss) and P.assembly is G.tss.assembly and len(P.cols) == 0
         assert P.starts.tolist() == np.maximum(0, t - r).tolist()
         assert P.ends.tolist() == np.minimum(t + r + 1, size).tolist()
         assert P.strands.tolist() == G.tss.strands.tolist() and list(P.chroms) == list(G.tss.chroms)
@@ -770,7 +770,7 @@ def test_promoters_aligned_to_tss_and_clipped(G):
 
 
 def test_promoters_unclipped_without_sizes_and_collision(G, main_gtf):
-    P = Genes.make(main_gtf).promoters(1000)                               # Genome without sizes
+    P = Genes.make(main_gtf).promoters(1000)                               # Assembly without sizes
     assert "chr2:6899-8900(-)" in uids(P)
     with pytest.raises(ValueError):                                        # chr2 starts 100 and 300 both
         G.promoters(9000)                                                  # become [0, 8000)
@@ -868,7 +868,7 @@ def test_labels_inputs_and_naming(G):
     with pytest.warns(UserWarning):
         lab = G.labels(loci(("chr1", 1050, 1060), ("chr3", 100, 200)), r=R)
     assert lab.tolist() == [5, 0]
-    assert "chr3" in G.spans.genome.names
+    assert "chr3" in G.spans.assembly.names
 
 
 def test_annotations(G):
@@ -934,7 +934,7 @@ def test_nearest_missing_chromosome_and_inputs(G):
     with pytest.warns(UserWarning):
         df = G.nearest(loci(("chr3", 0, 10), ("chr1", 500, 600)))
     assert df["gene"].tolist() == [-1, 0] and pd.isna(df["gene_name"][0]) and np.isnan(df["distance"][0])
-    assert "chr3" in G.spans.genome.names
+    assert "chr3" in G.spans.assembly.names
     with pytest.raises(TypeError, match="Loci.make"):
         G.nearest([("chr1", 500, 600)])
     with pytest.raises(ValueError, match="rename_chroms"):
@@ -1075,7 +1075,7 @@ def test_select_isoforms_verbose(G, capsys):
 
 
 def test_make_with_cre_or_bw(G, main_gtf, bw_a):
-    M = Genes.make(main_gtf, genome=Genome(sizes=SIZES), cre=loci(*TA2_PEAK), r=R, kw={"verbose": False})
+    M = Genes.make(main_gtf, assembly=Assembly(sizes=SIZES), cre=loci(*TA2_PEAK), r=R, kw={"verbose": False})
     S = G.select_isoforms(loci(*TA2_PEAK), r=R, verbose=False)
     assert snap(M) == snap(S) and M.genes["canonical"].tolist() == S.genes["canonical"].tolist()
     W = Genes.make(main_gtf, bw=bw_a, r=R, kw={"verbose": False})
@@ -1324,9 +1324,9 @@ def test_save_load_round_trip(G, tmp_path):
     back = Genes.load(str(d))
     _assert_same_records(back, S)
     assert back.filename == S.filename and back.spans.filename.endswith("spans.parquet")
-    gn = Genome()
-    shared = Genes.load(str(d), genome=gn)
-    assert shared.spans.genome is gn and shared.tss.genome is gn and shared.features.genome is gn
+    a = Assembly()
+    shared = Genes.load(str(d), assembly=a)
+    assert shared.spans.assembly is a and shared.tss.assembly is a and shared.features.assembly is a
     G.save(str(d))                                                 # overwrites
     plain = Genes.load(str(d))
     _assert_same_records(plain, G)

@@ -260,7 +260,7 @@ def sec_genes(md, tl):
 
 # The statements of bench_import.STMTS that time a current public name. Older files label a statement
 # with what it pulled in, as in "+ Loci (...)": the part in brackets is dropped.
-IMPORT_ROWS = ("import genomeblocks", "+ Locus", "+ Loci", "+ Genes", "+ Pairs", "+ Cell", "+ every public name")
+IMPORT_ROWS = ("import genomeblocks", "+ Locus", "+ Loci", "+ Genes", "+ Pairs", "+ Genome", "+ every public name")
 
 
 def sec_import(md, tl):
@@ -304,7 +304,7 @@ def _v3_rows():
                         "bench_loci_api.py"))
         for case, method in (("peaksA x peaksB", "overlap_pairs"), ("peaksA x peaksB", "nearest"),
                              ("peaksA x fragments", "overlap_pairs")):
-            r = pick(d, part="pairs", case=case, genomes="one Genome", method=method)
+            r = pick(d, part="pairs", case=case, assemblies="one Assembly", method=method)
             if r:
                 out.append(("Loci", method, f"{r['n']:,} × {r['m']:,} rows",
                             f"{ftime(r['seconds'])} (first call: {ftime(r['first_call'])})", "bench_loci_api.py"))

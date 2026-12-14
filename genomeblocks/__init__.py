@@ -5,7 +5,7 @@ genomic block is any dataset that sits on the genome, together with whatever
 else it holds. A Loci is a set of positions, a Pairs maps two sets of positions
 onto each other, and a Genes is a gene model. A table without positions is a
 block too, and it reaches the genome through a key. Blocks that are put in one
-Cell work together. Three operators keep the rows that meet another block, drop
+Genome work together. Three operators keep the rows that meet another block, drop
 them, or join the two, and every column a block carries can filter the answer
 or be summed over it.
 
@@ -16,21 +16,21 @@ or be summed over it.
     sites = gb.Loci.make("gwas.vcf", keep=["id", "P"])     # positions again, one base each
     loops = gb.Pairs.make("loops.bedpe")                   # two positions per loop
 
-    cell = gb.Cell("LNCaP", genome="hg38")
-    cell.add("cre", cre)
-    cell.add("genes", genes)                               # gene records, and one promoter each
-    cell.add("snps", sites, key="id")
-    cell.add("loops", loops)
-    cell.add("h3k27ac", "h3k27ac.bw")
-    cell.measure("cre", "h3k27ac", stat="mean")
+    genome = gb.Genome("LNCaP", assembly="hg38")
+    genome.add("cre", cre)
+    genome.add("genes", genes)                             # gene records, and one promoter each
+    genome.add("snps", sites, key="id")
+    genome.add("loops", loops)
+    genome.add("h3k27ac", "h3k27ac.bw")
+    genome.measure("cre", "h3k27ac", stat="mean")
 
-    cell.snps & (cell.cre & cell.genes["KLK3"] @ cell.loops)      # SNPs in a region that loops to KLK3
-    (cell.genes @ cell.loops @ cell.cre).count()                  # regions per gene
+    genome.snps & (genome.cre & genome.genes["KLK3"] @ genome.loops)  # SNPs in a region that loops to KLK3
+    (genome.genes @ genome.loops @ genome.cre).count()                # regions per gene
 
 The objects are :class:`Loci` (positions on the genome, each once), :class:`Pairs`
 (two positions per row, a mapping between two sets of loci), :class:`Genes` (a
-gene model), :class:`Cell` (named blocks and how they meet) and :class:`Chain`
-(a question over them), on a shared :class:`Genome`. Every block keeps the
+gene model), :class:`Genome` (named blocks and how they meet) and :class:`Chain`
+(a question over them), on a shared :class:`Assembly`. Every block keeps the
 columns it came with.
 
 Names are imported on first use, so ``import genomeblocks`` stays light.
@@ -42,14 +42,14 @@ __version__ = "3.0.0"
 
 _EXPORTS: Dict[str, tuple] = {
     # tables
-    "Genome": (".genome", "Genome"),
+    "Assembly": (".assembly", "Assembly"),
     "Locus": (".locus", "Locus"),
     "Loci": (".loci", "Loci"),
     "Genes": (".genes", "Genes"),
     "Pairs": (".bedpe", "Pairs"),
-    "Cell": (".cell", "Cell"),
-    "Block": (".cell", "Block"),
-    "Chain": (".cell", "Chain"),
+    "Genome": (".genome", "Genome"),
+    "Block": (".genome", "Block"),
+    "Chain": (".genome", "Chain"),
     # readers
     "read_fasta": (".backends.fasta", "read_fasta"),
 }

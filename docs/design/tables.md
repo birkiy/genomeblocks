@@ -10,7 +10,7 @@ permalink: /design/tables/
 {: .no_toc }
 
 genomeblocks stores intervals, genes and loops as numpy tables that share one
-`Genome` and line up by row. Every table
+`Assembly` and line up by row. Every table
 holds each interval once, and every array it holds is read-only. A single row
 appears as a `Locus` when you look at it; whole-set work runs on the columns,
 on what each table keeps for it.
@@ -22,11 +22,11 @@ on what each table keeps for it.
 ```python
 import numpy as np
 import genomeblocks as gb
-g     = gb.Genome.from_sizes("genome.chrom.sizes")      # one Genome for every table
-cre   = gb.Loci.make("peaks.bed", keep=True, genome=g)  # sorted, one interval per row
-genes = gb.Genes.make("genes.gtf", genome=g)            # records pointing to interval tables
-P     = gb.Pairs.make("loops.bedpe", genome=g)          # loops pointing to one anchor table
-cre.genome is genes.spans.genome is P.genome
+assembly = gb.Assembly.from_sizes("genome.chrom.sizes")             # one Assembly for every table
+cre      = gb.Loci.make("peaks.bed", keep=True, assembly=assembly)  # sorted, one interval per row
+genes    = gb.Genes.make("genes.gtf", assembly=assembly)            # records pointing to interval tables
+P        = gb.Pairs.make("loops.bedpe", assembly=assembly)          # loops pointing to one anchor table
+cre.assembly is genes.spans.assembly is P.assembly
 # -> True
 cre.save("cre.parquet"); genes.save("genes/")           # parquet, readable from polars or R
 ```
@@ -37,7 +37,7 @@ cre.save("cre.parquet"); genes.save("genes/")           # parquet, readable from
 <figure class="gb-fig"><div class="gb-fig-body">
 {% include diagrams/columnar-rows.svg %}
 </div><figcaption>
-<strong>The row number is the join key.</strong> Row <em>i</em> of the CREs is row <em>i</em> of every label, nearest-gene and signal column, and a <code>Cell</code> join stores pairs of row numbers, not uids. Joining a result back to its CREs is array indexing, with no dictionary in between. A <code>Genes</code> is six tables linked the same way. The record tables <code>genes</code>, <code>transcripts</code> and <code>links</code> point by row to each other and into the interval tables <code>spans</code>, <code>tss</code> and <code>features</code>.
+<strong>The row number is the join key.</strong> Row <em>i</em> of the CREs is row <em>i</em> of every label, nearest-gene and signal column, and a <code>Genome</code> join stores pairs of row numbers, not uids. Joining a result back to its CREs is array indexing, with no dictionary in between. A <code>Genes</code> is six tables linked the same way. The record tables <code>genes</code>, <code>transcripts</code> and <code>links</code> point by row to each other and into the interval tables <code>spans</code>, <code>tss</code> and <code>features</code>.
 </figcaption></figure>
 
 ### Columns and codes
@@ -46,7 +46,7 @@ A `Loci` is four aligned arrays plus the extra columns:
 
 | Column | dtype | Meaning |
 |---|---|---|
-| `codes` | int32 | chromosome code into the table's `Genome` |
+| `codes` | int32 | chromosome code into the table's `Assembly` |
 | `starts` | int64 | 0-based start (BED convention) |
 | `ends` | int64 | end, exclusive |
 | `strands` | int8 | 0 `.`, 1 `+`, 2 `-` |
@@ -56,7 +56,7 @@ A `Loci` is four aligned arrays plus the extra columns:
 cre                       # -> Loci(n=7, chroms=2, sorted, cols=[name, score])
 cre.codes                 # -> array([0, 0, 0, 0, 0, 1, 1], dtype=int32)
 cre.strands               # -> array([1, 2, 1, 0, 2, 1, 1], dtype=int8)
-cre.genome                # -> Genome(2 chroms: chr1, chr2)
+cre.assembly                # -> Assembly(2 chroms: chr1, chr2)
 cre["start"][:3]          # -> array([ 900, 1900, 4900])    a column
 cre[0]                    # -> Locus[0](chr1:900-1100(+))   a row
 cre[0].name, cre[0].score # -> ('p1', 10.0)                 extra columns on the row too
@@ -110,54 +110,54 @@ cre["score"][:3]
 ```
 
 Sorting is by a natural-order rank (`chr1, chr2, ..., chr10, ..., chrX`)
-kept on the `Genome`, so the order never depends on which name was seen
+kept on the `Assembly`, so the order never depends on which name was seen
 first. `Loci.make` sorts into genome order; the rows of one chromosome are
-`L.take(L.codes == L.genome[chrom])`.
+`L.take(L.codes == L.assembly[chrom])`.
 
-## One Genome, re-coded on contact
+## One Assembly, re-coded on contact
 {: .sec-green }
 
-A `Genome` maps chromosome names to integer codes and holds sizes when it
+An `Assembly` maps chromosome names to integer codes and holds sizes when it
 knows them. Codes are append-only: a new name gets the next free code and
 existing codes never change. Tables made from one another (`take`, `slop`,
 `merge`, a `Genes`' interval tables, a `Pairs`' anchors) hold the same
-`Genome` object, so their codes are directly
-comparable. A table's `genome` has no setter: its codes point into that
+`Assembly` object, so their codes are directly
+comparable. A table's `assembly` has no setter: its codes point into that
 object's names for the table's life.
 
-Tables read separately each get their own `Genome`. A call between two of
+Tables read separately each get their own `Assembly`. A call between two of
 them runs the naming check, then brings the second onto the first: a lookup
-table with one entry per chromosome of the other `Genome`, applied to its
-codes in O(n). Names the first `Genome` has not seen are added to it (the
+table with one entry per chromosome of the other `Assembly`, applied to its
+codes in O(n). Names the first `Assembly` has not seen are added to it (the
 object is mutated, so every table holding it sees the new names):
 
 ```python
 other = gb.Loci.from_records([("chr2", 450, 650), ("chrX", 1, 2), ("chr1", 1000, 1050)])
-other.genome.names, other.codes       # -> (['chr2', 'chrX', 'chr1'], array([0, 1, 2], dtype=int32))
+other.assembly.names, other.codes       # -> (['chr2', 'chrX', 'chr1'], array([0, 1, 2], dtype=int32))
 cre.overlap_pairs(other)              # -> (array([0, 5]), array([2, 0]))   row 0 of cre ↔ row 2 of other
-# -> UserWarning: 1 row of the other table on chromosomes without a size in this table's Genome (chrX): they match nothing
-cre.genome.names                      # -> ['chr1', 'chr2', 'chrX']          chrX was added
+# -> UserWarning: 1 row of the other table on chromosomes without a size in this table's Assembly (chrX): they match nothing
+cre.assembly.names                      # -> ['chr1', 'chr2', 'chrX']          chrX was added
 ```
 
 The naming check runs first and changes nothing when it fails: two tables in
 different naming styles (`chr1` against `1`, `chrM` against `MT`) raise
 `ValueError` naming both styles and the fix, `L.rename_chroms(mapping)`.
 Under one style, rows on chromosomes outside a known list (the sizes the left
-table's `Genome` holds, a FASTA's names, a `chrom_sizes`) give one
+table's `Assembly` holds, a FASTA's names, a `chrom_sizes`) give one
 `UserWarning` with their count.
 
-**Two-table calls stay fast on separate Genomes.** The re-coded copy of the
+**Two-table calls stay fast on separate Assembly objects.** The re-coded copy of the
 other table is kept on that table, together with what it holds for interval
 work, so the second and later calls between the same two tables cost what
-calls on one `Genome` cost. Passing one `Genome` to several readers skips
+calls on one `Assembly` cost. Passing one `Assembly` to several readers skips
 the first re-coding too:
 
 ```python
-cre2 = gb.Loci.make("peaks.bed", genome=g)
-cre2.genome is cre.genome, cre2.equals(cre)          # -> (True, True)
+cre2 = gb.Loci.make("peaks.bed", assembly=assembly)
+cre2.assembly is cre.assembly, cre2.equals(cre)          # -> (True, True)
 ```
 
-There is no session-wide `Genome` and nothing to set up before the first
+There is no session-wide `Assembly` and nothing to set up before the first
 call; every table is self-contained and two notebooks' tables never
 interfere.
 
@@ -165,7 +165,7 @@ interfere.
 {: .sec-green }
 
 Whole-set operations place every chromosome on one axis
-(`genome.rank[code] · 2⁴⁰ + position`), so overlap, merge and nearest over
+(`assembly.rank[code] · 2⁴⁰ + position`), so overlap, merge and nearest over
 the whole genome are a few sorts and `searchsorted` calls in genome order.
 Each `Loci` keeps, built on first use: its start order (when it is not sorted
 already), its starts and ends on that axis, whether it is nested (some row
@@ -185,7 +185,7 @@ Where several records share an interval, the interval is stored once in a
 `Props` (a dict of read-only columns with attribute access). Compute on the
 distinct intervals once; a per-record value is an index away.
 
-**`Genes`** is six linked tables on one `Genome`: three record tables
+**`Genes`** is six linked tables on one `Assembly`: three record tables
 (`genes`, `transcripts`, `links`) pointing by row into three `Loci` of
 distinct intervals (`spans`: gene and transcript bodies, `tss`: 1-bp starts,
 `features`: exons, CDS and UTRs). A GTF's 1-based starts become 0-based while
@@ -211,17 +211,17 @@ P.a, P.b                       # -> (array([0, 2, 1, 5]), array([3, 4, 5, 6]))
 m = P.anchors.overlap_any(cre); m[P.a] & m[P.b]      # -> array([ True,  True,  True,  True])
 ```
 
-**A `Cell` join** meets the rows of two blocks the same way. It holds the
+**A `Genome` join** meets the rows of two blocks the same way. It holds the
 distinct pairs `(row of a, row of b)`, and a join through a `Pairs` block also
 holds the loop columns summed per pair, the loop count `n` and the distance
 `d` between the two rows. It is built on first use and walked in either
 direction as a sparse matrix.
 
 ```python
-cell = gb.Cell("demo")
-cell.add("cre", cre)
-cell.add("loops", P)
-(cell.cre.where("name == 'p1'") @ cell.loops @ cell.cre).collect()
+genome = gb.Genome("demo")
+genome.add("cre", cre)
+genome.add("loops", P)
+(genome.cre.where("name == 'p1'") @ genome.loops @ genome.cre).collect()
 # ->    cre  loops.score  loops.n  loops.d  cre_2
 # -> 0    0          5.0        1   4000.0      2
 # -> 1    0          1.0        1      inf      5
@@ -246,11 +246,11 @@ pq.read_table("genes/transcripts.parquet").schema.names
 # -> ['transcript_id', 'gene', 'span', 'tss']
 dict(pl.read_parquet("cre.parquet").schema)
 # -> {'chrom': Categorical, 'start': Int64, 'end': Int64, 'strand': Categorical, 'name': String, 'score': Float64}
-gb.Genes.load("genes/", genome=g).spans.genome is g
+gb.Genes.load("genes/", assembly=assembly).spans.assembly is assembly
 # -> True
 ```
 
-`load(path, genome=g)` reads a table back onto a `Genome` of your choice;
+`load(path, assembly=assembly)` reads a table back onto an `Assembly` of your choice;
 with none, it gets its own. A `Loci` file holds no repeated interval, so
 `Loci.load` refuses one that does unless `on_duplicate="first"`.
 

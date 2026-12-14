@@ -1,4 +1,4 @@
-"""A join as a matrix: ``a @ cell.loops.w @ b``, ``matrix()``, ``sum(1)`` and ``sum(0)``.
+"""A join as a matrix: ``a @ genome.loops.w @ b``, ``matrix()``, ``sum(1)`` and ``sum(0)``.
 
 The example is small enough to check by hand. Five loops on two chromosomes, three promoters and
 three AR sites. Loop L4 is short: the promoter of geneC and the site ar3 each overlap both of its
@@ -27,8 +27,8 @@ def frame(rows, names=("chrom", "start", "end")):
 
 
 @pytest.fixture
-def cell():
-    c = gb.Cell("toy")
+def genome():
+    c = gb.Genome("toy")
     c.add("promoters", gb.Loci.from_frame(frame([("chr1", 60, 140), ("chr1", 330, 430), ("chr2", 160, 240)])))
     c.add("ar", gb.Loci.from_frame(frame([("chr1", 560, 700), ("chr1", 820, 930), ("chr2", 155, 245)])))
     c.add("loops", gb.Pairs.from_frame(frame(
@@ -41,83 +41,83 @@ def cell():
     return c
 
 
-def test_the_matrix_of_a_weighted_join_counts_each_loop_once_per_pair(cell):
-    m = (cell.promoters @ cell.loops.w @ cell.ar).matrix()
+def test_the_matrix_of_a_weighted_join_counts_each_loop_once_per_pair(genome):
+    m = (genome.promoters @ genome.loops.w @ genome.ar).matrix()
     assert m.shape == (3, 3)
     assert np.array_equal(m.toarray(), W)                   # geneC - ar3 is 2, not 4
 
 
-def test_without_a_weight_the_matrix_is_one_where_two_rows_are_joined(cell):
-    m = (cell.promoters @ cell.loops @ cell.ar).matrix()
+def test_without_a_weight_the_matrix_is_one_where_two_rows_are_joined(genome):
+    m = (genome.promoters @ genome.loops @ genome.ar).matrix()
     assert np.array_equal(m.toarray(), (W > 0).astype(int))
 
 
-def test_sum_by_axis_is_the_row_and_column_sum_of_the_matrix(cell):
-    j = cell.promoters @ cell.loops.w @ cell.ar
+def test_sum_by_axis_is_the_row_and_column_sum_of_the_matrix(genome):
+    j = genome.promoters @ genome.loops.w @ genome.ar
     assert np.array_equal(j.sum(1), W.sum(1))               # per promoter
     assert np.array_equal(j.sum(0), W.sum(0))               # per AR site
     assert isinstance(j.sum(1), np.ndarray)
 
 
-def test_sum_without_a_column_sums_the_weight_and_gives_rows_of_the_left_block(cell):
-    j = cell.promoters @ cell.loops.w @ cell.ar
-    weighted, named = j.sum().to_pandas(), (cell.promoters @ cell.loops @ cell.ar).sum("loops.w").to_pandas()
+def test_sum_without_a_column_sums_the_weight_and_gives_rows_of_the_left_block(genome):
+    j = genome.promoters @ genome.loops.w @ genome.ar
+    weighted, named = j.sum().to_pandas(), (genome.promoters @ genome.loops @ genome.ar).sum("loops.w").to_pandas()
     assert weighted.equals(named)
     assert weighted["loops_w"].tolist() == [5.0, 7.0, 2.0]
 
 
-def test_the_weight_can_be_named_when_the_matrix_is_asked_for(cell):
-    j = cell.promoters @ cell.loops @ cell.ar
+def test_the_weight_can_be_named_when_the_matrix_is_asked_for(genome):
+    j = genome.promoters @ genome.loops @ genome.ar
     assert np.array_equal(j.matrix("loops.w").toarray(), W)
     assert np.array_equal(j.matrix("loops.n").toarray(), (W > 0).astype(float))     # one loop per pair here
 
 
-def test_a_block_joined_to_itself_gives_a_symmetric_matrix_with_an_empty_diagonal(cell):
-    m = (cell.ar @ cell.loops.w @ cell.ar).matrix().toarray()
+def test_a_block_joined_to_itself_gives_a_symmetric_matrix_with_an_empty_diagonal(genome):
+    m = (genome.ar @ genome.loops.w @ genome.ar).matrix().toarray()
     assert np.array_equal(m, [[0, 1, 0], [1, 0, 0], [0, 0, 0]])     # L3 joins ar1 and ar2; L4 lies inside ar3
 
 
-def test_the_matrix_keeps_the_rows_the_join_was_written_with(cell):
-    one = cell.promoters.where("start == 330") @ cell.loops.w @ cell.ar
+def test_the_matrix_keeps_the_rows_the_join_was_written_with(genome):
+    one = genome.promoters.where("start == 330") @ genome.loops.w @ genome.ar
     assert np.array_equal(one.matrix().toarray(), W * np.array([[0], [1], [0]]))
 
 
-def test_past_the_matrix_it_is_linear_algebra(cell):
-    m = (cell.promoters @ cell.loops.w @ cell.ar).matrix()
+def test_past_the_matrix_it_is_linear_algebra(genome):
+    m = (genome.promoters @ genome.loops.w @ genome.ar).matrix()
     strength = np.array([10.0, 100.0, 1000.0])              # one value per AR site
     assert np.array_equal(m @ strength, [50.0, 340.0, 2000.0])
     assert np.array_equal(m.T.toarray(), W.T)
 
 
-def test_what_cannot_be_a_matrix_or_a_weight_raises(cell):
+def test_what_cannot_be_a_matrix_or_a_weight_raises(genome):
     with pytest.raises(ValueError, match="names both ends"):
-        (cell.promoters @ cell.loops.w).matrix()
+        (genome.promoters @ genome.loops.w).matrix()
     with pytest.raises(ValueError, match="Rows of one block"):
-        cell.promoters.matrix()
+        genome.promoters.matrix()
     with pytest.raises(ValueError, match="column of the pairs"):
-        (cell.promoters @ cell.loops @ cell.ar).matrix("start")
+        (genome.promoters @ genome.loops @ genome.ar).matrix("start")
     with pytest.raises(ValueError, match=r"sum\(1\)"):
-        (cell.promoters @ cell.loops.w @ cell.ar).sum(2)
+        (genome.promoters @ genome.loops.w @ genome.ar).sum(2)
     with pytest.raises(TypeError, match="needs a column"):
-        (cell.promoters @ cell.loops @ cell.ar).sum()
+        (genome.promoters @ genome.loops @ genome.ar).sum()
     with pytest.raises(AttributeError, match="no attribute 'nope'"):
-        cell.loops.nope
+        genome.loops.nope
     with pytest.raises(AttributeError, match="weighs a join"):
-        cell.promoters.start
+        genome.promoters.start
 
 
-def test_a_weighted_join_shows_its_weight_and_an_open_one_takes_a_pair_filter(cell):
-    assert repr(cell.promoters @ cell.loops.w @ cell.ar).startswith("Chain(toy: promoters @ loops.w @ ar)")
-    assert repr(cell.promoters @ cell.loops.w).startswith("Chain(toy: promoters @ loops.w)")
-    assert repr(cell.promoters @ cell.loops @ cell.ar).startswith("Chain(toy: promoters @ loops @ ar)")
+def test_a_weighted_join_shows_its_weight_and_an_open_one_takes_a_pair_filter(genome):
+    assert repr(genome.promoters @ genome.loops.w @ genome.ar).startswith("Chain(toy: promoters @ loops.w @ ar)")
+    assert repr(genome.promoters @ genome.loops.w).startswith("Chain(toy: promoters @ loops.w)")
+    assert repr(genome.promoters @ genome.loops @ genome.ar).startswith("Chain(toy: promoters @ loops @ ar)")
     sites = gb.Loci.from_frame(frame([("chr1", 560, 700), ("chr1", 820, 930)]))      # ar1 and ar2, not a block
-    strong = (sites @ cell.loops).where("loops.w >= 4")
-    assert (cell.promoters & strong).to_pandas()["start"].tolist() == [60, 330]      # L1 and L5; L2 has w = 3
-    assert len(strong @ cell.promoters) == 2
+    strong = (sites @ genome.loops).where("loops.w >= 4")
+    assert (genome.promoters & strong).to_pandas()["start"].tolist() == [60, 330]    # L1 and L5; L2 has w = 3
+    assert len(strong @ genome.promoters) == 2
     with pytest.raises(ValueError, match="names no column of the pairs"):
-        (sites @ cell.loops).where("start > 600")
-    with pytest.raises(AttributeError, match="Only a column of a pairs block weighs a join, as cell.loops.score"):
-        cell.promoters.start
+        (sites @ genome.loops).where("start > 600")
+    with pytest.raises(AttributeError, match="Only a column of a pairs block weighs a join, as genome.loops.score"):
+        genome.promoters.start
 
 
 # ── how @ counts loops: each loop once for a pair of rows ──────────────────
@@ -140,7 +140,7 @@ def _oracle(X, Y, P, w, same):
     return M
 
 
-def _random_cell(seed):
+def _random_genome(seed):
     """Rows of two blocks and loops among them: long and short loops, loops whose two ends are one
     interval, and loops whose two ends lie under one row."""
     rng = np.random.default_rng(seed)
@@ -155,7 +155,7 @@ def _random_cell(seed):
     rows += [("chr1", int(a), int(a) + 60, "chr1", int(a), int(a) + 60) for a in rng.integers(0, 20_000, 10)]
     loops = frame(rows, ("chrom1", "start1", "end1", "chrom2", "start2", "end2"))
     loops["w"] = rng.uniform(0.1, 10.0, len(loops))
-    c = gb.Cell("random")
+    c = gb.Genome("random")
     c.add("x", loci(40, 50, 2_000))
     c.add("y", loci(30, 50, 2_000))
     c.add("loops", gb.Pairs.from_frame(loops, on_duplicate="first"))
@@ -163,7 +163,7 @@ def _random_cell(seed):
 
 
 def test_a_short_loop_under_two_wide_rows_counts_once():
-    c = gb.Cell("short")
+    c = gb.Genome("short")
     c.add("wide", gb.Loci.from_frame(frame([("chr1", 0, 1_000), ("chr1", 100, 900)])))
     c.add("other", gb.Loci.from_frame(frame([("chr1", 50, 950)])))
     c.add("loops", gb.Pairs.from_frame(frame([("chr1", 200, 300, "chr1", 400, 500, 2.5)],
@@ -174,7 +174,7 @@ def test_a_short_loop_under_two_wide_rows_counts_once():
 
 
 def test_a_loop_whose_two_ends_are_one_interval_counts_once():
-    c = gb.Cell("self")
+    c = gb.Genome("self")
     c.add("a", gb.Loci.from_frame(frame([("chr1", 0, 150), ("chr1", 120, 300)])))
     c.add("b", gb.Loci.from_frame(frame([("chr1", 180, 400)])))
     P = gb.Pairs.from_frame(frame([("chr1", 100, 200, "chr1", 100, 200, 7.0)],
@@ -186,7 +186,7 @@ def test_a_loop_whose_two_ends_are_one_interval_counts_once():
 
 
 def test_one_block_on_both_sides_is_symmetric_with_an_empty_diagonal():
-    c = _random_cell(1)
+    c = _random_genome(1)
     m = (c.x @ c.loops.w @ c.x).matrix().toarray()
     assert not m.diagonal().any() and np.array_equal(m, m.T)
     np.testing.assert_allclose(m, _oracle(c.data("x"), c.data("x"), c.data("loops"), c.data("loops")["w"], True),
@@ -200,7 +200,7 @@ def test_a_loop_given_in_both_orders_is_one_loop(tmp_path):
     path.write_text("chr1\t100\t200\tchr1\t5000\t5100\tl1\t3\nchr1\t5000\t5100\tchr1\t100\t200\tl1r\t5\n")
     with pytest.raises(ValueError, match="1 loop\\(s\\) repeat an earlier loop; the first is row 1"):
         gb.Pairs.make(str(path))
-    c = gb.Cell("both")
+    c = gb.Genome("both")
     c.add("a", gb.Loci.from_frame(frame([("chr1", 150, 160)])))
     c.add("b", gb.Loci.from_frame(frame([("chr1", 5050, 5060)])))
     c.add("loops", gb.Pairs.make(str(path), on_duplicate="first"))
@@ -209,7 +209,7 @@ def test_a_loop_given_in_both_orders_is_one_loop(tmp_path):
 
 
 def test_the_sum_is_the_product_loop_by_loop_and_the_same_bits_every_time():
-    c, again = _random_cell(2), _random_cell(2)
+    c, again = _random_genome(2), _random_genome(2)
     P = c.data("loops")
     m = (c.x @ c.loops.w @ c.y).matrix()
     np.testing.assert_allclose(m.toarray(), _oracle(c.data("x"), c.data("y"), P, P["w"], False), rtol=1e-12)

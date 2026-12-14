@@ -45,7 +45,7 @@
 <rect class="bx green" x="806" y="32" width="114" height="103" rx="8"></rect>
 <text class="t" x="863" y="68" text-anchor="middle">Loci</text>
 <text class="s" x="863" y="88" text-anchor="middle">numpy columns</text>
-<text class="s" x="863" y="104" text-anchor="middle">one Genome</text>
+<text class="s" x="863" y="104" text-anchor="middle">one Assembly</text>
 <text class="s" x="863" y="120" text-anchor="middle">input row order</text>
 <text class="s" x="20" y="160">a function handed a frame raises TypeError naming Loci.make · Loci.from_frame · Loci.from_records</text>
 <text class="cap" x="20" y="192">OUT</text>

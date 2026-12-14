@@ -35,7 +35,7 @@ from genomeblocks import interop
 | pyranges | `Loci.from_pyranges(gr)` | `pr.PyRanges(df)` on a pandas frame with pyranges' column names |
 | pybedtools | `Loci.from_bedtool(bt)` | `pybedtools.BedTool(L.to_bed(path))` |
 | AnnData (scATAC) | `Loci.from_anndata(adata)` | `AnnData(var=L.to_pandas())` |
-| FASTA | `Genome.from_fasta`, `L.sequences(fasta)` | `L.to_fasta(path, fasta)` |
+| FASTA | `Assembly.from_fasta`, `L.sequences(fasta)` | `L.to_fasta(path, fasta)` |
 | UCSC chain files | — | `L.liftover(chain)` |
 
 The examples use the seven-row `peaks.bed` (`cre`, columns `name` and
@@ -55,14 +55,14 @@ The examples use the seven-row `peaks.bed` (`cre`, columns `name` and
 | Function | Signature | One line |
 |---|---|---|
 | `frame` | `frame(obj) -> narwhals.DataFrame | None` | An eager narwhals frame for anything table-like, else `None`. |
-| `loci_from_frame` | `loci_from_frame(df, chrom=None, start=None, end=None, strand=None, *, keep=True, genome=None, on_duplicate="raise")` | `Loci.from_frame`: any table `frame` takes, columns found by name or given, row order kept. |
+| `loci_from_frame` | `loci_from_frame(df, chrom=None, start=None, end=None, strand=None, *, keep=True, assembly=None, on_duplicate="raise")` | `Loci.from_frame`: any table `frame` takes, columns found by name or given, row order kept. |
 | `loci_from_pyranges` | `loci_from_pyranges(gr, **kw)` | `Loci.from_pyranges`. |
 | `loci_from_bedtool` | `loci_from_bedtool(bt, **kw)` | `Loci.from_bedtool`. |
-| `loci_from_anndata` | `loci_from_anndata(adata, axis="var", *, genome=None, keep=True, on_duplicate="raise")` | `Loci.from_anndata`: the regions of one axis, from chrom / start / end columns when present, else parsed from names like `chr1:100-200`, `chr1-100-200`, `chr1_100_200`. |
+| `loci_from_anndata` | `loci_from_anndata(adata, axis="var", *, assembly=None, keep=True, on_duplicate="raise")` | `Loci.from_anndata`: the regions of one axis, from chrom / start / end columns when present, else parsed from names like `chr1:100-200`, `chr1-100-200`, `chr1_100_200`. |
 
 Every reader builds the table through the `Loci` constructor, so it checks
 coordinates (`0 <= start <= end`), refuses a repeated interval unless
-`on_duplicate="first"`, and, given a `genome=` that already codes names, runs
+`on_duplicate="first"`, and, given an `assembly=` that already codes names, runs
 the naming check (see [Loci]({{ '/api/loci/' | relative_url }}#the-naming-check)).
 Every reader copies out of its input: changing the frame afterwards does not
 change the table.
@@ -245,7 +245,7 @@ one chromosome and strand. A stranded row is looked up on its own strand and
 an unstranded row on `+`. Rows that do not lift are dropped;
 `cols['source_row']` says where each output row came from, so columns can be
 carried over with `L[k][out['source_row']]`. All other columns are dropped.
-The result lives on `L`'s `Genome` (the target names are added to it). Two
+The result lives on `L`'s `Assembly` (the target names are added to it). Two
 rows that lift to the same interval raise `ValueError` (`merge()` first).
 This is `Loci.liftover`.
 
@@ -256,6 +256,6 @@ out = interop.liftover(cre, "t.chain")
 # -> [INFO] liftover: 7 → 5 (2 dropped, min_match=0.95)
 out, out.to_records()[:2], out["source_row"]
 # -> (Loci(n=5, chroms=1, cols=[source_row]), [('chrA', 10900, 11100, '+'), ('chrA', 11900, 12100, '-')], array([0, 1, 2, 3, 4]))
-out.genome is cre.genome, cre["name"][out["source_row"]]
+out.assembly is cre.assembly, cre["name"][out["source_row"]]
 # -> (True, array(['p1', 'p2', 'p3', 'p4', 'p5'], dtype=object))
 ```

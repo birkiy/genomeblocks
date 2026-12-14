@@ -258,7 +258,7 @@ class PyBigToolsHandle:
             if workers > 1 and _daemonic():
                 raise ValueError("workers > 1 reads in other processes, and this process is a daemonic worker (of a "
                                  "multiprocessing.Pool), which may not start any: pass workers=1, or leave workers out")
-        from ..genome import _factorize
+        from ..assembly import _factorize
         starts, ends = np.asarray(starts, np.int64), np.asarray(ends, np.int64)
         n = len(starts)
         out = np.full((n, n_bins), float(missing))

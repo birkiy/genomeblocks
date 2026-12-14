@@ -9,7 +9,7 @@ nav_order: 3
 {: .no_toc }
 
 A gene annotation as three record tables and three interval tables on one
-`Genome`. The record tables `genes`, `transcripts` and `links` are `Props`:
+`Assembly`. The record tables `genes`, `transcripts` and `links` are `Props`:
 dicts of numpy columns with attribute access (`G.genes.gene_name` is
 `G.genes["gene_name"]`). The interval
 tables `spans`, `tss` and `features` are
@@ -45,7 +45,7 @@ values on chr1 only, `signal.bw`.
 ## The six tables
 {: .sec-navy }
 
-<figure class="gb-fig"><div class="gb-fig-body">{% include diagrams/genes-model.svg %}</div><figcaption><strong>Three record tables point by row number into three <code>Loci</code> of distinct intervals.</strong> <code>Genes.make</code> reads the GTF with polars, takes one off each 1-based start and stores every interval once. The pointer columns <code>genes.span</code>, <code>genes.tss</code>, <code>transcripts.gene</code>, <code>transcripts.span</code>, <code>transcripts.tss</code>, <code>links.transcript</code> and <code>links.feature</code> hold int64 row numbers. GENE_A and its isoform T1 have the same body, so both point to <code>spans</code> row 0; exon 2 of T1 and its second CDS piece cover the same bases, so links 1 and 4 both point to <code>features</code> row 1. <code>spans</code>, <code>tss</code> and <code>features</code> share one <code>Genome</code>.</figcaption></figure>
+<figure class="gb-fig"><div class="gb-fig-body">{% include diagrams/genes-model.svg %}</div><figcaption><strong>Three record tables point by row number into three <code>Loci</code> of distinct intervals.</strong> <code>Genes.make</code> reads the GTF with polars, takes one off each 1-based start and stores every interval once. The pointer columns <code>genes.span</code>, <code>genes.tss</code>, <code>transcripts.gene</code>, <code>transcripts.span</code>, <code>transcripts.tss</code>, <code>links.transcript</code> and <code>links.feature</code> hold int64 row numbers. GENE_A and its isoform T1 have the same body, so both point to <code>spans</code> row 0; exon 2 of T1 and its second CDS piece cover the same bases, so links 1 and 4 both point to <code>features</code> row 1. <code>spans</code>, <code>tss</code> and <code>features</code> share one <code>Assembly</code>.</figcaption></figure>
 
 | Table | Type | Columns | One row per |
 |---|---|---|---|
@@ -129,7 +129,7 @@ once.
 | Raises | When |
 |---|---|
 | `TypeError` | A record table is not a `dict` / `Props`, or an interval table is not a `Loci`. |
-| `ValueError` | A required column is absent; the columns of one record table differ in length; an index column holds a row out of range (a negative row included; only `canonical` may hold `-1`); the three `Loci` are not on one `Genome` object. |
+| `ValueError` | A required column is absent; the columns of one record table differ in length; an index column holds a row out of range (a negative row included; only `canonical` may hold `-1`); the three `Loci` are not on one `Assembly` object. |
 
 A `Genes` is immutable: no method changes it, and `select_isoforms`, `take`
 and `overlaps` return new objects. As a table it is its `genes` frame
@@ -169,15 +169,15 @@ that share an exon count it once each.
 
 | Method | Signature | One line |
 |---|---|---|
-| `Genes.make` | `make(filename, *, gene_name_key="gene_name", gene_type_key="gene_type", genome=None, chr_map=None, cre=None, bw=None, r=1000, kw=None)` | Parse a GTF or GFF3 (GENCODE, Ensembl, RefSeq; `.gz` too). |
-| `Genes.make_ucsc` | `make_ucsc(filename, *, genome=None, chr_map=None, keep_alt_contigs=False, cre=None, bw=None, r=1000, kw=None)` | Parse a UCSC genePred table (refGene, ncbiRefSeq, knownGene, genePredExt, refFlat; with or without the leading `bin` column). |
-| `Genes.from_frame` | `from_frame(df, *, one_based=None, genome=None)` | Build from a GTF-like table with one row per gene, transcript, exon, CDS or UTR record. |
-| `Genes.load` | `load(path, *, genome=None)` | Read a directory written by [`save`](#conversions-and-persistence). |
+| `Genes.make` | `make(filename, *, gene_name_key="gene_name", gene_type_key="gene_type", assembly=None, chr_map=None, cre=None, bw=None, r=1000, kw=None)` | Parse a GTF or GFF3 (GENCODE, Ensembl, RefSeq; `.gz` too). |
+| `Genes.make_ucsc` | `make_ucsc(filename, *, assembly=None, chr_map=None, keep_alt_contigs=False, cre=None, bw=None, r=1000, kw=None)` | Parse a UCSC genePred table (refGene, ncbiRefSeq, knownGene, genePredExt, refFlat; with or without the leading `bin` column). |
+| `Genes.from_frame` | `from_frame(df, *, one_based=None, assembly=None)` | Build from a GTF-like table with one row per gene, transcript, exon, CDS or UTR record. |
+| `Genes.load` | `load(path, *, assembly=None)` | Read a directory written by [`save`](#conversions-and-persistence). |
 
 Every reader returns a new `Genes`. Records stay in file order; the interval
 tables are in order of first use by the records, not sorted by position. A
 repeated interval never raises: records simply point to the same row.
-`genome` is the `Genome` to encode chromosome names on (a new one when
+`assembly` is the `Assembly` to encode chromosome names on (a new one when
 `None`); the readers add the file's names to it.
 
 **`make`** reads the file with polars. It decides GFF3 by the extension
@@ -296,7 +296,7 @@ G["GENE"]
 | `take` | `take(rows) -> Genes` | A new `Genes` of the selected genes (int rows in the given order, or a bool mask of length `len(G)`), with their transcripts and links and only the intervals they use. |
 | `overlaps` | `overlaps(region) -> Genes` | `take` of the genes whose body overlaps `region` by at least 1 bp (strand ignored), in record order. |
 
-`take` renumbers every index column and keeps `filename` and the `Genome`. It
+`take` renumbers every index column and keeps `filename` and the `Assembly`. It
 covers every gene filter, for example
 `G.take(G.genes.gene_type == "protein_coding")` or
 `G.take(G.rows(["MYC", "TP53"]))`. A per-gene array of `G` lines up with the
@@ -326,7 +326,7 @@ G.overlaps(gb.Loci.make("peaks.bed")).genes.gene_name
 
 | Method | Signature | Returns |
 |---|---|---|
-| `promoters` | `promoters(r=1000) -> Loci` | `G.tss.slop(r)`: one window `[t - r, t + r + 1)` per `tss` row, in `tss` row order, strand kept, end clipped at the chromosome size when the `Genome` has sizes. |
+| `promoters` | `promoters(r=1000) -> Loci` | `G.tss.slop(r)`: one window `[t - r, t + r + 1)` per `tss` row, in `tss` row order, strand kept, end clipped at the chromosome size when the `Assembly` has sizes. |
 | `promoter_signal` | `promoter_signal(bigwigs, *, r=1000, agg="mean", pick="max", workers=None) -> (values, transcript)` | Per gene and track the value of one start window, and the transcript row that window belongs to. |
 
 No promoter window is stored on a `Genes`: every call that uses one takes `r`
@@ -337,8 +337,8 @@ from per-window values as `values[G.genes.tss]`. Two windows of distinct
 starts can collide only on a chromosome shorter than `2r + 1` bp; `promoters`
 then raises the `ValueError` of `Loci.slop`.
 
-A [`Cell`]({{ '/api/cell/' | relative_url }}) takes a `Genes` whole.
-`cell.add("genes", G)` adds the gene records as a table block and one promoter
+A [`Genome`]({{ '/api/genome/' | relative_url }}) takes a `Genes` whole.
+`genome.add("genes", G)` adds the gene records as a table block and one promoter
 window per gene as a loci block, `promoters`, and joins each record to its window.
 `promoters=` sets the window, as `1000` or `(upstream, downstream)`.
 
@@ -349,7 +349,7 @@ records. `values` (float64) is the window value, kept at float32 precision. `tra
 transcript row whose start window gave it, `-1` where the window is the gene
 record's own start. `workers` reads the bigWigs in that many processes, and
 the default chooses the number from the number of windows read, as
-[`cell.measure`]({{ '/api/cell/' | relative_url }}#measure) does, with the same values for every number of
+[`genome.measure`]({{ '/api/genome/' | relative_url }}#measure) does, with the same values for every number of
 workers; a handle on an open pybigtools reader reads in one process only.
 
 | `pick` | Window read per gene |
@@ -399,8 +399,8 @@ G.promoter_signal({"ATAC": "signal.bw"}, r=200, pick="gene")[0].round(3)
 | `nearest` | `nearest(L, *, max_distance=None) -> DataFrame` | The nearest gene start per row of `L`: `gene`, `gene_name`, signed `distance`. |
 
 `L` is a `Loci`; anything else raises `TypeError` naming `Loci.make` /
-`Loci.from_frame`. A `Loci` on another `Genome` is re-encoded onto the
-annotation's `Genome`. Its chromosome names meet the annotation's through
+`Loci.from_frame`. A `Loci` on another `Assembly` is re-encoded onto the
+annotation's `Assembly`. Its chromosome names meet the annotation's through
 the naming check: a naming-style mismatch raises `ValueError` naming both
 styles and `Loci.rename_chroms`, and rows on chromosomes the annotation
 lacks give one `UserWarning` with the count (they are Intergenic, or have no
@@ -556,7 +556,7 @@ G.representative(), S.representative(), S.representative(canonical=False)
 | `to_gtf` | `to_gtf(path) -> path` | Write a GTF (1-based starts): gene lines, then transcript lines, then link lines, each in record order. |
 | `to_bed12` | `to_bed12(path=None, *, canonical=True)` | One BED12 line per gene with a transcript: its representative transcript, exons as blocks, the CDS as the thick part. |
 | `save` | `save(path)` | Write a directory of six parquet files and `meta.json`. |
-| `Genes.load` | `load(path, *, genome=None)` | Read it back. |
+| `Genes.load` | `load(path, *, assembly=None)` | Read it back. |
 | `head`, `tail` | `head(n=5)`, `tail(n=5) -> DataFrame` | First / last rows of `to_pandas("genes")`. |
 
 `table` is `"genes"`, `"transcripts"` or `"links"`; any other name raises

@@ -211,7 +211,7 @@ def test_a_file_with_a_header_and_no_record_gives_no_record(tmp_path):
     assert list(d) == COLUMNS + ["id", "qual"]
     assert all(len(v) == 0 for v in d.values())
     assert d["start"].dtype == np.int64 and d["dosage"].dtype == np.int8 and d["qual"].dtype == np.float64
-    c = gb.Cell("x")
+    c = gb.Genome("x")
     c.add("calls", gb.Block.make(p))
     assert len(c.calls) == 0
 
@@ -227,25 +227,25 @@ def test_a_line_without_gt_and_a_file_that_is_not_vcf_raise(tmp_path):
         gb.Block.make(bed)
 
 
-def test_the_calls_of_a_cohort_meet_the_other_blocks_of_a_cell(tmp_path):
+def test_the_calls_of_a_cohort_meet_the_other_blocks_of_a_genome(tmp_path):
     p = vcf(tmp_path / "cohort.vcf", ["chr1 100 . A T . PASS . GT 0/1 1/1 0/0",
                                       "chr1 120 . C G,A . PASS . GT 1/2 0/0 2/2",
                                       "chr1 200 . ACGT A . PASS . GT ./. 0/1 0|1",
                                       "chr1 300 . G C . PASS . GT 1/1 0/0 ./."], ["P1", "P2", "P3"])
-    cell = gb.Cell("c")
-    cell.add("cre", gb.Loci.from_frame(pd.DataFrame({"chrom": ["chr1"] * 3, "start": [50, 202, 400],
+    genome = gb.Genome("c")
+    genome.add("cre", gb.Loci.from_frame(pd.DataFrame({"chrom": ["chr1"] * 3, "start": [50, 202, 400],
                                                      "end": [150, 250, 500], "name": ["e1", "e2", "e3"]})))
-    cell.add("calls", gb.Block.make(p))
-    cell.add("patients", pd.DataFrame({"sample": ["P1", "P2", "P3", "P4"], "group": ["a", "a", "b", "b"]}),
+    genome.add("calls", gb.Block.make(p))
+    genome.add("patients", pd.DataFrame({"sample": ["P1", "P2", "P3", "P4"], "group": ["a", "a", "b", "b"]}),
              key="sample")
-    assert (cell.cre & cell.calls).rows().tolist() == [0, 1]       # the deletion 200-203 reaches e2
-    assert (cell.calls & cell.cre).rows().tolist() == [0, 1, 2, 3, 4, 5, 6]
-    assert (cell.cre @ cell.calls).count().column("count").tolist() == [5, 2, 0]
-    assert (cell.patients & cell.calls).rows().tolist() == [0, 1, 2]
-    assert (cell.patients & (cell.calls - cell.cre)).rows().tolist() == [0]
-    assert cell.calls["P3"].rows().tolist() == [4, 6]
-    routes = (cell.cre @ cell.calls).collect()
-    calls = cell.data("calls")
+    assert (genome.cre & genome.calls).rows().tolist() == [0, 1]   # the deletion 200-203 reaches e2
+    assert (genome.calls & genome.cre).rows().tolist() == [0, 1, 2, 3, 4, 5, 6]
+    assert (genome.cre @ genome.calls).count().column("count").tolist() == [5, 2, 0]
+    assert (genome.patients & genome.calls).rows().tolist() == [0, 1, 2]
+    assert (genome.patients & (genome.calls - genome.cre)).rows().tolist() == [0]
+    assert genome.calls["P3"].rows().tolist() == [4, 6]
+    routes = (genome.cre @ genome.calls).collect()
+    calls = genome.data("calls")
     m = (pd.DataFrame({"cre": routes["cre"], "sample": calls["sample"][routes["calls"]],
                        "dosage": calls["dosage"][routes["calls"]]})
          .pivot_table(index="cre", columns="sample", values="dosage", aggfunc="sum", fill_value=0)

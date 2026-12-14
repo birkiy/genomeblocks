@@ -19,37 +19,41 @@ permalink: /release-notes/
 
 ## v3.0.0 — a relational model
 
-Version 3 is a relational model for regulatory genomic data, and nothing else. It keeps the tables (`Loci`, `Pairs`, `Genes`, `Genome`, `Locus`), adds `Cell` and `Chain`, and removes every analysis and viewer that 2.x built on top. There are no compatibility shims. A removed name raises `AttributeError` or `ImportError`, and a removed argument raises `TypeError`. The 2.0 documentation stays online under **2.0** in the version menu at the top of every page.
+Version 3 is a relational model for regulatory genomic data, and nothing else. It keeps the tables (`Loci`, `Pairs`, `Genes`, `Assembly`, `Locus`), adds `Genome` and `Chain`, and removes every analysis and viewer that 2.x built on top. There are no compatibility shims. A removed name raises `AttributeError` or `ImportError`, and a removed argument raises `TypeError`. The 2.0 documentation stays online under **2.0** in the version menu at the top of every page.
 
 ```bash
 pip install -U genomeblocks        # 3.0
 pip install "genomeblocks<3"       # stay on 2.0.1
 ```
 
+### Renamed
+
+- **`Genome` is the container and `Assembly` the chromosomes.** The object of chromosome names, codes and sizes that 2.x called `Genome` is `Assembly`, passed as `assembly=` and held in `.assembly`. The container of named blocks, called `Cell` before this release, is `Genome`.
+
 ### New
 
-- **`gb.Block`** makes a block of your own. `gb.Block(records, at=positions, rows=...)` is a table of records that stand at positions, the way gene records stand at their promoter, so they meet every block with positions and a pairs block joins them. A class with a `__genomeblock__` method is added to a cell as the block that the method returns.
+- **`gb.Block`** makes a block of your own. `gb.Block(records, at=positions, rows=...)` is a table of records that stand at positions, the way gene records stand at their promoter, so they meet every block with positions and a pairs block joins them. A class with a `__genomeblock__` method is added to a genome as the block that the method returns.
 - **`gb.Block.make` reads the variant calls of a cohort from VCF.** `gb.Block.make("cohort.vcf.gz")` gives one record per alternate allele that a sample carries, with the sample as the key, so a cohort of any size is one block, and homozygous reference and missing genotypes are not stored. A multi-allelic line is split into its alleles. `dosage` counts the copies of the allele and `phased` says the genotype is written with `|`. Each record stands at the reference bases its allele changes, after REF and ALT are cut to their shortest form, and `type` says `snv`, `deletion`, `insertion`, `mnv`, `delins` or `symbolic`. `pos`, `ref` and `alt` stay as the file writes them. A mapping `{sample: path}` reads one file per sample, `samples=` chooses sample columns, `keep=` and `fields=` add INFO and FORMAT keys with per-allele values split to the record's allele, and `within=` keeps the records that overlap a `Loci` as the file is read in pieces. `Loci.make` keeps reading the sites of a VCF, one row per line, and when two lines share a position its message points to `Block.make`.
-- **`gb.Cell`** holds the datasets of one cell type as named blocks. `cell.blocks` says how each sits on the genome, as `loci`, `pairs`, `table` or `handle` (a bigWig, a contact matrix or a file of read pairs). `cell.add(name, data)` adds a block, and a path is read by its extension. How the rows of two blocks meet is read from the blocks, by overlap for two blocks with positions, on a key column for tables, and through a pairs block named between two blocks. `cell.relate` declares the rest, by a column, by a column of each block, by a column of row numbers or through a pairs block with a window. See the [Cell guide]({{ '/guide/cell/' | relative_url }}).
-- **`gb.Chain`** is a question over a cell, written with three operators. `a & b` (`a.having(b)`) keeps the rows of `a` that meet a row of `b`, `a - b` (`a.lacking(b)`) keeps the rows of `a` that meet none, and `a @ b` (`a.join(b)`) is the pairs of rows that meet. `a @ cell.loops @ b` joins through a pairs block, and `cell.promoters - cell.cre @ cell.loops` is the promoters that no loop joins to a region. `a | b` (`a.either(b)`) and `a ^ b` combine rows. The answer of `&`, `-`, `|` and `^` is always rows of the block on the left.
-- **Genes bring their promoters.** `cell.add("genes", G)` adds the gene records, keyed by `gene_name`, and one promoter window per gene around the start of its canonical or longest transcript. `promoters=` sets the window. A gene record stands at its promoter, so `cell.cre & cell.genes["KLK3"] @ cell.loops` is the regions that loop to the promoter of KLK3.
+- **`gb.Genome`** holds named blocks on one assembly: the datasets of a cell type, a sample or a cohort. `genome.blocks` says how each sits on the genome, as `loci`, `pairs`, `table` or `handle` (a bigWig, a contact matrix or a file of read pairs). `genome.add(name, data)` adds a block, and a path is read by its extension. How the rows of two blocks meet is read from the blocks, by overlap for two blocks with positions, on a key column for tables, and through a pairs block named between two blocks. `genome.relate` declares the rest, by a column, by a column of each block, by a column of row numbers or through a pairs block with a window. See the [Genome guide]({{ '/guide/genome/' | relative_url }}).
+- **`gb.Chain`** is a question over a genome, written with three operators. `a & b` (`a.having(b)`) keeps the rows of `a` that meet a row of `b`, `a - b` (`a.lacking(b)`) keeps the rows of `a` that meet none, and `a @ b` (`a.join(b)`) is the pairs of rows that meet. `a @ genome.loops @ b` joins through a pairs block, and `genome.promoters - genome.cre @ genome.loops` is the promoters that no loop joins to a region. `a | b` (`a.either(b)`) and `a ^ b` combine rows. The answer of `&`, `-`, `|` and `^` is always rows of the block on the left.
+- **Genes bring their promoters.** `genome.add("genes", G)` adds the gene records, keyed by `gene_name`, and one promoter window per gene around the start of its canonical or longest transcript. `promoters=` sets the window. A gene record stands at its promoter, so `genome.cre & genome.genes["KLK3"] @ genome.loops` is the regions that loop to the promoter of KLK3.
 - **A join is a table of its pairs.** `count`, `sum` and `top` reduce it to one value per row of the block it starts from. `sum("cre.signalValue * loops.hic", name="abc")` sums an expression per route.
-- **A join is a matrix too.** `cell.loops.score` makes a column of a pairs block the weight of a join, and `(cell.cre @ cell.loops.score @ cell.cre).matrix()` hands the join to scipy as a CSR matrix with each loop counted once per pair of rows. `sum(1)` and `sum(0)` give its row and column sums as numpy arrays, and the rest is linear algebra.
+- **A join is a matrix too.** `genome.loops.score` makes a column of a pairs block the weight of a join, and `(genome.cre @ genome.loops.score @ genome.cre).matrix()` hands the join to scipy as a CSR matrix with each loop counted once per pair of rows. `sum(1)` and `sum(0)` give its row and column sums as numpy arrays, and the rest is linear algebra.
 - **A chain is its table.** It is the rows of one block, each once, or the pairs of a join. Printing a chain shows the question and its rows, and `len`, `columns`, `head`, `to_pandas`, `to_polars`, `to_arrow` and the dataframe protocols work on it. `rows` gives the row numbers.
-- **Chains compute as they are written.** Every step works out its rows on its own line, so a wrong block or column name raises there. A chain is a value. It holds the rows it had when it was written, and a column the cell gains or replaces later shows in a chain written after that.
-- **Replacing a column is explicit.** `cell.column` and `cell.measure` raise when the block or the relation already has a column of that name. `overwrite=True` replaces it. A chain written before keeps its rows, which were chosen on the old values, and its table shows the new ones.
-- **The table of a block keeps its columns.** Once a `Loci`, a `Pairs` or a table is a block, `table[name] = values` on a column it already has raises and names `cell.column(block, name, values, overwrite=True)`. Removing a column raises too. A new column can still be added, and a copy of the table is free of the cell.
+- **Chains compute as they are written.** Every step works out its rows on its own line, so a wrong block or column name raises there. A chain is a value. It holds the rows it had when it was written, and a column the genome gains or replaces later shows in a chain written after that.
+- **Replacing a column is explicit.** `genome.column` and `genome.measure` raise when the block or the relation already has a column of that name. `overwrite=True` replaces it. A chain written before keeps its rows, which were chosen on the old values, and its table shows the new ones.
+- **The table of a block keeps its columns.** Once a `Loci`, a `Pairs` or a table is a block, `table[name] = values` on a column it already has raises and names `genome.column(block, name, values, overwrite=True)`. Removing a column raises too. A new column can still be added, and a copy of the table is free of the genome.
 - **`collect` gives the routes.** `chain.collect()` has one row per route with every block walked. `chain.collect("snps", "genes")` gives each combination of rows of the named blocks once, and `chain.collect(snps="id", cre=["chrom", "start", "end"])` also chooses the columns.
-- **A column comes back as an array, a chain as a mask.** `chain.column(name)` is the values of a column of its block (or one `count` or `sum` computed) as a numpy array in the order of `chain.rows()`, so `cell.cre.column("h3k27ac")` is a measured column and `(cell.genes @ cell.cre).count().column("count")` the counts per gene. `chain.mask()` is a boolean array over every row of the block, and a table block reads as a DataFrame with `cell.data(name).to_pandas()`.
-- **Handles are measured.** `cell.measure(block, signal)` reads a bigWig into a column of a loci block, over each row or with `r=` over the window of `r` bases around its midpoint. `workers=` reads in processes with the same values bit for bit, rows are read grouped by chromosome, and a run of genome tiles is read with one binned call. `missing=` is the value of a row without data, so `missing=0` averages several files counting a file without data as 0, as 2.x did. `cell.profile(block, signal, bins=)` reads the signal of every row in bins, as an array of rows by bins with `-` strand rows read 5' to 3' as the mirror image of `+` rows, and takes the place of `Loci.signal`. `cell.measure((a, b, "loops"), contacts, resolution=)` reads a `.cool` or `.mcool` file into a column of the pairs of rows that `loops` joins. The value is the stored count of the pixel that holds the midpoints of the two rows.
-- **Read pairs are counted on the rows.** A `.pairs` or `.allValidPairs` path, gzipped or not, is a contacts handle like a `.cool` path, and `cell.measure((a, b, "loops"), "hichip", flank=2500)` or `cell.measure("loops", "hichip", flank=2500)` counts the read pairs between the two rows straight from the file, at base-pair resolution and with no bins. An end of a read pair belongs to the row that holds it, else to the nearest row within `flank` bases (a tie goes left), else to no row, and a read pair counts for at most one pair of rows. `flank` has no default, and `flank=0` counts inside the rows only. A cis read pair closer than `min_distance` (1,000 bases) is left out. The counts are raw. HiC-Pro allValidPairs, Juicer medium and 4DN `.pairs` layouts are read as they are, and `genomeblocks.backends.readpairs` counts without a cell. The printed cell says `contacts (matrix)` or `contacts (read pairs)`.
-- **Records are measured through their positions.** `cell.measure("genes", "h3k27ac", r=2500)` gives one value per gene record, read at its promoter, and the records of a `gb.Block(..., at=)` are read at the positions they stand at. `cell.profile` does the same. A record at no position gets `missing`, and one at several positions raises and names the positions block to measure.
-- **bigWig reads choose their processes.** `cell.measure`, `cell.profile`, `Genes.select_isoforms` and `Genes.promoter_signal` take `workers=`, and by default they read in one process below 5,000 windows and otherwise in one process per 1,000 windows, up to the cpus the process may use (its scheduler affinity, and `SLURM_CPUS_PER_TASK` when set) and at most 8. A number given wins, and the values are the same, bit for bit, for any number. Calls from several threads take turns, one pool of processes at a time.
-- **`verbose=False` silences the informational warnings** of `cell.measure` and `cell.profile` (rows on chromosomes a file lacks) and of `Pairs.make` (coordinates truncated to integers).
-- **Names may hold spaces.** A block named `"H3K27ac ChIP"` or `"HiChIP loops"`, and the column `measure` names after it, is reached as `cell["H3K27ac ChIP"]` and written in backticks in an expression: `` where("`H3K27ac ChIP` > 5") ``, `` where("`HiChIP loops`.score > 3") ``. `sum("HiChIP loops.score")` takes the path as it is. A block may also take a name `Cell` uses, as `cell["edges"]`. Only `.`, `` ` ``, `@ > ~ & |`, a leading `_` and spaces at either end stay refused.
-- **Joined pairs carry columns, and a join filters on them.** A pair of rows that a pairs block joins holds the pairs' numeric columns, the number of pairs `n` and the distance `d` between the two rows. `(cell.cre @ cell.loops @ cell.cre).where("loops.d < 1e6 and loops.hic >= 10")` keeps the pairs for which the expression holds, and on an open join, as in `(cell.cre @ cell.loops).where("loops.d < 1e6") & cell.promoters`, it filters the pairs the join is closed with. `relate(a, b, by="loops", r=2500)` meets rows within 2,500 bases of the midpoints of the ends.
-- **A `Loci` that is not a block can be passed in.** `cell.cre & peaks`, `cell.cre.having(peaks)` and `cell.cre @ peaks` take a `Loci` directly, by overlap, and `cell.cre & peaks @ cell.loops` and `peaks @ cell.loops @ cell.cre` go through a pairs block. Adding it as a block stays the encouraged way, since a block keeps what it has built.
-- **Joined rows leave the cell as a table.** `cell.edges(a, b, "loops")` is a DataFrame with one row per pair of rows, `cell.matrix(a, b, "loops", weight=)` is a scipy matrix, and `cell.column((a, b, "loops"), name, values)` sets a column of those pairs. `genomeblocks.contacts` has `observed_over_expected` and `rank_cutoff` as functions on columns. `rank_cutoff` is the ROSE inflection point of a ranked curve, the first point where its scaled slope reaches `slope=` (1 by default). It keeps every value at or above the value at the cut, so equal values are kept or left out together whatever their order (`ties="drop"` leaves them out, `ties="split"` cuts them by their order), and `verbose=False` leaves out its warnings.
+- **A column comes back as an array, a chain as a mask.** `chain.column(name)` is the values of a column of its block (or one `count` or `sum` computed) as a numpy array in the order of `chain.rows()`, so `genome.cre.column("h3k27ac")` is a measured column and `(genome.genes @ genome.cre).count().column("count")` the counts per gene. `chain.mask()` is a boolean array over every row of the block, and a table block reads as a DataFrame with `genome.data(name).to_pandas()`.
+- **Handles are measured.** `genome.measure(block, signal)` reads a bigWig into a column of a loci block, over each row or with `r=` over the window of `r` bases around its midpoint. `workers=` reads in processes with the same values bit for bit, rows are read grouped by chromosome, and a run of genome tiles is read with one binned call. `missing=` is the value of a row without data, so `missing=0` averages several files counting a file without data as 0, as 2.x did. `genome.profile(block, signal, bins=)` reads the signal of every row in bins, as an array of rows by bins with `-` strand rows read 5' to 3' as the mirror image of `+` rows, and takes the place of `Loci.signal`. `genome.measure((a, b, "loops"), contacts, resolution=)` reads a `.cool` or `.mcool` file into a column of the pairs of rows that `loops` joins. The value is the stored count of the pixel that holds the midpoints of the two rows.
+- **Read pairs are counted on the rows.** A `.pairs` or `.allValidPairs` path, gzipped or not, is a contacts handle like a `.cool` path, and `genome.measure((a, b, "loops"), "hichip", flank=2500)` or `genome.measure("loops", "hichip", flank=2500)` counts the read pairs between the two rows straight from the file, at base-pair resolution and with no bins. An end of a read pair belongs to the row that holds it, else to the nearest row within `flank` bases (a tie goes left), else to no row, and a read pair counts for at most one pair of rows. `flank` has no default, and `flank=0` counts inside the rows only. A cis read pair closer than `min_distance` (1,000 bases) is left out. The counts are raw. HiC-Pro allValidPairs, Juicer medium and 4DN `.pairs` layouts are read as they are, and `genomeblocks.backends.readpairs` counts without a genome. The printed genome says `contacts (matrix)` or `contacts (read pairs)`.
+- **Records are measured through their positions.** `genome.measure("genes", "h3k27ac", r=2500)` gives one value per gene record, read at its promoter, and the records of a `gb.Block(..., at=)` are read at the positions they stand at. `genome.profile` does the same. A record at no position gets `missing`, and one at several positions raises and names the positions block to measure.
+- **bigWig reads choose their processes.** `genome.measure`, `genome.profile`, `Genes.select_isoforms` and `Genes.promoter_signal` take `workers=`, and by default they read in one process below 5,000 windows and otherwise in one process per 1,000 windows, up to the cpus the process may use (its scheduler affinity, and `SLURM_CPUS_PER_TASK` when set) and at most 8. A number given wins, and the values are the same, bit for bit, for any number. Calls from several threads take turns, one pool of processes at a time.
+- **`verbose=False` silences the informational warnings** of `genome.measure` and `genome.profile` (rows on chromosomes a file lacks) and of `Pairs.make` (coordinates truncated to integers).
+- **Names may hold spaces.** A block named `"H3K27ac ChIP"` or `"HiChIP loops"`, and the column `measure` names after it, is reached as `genome["H3K27ac ChIP"]` and written in backticks in an expression: `` where("`H3K27ac ChIP` > 5") ``, `` where("`HiChIP loops`.score > 3") ``. `sum("HiChIP loops.score")` takes the path as it is. A block may also take a name `Genome` uses, as `genome["edges"]`. Only `.`, `` ` ``, `@ > ~ & |`, a leading `_` and spaces at either end stay refused.
+- **Joined pairs carry columns, and a join filters on them.** A pair of rows that a pairs block joins holds the pairs' numeric columns, the number of pairs `n` and the distance `d` between the two rows. `(genome.cre @ genome.loops @ genome.cre).where("loops.d < 1e6 and loops.hic >= 10")` keeps the pairs for which the expression holds, and on an open join, as in `(genome.cre @ genome.loops).where("loops.d < 1e6") & genome.promoters`, it filters the pairs the join is closed with. `relate(a, b, by="loops", r=2500)` meets rows within 2,500 bases of the midpoints of the ends.
+- **A `Loci` that is not a block can be passed in.** `genome.cre & peaks`, `genome.cre.having(peaks)` and `genome.cre @ peaks` take a `Loci` directly, by overlap, and `genome.cre & peaks @ genome.loops` and `peaks @ genome.loops @ genome.cre` go through a pairs block. Adding it as a block stays the encouraged way, since a block keeps what it has built.
+- **Joined rows leave the genome as a table.** `genome.edges(a, b, "loops")` is a DataFrame with one row per pair of rows, `genome.matrix(a, b, "loops", weight=)` is a scipy matrix, and `genome.column((a, b, "loops"), name, values)` sets a column of those pairs. `genomeblocks.contacts` has `observed_over_expected` and `rank_cutoff` as functions on columns. `rank_cutoff` is the ROSE inflection point of a ranked curve, the first point where its scaled slope reaches `slope=` (1 by default). It keeps every value at or above the value at the cut, so equal values are kept or left out together whatever their order (`ties="drop"` leaves them out, `ties="split"` cuts them by their order), and `verbose=False` leaves out its warnings.
 - **`Loci.make` reads bedGraph.** For `.bedGraph` and `.bdg` files, gzip too, column 4 is the float column `value`.
 - **`keep=` renames columns as a file is read.** A mapping keeps its keys and names each column by its value, as in `Loci.make("cre.narrowPeak", keep={"signalValue": "signal"})` and `Loci.make("gwas.vcf", keep={"id": "rsid", "P": "pvalue"})`. `Loci.from_frame` and the other frame readers take it too. A new name given twice and a new name that is `chrom`, `start`, `end` or `strand` raise `ValueError`.
 - **`keep=` raises on a name that is absent.** `Loci.make("cre.narrowPeak", keep=["signalValue", "nope"])` raises `ValueError`, names the column and lists the columns the file can keep. It used to drop the name silently. The frame readers do the same. A string keeps the one column of that name, so `keep="name"` reads like `keep=["name"]`.
@@ -57,8 +61,8 @@ pip install "genomeblocks<3"       # stay on 2.0.1
 - `Loci.count_overlaps`, `Loci.coverage`, `Loci.subtract`, `Loci.complement` and `Loci.rename_chroms`. Every `Loci` constructor takes `on_duplicate=`.
 - `Genes.take`, `Genes.overlaps`, `Genes.promoters`, `Genes.promoter_signal` and `Genes.nearest`. Gene keys resolve without case or version, as in `G["tp53"]` and `G["ENSG00000141510.5"]`.
 - `Pairs.overlaps` and `Pairs.bin_size`. A loop has no direction: a row from `v` to `u` repeats an earlier row from `u` to `v`, and `on_duplicate=` decides what happens to it, so a file that lists a loop both ways no longer gives its pair of rows the weight twice.
-- `Genome.from_bigwig` reads chromosome names and sizes from a bigWig header, or from the paths of a signal handle (`cell.data("h3k27ac")`), so `Loci.tile_genome(Genome.from_bigwig(path), 5000)` tiles the chromosomes a track covers.
-- `gb.__all__` lists the whole public surface, which is `Cell`, `Chain`, `Genes`, `Genome`, `Loci`, `Locus`, `Pairs` and `read_fasta`.
+- `Assembly.from_bigwig` reads chromosome names and sizes from a bigWig header, or from the paths of a signal handle (`genome.data("h3k27ac")`), so `Loci.tile_genome(Assembly.from_bigwig(path), 5000)` tiles the chromosomes a track covers.
+- `gb.__all__` lists the whole public surface, which is `Assembly`, `Chain`, `Genes`, `Genome`, `Loci`, `Locus`, `Pairs` and `read_fasta`.
 
 ### Removed
 
@@ -66,8 +70,8 @@ Everything in this table is gone from 3.0. Stay on 2.0.1 if you need it.
 
 | 2.0.1 | 3.0.0 |
 |---|---|
-| `gb.Architecture`, the contact graph, hubs, `add_mcool` | Loops are a `Pairs` block and a contact matrix is a handle. The class is gone and most of its methods are a question over a cell. See [Architecture as chains](#architecture-as-chains) |
-| `Loci.signal`, `gb.tmm`, signal cubes, `plot_heatmap`, `plot_profiles`, `gb.compare_heatmap` | `cell.measure(block, signal, stat=)` gives one value per row, and `cell.profile(block, signal, bins=, r=)` the bins of every row of one handle, the rows by bins of a cube. There are no plots |
+| `gb.Architecture`, the contact graph, hubs, `add_mcool` | Loops are a `Pairs` block and a contact matrix is a handle. The class is gone and most of its methods are a question over a genome. See [Architecture as chains](#architecture-as-chains) |
+| `Loci.signal`, `gb.tmm`, signal cubes, `plot_heatmap`, `plot_profiles`, `gb.compare_heatmap` | `genome.measure(block, signal, stat=)` gives one value per row, and `genome.profile(block, signal, bins=, r=)` the bins of every row of one handle, the rows by bins of a cube. There are no plots |
 | `gb.Atlas`, `Loci.enrich`, `Loci.enrich_mc` | none |
 | `genomeblocks.motifs`, `motifs_draw`, `gb.load_motifs`, `Loci.scan_motifs`, `Loci.scan_motifs_matrix` and its variants, `gb.plot_motif_heatmap` | none |
 | `genomeblocks.se` and `Loci.call_se` | none |
@@ -85,44 +89,44 @@ Work that sat on the development branch after 2.0.1 and never reached a release 
 `Architecture` held one table of regions and a graph of contacts between them. In 3.0 the regions are a block, the loops are a pairs block, the contact matrix is a handle, and the graph is the join of the regions with themselves through the loops.
 
 ```python
-cell = gb.Cell("LNCaP", genome="hg38")
-cell.add("cre", cre)                                                         # the regions
-cell.add("loops", "loops.bedpe")
-cell.add("hic", "hic.mcool")
-cell.relate("cre", "cre", by="loops", r=2500)                                # Architecture.make(cre, bedpe, r=2500)
-cell.measure(("cre", "cre", "loops"), "hic", resolution=5000, share=True)    # A.add_mcool(mcool, resolution=5000)
-cc = cell.cre @ cell.loops @ cell.cre                                        # the graph
+genome = gb.Genome("LNCaP", assembly="hg38")
+genome.add("cre", cre)                                                         # the regions
+genome.add("loops", "loops.bedpe")
+genome.add("hic", "hic.mcool")
+genome.relate("cre", "cre", by="loops", r=2500)                                # Architecture.make(cre, bedpe, r=2500)
+genome.measure(("cre", "cre", "loops"), "hic", resolution=5000, share=True)    # A.add_mcool(mcool, resolution=5000)
+cc = genome.cre @ genome.loops @ genome.cre                                        # the graph
 ```
 
 The rows marked *same numbers* were compared with the last `Architecture` on one set of synthetic files (9,000 regions, 6,000 loops and a 5 kb matrix) and gave equal results.
 
 | `Architecture` | 3.0 | Checked |
 |---|---|---|
-| `make(loci, bedpe, r=)` | `cell.relate("cre", "cre", by="loops", r=)` | same numbers |
+| `make(loci, bedpe, r=)` | `genome.relate("cre", "cre", by="loops", r=)` | same numbers |
 | `make(..., dmax=, trans=)` | a filter on the joined pairs such as `cc.where("loops.d <= 1e6")` or `cc.where("loops.d < inf")`. `d` is the distance between the two regions, where `dmax` was the distance between the two loop ends | no |
 | `ep.d` | the column `loops.d` of the joined pairs | same numbers |
-| `add_mcool(path, resolution=)` | `cell.measure(("cre", "cre", "loops"), "hic", resolution=, share=True)` | same numbers |
+| `add_mcool(path, resolution=)` | `genome.measure(("cre", "cre", "loops"), "hic", resolution=, share=True)` | same numbers |
 | `add_mcool(..., balance=)` | `balance=` of `measure` | no |
 | `add_mcool(..., weights=)`, `diagonal=True` | none | |
-| `normalize()` | `observed_over_expected(e["hic"], e["d"])` on `e = cell.edges("cre", "cre", "loops")`, stored with `cell.column(("cre", "cre", "loops"), "oe", ...)` | same numbers |
+| `normalize()` | `observed_over_expected(e["hic"], e["d"])` on `e = genome.edges("cre", "cre", "loops")`, stored with `genome.column(("cre", "cre", "loops"), "oe", ...)` | same numbers |
 | `prune()` | the filter `cc.where("loops.d > 0")` | same numbers |
 | `strength(key)` | `cc.sum("loops.hic")` | same numbers |
 | `degree` | `cc.count()` | same numbers |
 | `elbow(key)`, `prime_hubs()` | `rank_cutoff(values, ties="split")` on the strength column. The default, `ties="keep"`, also keeps the values equal to the one at the cut, so it differs where values tie there | same numbers with `ties="split"` |
-| `neighbors(x)`, `A[uid]` | `cell.cre.where(...) @ cell.loops @ cell.cre` | same numbers |
-| `near(region)` | `cell.cre.where("chrom == 'chr1' and start < 1200000 and end > 1000000") & cell.cre @ cell.loops` | same numbers |
+| `neighbors(x)`, `A[uid]` | `genome.cre.where(...) @ genome.loops @ genome.cre` | same numbers |
+| `near(region)` | `genome.cre.where("chrom == 'chr1' and start < 1200000 and end > 1000000") & genome.cre @ genome.loops` | same numbers |
 | `chrom(c)`, `cis()`, `trans()` | `where("chrom == ...")` on the rows, and `cc.where("loops.d < inf")` or `cc.where("loops.d == inf")` on the pairs | no |
-| `subgraph(...)`, `region(...)` | a join of filtered rows, such as `cell.cre.where(...) @ cell.loops @ cell.cre.where(...)`. There is no sub-cell object | no |
-| `edges_frame()`, `to_scipy(weight)` | `cell.edges("cre", "cre", "loops")`, `cell.matrix("cre", "cre", "loops", weight=)` | no |
-| `vertices_frame()` | `cell.cre & cell.cre @ cell.loops` | no |
-| `components()`, `pagerank()`, `graph()` | none in the package. `cell.matrix` feeds `scipy.sparse.csgraph` or networkx | no |
-| `gene_anchors(genes, r=, mode="overlap")` | `(cell.genes @ cell.cre).collect()` after `cell.add("genes", genes, promoters=r)`. The window is around the start of each gene's canonical or longest transcript | no |
+| `subgraph(...)`, `region(...)` | a join of filtered rows, such as `genome.cre.where(...) @ genome.loops @ genome.cre.where(...)`. There is no sub-genome object | no |
+| `edges_frame()`, `to_scipy(weight)` | `genome.edges("cre", "cre", "loops")`, `genome.matrix("cre", "cre", "loops", weight=)` | no |
+| `vertices_frame()` | `genome.cre & genome.cre @ genome.loops` | no |
+| `components()`, `pagerank()`, `graph()` | none in the package. `genome.matrix` feeds `scipy.sparse.csgraph` or networkx | no |
+| `gene_anchors(genes, r=, mode="overlap")` | `(genome.genes @ genome.cre).collect()` after `genome.add("genes", genes, promoters=r)`. The window is around the start of each gene's canonical or longest transcript | no |
 | `gene_anchors(..., mode="center")` | none as one question. It needs a block of region midpoints | |
-| `gene_links(genes, r=, activity=)` | the routes of `(cell.genes @ cell.cre @ cell.loops @ cell.cre).collect()` and a pandas group-by for `contact`, `share` and `abc` | no |
-| `group_contact(groups, split=)` | `cell.edges` and a pandas group-by. A join aggregates per row of a block and has no group-by on a column | |
-| `annotate(genes)` | `genes.labels(cre)` and `genes.nearest(cre)` give the label and the nearest gene. The gene of the strongest promoter neighbour is a pandas step on `cell.edges`, since a join has `count` and `sum` and no `max` | |
+| `gene_links(genes, r=, activity=)` | the routes of `(genome.genes @ genome.cre @ genome.loops @ genome.cre).collect()` and a pandas group-by for `contact`, `share` and `abc` | no |
+| `group_contact(groups, split=)` | `genome.edges` and a pandas group-by. A join aggregates per row of a block and has no group-by on a column | |
+| `annotate(genes)` | `genes.labels(cre)` and `genes.nearest(cre)` give the label and the nearest gene. The gene of the strongest promoter neighbour is a pandas step on `genome.edges`, since a join has `count` and `sum` and no `max` | |
 | `A \| B`, `A & B` on two graphs | none | |
-| `save`, `load` | none. A cell is rebuilt from its files | |
+| `save`, `load` | none. A genome is rebuilt from its files | |
 | `draw`, `draw_tables` | none | |
 | `Contacts.matrix`, `expected`, `virtual4c`, `decay` | none. The reader looks up pixels for pairs of rows and does not return dense matrices | |
 
@@ -166,14 +170,15 @@ Each line says what differs from 2.0.1 for the same input.
 | the FASTA sources `PysamSource`, `PyfaidxSource`, `BiopythonSource`, and `open_fasta(..., backend=)` | `IndexedSource` for a path and `MemorySource` for a `{chrom: str}` dict, both through `open_fasta(src)` |
 | the pandas readers (`read_columns(..., backend=)`) | polars. A `#` later in a line is now data, not a comment |
 
-#### `Loci`, `Locus`, `Genome`
+#### `Loci`, `Locus`, `Assembly`
 
 | 2.0.1 | 3.0.0 |
 |---|---|
+| `gb.Genome`, `Genome.from_sizes`, `Genome.from_fasta`, the `genome=` argument of every reader, `L.genome` | `gb.Assembly`, `Assembly.from_sizes`, `Assembly.from_fasta`, `assembly=`, `L.assembly`. `gb.Genome` is now the container of named blocks |
 | `gb.as_loci(x)` | `Loci.make(path)`, `Loci.from_frame(df)`, `Loci.from_records(items)`, `Loci.from_uids(uids)`, `Loci.load(parquet)`. For one region use `Locus.parse("chr1:1-2")` or the string itself |
 | `L.intersect(x)` | `L.overlaps(x)`. `L & x` is unchanged |
 | `L / x` | `L - x`, which is `L.difference(x)` |
-| `L.chrom_offsets`, `L.chrom_slice(c)`, `L.by_chrom()` | `L.take(np.flatnonzero(L.codes == L.genome[c]))` |
+| `L.chrom_offsets`, `L.chrom_slice(c)`, `L.by_chrom()` | `L.take(np.flatnonzero(L.codes == L.assembly[c]))` |
 | `L.to_bioframe()`, `L.to_pyranges()` | `L.to_pandas()`, which both libraries read, or the Arrow protocol |
 | `L.to_bedtool()` | `L.to_bed(path)` |
 | `L.to_cgranges()` | `L.overlap_rows(...)` and `L.overlap_pairs(...)` |
@@ -229,7 +234,7 @@ A bug fix for polars 2.0.0 (released 2026-10-06), which names the columns of a h
 
 ### What 2.0 is
 
-- **Tables.** `Loci` (`codes` / `starts` / `ends` / `strands` + `cols`), `Genes` (three linked `Loci`: genes, transcripts, features), `Pairs` (BEDPE: anchors `a`, `b` + columns), `Architecture` (vertices = a `Loci`, an edge table with `ep` columns, `vp` vertex columns), `Atlas` (bins × tracks), plus `Locus` / `LocusView`, `GeneView` and `Genome`. Every container has `shape`, `columns`, `head`, `tail`, `describe`, `_repr_html_`.
+- **Tables.** `Loci` (`codes` / `starts` / `ends` / `strands` + `cols`), `Genes` (three linked `Loci`: genes, transcripts, features), `Pairs` (BEDPE: anchors `a`, `b` + columns), `Architecture` (vertices = a `Loci`, an edge table with `ep` columns, `vp` vertex columns), `Atlas` (bins × tracks), plus `Locus` / `LocusView`, `GeneView` and the table of chromosome names and codes. Every container has `shape`, `columns`, `head`, `tail`, `describe`, `_repr_html_`.
 - **One boundary, explicit exits.** `gb.as_loci(x)` turns a path (BED / narrowPeak / CSV / TSV / parquet), a region string, a `Locus`, pandas / polars / pyarrow / bioframe / PyRanges / pybedtools frames, dicts of columns, structured arrays, an AnnData or a list of regions into a `Loci`, and every public function calls it on its inputs. Out: `to_pandas` / `to_polars` / `to_arrow` / `to_bioframe` / `to_pyranges` / `to_bedtool` / `to_cgranges` / `to_anndata` / `to_records` / `to_numpy` / `to_bed` / `save` (parquet); `Architecture` adds `to_networkx` / `to_igraph` / `to_graph_tool` / `to_scipy`.
 - **Protocols.** Arrow C stream, dataframe interchange and narwhals on every container, so polars, DuckDB, seaborn, plotly and altair take the objects as they are.
 - **Backends.** Six families — intervals, bigwig, motifs, fasta, tables, graph — with a pip-installable default each and other engines on request (`backend=` on a call, `with gb.use_backend(...)`). `gb.backends()` lists them. A requested backend that is missing raises with the install command; there is no silent fallback. `benchmarks/bench_backends.py` times every engine; the test suite checks they agree.
@@ -240,7 +245,7 @@ A bug fix for polars 2.0.0 (released 2026-10-06), which names the columns of a h
 ### Breaking changes
 
 - **Coordinates.** Every table is 0-based, half-open. `Genes.make` converts GTF / GFF3 starts (`start - 1`); 1.x kept raw 1-based GTF starts. A gene's TSS is the 1-bp interval `[t, t+1)` with `t = start` on `+` and `t = end - 1` on `-`; 1.x stored `-` strand TSSs end-before-start.
-- **No global state.** The session-wide default `Genome` is gone: each table carries its own, and operations between tables re-code the other side. `set_backend` is gone: use `backend=` per call or `with gb.use_backend(...)`.
+- **No global state.** The session-wide default table of chromosome names is gone: each table carries its own, and operations between tables re-code the other side. `set_backend` is gone: use `backend=` per call or `with gb.use_backend(...)`.
 - **No legacy API.** `Loci` is not a `list`; `Locus` objects are views (`L[i]`), not stored. `Gene`, `Transcript`, `Exon`, `CDS`, `UTR`, `Pair`, `make_genome`, `scan_motifs` (top level), `Architecture.to_legacy`, `Loci.cgr` and `genomeblocks.columnar` no longer exist.
 - **`Architecture` methods take no `loci` argument.** `make(loci, bedpe)` fixes the vertices; `add_mcool(mcool, resolution=...)`, `normalize()`, `annotate(genes)`, `strength()`, `prime_hubs()` work on them. `make(..., trans=True)` keeps inter-chromosomal loops (they get `ep.d = inf` and are normalised against the mean trans weight); `dmax` applies to cis loops only.
 - **Motif functions take `motifs` and `format=`**, not a JASPAR path: `motifs` is a path, a `Library`, Biopython motifs or matrices; `format` is `'jaspar'` (default), `'jaspar16'`, `'transfac'`, `'uniprobe'` or `'meme'`. Results are aligned to the input rows (index = uid); windows that cannot be read count 0. `scan_motifs_profile` returns `(M, names)`.
@@ -259,7 +264,7 @@ A bug fix for polars 2.0.0 (released 2026-10-06), which names the columns of a h
 | `for locus in loci:` to build columns | vectorised: `loci.starts`, `loci.lengths`, `loci.centers`, `loci["score"]`; `loci["new"] = values` |
 | `Pair`, `read_bedpe(path)` → `list[Pair]` | `Pairs.make(path)` (a table; `read_bedpe` returns it too); `P.a`, `P.b`, `P["score"]`, `P.distance`, `P.is_cis` |
 | `pair_to_bed(pairs, loci)` | `Pairs.overlapping(loci, r=..., both=...)`; `Pairs.anchors_overlap(loci)` for the two masks |
-| `make_genome(fasta)` | `gb.read_fasta(fasta)` (a `{chrom: sequence}` dict) or `Genome.from_fasta(fasta)` (names and sizes); FASTA paths / dicts / handles are accepted directly by `sequences`, `scan_motifs*`, `browser` |
+| `make_genome(fasta)` | `gb.read_fasta(fasta)` (a `{chrom: sequence}` dict) or the chromosome names and sizes through `from_fasta(fasta)` (`Assembly.from_fasta` in 3.0); FASTA paths / dicts / handles are accepted directly by `sequences`, `scan_motifs*`, `browser` |
 | `scan_motifs(loci, fasta, jaspar_path)` | `loci.scan_motifs(fasta, motifs, format="jaspar")` — `motifs` is a path, a `Library` (`gb.load_motifs`), Biopython motifs or matrices |
 | `scan_motifs_matrix(..., jaspar=...)` | `scan_motifs_matrix(loci, fasta, motifs, format=..., threshold=... or pvalue=...)`; the result index is the uid, aligned to the rows |
 | `Architecture.make(cre, bedpe).add_mcool(cre, mcool, resolution=r)` | `Architecture.make(cre, bedpe).add_mcool(mcool, resolution=r)` |
@@ -290,7 +295,7 @@ A bug fix for polars 2.0.0 (released 2026-10-06), which names the columns of a h
 
 - `Loci.make` reads narrowPeak / broadPeak columns under their standard names with `keep=True` (or a list), refuses `.gtf` / `.bedpe` with a pointer to the right constructor, and reads `.gz`.
 - `Genes.make(..., chr_map={'1': 'chr1'})` renames chromosomes while parsing; GFF3 and Ensembl spellings (`five_prime_utr`, `gene_biotype`) are recognised; duplicate gene ids are handled.
-- `Loci.tile` / `tile_genome` take sizes from a dict, a `.chrom.sizes` path, a Series, a `Genome` or a cooler.
+- `Loci.tile` / `tile_genome` take sizes from a dict, a `.chrom.sizes` path, a Series, an object of chromosome names and sizes (`Assembly` in 3.0) or a cooler.
 - `nearest` reports the gap in bases (0 for overlaps and book-ended intervals) and `(-1, -1)` when the chromosome has nothing, on every backend.
 - `Loci.liftover(chain)` walks each end inward by up to `1 - min_match` of the length before dropping a row (UCSC's base-fraction rule); `cols['source_row']` says where each row came from.
 - `select_isoforms` and `Genes.make(cre=, bw=)` accept any peak input (a list of peak sets is merged) and bigWig paths or handles.
@@ -309,7 +314,7 @@ every slow path that suite found. Upgrade: `pip install -U genomeblocks`
 
 ### `genomeblocks.columnar` (new)
 
-CREs, genes and the Architecture are numpy tables that share one `Genome`, and
+CREs, genes and the Architecture are numpy tables that share one table of chromosome names, and
 the row number is the join key: row `i` of the CREs is row `i` of the labels,
 the signal cube and every graph column.
 

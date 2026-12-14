@@ -2,7 +2,7 @@
 """The interval methods of ``Loci``, timed through the public API.
 
 ``benchmarks/bench_intervals.py`` times the kernels on raw columns; this script times what a
-user calls, so it includes the naming check, the re-coding of a table on another Genome and
+user calls, so it includes the naming check, the re-coding of a table on another Assembly and
 what each table keeps between calls.
 
 Parts:
@@ -10,8 +10,8 @@ Parts:
            check), ``sort``, ``merge``, a mask ``take``, ``slop`` and ``uid``
   pairs    ``overlap_pairs`` / ``overlap_any`` / ``count_overlaps`` / ``nearest`` for the real
            tables of GB_BENCH_REAL (.npz files with codes, starts, ends): the first call (what
-           the tables keep is built) and a later call, with both tables on one Genome and with
-           each on its own Genome
+           the tables keep is built) and a later call, with both tables on one Assembly and with
+           each on its own Assembly
   windows  ``overlap_rows`` for single regions on 1M peaks: a 5 kb and a 600 kb window, given
            as a ``Locus`` and as a region string
 
@@ -27,7 +27,7 @@ import numpy as np
 
 from common import Recorder, timeit
 
-from genomeblocks import Genome, Loci, Locus
+from genomeblocks import Assembly, Loci, Locus
 
 REAL = os.environ.get("GB_BENCH_REAL")
 RNG = np.random.default_rng(11)
@@ -35,21 +35,21 @@ TARGETS = {"peaksA x peaksB": 0.184, "peaksA x transcripts": 0.123, "peaksA x fr
            "atlas_query x atlas": 0.029}
 
 
-def genome(n_chroms: int) -> Genome:
-    return Genome([f"chr{i + 1}" for i in range(n_chroms)])
+def assembly(n_chroms: int) -> Assembly:
+    return Assembly([f"chr{i + 1}" for i in range(n_chroms)])
 
 
-def table(name: str, g: Genome | None = None) -> Loci:
+def table(name: str, a: Assembly | None = None) -> Loci:
     """A real table as a Loci in genome order (repeated intervals kept once)."""
     d = np.load(Path(REAL) / f"{name}.npz")
     codes = d["codes"].astype(np.int32)
-    g = g if g is not None else genome(int(codes.max()) + 1)
-    return Loci(codes, d["starts"], d["ends"], genome=g, on_duplicate="first").sort()
+    a = a if a is not None else assembly(int(codes.max()) + 1)
+    return Loci(codes, d["starts"], d["ends"], assembly=a, on_duplicate="first").sort()
 
 
 def fresh(L: Loci) -> Loci:
     """The same rows with nothing kept."""
-    return Loci._new(L.genome, L.codes, L.starts, L.ends, L.strands, is_sorted=True)
+    return Loci._new(L.assembly, L.codes, L.starts, L.ends, L.strands, is_sorted=True)
 
 
 def build(rec):
@@ -58,11 +58,11 @@ def build(rec):
     codes, starts, ends = (np.array(x) for x in (A.codes, A.starts, A.ends))
     o = RNG.permutation(n)
     sc, ss, se = codes[o], starts[o], ends[o]
-    g = A.genome
+    a = A.assembly
     cases = {
-        "Loci(...) in genome order": lambda: Loci(codes, starts, ends, genome=g),
-        "Loci(...) shuffled": lambda: Loci(sc, ss, se, genome=g),
-        "sort() of shuffled rows, nothing kept": lambda: Loci._new(g, *map(_ro, (sc, ss, se)), _ro(np.zeros(n, np.int8))).sort(),
+        "Loci(...) in genome order": lambda: Loci(codes, starts, ends, assembly=a),
+        "Loci(...) shuffled": lambda: Loci(sc, ss, se, assembly=a),
+        "sort() of shuffled rows, nothing kept": lambda: Loci._new(a, *map(_ro, (sc, ss, se)), _ro(np.zeros(n, np.int8))).sort(),
         "merge(), nothing kept": lambda: fresh(A).merge(),
         "take(mask of half the rows)": lambda: A.take(MASK),
         "slop(500)": lambda: A.slop(500),
@@ -85,23 +85,23 @@ def pairs(rec):
     for qn, rn in (("peaksA", "peaksB"), ("peaksA", "transcripts"), ("peaksA", "fragments"),
                    ("atlas_query", "atlas")):
         case = f"{qn} x {rn}"
-        for genomes in ("one Genome", "two Genomes"):
+        for assemblies in ("one Assembly", "two Assemblies"):
             Q = table(qn)
-            R = table(rn, Q.genome if genomes == "one Genome" else None)
+            R = table(rn, Q.assembly if assemblies == "one Assembly" else None)
             for method in ("overlap_pairs", "overlap_any", "count_overlaps", "nearest"):
                 first = timeit(lambda: getattr(fresh(Q), method)(fresh(R)), repeat=3, warmup=1)
                 getattr(Q, method)(R)
                 later = timeit(lambda: getattr(Q, method)(R), repeat=5, warmup=0)
                 out = getattr(Q, method)(R)
                 size = len(out[0]) if method == "overlap_pairs" else int(np.count_nonzero(out[0] if method == "nearest" else out))
-                rec.add(part="pairs", case=case, genomes=genomes, method=method, n=len(Q), m=len(R), result=size,
+                rec.add(part="pairs", case=case, assemblies=assemblies, method=method, n=len(Q), m=len(R), result=size,
                         first_call=first["median"], seconds=later["median"], runs=later["runs"],
                         target=TARGETS.get(case) if method == "overlap_pairs" else None)
 
 
 def windows(rec):
     A = table("peaksA")
-    names = A.genome.names
+    names = A.assembly.names
     sizes = np.zeros(len(names), np.int64)
     np.maximum.at(sizes, A.codes, A.ends)
     busy = np.flatnonzero(np.bincount(A.codes, minlength=len(names)) > 1000)

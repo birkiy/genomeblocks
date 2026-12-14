@@ -9,7 +9,7 @@ nav_order: 1
 {: .no_toc }
 
 `Loci` is a table of intervals: four numpy columns plus any extra columns, all
-aligned by row, on one shared `Genome`. It holds each interval once, and every
+aligned by row, on one shared `Assembly`. It holds each interval once, and every
 array it holds is read-only. `Locus` is what one row looks like. Everything
 else in the package is built on these two, and every whole-set operation on a
 `Loci` runs on the genomeblocks numpy kernels.
@@ -23,7 +23,7 @@ else in the package is built on these two, and every whole-set operation on a
 
 | Column | dtype | Meaning |
 |---|---|---|
-| `codes` | `int32` | chromosome code into the table's `Genome` |
+| `codes` | `int32` | chromosome code into the table's `Assembly` |
 | `starts` | `int64` | 0-based start (BED convention) |
 | `ends` | `int64` | end, exclusive |
 | `strands` | `int8` | `0` = `.`, `1` = `+`, `2` = `-` |
@@ -40,30 +40,30 @@ L.codes.dtype, L.starts.dtype, L.ends.dtype, L.strands.dtype
 # -> (dtype('int32'), dtype('int64'), dtype('int64'), dtype('int8'))
 L.codes, L.strands
 # -> (array([0, 0, 0, 0, 0, 1, 1], dtype=int32), array([1, 2, 1, 0, 2, 1, 1], dtype=int8))
-L.genome
-# -> Genome(2 chroms: chr1, chr2)
+L.assembly
+# -> Assembly(2 chroms: chr1, chr2)
 L.shape, L.columns
 # -> ((7, 6), ['chrom', 'start', 'end', 'strand', 'name', 'score'])
 ```
 
-**The row number is the join key.** A label vector, a column a `Cell` adds
-and a `Cell` relation all name an interval of a `Loci` by its row. Joining a
+**The row number is the join key.** A label vector, a column a `Genome` adds
+and a `Genome` relation all name an interval of a `Loci` by its row. Joining a
 result back to its intervals is array indexing, with no dictionary in
 between.
 
 <figure class="gb-fig"><div class="gb-fig-body">
 {% include diagrams/columnar-rows.svg %}
 </div><figcaption>
-<strong>Row <em>i</em> everywhere.</strong> Row <em>i</em> of the CREs is row <em>i</em> of every label, nearest-gene and signal column, and a <code>Cell</code> relation stores row numbers, not uids. The highlighted pair <code>(1, 4)</code> joins CRE rows 1 and 4 through loop l2. A <code>Genes</code> is linked the same way. Its record tables <code>genes</code>, <code>transcripts</code> and <code>links</code> point by row into the interval tables <code>spans</code>, <code>tss</code> and <code>features</code>.
+<strong>Row <em>i</em> everywhere.</strong> Row <em>i</em> of the CREs is row <em>i</em> of every label, nearest-gene and signal column, and a <code>Genome</code> relation stores row numbers, not uids. The highlighted pair <code>(1, 4)</code> joins CRE rows 1 and 4 through loop l2. A <code>Genes</code> is linked the same way. Its record tables <code>genes</code>, <code>transcripts</code> and <code>links</code> point by row into the interval tables <code>spans</code>, <code>tss</code> and <code>features</code>.
 </figcaption></figure>
 
-**Chromosomes are codes.** Each table holds a `Genome`, a `names ↔ codes`
+**Chromosomes are codes.** Each table holds an `Assembly`, a `names ↔ codes`
 map (plus sizes when known). Codes are append-only, so a code never changes
 once given, and sorting uses a separate natural order (chr1, chr2, ...,
 chr10, ..., chrX) that does not depend on the order names were seen in.
-Tables derived from one another hold the same `Genome` object. There is no
-session-wide genome: two tables read separately have two `Genome`s (see
-[One Genome, re-coded on contact](#one-genome-re-coded-on-contact)).
+Tables derived from one another hold the same `Assembly` object. There is no
+session-wide genome: two tables read separately have two `Assembly` objects (see
+[One Assembly, re-coded on contact](#one-assembly-re-coded-on-contact)).
 
 ## One interval, one row
 {: .sec-green }
@@ -107,7 +107,7 @@ gb.Loci.from_records(["chr1:5-9", "chr1:50-60", "chr1:5-9"], on_duplicate="first
 
 Every array a `Loci` holds (`codes`, `starts`, `ends`, `strands` and each
 `cols` value) is a numpy array with `writeable=False`, and the coordinate
-attributes and `genome` have no setter. A table is built, never edited.
+attributes and `assembly` have no setter. A table is built, never edited.
 Columns are replaced, never edited: `L["x"] = arr` adds or replaces a column
 of that table only. An input that is already a read-only array of the right
 dtype is shared; anything else is copied once and the copy is frozen, so the
@@ -203,44 +203,44 @@ Column names are lenient on the way in and strict inside: once a frame is a
 `Loci`, the columns are `codes`, `starts`, `ends`, `strands` and nothing else
 is consulted.
 
-## One Genome, re-coded on contact
+## One Assembly, re-coded on contact
 {: .sec-green }
 
-Tables made from one another hold the same `Genome` object, so their codes
-compare directly. Two tables read separately hold two `Genome`s. A call
+Tables made from one another hold the same `Assembly` object, so their codes
+compare directly. Two tables read separately hold two `Assembly` objects. A call
 between them (`&`, `-`, `|`, `^`, `overlap_pairs`, `count_overlaps`,
 `coverage`, `subtract`, `nearest`, `equals`, ...) first runs the **naming
-check**, then re-codes the other table onto `self.genome` through a lookup
-table with one entry per chromosome (O(n)), adding the names `self.genome`
+check**, then re-codes the other table onto `self.assembly` through a lookup
+table with one entry per chromosome (O(n)), adding the names `self.assembly`
 has not seen.
 
 The naming check is one rule wherever two sets of chromosome names meet.
-That covers two tables, a table and a region, a reader given a `genome=`, a
+That covers two tables, a table and a region, a reader given an `assembly=`, a
 FASTA, a `chrom_sizes` and the bigWig reads of `Genes`. A naming-style
 mismatch (`chr1` against `1`, `chrM` against `MT`) raises `ValueError` naming
 both styles and the fix,
 `rename_chroms(mapping)`, before any name is added. Under one style, rows on
 chromosomes outside a known chromosome list (a file's names, a `chrom_sizes`,
-or the sizes `self.genome` holds) give one `UserWarning` with their count, and
+or the sizes `self.assembly` holds) give one `UserWarning` with their count, and
 the call goes on.
 
 ```python
 a = gb.Loci.make("peaks.bed")
 b = gb.Loci.from_records(["chr2:400-700", "chrX:1-2"])
-a.genome.names, b.genome.names
+a.assembly.names, b.assembly.names
 # -> (['chr1', 'chr2'], ['chr2', 'chrX'])
-(a & b).to_records(), a.genome.names
+(a & b).to_records(), a.assembly.names
 # -> ([('chr2', 500, 600, '+')], ['chr1', 'chr2', 'chrX'])
 a & gb.Loci.from_records(["2:400-700"])
 # -> ValueError: chromosome names in another naming style: Ensembl style (2) against UCSC style (chr2); rename them first with Loci.rename_chroms({'2': 'chr2'})
 ```
 
-**Two-table calls on separate Genomes stay fast.** Tables on one `Genome`
-skip the check (`o.genome is self.genome`). Otherwise the names checked are
+**Two-table calls on separate Assembly objects stay fast.** Tables on one `Assembly`
+skip the check (`o.assembly is self.assembly`). Otherwise the names checked are
 the distinct codes of the rows, one `np.bincount`. The re-coded copy of the
 other table is kept on that table together with what it holds for interval
 work, so a second call between the same two tables costs what a call on one
-`Genome` costs. Passing one `genome=` to several readers skips even the first
+`Assembly` costs. Passing one `assembly=` to several readers skips even the first
 re-coding.
 
 ## Set algebra keeps whole rows
@@ -291,7 +291,7 @@ passes from scipy, with no per-chromosome or per-interval Python loop and no
 data handed to another library.
 
 **The genome axis.** Every position is placed on one axis,
-`genome.rank[code] × 2⁴⁰ + position`, so each chromosome follows the
+`assembly.rank[code] × 2⁴⁰ + position`, so each chromosome follows the
 previous one in `sort` order and positions (below 2⁴⁰, about 1.1 Tb) never
 reach the next chromosome. Overlap questions become sorted searches on that
 axis. For a row `x` of one table against the rows `y` of the other in start
@@ -312,7 +312,7 @@ like its other caches:
 - its **layers**, after the first call that reads them.
 
 The coordinate arrays are read-only, so none of this goes stale. The axis
-positions are recomputed when the `Genome` has gained names (ranks can
+positions are recomputed when the `Assembly` has gained names (ranks can
 shift); the order, nesting and layers cannot change. The constructor keeps
 the start order it computed for the one-interval-one-row check, and `sort`
 hands everything to its result, so neither pays for it twice. Pickling drops
@@ -347,7 +347,7 @@ window at a time. That goes through the same kept layers as
 `overlap_pairs`: per layer two bisects, stopping at the first
 layer without a hit, so a lookup costs O(log n + k) for k hits and the layers
 are built once per table. A region's chromosome is looked up by name and is
-not added to the table's `Genome`.
+not added to the table's `Assembly`.
 
 <figure class="gb-fig"><div class="gb-fig-body">
 {% include diagrams/loci-index.svg %}
@@ -383,7 +383,7 @@ object as it is.
 | `to_pandas(uid=False)` | DataFrame with categorical `chrom` / `strand` (bioframe's column names) | yes |
 | `to_numpy()`, `to_records()` | a structured array, a list of tuples | yes |
 | `to_bed(path)`, `to_fasta(path, fasta)` | BED6, FASTA files | file |
-| `save(path)` / `Loci.load(path)` | parquet via Arrow, read back on any `Genome` | file |
+| `save(path)` / `Loci.load(path)` | parquet via Arrow, read back on any `Assembly` | file |
 
 ```python
 import polars as pl, pyarrow as pa, duckdb

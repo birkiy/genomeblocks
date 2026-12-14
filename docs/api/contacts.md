@@ -8,7 +8,7 @@ nav_order: 8
 # `genomeblocks.contacts`
 {: .no_toc }
 
-Two functions on contact columns. They take plain arrays, so they work on a column of joined pairs and on a column of a block alike. A `Cell` measures the contacts of a `.cool` or `.mcool` file onto the pairs of rows that a pairs block joins (see [`Cell.measure`]({{ '/api/cell/' | relative_url }}#measure)), and these functions turn such a column into a ratio or a cutoff. The [Cell guide]({{ '/guide/cell/' | relative_url }}#contacts) uses both on an example.
+Two functions on contact columns. They take plain arrays, so they work on a column of joined pairs and on a column of a block alike. A `Genome` measures the contacts of a `.cool` or `.mcool` file onto the pairs of rows that a pairs block joins (see [`Genome.measure`]({{ '/api/genome/' | relative_url }}#measure)), and these functions turn such a column into a ratio or a cutoff. The [Genome guide]({{ '/guide/genome/' | relative_url }}#contacts) uses both on an example.
 {: .fs-5 .fw-300 }
 
 ```python
@@ -29,15 +29,15 @@ from genomeblocks.contacts import observed_over_expected, rank_cutoff
 
 ---
 
-## The pattern in a `Cell`
+## The pattern in a `Genome`
 {: .sec-navy }
 
-`cell.edges` gives the pairs of rows that a pairs block joins as a DataFrame, the function computes a column from two of its columns, and `cell.column` puts the result back as a column of those pairs. A join then filters or sums on it like on any other.
+`genome.edges` gives the pairs of rows that a pairs block joins as a DataFrame, the function computes a column from two of its columns, and `genome.column` puts the result back as a column of those pairs. A join then filters or sums on it like on any other.
 
 ```python
-e = cell.edges("cre", "cre", "loops")                          # one row per pair: cre, cre_2, score, n, d, hic
-cell.column(("cre", "cre", "loops"), "oe", observed_over_expected(e["hic"], e["d"]))
-cc = cell.cre @ cell.loops @ cell.cre
+e = genome.edges("cre", "cre", "loops")                          # one row per pair: cre, cre_2, score, n, d, hic
+genome.column(("cre", "cre", "loops"), "oe", observed_over_expected(e["hic"], e["d"]))
+cc = genome.cre @ genome.loops @ genome.cre
 cc.where("loops.oe > 1")                                       # the pairs above their expectation
 
 strength = cc.sum("loops.hic").to_pandas()                     # per row, the contacts of its pairs
@@ -56,7 +56,7 @@ observed_over_expected(value, distance, *, fit=False) -> ndarray | (ndarray, dic
 
 | Argument | Type, default | Meaning |
 |---|---|---|
-| `value` | array-like | One number per edge, such as the contacts `cell.measure` read. |
+| `value` | array-like | One number per edge, such as the contacts `genome.measure` read. |
 | `distance` | array-like | One distance per edge, such as the edge column `d`. `inf` marks an edge between two chromosomes. |
 | `fit` | `bool`, `False` | `True` returns `(ratio, {"alpha": ..., "C": ...})`. |
 
