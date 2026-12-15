@@ -9,7 +9,7 @@ conda-forge.
 
 | run dependency | channel |
 | --- | --- |
-| numpy, pandas >=2, pyarrow, narwhals, scipy, polars, h5py >=3 | conda-forge |
+| numpy, pandas >=2, pyarrow, narwhals, scipy >=1.13, polars, h5py >=3 | conda-forge |
 | pybigtools >=0.3.0 | bioconda |
 
 Every run dependency has a conda package, so nothing blocks the submission.

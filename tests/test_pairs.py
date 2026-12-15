@@ -165,7 +165,7 @@ def test_init_cols_lengths_are_not_checked_and_filename_is_stored():
 # ── class invariants: read-only state, derived columns ──────────────────────
 
 def test_pointers_are_read_only_and_have_no_setter(bedpe_path):
-    P = Pairs.make(bedpe_path)
+    P = Pairs.read(bedpe_path)
     with pytest.raises(ValueError, match="read-only"):
         P.a[0] = 1
     with pytest.raises(ValueError, match="read-only"):
@@ -180,13 +180,13 @@ def test_pointers_are_read_only_and_have_no_setter(bedpe_path):
 
 @pytest.mark.parametrize("name", ["assembly", "mids1", "mids2", "is_cis", "distance", "columns", "shape"])
 def test_derived_attributes_have_no_setter(bedpe_path, name):
-    P = Pairs.make(bedpe_path)
+    P = Pairs.read(bedpe_path)
     with pytest.raises(AttributeError):
         setattr(P, name, getattr(P, name))
 
 
 def test_cols_values_are_read_only_and_replaced_not_edited(bedpe_path):
-    P = Pairs.make(bedpe_path)
+    P = Pairs.read(bedpe_path)
     with pytest.raises(ValueError, match="read-only"):
         P.cols["score"][0] = 0.0
     new = np.array([1.0, 2.0, 3.0, 4.0])
@@ -197,7 +197,7 @@ def test_cols_values_are_read_only_and_replaced_not_edited(bedpe_path):
 
 
 def test_cols_filename_meta_are_plain_settable_attributes(bedpe_path):
-    P = Pairs.make(bedpe_path)
+    P = Pairs.read(bedpe_path)
     P.filename = None
     P.meta = {"k": 1}
     P.cols = Props({"w": np.arange(4.0)})
@@ -205,7 +205,7 @@ def test_cols_filename_meta_are_plain_settable_attributes(bedpe_path):
 
 
 def test_derived_columns_on_anchors(bedpe_path):
-    P = Pairs.make(bedpe_path)
+    P = Pairs.read(bedpe_path)
     assert P.assembly is P.anchors.assembly
     assert P.mids1.dtype == np.int64 and P.mids1.tolist() == [1000, 2000, 1000, 550]
     assert P.mids2.tolist() == [5000, 11000, 550, 5050]
@@ -214,25 +214,25 @@ def test_derived_columns_on_anchors(bedpe_path):
 
 
 def test_distance_is_a_new_writable_array_each_access(bedpe_path):
-    P = Pairs.make(bedpe_path)
+    P = Pairs.read(bedpe_path)
     d = P.distance
     d[0] = -1.0
     assert P.distance[0] == 4000.0 and P.distance is not P.distance
 
 
 def test_columns_and_shape(tmp_path, bedpe_path):
-    P = Pairs.make(bedpe_path)
+    P = Pairs.read(bedpe_path)
     assert P.columns == FULL_COLUMNS and P.shape == (4, 10)
-    six = Pairs.make(write(tmp_path, "six.bedpe", bedpe(("chr1", 0, 10, "chr1", 50, 60))))
+    six = Pairs.read(write(tmp_path, "six.bedpe", bedpe(("chr1", 0, 10, "chr1", 50, 60))))
     assert six.columns == BEDPE_COLUMNS + ["strand1", "strand2"] and six.shape == (1, 8)
     P.cols["extra"] = np.arange(4)
     assert P.columns == FULL_COLUMNS + ["extra"] and P.shape == (4, 11)
 
 
-# ── make ─────────────────────────────────────────────────────────────────────
+# ── read ─────────────────────────────────────────────────────────────────────
 
 def test_make_holds_distinct_anchors_in_genome_order(bedpe_path):
-    P = Pairs.make(bedpe_path)
+    P = Pairs.read(bedpe_path)
     assert uids(P.anchors) == FIXTURE_ANCHORS                     # 8 ends, 7 distinct; + and - are two
     assert P.a.tolist() == FIXTURE_A and P.b.tolist() == FIXTURE_B
     assert loops(P)[2] == ("chr1:900-1100(-)", "chr2:500-600(+)")
@@ -247,7 +247,7 @@ def test_make_skips_leading_header_lines(tmp_path):
             "chrom1\tstart1\tend1\tchrom2\tstart2\tend2\tname\tscore\tstrand1\tstrand2\n"
             + bedpe(("chr1", 100, 200, "chr1", 1000, 1100, "x", 4, "+", "-"),
                     ("chr1", 1000, 1100, "chr2", 10, 20, "y", 6, "-", "+")))
-    P = Pairs.make(write(tmp_path, "h.bedpe", text))
+    P = Pairs.read(write(tmp_path, "h.bedpe", text))
     assert loops(P) == [("chr1:100-200(+)", "chr1:1000-1100(-)"), ("chr1:1000-1100(-)", "chr2:10-20(+)")]
     assert P.cols["name"].tolist() == ["x", "y"] and P.cols["score"].tolist() == [4.0, 6.0]
 
@@ -255,7 +255,7 @@ def test_make_skips_leading_header_lines(tmp_path):
 @pytest.mark.parametrize("text", ["", "track name=x\n# only headers\n\n",
                                   "chrom1\tstart1\tend1\tchrom2\tstart2\tend2\n"])
 def test_make_empty_file_gives_empty_pairs(tmp_path, text):
-    P = Pairs.make(write(tmp_path, "e.bedpe", text))
+    P = Pairs.read(write(tmp_path, "e.bedpe", text))
     assert len(P) == 0 and len(P.anchors) == 0 and len(P.a) == 0 and len(P.b) == 0
     assert P.meta["truncated"] == 0
 
@@ -266,7 +266,7 @@ def test_make_truncates_fractional_coordinates_with_one_warning(tmp_path):
                                              ("chrM", 100, "102.7", "chrM", 20000, 20002)))
     with warnings.catch_warnings(record=True) as w:
         warnings.simplefilter("always")
-        P = Pairs.make(path)
+        P = Pairs.read(path)
     user = [x for x in w if issubclass(x.category, UserWarning)]
     assert len(user) == 1 and "2" in str(user[0].message)        # two rows truncated
     assert P.meta["truncated"] == 2
@@ -276,20 +276,20 @@ def test_make_truncates_fractional_coordinates_with_one_warning(tmp_path):
     assert P.a.tolist() == [1, 1, 0] and P.b.tolist() == [2, 3, 2]
     with warnings.catch_warnings():                              # verbose=False: no warning, the count kept
         warnings.simplefilter("error")
-        assert Pairs.make(path, verbose=False).meta["truncated"] == 2
+        assert Pairs.read(path, verbose=False).meta["truncated"] == 2
 
 
 def test_make_integer_file_issues_no_warning(bedpe_path):
     with warnings.catch_warnings():
         warnings.simplefilter("error")
-        assert Pairs.make(bedpe_path).meta["truncated"] == 0
+        assert Pairs.read(bedpe_path).meta["truncated"] == 0
 
 
 def test_make_reads_gzip(tmp_path, bedpe_path):
     gz = tmp_path / "loops.bedpe.gz"
     with open(bedpe_path, "rb") as src, gzip.open(gz, "wb") as dst:
         dst.write(src.read())
-    P = Pairs.make(str(gz))
+    P = Pairs.read(str(gz))
     assert uids(P.anchors) == FIXTURE_ANCHORS and P.a.tolist() == FIXTURE_A and P.b.tolist() == FIXTURE_B
     assert P.cols["score"].tolist() == [5.0, 3.0, 1.0, 2.0] and P.filename == str(gz)
 
@@ -297,19 +297,19 @@ def test_make_reads_gzip(tmp_path, bedpe_path):
 def test_make_takes_a_path_object(tmp_path, bedpe_path):
     p = tmp_path / "copy.bedpe"
     p.write_text(open(bedpe_path).read())
-    P = Pairs.make(p)
+    P = Pairs.read(p)
     assert P.filename == str(p) and len(P) == 4
 
 
 def test_make_needs_six_columns_and_names_the_file(tmp_path):
     path = write(tmp_path, "short.bedpe", bedpe(("chr1", 1, 2, "chr1", 5)))
     with pytest.raises(ValueError, match="a BEDPE needs at least 6 columns") as e:
-        Pairs.make(path)
+        Pairs.read(path)
     assert "short.bedpe" in str(e.value)
 
 
 def test_make_six_column_file_has_no_name_score_and_unstranded_anchors(tmp_path):
-    P = Pairs.make(write(tmp_path, "six.bedpe", bedpe(("chr2", 10, 20, "chr1", 30, 40),
+    P = Pairs.read(write(tmp_path, "six.bedpe", bedpe(("chr2", 10, 20, "chr1", 30, 40),
                                                      ("chr1", 30, 40, "chr1", 50, 60))))
     assert len(P.cols) == 0 and P.anchors.strands.tolist() == [0, 0, 0]
     assert uids(P.anchors) == ["chr1:30-40(.)", "chr1:50-60(.)", "chr2:10-20(.)"]
@@ -317,7 +317,7 @@ def test_make_six_column_file_has_no_name_score_and_unstranded_anchors(tmp_path)
 
 
 def test_make_extra_columns_and_unknown_strand_symbols(tmp_path):
-    P = Pairs.make(write(tmp_path, "x.bedpe", bedpe(
+    P = Pairs.read(write(tmp_path, "x.bedpe", bedpe(
         ("chr1", 0, 10, "chr1", 100, 110, "n1", 1.5, "*", "-", "alpha", 0.25),
         ("chr1", 100, 110, "chr1", 200, 210, "n2", 2.5, "+", "?", "beta", 0.75))))
     assert list(P.cols) == ["name", "score", "col11", "col12"]
@@ -340,22 +340,22 @@ DUP_ROWS = [("chr1", 0, 10, "chr1", 100, 110, "d1", 1, "+", "+"),
 def test_make_repeated_loop_raises_by_default(tmp_path):
     path = write(tmp_path, "dup.bedpe", bedpe(*DUP_ROWS))
     with pytest.raises(ValueError, match="on_duplicate"):
-        Pairs.make(path)
+        Pairs.read(path)
     with pytest.raises(ValueError, match="on_duplicate"):
-        Pairs.make(path, on_duplicate="raise")
+        Pairs.read(path, on_duplicate="raise")
 
 
 def test_make_repeated_loop_count_is_rows_repeating_an_earlier_loop(tmp_path):
     rows = [("chr1", 0, 10, "chr1", 100, 110)] * 3 + [("chr2", 0, 10, "chr2", 300, 310)] * 4
     path = write(tmp_path, "rep.bedpe", bedpe(*rows, ("chr1", 100, 110, "chr1", 0, 10)))
     with pytest.raises(ValueError) as e:
-        Pairs.make(path)
+        Pairs.read(path)
     # 2 + 3 rows repeat an earlier loop, and so does the reversed last row: a loop has no direction
     assert re.search(r"\b6\b", str(e.value).replace(path, ""))
 
 
 def test_make_on_duplicate_first_keeps_first_row_of_each_loop(tmp_path):
-    P = Pairs.make(write(tmp_path, "dup.bedpe", bedpe(*DUP_ROWS)), on_duplicate="first")
+    P = Pairs.read(write(tmp_path, "dup.bedpe", bedpe(*DUP_ROWS)), on_duplicate="first")
     assert P.cols["name"].tolist() == ["d1", "d2", "d5"]
     assert P.cols["score"].tolist() == [1.0, 2.0, 5.0]
     assert loops(P) == [("chr1:0-10(+)", "chr1:100-110(+)"), ("chr1:0-10(+)", "chr2:0-10(+)"),
@@ -364,28 +364,28 @@ def test_make_on_duplicate_first_keeps_first_row_of_each_loop(tmp_path):
 
 def test_make_unknown_on_duplicate_raises(bedpe_path):
     with pytest.raises(ValueError):
-        Pairs.make(bedpe_path, on_duplicate="last")
+        Pairs.read(bedpe_path, on_duplicate="last")
 
 
 @pytest.mark.parametrize("kw, names", [({"min_score": 2}, ["l1", "l2", "l4"]),
                                        ({"max_distance": 5000}, ["l1", "l4"]),
                                        ({"min_score": 3, "max_distance": 5000}, ["l1"])])
 def test_make_passes_min_score_and_max_distance_to_filter(bedpe_path, kw, names):
-    P = Pairs.make(bedpe_path, **kw)
+    P = Pairs.read(bedpe_path, **kw)
     assert P.cols["name"].tolist() == names
-    u = dict(zip(["l1", "l2", "l3", "l4"], loops(Pairs.make(bedpe_path))))
+    u = dict(zip(["l1", "l2", "l3", "l4"], loops(Pairs.read(bedpe_path))))
     assert loops(P) == [u[n] for n in names]
-    # make builds anchors from the kept rows only: no anchor that only a dropped row used
+    # read builds anchors from the kept rows only: no anchor that only a dropped row used
     used = {x for n in names for x in u[n]}
     assert uids(P.anchors) == [x for x in FIXTURE_ANCHORS if x in used]
 
 
 def test_make_assembly_argument_is_used_and_gains_names(bedpe_path):
     a = Assembly(["chr2"])
-    P = Pairs.make(bedpe_path, assembly=a)
+    P = Pairs.read(bedpe_path, assembly=a)
     assert P.assembly is a and P.anchors.assembly is a and "chr1" in a.names
     assert uids(P.anchors) == FIXTURE_ANCHORS                     # genome order is natural, not code order
-    Q, R = Pairs.make(bedpe_path), Pairs.make(bedpe_path)
+    Q, R = Pairs.read(bedpe_path), Pairs.read(bedpe_path)
     assert Q.assembly is not R.assembly
 
 
@@ -466,7 +466,7 @@ def test_from_frame_assembly_argument():
 # ── take ─────────────────────────────────────────────────────────────────────
 
 def test_take_slice_shares_anchors_and_views_the_arrays(bedpe_path):
-    P = Pairs.make(bedpe_path)
+    P = Pairs.read(bedpe_path)
     S = P.take(slice(1, 3))
     assert S.anchors is P.anchors and S.assembly is P.assembly
     assert S.filename == P.filename and S.meta == P.meta
@@ -477,7 +477,7 @@ def test_take_slice_shares_anchors_and_views_the_arrays(bedpe_path):
 
 
 def test_take_mask_and_int_array_copy_and_follow_order(bedpe_path):
-    P = Pairs.make(bedpe_path)
+    P = Pairs.read(bedpe_path)
     M = P.take(np.array([True, False, False, True]))
     assert M.cols["name"].tolist() == ["l1", "l4"] and M.a.tolist() == [0, 5] and M.b.tolist() == [3, 6]
     R = P.take(np.array([3, 0, 2]))
@@ -491,7 +491,7 @@ def test_take_mask_and_int_array_copy_and_follow_order(bedpe_path):
 
 
 def test_take_repeated_row_raises(bedpe_path):
-    P = Pairs.make(bedpe_path)
+    P = Pairs.read(bedpe_path)
     with pytest.raises(ValueError):
         P.take(np.array([0, 2, 0]))
 
@@ -499,7 +499,7 @@ def test_take_repeated_row_raises(bedpe_path):
 # ── container protocol ───────────────────────────────────────────────────────
 
 def test_getitem_int_gives_read_only_anchor_views(bedpe_path):
-    P = Pairs.make(bedpe_path)
+    P = Pairs.read(bedpe_path)
     x, y = P[2]
     assert isinstance(x, Locus) and isinstance(y, Locus)
     assert (x.uid, y.uid) == ("chr1:900-1100(-)", "chr2:500-600(+)")
@@ -511,7 +511,7 @@ def test_getitem_int_gives_read_only_anchor_views(bedpe_path):
 
 
 def test_getitem_str_gives_the_stored_column(bedpe_path):
-    P = Pairs.make(bedpe_path)
+    P = Pairs.read(bedpe_path)
     assert P["score"] is P.cols["score"] and not P["score"].flags.writeable
     for core in BEDPE_COLUMNS:
         with pytest.raises(KeyError):
@@ -519,7 +519,7 @@ def test_getitem_str_gives_the_stored_column(bedpe_path):
 
 
 def test_getitem_selections_are_take(bedpe_path):
-    P = Pairs.make(bedpe_path)
+    P = Pairs.read(bedpe_path)
     assert P[np.array([False, True, True, False])].cols["name"].tolist() == ["l2", "l3"]
     assert P[np.array([3, 1])].cols["name"].tolist() == ["l4", "l2"]
     S = P[1:]
@@ -530,7 +530,7 @@ def test_getitem_selections_are_take(bedpe_path):
 
 
 def test_len_and_iter(bedpe_path):
-    P = Pairs.make(bedpe_path)
+    P = Pairs.read(bedpe_path)
     assert len(P) == 4
     got = [(x.uid, y.uid) for x, y in P]
     assert got == loops(P) == [(FIXTURE_ANCHORS[i], FIXTURE_ANCHORS[j]) for i, j in zip(FIXTURE_A, FIXTURE_B)]
@@ -540,7 +540,7 @@ def test_len_and_iter(bedpe_path):
 
 
 def test_repr_html_is_text_and_changes_nothing(bedpe_path):
-    P = Pairs.make(bedpe_path)
+    P = Pairs.read(bedpe_path)
     html = P._repr_html_()
     assert isinstance(html, str) and html.strip()
     assert uids(P.anchors) == FIXTURE_ANCHORS and P.a.tolist() == FIXTURE_A and list(P.cols) == ["name", "score"]
@@ -549,7 +549,7 @@ def test_repr_html_is_text_and_changes_nothing(bedpe_path):
 # ── filter ───────────────────────────────────────────────────────────────────
 
 def test_filter_min_score_keeps_order_and_shares_anchors(bedpe_path):
-    P = Pairs.make(bedpe_path)
+    P = Pairs.read(bedpe_path)
     F = P.filter(min_score=2)                                      # scores 5, 3, 1, 2
     assert F is not P and F.cols["name"].tolist() == ["l1", "l2", "l4"]
     assert F.a.tolist() == [0, 2, 5] and F.b.tolist() == [3, 4, 6] and F.anchors is P.anchors
@@ -559,21 +559,21 @@ def test_filter_min_score_keeps_order_and_shares_anchors(bedpe_path):
 
 
 def test_filter_max_distance_always_drops_trans(bedpe_path):
-    P = Pairs.make(bedpe_path)                                     # distances 4000, 9000, inf, 4500
+    P = Pairs.read(bedpe_path)                                     # distances 4000, 9000, inf, 4500
     assert P.filter(max_distance=4500).cols["name"].tolist() == ["l1", "l4"]
     assert P.filter(max_distance=np.inf).cols["name"].tolist() == ["l1", "l2", "l4"]
     assert P.filter(min_score=3, max_distance=5000).cols["name"].tolist() == ["l1"]
 
 
 def test_filter_returns_self_when_nothing_is_dropped(bedpe_path):
-    P = Pairs.make(bedpe_path)
+    P = Pairs.read(bedpe_path)
     assert P.filter() is P and P.filter(min_score=1) is P
     cis = P.filter(max_distance=1e9)
     assert cis.filter(max_distance=9000) is cis
 
 
 def test_filter_min_score_without_score_column_raises(tmp_path):
-    P = Pairs.make(write(tmp_path, "six.bedpe", bedpe(("chr1", 0, 10, "chr1", 50, 60))))
+    P = Pairs.read(write(tmp_path, "six.bedpe", bedpe(("chr1", 0, 10, "chr1", 50, 60))))
     with pytest.raises(ValueError):
         P.filter(min_score=0)
 
@@ -590,7 +590,7 @@ def query_loci():
 
 @pytest.mark.parametrize("r", [0, 1, 500])
 def test_anchors_overlap_matches_brute_force(bedpe_path, r):
-    P = Pairs.make(bedpe_path)
+    P = Pairs.read(bedpe_path)
     Q, rows = query_loci()
     m1, m2 = P.anchors_overlap(Q, r=r)
     m = brute_any(anchor_rows(P), rows, r)
@@ -599,7 +599,7 @@ def test_anchors_overlap_matches_brute_force(bedpe_path, r):
 
 
 def test_anchors_overlap_hand_worked(bedpe_path):
-    P = Pairs.make(bedpe_path)
+    P = Pairs.read(bedpe_path)
     Q, _ = query_loci()
     m1, m2 = P.anchors_overlap(Q)                                  # chr1:1000-1950 hits rows 0, 1, 2
     assert m1.tolist() == [True, True, True, False] and m2.tolist() == [False, False, False, False]
@@ -610,7 +610,7 @@ def test_anchors_overlap_hand_worked(bedpe_path):
 
 
 def test_anchors_overlap_on_a_take_result(bedpe_path):
-    P = Pairs.make(bedpe_path)
+    P = Pairs.read(bedpe_path)
     Q, _ = query_loci()
     m1, m2 = P.take(np.array([3, 1])).anchors_overlap(Q)
     assert m1.tolist() == [False, True] and m2.tolist() == [False, False]
@@ -620,19 +620,19 @@ def test_anchors_overlap_on_a_take_result(bedpe_path):
                                  pd.DataFrame({"chrom": ["chr1"], "start": [0], "end": [1000]})])
 def test_anchors_overlap_requires_a_loci(bedpe_path, bad):
     with pytest.raises(TypeError) as e:
-        Pairs.make(bedpe_path).anchors_overlap(bad)
-    assert "Loci.make" in str(e.value) and "Loci.from_frame" in str(e.value)
+        Pairs.read(bedpe_path).anchors_overlap(bad)
+    assert "Loci.read" in str(e.value) and "Loci.from_frame" in str(e.value)
 
 
 def test_anchors_overlap_naming_style_mismatch_raises(bedpe_path):
     a = Assembly(["1"])
     Q = Loci(np.array([0], np.int32), [1000], [1950], assembly=a)
     with pytest.raises(ValueError, match="rename_chroms"):
-        Pairs.make(bedpe_path).anchors_overlap(Q)
+        Pairs.read(bedpe_path).anchors_overlap(Q)
 
 
 def test_anchors_overlap_warns_on_names_the_anchors_lack(bedpe_path):
-    P = Pairs.make(bedpe_path, assembly=Assembly.from_sizes({"chr1": 20_000, "chr2": 8_000}))
+    P = Pairs.read(bedpe_path, assembly=Assembly.from_sizes({"chr1": 20_000, "chr2": 8_000}))
     a = Assembly(["chr1", "chr9"])
     Q = Loci(np.array([0, 1], np.int32), [1000, 0], [1950, 100], assembly=a)
     with pytest.warns(UserWarning):
@@ -641,7 +641,7 @@ def test_anchors_overlap_warns_on_names_the_anchors_lack(bedpe_path):
 
 
 def test_anchors_overlap_without_sizes_runs_the_style_check_only(bedpe_path):
-    P = Pairs.make(bedpe_path)                                     # its Assembly holds no sizes
+    P = Pairs.read(bedpe_path)                                     # its Assembly holds no sizes
     a = Assembly(["chr1", "chr9"])
     Q = Loci(np.array([0, 1], np.int32), [1000, 0], [1950, 100], assembly=a)
     m1, m2 = no_warning(lambda: P.anchors_overlap(Q))
@@ -657,7 +657,7 @@ def test_anchors_overlap_without_sizes_runs_the_style_check_only(bedpe_path):
     ("chr1:1100-1900", ("chr1", 1100, 1900), []),                      # touches both, half-open
 ])
 def test_overlaps_keeps_loops_with_an_anchor_in_the_region(bedpe_path, region, window, names):
-    P = Pairs.make(bedpe_path)
+    P = Pairs.read(bedpe_path)
     O = P.overlaps(region)
     m = brute_any(anchor_rows(P), [window])
     keep = m[P.a] | m[P.b]
@@ -666,24 +666,24 @@ def test_overlaps_keeps_loops_with_an_anchor_in_the_region(bedpe_path, region, w
 
 
 def test_overlaps_unknown_chromosome_gives_empty_pairs(bedpe_path):
-    P = Pairs.make(bedpe_path)
+    P = Pairs.read(bedpe_path)
     O = P.overlaps("chr9:0-100000")
     assert isinstance(O, Pairs) and len(O) == 0
 
 
 def test_overlaps_naming_style_mismatch_raises(bedpe_path):
     with pytest.raises(ValueError, match="rename_chroms"):
-        Pairs.make(bedpe_path).overlaps("1:1000-2000")
+        Pairs.read(bedpe_path).overlaps("1:1000-2000")
 
 
 @pytest.mark.parametrize("bad", [("chr1", 1000, 2000), ["chr1", 1000, 2000], 5])
 def test_overlaps_takes_a_string_or_locus_only(bedpe_path, bad):
     with pytest.raises(TypeError):
-        Pairs.make(bedpe_path).overlaps(bad)
+        Pairs.read(bedpe_path).overlaps(bad)
 
 
 def test_overlaps_rejects_a_loci(bedpe_path):
-    P = Pairs.make(bedpe_path)
+    P = Pairs.read(bedpe_path)
     with pytest.raises(TypeError):
         P.overlaps(query_loci()[0])
 
@@ -706,7 +706,7 @@ def no_warning(fn):
 
 
 def test_bin_size_most_common_width(bedpe_path):
-    assert no_warning(Pairs.make(bedpe_path).bin_size) == 200      # widths 200 x5, 100 x2
+    assert no_warning(Pairs.read(bedpe_path).bin_size) == 200      # widths 200 x5, 100 x2
 
 
 def test_bin_size_tie_takes_smallest_and_half_is_not_under_half():
@@ -743,12 +743,12 @@ def test_bin_size_igv_irregular_gaps_warn_and_take_smallest():
 
 
 def test_bin_size_empty_anchors_is_none(tmp_path):
-    assert Pairs.make(write(tmp_path, "e.bedpe", "")).bin_size() is None
+    assert Pairs.read(write(tmp_path, "e.bedpe", "")).bin_size() is None
 
 
 def test_bin_size_reads_anchors_when_there_are_no_loops(bedpe_path):
     assert no_warning(Pairs(anchors4(), [], []).bin_size) == 100            # four 100 bp anchors
-    assert no_warning(Pairs.make(bedpe_path).take(slice(0, 0)).bin_size) == 200
+    assert no_warning(Pairs.read(bedpe_path).take(slice(0, 0)).bin_size) == 200
 
 
 # ── to_pandas / to_polars / to_arrow / to_numpy ──────────────────────────────
@@ -762,7 +762,7 @@ COORDS = ["start1", "end1", "start2", "end2"]
 
 
 def test_to_pandas_one_bedpe_row_per_loop(bedpe_path):
-    P = Pairs.make(bedpe_path)
+    P = Pairs.read(bedpe_path)
     df = P.to_pandas()
     assert isinstance(df, pd.DataFrame) and list(df.columns) == P.columns == FULL_COLUMNS
     assert {k: df[k].tolist() for k in df.columns} == FIXTURE_TABLE
@@ -772,7 +772,7 @@ def test_to_pandas_one_bedpe_row_per_loop(bedpe_path):
 
 
 def test_to_pandas_extra_cols_follow_and_unused_anchors_are_absent(bedpe_path):
-    P = Pairs.make(bedpe_path)
+    P = Pairs.read(bedpe_path)
     P.cols["q"] = np.array([0.1, 0.2, 0.3, 0.4])
     S = P.take(np.array([3, 0]))
     df = S.to_pandas()
@@ -784,7 +784,7 @@ def test_to_pandas_extra_cols_follow_and_unused_anchors_are_absent(bedpe_path):
 def test_to_polars_and_to_arrow(bedpe_path):
     import polars as pl
     import pyarrow as pa
-    P = Pairs.make(bedpe_path)
+    P = Pairs.read(bedpe_path)
     pdf = P.to_polars()
     assert isinstance(pdf, pl.DataFrame) and pdf.columns == FULL_COLUMNS
     assert {k: pdf[k].to_list() for k in pdf.columns} == FIXTURE_TABLE
@@ -795,7 +795,7 @@ def test_to_polars_and_to_arrow(bedpe_path):
 
 
 def test_to_numpy_is_a_record_array(bedpe_path):
-    rec = Pairs.make(bedpe_path).to_numpy()
+    rec = Pairs.read(bedpe_path).to_numpy()
     assert isinstance(rec, np.recarray) and rec.dtype.names == tuple(FULL_COLUMNS)
     assert {k: rec[k].tolist() for k in FULL_COLUMNS} == FIXTURE_TABLE
     assert rec.dtype["chrom1"] == object and rec.dtype["strand1"] == object and rec.dtype["name"] == object
@@ -810,7 +810,7 @@ def read_fields(path):
 
 
 def test_to_bedpe_writes_one_row_per_loop_and_reads_back(tmp_path, bedpe_path):
-    P = Pairs.make(bedpe_path)
+    P = Pairs.read(bedpe_path)
     out = str(tmp_path / "out.bedpe")
     with open(out, "w") as f:
         f.write("old content that must go\n" * 9)
@@ -820,7 +820,7 @@ def test_to_bedpe_writes_one_row_per_loop_and_reads_back(tmp_path, bedpe_path):
     assert [r[:7] for r in rows] == [[str(FIXTURE_TABLE[k][i]) for k in FULL_COLUMNS[:7]] for i in range(4)]
     assert [float(r[7]) for r in rows] == [5.0, 3.0, 1.0, 2.0] and [r[8:] for r in rows] == [
         ["+", "-"], ["+", "+"], ["-", "+"], ["+", "+"]]
-    Q = Pairs.make(out)
+    Q = Pairs.read(out)
     assert uids(Q.anchors) == uids(P.anchors) and Q.a.tolist() == FIXTURE_A and Q.b.tolist() == FIXTURE_B
     assert Q.cols["name"].tolist() == ["l1", "l2", "l3", "l4"] and Q.cols["score"].tolist() == [5.0, 3.0, 1.0, 2.0]
 
@@ -834,12 +834,12 @@ def test_to_bedpe_fills_name_and_score_so_strands_land_in_columns_9_10(tmp_path)
     r = rows[0]
     assert r[:6] == ["chr1", "0", "10", "chr2", "5", "15"] and r[6] == "." and float(r[7]) == 0.0
     assert r[8:10] == ["-", "+"] and r[10] == "t1"                 # extra cols follow
-    Q = Pairs.make(str(tmp_path / "f.bedpe"))
+    Q = Pairs.read(str(tmp_path / "f.bedpe"))
     assert loops(Q) == loops(P) == [("chr1:0-10(-)", "chr2:5-15(+)")] and Q.cols["col11"].tolist() == ["t1"]
 
 
 def test_to_bedpe_writes_only_the_loops_of_a_take(tmp_path, bedpe_path):
-    S = Pairs.make(bedpe_path).take(np.array([2]))
+    S = Pairs.read(bedpe_path).take(np.array([2]))
     rows = read_fields(S.to_bedpe(str(tmp_path / "s.bedpe")))
     assert len(rows) == 1 and rows[0][:6] == ["chr1", "900", "1100", "chr2", "500", "600"]
     assert rows[0][8:10] == ["-", "+"]
@@ -848,7 +848,7 @@ def test_to_bedpe_writes_only_the_loops_of_a_take(tmp_path, bedpe_path):
 # ── save / load ──────────────────────────────────────────────────────────────
 
 def test_save_load_round_trip(tmp_path, bedpe_path):
-    P = Pairs.make(bedpe_path)
+    P = Pairs.read(bedpe_path)
     P.cols["q"] = np.array([0.5, 1.5, 2.5, 3.5])
     path = str(tmp_path / "p.parquet")
     assert P.save(path) is None
@@ -865,14 +865,14 @@ def test_save_load_round_trip(tmp_path, bedpe_path):
 
 def test_load_assembly_argument(tmp_path, bedpe_path):
     path = str(tmp_path / "p.parquet")
-    Pairs.make(bedpe_path).save(path)
+    Pairs.read(bedpe_path).save(path)
     a = Assembly(["chr2"])
     Q = Pairs.load(path, assembly=a)
     assert Q.assembly is a and "chr1" in a.names and uids(Q.anchors) == FIXTURE_ANCHORS
 
 
 def test_save_writes_only_the_anchors_the_loops_use(tmp_path, bedpe_path):
-    S = Pairs.make(bedpe_path).take(np.array([3, 0]))
+    S = Pairs.read(bedpe_path).take(np.array([3, 0]))
     path = str(tmp_path / "s.parquet")
     S.save(path)
     Q = Pairs.load(path)
@@ -882,7 +882,7 @@ def test_save_writes_only_the_anchors_the_loops_use(tmp_path, bedpe_path):
 
 
 def test_load_on_duplicate(tmp_path, bedpe_path):
-    df = Pairs.make(bedpe_path).to_pandas()
+    df = Pairs.read(bedpe_path).to_pandas()
     df = pd.concat([df, df.iloc[[1]]], ignore_index=True)
     df.loc[4, "name"] = "again"
     path = str(tmp_path / "dup.parquet")
@@ -896,7 +896,7 @@ def test_load_on_duplicate(tmp_path, bedpe_path):
 # ── head / tail ──────────────────────────────────────────────────────────────
 
 def test_head_and_tail_are_views_sharing_anchors(bedpe_path):
-    P = Pairs.make(bedpe_path)
+    P = Pairs.read(bedpe_path)
     H, T = P.head(2), P.tail(2)
     assert H.cols["name"].tolist() == ["l1", "l2"] and T.cols["name"].tolist() == ["l3", "l4"]
     assert H.a.tolist() == [0, 2] and T.b.tolist() == [5, 6]
@@ -923,7 +923,7 @@ CIS_ROWS = CORE_ROWS[5:]
 
 
 def test_describe_rows_and_values(tmp_path):
-    P = Pairs.make(write(tmp_path, "d.bedpe", DESCRIBE_LOOPS))
+    P = Pairs.read(write(tmp_path, "d.bedpe", DESCRIBE_LOOPS))
     d = P.describe()
     assert isinstance(d, pd.DataFrame) and list(d.columns) == ["value"] and d["value"].dtype == object
     assert list(d.index) == CORE_ROWS + ["score min", "score median", "score max"]
@@ -936,19 +936,19 @@ def test_describe_rows_and_values(tmp_path):
 
 
 def test_describe_counts_anchors_not_anchor_ends(bedpe_path):
-    d = Pairs.make(bedpe_path).describe()
+    d = Pairs.read(bedpe_path).describe()
     assert float(d.loc["anchors", "value"]) == 7 and float(d.loc["pairs", "value"]) == 4
 
 
 def test_describe_without_score_column_has_no_score_rows(tmp_path):
-    P = Pairs.make(write(tmp_path, "six.bedpe", bedpe(("chr1", 0, 100, "chr1", 1000, 1100),
+    P = Pairs.read(write(tmp_path, "six.bedpe", bedpe(("chr1", 0, 100, "chr1", 1000, 1100),
                                                      ("chr1", 0, 100, "chr1", 3000, 3100))))
     d = P.describe()
     assert list(d.index) == CORE_ROWS
 
 
 def test_describe_quartiles_use_linear_interpolation(tmp_path):
-    P = Pairs.make(write(tmp_path, "q.bedpe", bedpe(("chr1", 0, 100, "chr1", 1000, 1100),      # 1000
+    P = Pairs.read(write(tmp_path, "q.bedpe", bedpe(("chr1", 0, 100, "chr1", 1000, 1100),      # 1000
                                                    ("chr1", 0, 100, "chr1", 2000, 2100),      # 2000
                                                    ("chr1", 0, 100, "chr1", 4000, 4100),      # 4000
                                                    ("chr1", 0, 100, "chr1", 8000, 8100))))    # 8000
@@ -958,7 +958,7 @@ def test_describe_quartiles_use_linear_interpolation(tmp_path):
 
 
 def test_describe_chromosomes_counts_the_loops_chromosomes_only(bedpe_path):
-    P = Pairs.make(bedpe_path, assembly=Assembly(["chr1", "chr2", "chr3", "chrX"]))
+    P = Pairs.read(bedpe_path, assembly=Assembly(["chr1", "chr2", "chr3", "chrX"]))
     assert float(P.describe().loc["chromosomes", "value"]) == 2           # the Assembly codes 4 names
     S = P.take(np.array([0, 1]))                                           # l1, l2: chr1 only
     d = S.describe()
@@ -966,7 +966,7 @@ def test_describe_chromosomes_counts_the_loops_chromosomes_only(bedpe_path):
 
 
 def test_describe_without_cis_loops_gives_nan_distances(tmp_path):
-    P = Pairs.make(write(tmp_path, "t.bedpe", bedpe(("chr1", 0, 100, "chr2", 0, 100),
+    P = Pairs.read(write(tmp_path, "t.bedpe", bedpe(("chr1", 0, 100, "chr2", 0, 100),
                                                    ("chr2", 500, 600, "chr1", 0, 100))))
     d = P.describe()
     assert list(d.index) == CORE_ROWS
@@ -976,16 +976,16 @@ def test_describe_without_cis_loops_gives_nan_distances(tmp_path):
 
 
 def test_describe_with_no_loops_counts_zero(tmp_path, bedpe_path):
-    d = Pairs.make(write(tmp_path, "e.bedpe", "")).describe()
+    d = Pairs.read(write(tmp_path, "e.bedpe", "")).describe()
     assert list(d.index) == CORE_ROWS
     v = {k: float(x) for k, x in d["value"].items()}
     assert [v[k] for k in CORE_ROWS[:5]] == [0, 0, 0, 0, 0] and all(np.isnan(v[k]) for k in CIS_ROWS)
-    d = Pairs.make(bedpe_path).take(slice(0, 0)).describe()                # a score column but no row
+    d = Pairs.read(bedpe_path).take(slice(0, 0)).describe()                # a score column but no row
     assert list(d.index) == CORE_ROWS
     v = {k: float(x) for k, x in d["value"].items()}
     assert [v[k] for k in CORE_ROWS[:5]] == [0, 7, 0, 0, 0] and all(np.isnan(v[k]) for k in CIS_ROWS)
 
 
 def test_summary_is_describe(bedpe_path):
-    P = Pairs.make(bedpe_path)
+    P = Pairs.read(bedpe_path)
     pd.testing.assert_frame_equal(P.summary(), P.describe())

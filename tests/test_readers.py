@@ -1,4 +1,4 @@
-"""Loci.make on bedGraph and VCF files."""
+"""Loci.read on bedGraph and VCF files."""
 import gzip
 
 import numpy as np
@@ -31,15 +31,15 @@ def vcf(tmp_path):
 # ── VCF ──────────────────────────────────────────────────────────────────────
 
 def test_vcf_records_are_one_base_rows_at_pos(vcf):
-    L = gb.Loci.make(vcf)
+    L = gb.Loci.read(vcf)
     assert L.to_records() == [("chr1", 9, 10, "."), ("chr1", 99, 100, "."), ("chr1", 199, 200, "."),
                               ("chr2", 49, 50, ".")]                # sorted; the 4-base REF at 200 is one base
     assert dict(L.cols) == {} and (L.lengths == 1).all()
-    assert gb.Loci.make(vcf, sort=False).starts.tolist() == [49, 99, 199, 9]
+    assert gb.Loci.read(vcf, sort=False).starts.tolist() == [49, 99, 199, 9]
 
 
 def test_vcf_keep_names_fixed_columns_and_info_keys(vcf):
-    L = gb.Loci.make(vcf, keep=["id", "P"])
+    L = gb.Loci.read(vcf, keep=["id", "P"])
     assert list(L.cols) == ["id", "P"]
     assert L.cols["id"].tolist() == ["rs3", "rs1", None, "rs9"]                   # '.' is missing
     assert L.cols["P"].dtype == np.float64
@@ -47,7 +47,7 @@ def test_vcf_keep_names_fixed_columns_and_info_keys(vcf):
 
 
 def test_vcf_info_keys_are_typed_by_the_header(vcf):
-    L = gb.Loci.make(vcf, keep=True)
+    L = gb.Loci.read(vcf, keep=True)
     assert list(L.cols) == ["id", "ref", "alt", "qual", "filter", "P", "N", "AF", "DB", "GENE"]
     assert L.cols["ref"].tolist() == ["C", "A", "ACGT", "A"]
     assert L.cols["alt"].tolist() == [None, "G,T", "A", "G"]                      # multi-allelic: one row
@@ -57,7 +57,7 @@ def test_vcf_info_keys_are_typed_by_the_header(vcf):
     assert L.cols["AF"].tolist() == [None, "0.1,0.2", None, "0.1"]                # Number=A stays text
     assert L.cols["DB"].dtype == bool and L.cols["DB"].tolist() == [False, False, True, True]
     assert L.cols["GENE"].tolist() == [None, "KLK3", None, None]
-    full = gb.Loci.make(vcf, keep=["N"]).take([1, 2, 3])
+    full = gb.Loci.read(vcf, keep=["N"]).take([1, 2, 3])
     assert full.cols["N"].tolist() == [7.0, 9.0, 5.0]
 
 
@@ -65,18 +65,18 @@ def test_vcf_integer_key_present_everywhere_is_int64(tmp_path):
     p = tmp_path / "n.vcf"
     p.write_text("##INFO=<ID=N,Number=1,Type=Integer,Description=\"n\">\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
                  "chr1\t5\ta\tA\tG\t.\t.\tN=3\nchr1\t9\tb\tA\tT\t.\t.\tN=4\n")
-    L = gb.Loci.make(str(p), keep=["N"])
+    L = gb.Loci.read(str(p), keep=["N"])
     assert L.cols["N"].dtype == np.int64 and L.cols["N"].tolist() == [3, 4]
 
 
 def test_vcf_undeclared_keys_are_typed_by_their_values(vcf, tmp_path):
-    L = gb.Loci.make(vcf, keep=["X"])
+    L = gb.Loci.read(vcf, keep=["X"])
     np.testing.assert_array_equal(L.cols["X"], [np.nan, 3.0, 4.5, np.nan])
     with pytest.raises(ValueError, match="no record has the INFO key 'nope'.*declares: P, N, AF, DB, GENE"):
-        gb.Loci.make(vcf, keep=["nope"])
+        gb.Loci.read(vcf, keep=["nope"])
     p = tmp_path / "bare.vcf"
     p.write_text("#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\nchr1\t5\ta\tA\tG\t.\t.\tK=1;F\nchr1\t9\tb\tA\tT\t.\t.\tK=x\n")
-    L = gb.Loci.make(str(p), keep=True)                                           # no declarations: the keys used
+    L = gb.Loci.read(str(p), keep=True)                                           # no declarations: the keys used
     assert list(L.cols) == ["id", "ref", "alt", "qual", "filter", "K", "F"]
     assert L.cols["K"].tolist() == ["1", "x"] and L.cols["F"].tolist() == [True, False]
 
@@ -87,33 +87,33 @@ def test_vcf_gz(vcf, tmp_path, members):
     cut = len(text) // 2 if members == 2 else len(text)
     p = tmp_path / "gwas.vcf.gz"
     p.write_bytes(gzip.compress(text[:cut]) + (gzip.compress(text[cut:]) if members == 2 else b""))
-    assert gb.Loci.make(str(p), keep=True).equals(gb.Loci.make(vcf, keep=True), cols=True)
+    assert gb.Loci.read(str(p), keep=True).equals(gb.Loci.read(vcf, keep=True), cols=True)
 
 
 def test_vcf_repeated_position_and_short_files(tmp_path):
     p = tmp_path / "dup.vcf"
     p.write_text("#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\nchr1\t5\ta\tA\tG\t.\t.\t.\nchr1\t5\tb\tA\tT\t.\t.\t.\n")
     with pytest.raises(ValueError, match="dup.vcf: 1 row repeats an earlier interval.*on_duplicate='first'"):
-        gb.Loci.make(str(p))
-    assert gb.Loci.make(str(p), keep=["id"], on_duplicate="first").cols["id"].tolist() == ["a"]
+        gb.Loci.read(str(p))
+    assert gb.Loci.read(str(p), keep=["id"], on_duplicate="first").cols["id"].tolist() == ["a"]
     q = tmp_path / "pos.vcf"
     q.write_text("#CHROM\tPOS\nchr1\t5\nchr1\t7\n")
-    assert gb.Loci.make(str(q)).starts.tolist() == [4, 6]
+    assert gb.Loci.read(str(q)).starts.tolist() == [4, 6]
     with pytest.raises(ValueError, match="cannot read as VCF.*no ID column"):
-        gb.Loci.make(str(q), keep=["id"])
+        gb.Loci.read(str(q), keep=["id"])
     e = tmp_path / "empty.vcf"
     e.write_text("##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n")
-    E = gb.Loci.make(str(e), keep=["id", "qual"])
+    E = gb.Loci.read(str(e), keep=["id", "qual"])
     assert len(E) == 0 and list(E.cols) == ["id", "qual"]
     bad = tmp_path / "bad.vcf"
     bad.write_text("#CHROM\tPOS\nchr1\tfive\n")
     with pytest.raises(ValueError, match="cannot read as VCF.*POS is not an integer"):
-        gb.Loci.make(str(bad))
+        gb.Loci.read(str(bad))
 
 
 def test_vcf_is_a_points_block_with_typed_columns(vcf):
     genome = gb.Genome("t")
-    genome["snps"] = gb.Loci.make(vcf, keep=["id", "P"])
+    genome["snps"] = gb.Loci.read(vcf, keep=["id", "P"])
     assert genome.blocks == {"snps": "loci"}
     assert genome.snps.where("P < 1e-7").to_pandas()["id"].tolist() == ["rs1", "rs9"]
 
@@ -129,9 +129,9 @@ def test_bedgraph_column_4_is_the_float_column_value(tmp_path, name):
             f.write(text)
     else:
         p.write_text(text)
-    assert dict(gb.Loci.make(str(p)).cols) == {}                                  # keep=False: coordinates
+    assert dict(gb.Loci.read(str(p)).cols) == {}                                  # keep=False: coordinates
     for keep in (True, ["value"]):
-        L = gb.Loci.make(str(p), keep=keep)
+        L = gb.Loci.read(str(p), keep=keep)
         assert list(L.cols) == ["value"] and L.cols["value"].dtype == np.float64
         assert L.cols["value"].tolist() == [0.25, 0.001, 7.0]
     assert L.to_records() == [("chr1", 0, 10, "."), ("chr1", 10, 20, "."), ("chr2", 5, 6, ".")]
@@ -140,7 +140,7 @@ def test_bedgraph_column_4_is_the_float_column_value(tmp_path, name):
 def test_bedgraph_extra_columns_are_text_and_never_a_strand(tmp_path):
     p = tmp_path / "x.bdg"
     p.write_text("chr1\t0\t10\t0.5\ta\tb\n")
-    L = gb.Loci.make(str(p), keep=True)
+    L = gb.Loci.read(str(p), keep=True)
     assert list(L.cols) == ["value", "col5", "col6"] and L.cols["col6"].tolist() == ["b"] and L.strand.tolist() == ["."]
 
 
@@ -148,7 +148,7 @@ def test_bedgraph_values_filter_a_chain(tmp_path):
     p = tmp_path / "cpgs.bedGraph"
     p.write_text("chr1\t100\t101\t0.9\nchr1\t300\t301\t0.2\n")
     genome = gb.Genome("t")
-    genome["cpgs"] = gb.Loci.make(str(p), keep=True)
+    genome["cpgs"] = gb.Loci.read(str(p), keep=True)
     assert genome.cpgs.where("value > 0.8").to_pandas()["start"].tolist() == [100]
 
 
@@ -159,7 +159,7 @@ def test_gzip_is_read_whatever_the_suffix_spelling(tmp_path, name):
     p = tmp_path / name
     with gzip.open(p, "wt") as f:
         f.write("chr1\t0\t5\t0.5\nchr1\t9\t12\t2\n")
-    L = gb.Loci.make(str(p), keep=True)
+    L = gb.Loci.read(str(p), keep=True)
     assert L.to_records() == [("chr1", 0, 5, "."), ("chr1", 9, 12, ".")]
     assert len(L.cols) == 1
 
@@ -179,65 +179,65 @@ def peaks(tmp_path):
 
 
 def test_keep_as_a_mapping_names_the_columns_by_its_values(peaks, tmp_path):
-    L = gb.Loci.make(peaks, keep={"signalValue": "signal"})
+    L = gb.Loci.read(peaks, keep={"signalValue": "signal"})
     assert list(L.cols) == ["signal"] and L.columns == ["chrom", "start", "end", "strand", "signal"]
     assert L["signal"].dtype == np.float64 and L["signal"].tolist() == [12.5, 30.0, 2.5]
     # the column is the one a list keeps, read with the type of the file's column
-    M = gb.Loci.make(peaks, keep={"peak": "summit", "name": "id", "signalValue": "signal"})
-    plain = gb.Loci.make(peaks, keep=["peak", "name", "signalValue"])
+    M = gb.Loci.read(peaks, keep={"peak": "summit", "name": "id", "signalValue": "signal"})
+    plain = gb.Loci.read(peaks, keep=["peak", "name", "signalValue"])
     assert list(M.cols) == ["summit", "id", "signal"] and list(plain.cols) == ["peak", "name", "signalValue"]
     for new, old in (("summit", "peak"), ("id", "name"), ("signal", "signalValue")):
         assert M[new].dtype == plain[old].dtype and M[new].tolist() == plain[old].tolist()
     assert M["summit"].dtype == np.int64 and M.strands.tolist() == plain.strands.tolist() == [0, 1, 2]
     # a name may stay, and two columns may trade names
-    S = gb.Loci.make(peaks, keep={"name": "score", "score": "name", "qValue": "qValue"})
+    S = gb.Loci.read(peaks, keep={"name": "score", "score": "name", "qValue": "qValue"})
     assert S["score"].tolist() == ["p1", "p2", "p3"] and S["name"].tolist() == [500.0, 900.0, 100.0]
     assert list(S.cols) == ["score", "name", "qValue"]
     # an empty mapping keeps nothing, like an empty list
-    assert dict(gb.Loci.make(peaks, keep={}).cols) == {}
+    assert dict(gb.Loci.read(peaks, keep={}).cols) == {}
     # bedGraph and plain BED
     g = tmp_path / "cpgs.bedGraph"
     g.write_text("chr1\t0\t1\t0.25\nchr1\t5\t6\t0.75\n")
-    assert gb.Loci.make(str(g), keep={"value": "beta"})["beta"].tolist() == [0.25, 0.75]
+    assert gb.Loci.read(str(g), keep={"value": "beta"})["beta"].tolist() == [0.25, 0.75]
     b = tmp_path / "p.bed"
     b.write_text("chr1\t0\t5\ta\t1\t+\nchr1\t9\t12\tb\t2\t-\n")
-    B = gb.Loci.make(str(b), keep={"name": "peak_id"})
+    B = gb.Loci.read(str(b), keep={"name": "peak_id"})
     assert list(B.cols) == ["peak_id"] and B["peak_id"].tolist() == ["a", "b"]
 
 
 def test_a_list_and_true_keep_the_file_names(peaks):
-    assert list(gb.Loci.make(peaks, keep=["signalValue"]).cols) == ["signalValue"]
-    assert list(gb.Loci.make(peaks, keep=["name"]).cols) == ["name"]
-    assert list(gb.Loci.make(peaks, keep=True).cols) == ["name", "score", "signalValue", "pValue", "qValue", "peak"]
-    assert dict(gb.Loci.make(peaks).cols) == {} and dict(gb.Loci.make(peaks, keep=False).cols) == {}
+    assert list(gb.Loci.read(peaks, keep=["signalValue"]).cols) == ["signalValue"]
+    assert list(gb.Loci.read(peaks, keep=["name"]).cols) == ["name"]
+    assert list(gb.Loci.read(peaks, keep=True).cols) == ["name", "score", "signalValue", "pValue", "qValue", "peak"]
+    assert dict(gb.Loci.read(peaks).cols) == {} and dict(gb.Loci.read(peaks, keep=False).cols) == {}
 
 
 def test_keep_as_a_mapping_raises_instead_of_dropping(peaks, tmp_path):
     with pytest.raises(ValueError, match=r"atac\.narrowPeak: keep= names 'signal', not a column this file can "
                                          r"keep; it has 'name', 'score', 'signalValue', 'pValue', 'qValue', 'peak'"):
-        gb.Loci.make(peaks, keep={"signal": "s"})
+        gb.Loci.read(peaks, keep={"signal": "s"})
     with pytest.raises(ValueError, match=r"keep= names 'strand', 'chrom', not columns this file can keep; "
                                          r".*chrom, start, end and strand are always read"):
-        gb.Loci.make(peaks, keep={"strand": "s", "name": "id", "chrom": "c"})
+        gb.Loci.read(peaks, keep={"strand": "s", "name": "id", "chrom": "c"})
     with pytest.raises(ValueError, match=r"keep= renames 'name' and 'score' to 'x'; each kept column needs its own"):
-        gb.Loci.make(peaks, keep={"name": "x", "score": "x"})
+        gb.Loci.read(peaks, keep={"name": "x", "score": "x"})
     for fixed in ("chrom", "start", "end", "strand"):
         with pytest.raises(ValueError, match=rf"keep= renames 'name' to '{fixed}', the name of a column every "
                                              rf"table has \(chrom, start, end, strand\)"):
-            gb.Loci.make(peaks, keep={"name": fixed})
+            gb.Loci.read(peaks, keep={"name": fixed})
     for bad in ("", None, 3, ["a"]):
         with pytest.raises(ValueError, match="keep= renames 'name' to .*; a new name is a non-empty string"):
-            gb.Loci.make(peaks, keep={"name": bad})
+            gb.Loci.read(peaks, keep={"name": bad})
     three = tmp_path / "three.bed"
     three.write_text("chr1\t0\t5\n")
     with pytest.raises(ValueError, match=r"three\.bed: keep= names 'name', not a column this file can keep; "
                                          r"it has none"):
-        gb.Loci.make(str(three), keep={"name": "id"})
+        gb.Loci.read(str(three), keep={"name": "id"})
 
 
 def test_vcf_keep_as_a_mapping_renames_fixed_columns_and_info_keys(vcf, tmp_path):
-    L = gb.Loci.make(vcf, keep={"id": "rsid", "P": "pvalue", "N": "n", "DB": "known"})
-    plain = gb.Loci.make(vcf, keep=["id", "P", "N", "DB"])
+    L = gb.Loci.read(vcf, keep={"id": "rsid", "P": "pvalue", "N": "n", "DB": "known"})
+    plain = gb.Loci.read(vcf, keep=["id", "P", "N", "DB"])
     assert list(L.cols) == ["rsid", "pvalue", "n", "known"] and list(plain.cols) == ["id", "P", "N", "DB"]
     assert L["rsid"].tolist() == ["rs3", "rs1", None, "rs9"]
     for new, old in (("pvalue", "P"), ("n", "N"), ("known", "DB")):
@@ -248,16 +248,16 @@ def test_vcf_keep_as_a_mapping_renames_fixed_columns_and_info_keys(vcf, tmp_path
     assert list(read_vcf(vcf, {"qual": "quality", "GENE": "gene"})[2]) == ["quality", "gene"]
     # errors name the column
     with pytest.raises(ValueError, match="no record has the INFO key 'NOPE'"):
-        gb.Loci.make(vcf, keep={"NOPE": "x"})
+        gb.Loci.read(vcf, keep={"NOPE": "x"})
     with pytest.raises(ValueError, match="keep= renames 'id' and 'P' to 'x'"):
-        gb.Loci.make(vcf, keep={"id": "x", "P": "x"})
+        gb.Loci.read(vcf, keep={"id": "x", "P": "x"})
     with pytest.raises(ValueError, match="keep= renames 'P' to 'end', the name of a column every table has"):
-        gb.Loci.make(vcf, keep={"P": "end"})
+        gb.Loci.read(vcf, keep={"P": "end"})
     with pytest.raises(ValueError, match="keep= renames 'id' and 'P' to 'x'"):
         read_vcf(vcf, {"id": "x", "P": "x"})
     empty = tmp_path / "empty.vcf"
     empty.write_text("##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n")
-    assert list(gb.Loci.make(str(empty), keep={"id": "rsid"}).cols) == ["rsid"]
+    assert list(gb.Loci.read(str(empty), keep={"id": "rsid"}).cols) == ["rsid"]
 
 
 def test_from_frame_keep_as_a_mapping(peaks):
@@ -297,41 +297,41 @@ def test_a_list_raises_on_a_name_the_file_lacks(peaks, vcf, tmp_path):
     with pytest.raises(ValueError, match=r"atac\.narrowPeak: keep= names 'nope', not a column this file can keep; "
                                          r"it has 'name', 'score', 'signalValue', 'pValue', 'qValue', 'peak' "
                                          r"\(chrom, start, end and strand are always read\)"):
-        gb.Loci.make(peaks, keep=["signalValue", "nope"])
+        gb.Loci.read(peaks, keep=["signalValue", "nope"])
     with pytest.raises(ValueError, match="keep= names 'a', 'b', not columns this file can keep"):
-        gb.Loci.make(peaks, keep=["a", "name", "b"])
+        gb.Loci.read(peaks, keep=["a", "name", "b"])
     g = tmp_path / "cpgs.bedGraph"
     g.write_text("chr1\t0\t1\t0.25\nchr1\t5\t6\t0.75\n")
     with pytest.raises(ValueError, match=r"cpgs\.bedGraph: keep= names 'score', not a column this file can keep; "
                                          r"it has 'value'"):
-        gb.Loci.make(str(g), keep=["score"])
+        gb.Loci.read(str(g), keep=["score"])
     three = tmp_path / "three.bed"
     three.write_text("chr1\t0\t5\n")
     with pytest.raises(ValueError, match=r"three\.bed: keep= names 'name', not a column this file can keep; it has none"):
-        gb.Loci.make(str(three), keep=["name"])
+        gb.Loci.read(str(three), keep=["name"])
     with pytest.raises(ValueError, match="no record has the INFO key 'nope'"):
-        gb.Loci.make(vcf, keep=["id", "nope"])
+        gb.Loci.read(vcf, keep=["id", "nope"])
     # a coordinate or the strand in a list is in the table anyway, as before
-    L = gb.Loci.make(peaks, keep=["chrom", "strand", "name"])
+    L = gb.Loci.read(peaks, keep=["chrom", "strand", "name"])
     assert list(L.cols) == ["name"] and L.columns == ["chrom", "start", "end", "strand", "name"]
-    assert dict(gb.Loci.make(str(three), keep=["strand"]).cols) == {}
+    assert dict(gb.Loci.read(str(three), keep=["strand"]).cols) == {}
     # a list of names the file has reads as it did
-    assert list(gb.Loci.make(peaks, keep=["peak", "name"]).cols) == ["peak", "name"]
-    assert list(gb.Loci.make(peaks, keep=("name",)).cols) == ["name"] and dict(gb.Loci.make(peaks, keep=[]).cols) == {}
+    assert list(gb.Loci.read(peaks, keep=["peak", "name"]).cols) == ["peak", "name"]
+    assert list(gb.Loci.read(peaks, keep=("name",)).cols) == ["name"] and dict(gb.Loci.read(peaks, keep=[]).cols) == {}
 
 
 def test_a_string_keeps_the_one_column_of_that_name(peaks, vcf):
-    L = gb.Loci.make(peaks, keep="signalValue")
+    L = gb.Loci.read(peaks, keep="signalValue")
     assert list(L.cols) == ["signalValue"] and L["signalValue"].tolist() == [12.5, 30.0, 2.5]
-    assert gb.Loci.make(peaks, keep="name").equals(gb.Loci.make(peaks, keep=["name"]), cols=True)
-    V = gb.Loci.make(vcf, keep="P")
-    assert list(V.cols) == ["P"] and V.equals(gb.Loci.make(vcf, keep=["P"]), cols=True)
+    assert gb.Loci.read(peaks, keep="name").equals(gb.Loci.read(peaks, keep=["name"]), cols=True)
+    V = gb.Loci.read(vcf, keep="P")
+    assert list(V.cols) == ["P"] and V.equals(gb.Loci.read(vcf, keep=["P"]), cols=True)
     from genomeblocks.backends.tables import read_vcf
     assert list(read_vcf(vcf, "id")[2]) == ["id"]
     with pytest.raises(ValueError, match="keep= names 'signal', not a column this file can keep"):
-        gb.Loci.make(peaks, keep="signal")
+        gb.Loci.read(peaks, keep="signal")
     with pytest.raises(ValueError, match="no record has the INFO key 'pvalue'"):
-        gb.Loci.make(vcf, keep="pvalue")
+        gb.Loci.read(vcf, keep="pvalue")
 
 
 def test_the_converters_raise_on_an_absent_name_too(peaks):

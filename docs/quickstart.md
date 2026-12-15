@@ -83,7 +83,7 @@ A dataset that sits on positions is a `Loci`. It keeps every column it came with
 ```python
 import genomeblocks as gb
 
-cre = gb.Loci.make("atac.narrowPeak", keep=["name", "signalValue"])
+cre = gb.Loci.read("atac.narrowPeak", keep=["name", "signalValue"])
 cre
 # -> Loci(n=6, chroms=1, sorted, cols=[name, signalValue])
 
@@ -108,7 +108,7 @@ cre["signalValue"]          # -> array([12., 25., 40., 18.,  6.,  9.])
 A VCF becomes one-base rows, and a bedGraph becomes rows with a float column named `value`.
 
 ```python
-sites = gb.Loci.make("gwas.vcf", keep=["id", "P"])
+sites = gb.Loci.read("gwas.vcf", keep=["id", "P"])
 sites.to_pandas()
 # ->    chrom   start     end strand   id             P
 # -> 0  chr19   11300   11301      .  rs1  3.000000e-12
@@ -116,7 +116,7 @@ sites.to_pandas()
 # -> 2  chr19   60000   60001      .  rs3  1.000000e-20
 # -> 3  chr19  121100  121101      .  rs4  2.000000e-03
 
-cpgs = gb.Loci.make("cpgs.bedGraph", keep=True)
+cpgs = gb.Loci.read("cpgs.bedGraph", keep=True)
 cpgs["value"]               # -> array([0.05, 0.1 , 0.92])
 ```
 
@@ -141,7 +141,7 @@ A gene has no single position. A `Genes` keeps gene records that point by row nu
 ```python
 import pandas as pd
 
-genes = gb.Genes.make("genes.gtf")
+genes = gb.Genes.read("genes.gtf")
 genes
 # -> Genes(3 genes, 3 transcripts, 3 exons)
 
@@ -175,7 +175,7 @@ See the [Genes guide]({{ '/guide/genes/' | relative_url }}).
 A `Pairs` maps two sets of positions onto each other, and loops are one case. It holds each anchor once in one `Loci`. A loop is two row numbers of that table, plus its own columns.
 
 ```python
-loops = gb.Pairs.make("loops.bedpe")
+loops = gb.Pairs.read("loops.bedpe")
 loops
 # -> Pairs(n=4, anchors=6, cis=4, trans=0, cols=[name, score])
 
@@ -227,23 +227,23 @@ A `Genes` gives two blocks. `genes` holds the gene records with `gene_name` as t
 
 Nothing has to be declared. Two blocks with positions meet by overlap. A table with a key meets a table that holds that column, so `expression` meets `genes` on `gene_name`. A gene record stands at its promoter. A pairs block joins the rows at its two ends, and it is named where it is used, as in `genome.cre @ genome.loops @ genome.promoters`.
 
-`genome.measure` reads the two handles into columns.
+`genome.measure` reads a handle onto the rows of a block or onto the pairs of rows of a join, and `name=` keeps what it reads in the genome under that name. `genome.hic(resolution=5000)` is the contact matrix read at 5 kb.
 
 ```python
-genome.measure("cre", "h3k27ac", stat="mean")                          # a column of cre
-genome.measure(("cre", "cre", "loops"), "hic", resolution=5000)        # a column of the pairs of cre that loops join
-genome.measure(("cre", "promoters", "loops"), "hic", resolution=5000)
+genome.measure(genome.cre, genome.h3k27ac, stat="mean", name="ac")                                     # a column of cre
+genome.measure(genome.cre @ genome.loops @ genome.cre, genome.hic(resolution=5000), name="contact")    # of the pairs of cre that loops join
+genome.measure(genome.cre @ genome.loops @ genome.promoters, genome.hic(resolution=5000), name="contact_p")
 ```
 
-A pair of rows that loops join carries values. `score` is summed over the loops that join the two rows, `n` counts those loops and `d` is the distance between the midpoints of the two rows. `hic` is the pixel of the contact matrix at those two midpoints.
+A pair of rows that loops join carries values. `score` is summed over the loops that join the two rows, `n` counts those loops and `d` is the distance between the midpoints of the two rows. `contact` is the pixel of the contact matrix at those two midpoints.
 
 ```python
 genome.edges("cre", "cre", "loops")
-# ->    cre  cre_2  score  n        d   hic
-# -> 0    0      2    8.0  1  40750.0  30.0
-# -> 1    1      2    5.0  1  20750.0  20.0
-# -> 2    1      3    3.0  1  40750.0   5.0
-# -> 3    4      5    2.0  1  30050.0   8.0
+# ->    cre  cre_2  score  n        d  contact
+# -> 0    0      2    8.0  1  40750.0     30.0
+# -> 1    1      2    5.0  1  20750.0     20.0
+# -> 2    1      3    3.0  1  40750.0      5.0
+# -> 3    4      5    2.0  1  30050.0      8.0
 ```
 
 `genome.relate` declares how two blocks meet when the blocks do not say it, such as a column named differently in each. The [Genome guide]({{ '/guide/genome/' | relative_url }}#declaring-with-relate) shows it.
@@ -258,13 +258,13 @@ Three operators ask the questions. `a & b` keeps the rows of `a` that meet a row
 **Filter** with `where`.
 
 ```python
-genome.cre.where("h3k27ac > 15")
-# -> Chain(LNCaP: cre [h3k27ac > 15])
+genome.cre.where("ac > 15")
+# -> Chain(LNCaP: cre [ac > 15])
 # -> 3 rows of cre
-# ->  row chrom  start   end strand   name  signalValue  h3k27ac
-# ->    1 chr19  31000 31600      .     e2         25.0     22.0
-# ->    2 chr19  51700 52400      . p_klk3         40.0     35.0
-# ->    3 chr19  71800 72300      . p_klk2         18.0     16.0
+# ->  row chrom  start   end strand   name  signalValue   ac
+# ->    1 chr19  31000 31600      .     e2         25.0 22.0
+# ->    2 chr19  51700 52400      . p_klk3         40.0 35.0
+# ->    3 chr19  71800 72300      . p_klk2         18.0 16.0
 ```
 
 **Keep rows** with `&` and **drop rows** with `-`. The answer is always rows of the block on the left.
@@ -273,9 +273,9 @@ genome.cre.where("h3k27ac > 15")
 genome.cre & genome.snps.where("P < 5e-8")
 # -> Chain(LNCaP: cre [& (snps [P < 5e-8])])
 # -> 2 rows of cre
-# ->  row chrom  start   end strand name  signalValue  h3k27ac
-# ->    0 chr19  11000 11600      .   e1         12.0     14.0
-# ->    1 chr19  31000 31600      .   e2         25.0     22.0
+# ->  row chrom  start   end strand name  signalValue   ac
+# ->    0 chr19  11000 11600      .   e1         12.0 14.0
+# ->    1 chr19  31000 31600      .   e2         25.0 22.0
 
 (genome.cre - genome.promoters).to_pandas()["name"].tolist()
 # -> ['e1', 'e2', 'e3', 'e4']
@@ -288,9 +288,9 @@ A pairs block on the right tests through it. `@` binds tighter than `&` and `-`,
 (genome.cre - genome.promoters) & genome.promoters @ genome.loops
 # -> Chain(LNCaP: cre [- promoters] [& promoters @ loops])
 # -> 2 rows of cre
-# ->  row chrom  start   end strand name  signalValue  h3k27ac
-# ->    0 chr19  11000 11600      .   e1         12.0     14.0
-# ->    1 chr19  31000 31600      .   e2         25.0     22.0
+# ->  row chrom  start   end strand name  signalValue   ac
+# ->    0 chr19  11000 11600      .   e1         12.0 14.0
+# ->    1 chr19  31000 31600      .   e2         25.0 22.0
 
 # expressed genes with a methylated CpG in a promoter
 expressed = genome.genes & genome.expression.where("tpm > 1")
@@ -329,20 +329,26 @@ per_gene.sum("loops.score").top(2).to_pandas()[["gene_name", "loops_score"]]
 `where` on a join filters the joined pairs when it names their columns.
 
 ```python
-(genome.cre.where(name="p_klk3") @ genome.loops @ genome.cre).where("loops.hic >= 10")      # regions in strong contact with the KLK3 promoter
-# -> Chain(LNCaP: cre [name='p_klk3'] @ loops[hic >= 10] @ cre)
+(genome.cre.where(name="p_klk3") @ genome.loops @ genome.cre).where("loops.contact >= 10")      # regions in strong contact with the KLK3 promoter
+# -> Chain(LNCaP: cre [name='p_klk3'] @ loops[contact >= 10] @ cre)
 # -> 2 pairs of cre and cre
-# ->  cre cre.chrom  cre.start  cre.end  loops.score  loops.n  loops.d  loops.hic  cre_2 cre_2.chrom  cre_2.start  cre_2.end
-# ->    2     chr19      51700    52400          8.0        1  40750.0       30.0      0       chr19        11000      11600
-# ->    2     chr19      51700    52400          5.0        1  20750.0       20.0      1       chr19        31000      31600
+# ->  cre cre.chrom  cre.start  cre.end  loops.score  loops.n  loops.d  loops.contact  cre_2 cre_2.chrom  cre_2.start  cre_2.end
+# ->    2     chr19      51700    52400          8.0        1  40750.0           30.0      0       chr19        11000      11600
+# ->    2     chr19      51700    52400          5.0        1  20750.0           20.0      1       chr19        31000      31600
+
+genome.contact.top(1)                  # the kept measurement by its name: the join weighted by it
+# -> Chain(LNCaP: cre + loops_contact (cre @ loops.contact @ cre) [top 1])
+# -> 1 row of cre
+# ->  row chrom  start   end strand   name  signalValue   ac  loops_contact
+# ->    2 chr19  51700 52400      . p_klk3         40.0 35.0           50.0
 ```
 
 **Combine** with `|` and `^`. `a | b` is the rows of either, and `a ^ b` the rows of either that the other does not match.
 
 ```python
-((genome.cre & genome.snps) | genome.cre.where("h3k27ac > 15")).to_pandas()["name"].tolist()
+((genome.cre & genome.snps) | genome.cre.where("ac > 15")).to_pandas()["name"].tolist()
 # -> ['e1', 'e2', 'p_klk3', 'p_klk2', 'e3']
-((genome.cre & genome.snps) ^ genome.cre.where("h3k27ac > 15")).to_pandas()["name"].tolist()
+((genome.cre & genome.snps) ^ genome.cre.where("ac > 15")).to_pandas()["name"].tolist()
 # -> ['e1', 'p_klk3', 'p_klk2', 'e3']
 ```
 
@@ -352,10 +358,10 @@ A long question is one join. `collect` gives every block of the route, one row p
 q = genome.snps.where("P < 5e-8") @ genome.cre @ genome.loops @ expressed
 
 q.collect("promoters", "genes", snps="id", cre="name")
-# ->    snps snps.id  cre cre.name  loops.score  loops.n  loops.d  loops.hic  promoters  genes genes.gene_name
-# -> 0     0     rs1    0       e1          8.0        1  40700.0       30.0          0      0            KLK3
-# -> 1     1     rs2    1       e2          5.0        1  20700.0       20.0          0      0            KLK3
-# -> 2     1     rs2    1       e2          3.0        1  40700.0        5.0          1      1            KLK2
+# ->    snps snps.id  cre cre.name  loops.score  loops.n  loops.d  loops.contact_p  promoters  genes genes.gene_name
+# -> 0     0     rs1    0       e1          8.0        1  40700.0             30.0          0      0            KLK3
+# -> 1     1     rs2    1       e2          5.0        1  20700.0             20.0          0      0            KLK3
+# -> 2     1     rs2    1       e2          3.0        1  40700.0              5.0          1      1            KLK2
 ```
 
 The variants that reach one gene are rows of `snps`. Each operator has a method of the same meaning, `having` for `&`, `lacking` for `-` and `join` for `@`.
@@ -384,13 +390,13 @@ A question is a table. `len`, `shape` and `columns` describe it, `to_pandas`, `t
 ```python
 import polars as pl
 
-strong = genome.cre.where("h3k27ac > 15")
+strong = genome.cre.where("ac > 15")
 len(strong), strong.shape
 # -> (3, (3, 8))
 strong.to_pandas()["name"].tolist()
 # -> ['e2', 'p_klk3', 'p_klk2']
 pl.DataFrame(strong).columns
-# -> ['row', 'chrom', 'start', 'end', 'strand', 'name', 'signalValue', 'h3k27ac']
+# -> ['row', 'chrom', 'start', 'end', 'strand', 'name', 'signalValue', 'ac']
 len(per_gene), per_gene.columns
 # -> (3, ['genes', 'genes.gene_name', 'cre', 'cre.chrom', 'cre.start', 'cre.end'])
 

@@ -76,7 +76,7 @@ the second onto the first (an O(n) lookup, done once per pair of tables). Pass
 import numpy as np
 import genomeblocks as gb
 
-peaks = gb.Loci.make("peaks.bed", keep=True)
+peaks = gb.Loci.read("peaks.bed", keep=True)
 peaks
 # -> Loci(n=7, chroms=2, sorted, cols=[name, score])
 peaks.shape, peaks.columns
@@ -98,15 +98,15 @@ take it as it is. In a notebook it renders as an HTML table.
 ## Building one
 {: .sec-green }
 
-### From a BED-like file: `Loci.make`
+### From a BED-like file: `Loci.read`
 
 ```python
-peaks = gb.Loci.make("peaks.bed")                 # chrom, start, end, strand only
-peaks = gb.Loci.make("peaks.bed", keep=True)      # plus name, score (every standard column)
-atac  = gb.Loci.make("atac.narrowPeak", keep=["signalValue", "peak"])
+peaks = gb.Loci.read("peaks.bed")                 # chrom, start, end, strand only
+peaks = gb.Loci.read("peaks.bed", keep=True)      # plus name, score (every standard column)
+atac  = gb.Loci.read("atac.narrowPeak", keep=["signalValue", "peak"])
 atac.columns
 # -> ['chrom', 'start', 'end', 'strand', 'signalValue', 'peak']
-atac  = gb.Loci.make("atac.narrowPeak", keep={"signalValue": "signal", "peak": "summit"})
+atac  = gb.Loci.read("atac.narrowPeak", keep={"signalValue": "signal", "peak": "summit"})
 atac.columns
 # -> ['chrom', 'start', 'end', 'strand', 'signal', 'summit']
 ```
@@ -136,13 +136,13 @@ summits.to_records()[:2]
 ```
 
 {: .note }
-> `Loci.make` is for intervals. A `.gtf` / `.gff3` raises *"use Genes.make()"*
-> and a `.bedpe` raises *"use Pairs.make()"* — see
+> `Loci.read` is for intervals. A `.gtf` / `.gff3` raises *"use Genes.read()"*
+> and a `.bedpe` raises *"use Pairs.read()"* — see
 > [Genes]({{ '/guide/genes/' | relative_url }}) and [BEDPE]({{ '/guide/bedpe/' | relative_url }}).
 
 ### bedGraph and VCF
 
-`Loci.make` also reads bedGraph and VCF files, plain or gzipped. The
+`Loci.read` also reads bedGraph and VCF files, plain or gzipped. The
 extension decides the format.
 
 A bedGraph (`.bedGraph` or `.bdg`) holds one value per interval in column 4.
@@ -154,7 +154,7 @@ Path("cpgs.bedGraph").write_text("track type=bedGraph name=cpg\n"
                                  "chr1\t1000\t1001\t0.85\n"
                                  "chr1\t1060\t1061\t0.10\n"
                                  "chr2\t540\t541\t1.0\n")
-cpgs = gb.Loci.make("cpgs.bedGraph", keep=True)
+cpgs = gb.Loci.read("cpgs.bedGraph", keep=True)
 cpgs, cpgs["value"]
 # -> (Loci(n=3, chroms=2, sorted, cols=[value]), array([0.85, 0.1 , 1.  ]))
 ```
@@ -186,7 +186,7 @@ Path("gwas.vcf").write_text(
     "chr1\t2051\trs2\tACT\tA\t.\tPASS\tP=0.2\n"
     "chr1\t10501\trs3\tC\tT,G\t99\tq10\tP=1e-12\n"
     "chr2\t521\t.\tG\tA\t20\tPASS\tP=4e-8;GENE=GENE_C\n")
-gwas = gb.Loci.make("gwas.vcf", keep=["id", "alt", "P", "GENE"])
+gwas = gb.Loci.read("gwas.vcf", keep=["id", "alt", "P", "GENE"])
 gwas.to_pandas()
 # ->   chrom  start    end strand    id  alt             P    GENE
 # -> 0  chr1   1000   1001      .   rs1    G  3.000000e-09  GENE_A
@@ -204,9 +204,9 @@ Two records at one position repeat an interval. They raise unless you pass
 Path("twice.vcf").write_text("#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
                              "chr1\t1001\trs1\tA\tG\t.\t.\t.\n"
                              "chr1\t1001\trs9\tA\tT\t.\t.\t.\n")
-gb.Loci.make("twice.vcf")
+gb.Loci.read("twice.vcf")
 # -> ValueError: twice.vcf: 1 row repeats an earlier interval; the first is chr1:1000-1001(.) (row 1). A Loci holds each interval once: pass on_duplicate='first' to keep the first row of each interval
-gb.Loci.make("twice.vcf", keep=["id"], on_duplicate="first")["id"]
+gb.Loci.read("twice.vcf", keep=["id"], on_duplicate="first")["id"]
 # -> array(['rs1'], dtype=object)
 ```
 
@@ -232,7 +232,7 @@ gb.Loci.from_frame(pl.DataFrame({"chrom": ["chr1"], "start": [5], "end": [9], "s
 ```
 
 `chrom=`, `start=`, `end=`, `strand=` name the columns when the names are
-unusual; `keep=` works as in `make` (default `True` here). A frame without
+unusual; `keep=` works as in `read` (default `True` here). A frame without
 recognisable columns raises an error that lists the accepted spellings.
 Missing values in `chrom`, `start` or `end` raise too — drop or fill those
 rows first.
@@ -263,7 +263,7 @@ reader that fits your input, then pass it on.
 
 ```python
 peaks & df
-# -> TypeError: expected a Loci, a region string ('chr1:1,000-2,000') or a Locus, not DataFrame: build Locus(chrom, start, end) for one region, or a table with Loci.make / Loci.from_frame / Loci.from_records
+# -> TypeError: expected a Loci, a region string ('chr1:1,000-2,000') or a Locus, not DataFrame: build Locus(chrom, start, end) for one region, or a table with Loci.read / Loci.from_frame / Loci.from_records
 peaks.overlap_any(gb.Loci.from_frame(df).slop(500))
 # -> array([ True, False, False, False, False,  True, False])
 ```
@@ -278,7 +278,7 @@ peaks.overlap_any(gb.Loci.from_frame(df).slop(500))
 read the columns. Nothing is copied, and extra columns are one attribute away.
 
 ```python
-peaks = gb.Loci.make("peaks.bed", keep=True)
+peaks = gb.Loci.read("peaks.bed", keep=True)
 peaks[0]
 # -> Locus[0](chr1:900-1100(+))
 peaks[0].chrom, peaks[0].start, peaks[0].name, peaks[0].score, peaks[0].row
@@ -494,7 +494,7 @@ block, and drops the extra columns. It does not need sorted input. Chaining is
 idiomatic:
 
 ```python
-cre = gb.Loci.make("peaks.bed").slop(100).merge()
+cre = gb.Loci.read("peaks.bed").slop(100).merge()
 ```
 
 `sort()` returns a new table in genome order and marks it sorted. The rows of
@@ -713,8 +713,8 @@ and what copies):
 | AnnData | `Loci.from_anndata(adata)` | `AnnData(X, var=L.to_pandas().set_index(L.names))` — loci as `var` |
 | numpy | `Loci(codes, starts, ends, strands, assembly=assembly)` | `L.to_numpy()` — a structured array; `np.asarray(L)` |
 | records | `Loci.from_records`, `from_uids` | `L.to_records()` — `(chrom, start, end, strand)` tuples |
-| BED | `Loci.make(path)` | `L.to_bed(path)` |
-| bedGraph, VCF | `Loci.make(path)` | — |
+| BED | `Loci.read(path)` | `L.to_bed(path)` |
+| bedGraph, VCF | `Loci.read(path)` | — |
 | parquet | `Loci.load(path)` | `L.save(path)` |
 
 ```python
@@ -748,9 +748,9 @@ import numpy as np
 import genomeblocks as gb
 
 assembly = gb.Assembly.from_sizes("genome.chrom.sizes")       # one Assembly for every table
-atac    = gb.Loci.make("atac.narrowPeak", keep=["signalValue"], assembly=assembly)
-h3k27ac = gb.Loci.make("H3K27ac.bed", assembly=assembly)
-h3k4me1 = gb.Loci.make("H3K4me1.bed", assembly=assembly)
+atac    = gb.Loci.read("atac.narrowPeak", keep=["signalValue"], assembly=assembly)
+h3k27ac = gb.Loci.read("H3K27ac.bed", assembly=assembly)
+h3k4me1 = gb.Loci.read("H3K4me1.bed", assembly=assembly)
 
 # CRE = ATAC peak widened by 100 bp, merged
 cre = atac.slop(100).merge()

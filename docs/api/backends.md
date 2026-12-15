@@ -227,7 +227,7 @@ h, h.resolutions, h.n_bins, h.columns
 # -> (CoolerHandle('toy.mcool', resolution=2000, 2 chroms), [2000, 4000], 14, ['weight'])
 h.chroms()
 # -> {'chr1': 20000, 'chr2': 8000}
-bins, lacking = h.bins(gb.Loci.make("peaks.bed"))         # the seven peaks
+bins, lacking = h.bins(gb.Loci.read("peaks.bed"))         # the seven peaks
 bins, lacking
 # -> (array([ 0,  1,  2,  5,  5, 10, 12]), [])
 h.pixels(bins[[0, 1, 5]], bins[[2, 3, 6]])               # three peak pairs
@@ -434,7 +434,7 @@ gb.Assembly.from_fasta("genome.fa")
 ## `backends.tables`
 {: .sec-green }
 
-The polars reader behind `Loci.make`, `Pairs.make` and the other text
+The polars reader behind `Loci.read`, `Pairs.read` and the other text
 readers: it parses the requested columns of a tab-separated file into numpy
 arrays (positions int64, the rest strings), after the leading `#`, `track`
 and `browser` lines. It is internal to those readers; read a table with a
@@ -450,7 +450,7 @@ read_vcf(path, keep=False) -> (chrom, pos, cols)
 
 The records of a VCF (`.gz` and `.bgz` too) as three things. `chrom` is an
 object array of chromosome names, `pos` the 1-based POS as int64, and `cols`
-a dict of the kept columns as numpy arrays. `Loci.make` calls it for a VCF
+a dict of the kept columns as numpy arrays. `Loci.read` calls it for a VCF
 path and builds the one-base rows `start = pos - 1`, `end = pos`. The `#`
 header lines are skipped, and the `##INFO` lines give the INFO keys their
 types.
@@ -462,7 +462,7 @@ as in the file. `keep=True` keeps the five fixed columns and every INFO key
 the header declares, or every key the records use when it declares none. A
 mapping keeps its keys and returns each column under the name given as its
 value. The
-types are those of the [`Loci.make` table]({{ '/api/loci/' | relative_url }}#construction).
+types are those of the [`Loci.read` table]({{ '/api/loci/' | relative_url }}#construction).
 An undeclared key is float64 when every value it has is a number, bool when
 it only occurs as a flag, and text otherwise. FORMAT and the sample columns
 are not read.
@@ -477,7 +477,7 @@ Path("calls.vcf").write_text("#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
                              "chr1\t1001\trs1\tA\tG\t30\tPASS\tDP=12;DB\n"
                              "chr2\t521\t.\tG\tA\t.\tPASS\tDP=7\n")
 chrom, pos, cols = read_vcf("calls.vcf", keep=["id", "qual", "DP", "DB"])
-chrom, pos                                       # file order; Loci.make sorts
+chrom, pos                                       # file order; Loci.read sorts
 # -> (array(['chr1', 'chr2'], dtype=object), array([1001,  521]))
 cols                                             # DP undeclared, all numbers: float64; DB a flag: bool
 # -> {'id': array(['rs1', None], dtype=object), 'qual': array([30., nan]), 'DP': array([12.,  7.]), 'DB': array([ True, False])}
@@ -494,10 +494,10 @@ read_vcf_records(path, *, name=None, samples=None, genotypes="alt", keep=False, 
 
 The alleles of a VCF (`.gz` and `.bgz` too) as records, a dict of numpy
 columns with one record per alternate allele that a sample carries.
-`gb.Block.make` calls it once per file, and its
-[table]({{ '/api/genome/' | relative_url }}#gbblockmakesource--samplesnone-keepfalse-fieldsnone-withinnone)
+`gb.Variants.read` calls it once per file, and its
+[table]({{ '/api/genome/' | relative_url }}#gbvariantsreadsource--samplesnone-keepfalse-fieldsnone-withinnone)
 gives the columns, where each record stands, and the options. `name` is the
-sample of every record, which `Block.make` sets to the key of a mapping. With
+sample of every record, which `Variants.read` sets to the key of a mapping. With
 `name` the file gives at most one sample column after `samples=`, or none, and
 without it the file must have sample columns.
 

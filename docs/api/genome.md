@@ -37,16 +37,35 @@ genome.add("loops", hichip)                          # a Pairs: two positions pe
 genome.add("h3k27ac", "h3k27ac.bw")                  # a bigWig path (or a list of them): a handle
 genome.add("hic", "LNCaP.mcool")                     # a .cool / .mcool path: a handle on a contact matrix
 genome.add("hichip", "LNCaP.allValidPairs")          # a .pairs / .allValidPairs path: a handle on read pairs
+genome.add("hic5k", gb.Contacts.read("LNCaP.mcool", resolution=5000))  # a handle that states its rule
 genome.add("tfbs", "tfbs.bed", keep=["name"])        # any other path is read by its extension
 
-genome.measure("cre", "h3k27ac", stat="mean")                          # a column of cre
-genome.measure(("cre", "promoters", "loops"), "hic", resolution=5000)  # a column of the pairs loops joins
-genome.measure(("cre", "promoters", "loops"), "hichip", flank=2500)    # the read pairs between each pair of rows
+genome.measure(genome.cre, genome.h3k27ac, stat="sum", r=500, name="lncap_ac")       # read once, kept as a name
+genome.lncap_ac                                                         # the rows of cre, weighted by the column
+genome.measure(genome.cre @ genome.loops @ genome.cre, genome.hic(resolution=5000), name="hic_cf")
+genome.hic_cf.sum(1)                                                     # the contacts of each region
+v = genome.measure(genome.cre, genome.h3k27ac)                           # an array, one value per row; nothing kept
+genome.measured                                                          # how each kept column was made
 ```
 
 `assembly` is the name of the assembly, as `"hg19"`. A block whose `Assembly` carries another name raises `ValueError`, and so does a set operation between two genomes whose assemblies differ.
 
 ### Blocks
+
+Every kind is read the same way, with `.read` on its class.
+
+| Read with | Gives |
+|---|---|
+| `gb.Loci.read(path)` | intervals |
+| `gb.Pairs.read(path)` | pairs of intervals |
+| `gb.Genes.read(path)` | gene records, which stand at their promoters |
+| `gb.Variants.read(path)` | variant records of samples, the alleles of a VCF |
+| `gb.Table.read(path)` | records with no position of their own |
+| `gb.Signal.read(path)` | a value per base; the file stays on disk |
+| `gb.Contacts.read(path)` | a value per pair of positions; the file stays on disk |
+| `gb.Block(data, at=...)` | records of your own, standing at positions |
+
+A plain path given to `genome.add(name, path)` is read by the reader its extension names (a `.vcf` as the sites, with `Loci.read`).
 
 `genome.blocks` says how each block sits on the genome.
 
@@ -54,8 +73,8 @@ genome.measure(("cre", "promoters", "loops"), "hichip", flank=2500)    # the rea
 |---|---|---|
 | `loci` | a `Loci`, of single bases or longer intervals | one per position. A loci block also has the columns `chrom`, `start`, `end`, `strand` and `length` |
 | `pairs` | a `Pairs` | one per pair of positions |
-| `table` | a `Props`, a dict of equal-length columns or a DataFrame | one per record, with no position of its own |
-| `handle` | a bigWig path or a list of them (averaged), a `.cool` or `.mcool` path with or without a `::group` suffix, or a `.pairs` or `.allValidPairs` path, gzipped or not | none. `genome.measure` reads a bigWig onto a loci block, and a contact matrix or read pairs onto joined pairs of rows or a pairs block. The printed genome says `signal`, `contacts (matrix)` or `contacts (read pairs)` after the kind |
+| `table` | a `Props` (a `gb.Table` when one was added), a dict of equal-length columns or a DataFrame | one per record, with no position of its own |
+| `handle` | a bigWig path or a list of them (averaged), a `.cool` or `.mcool` path with or without a `::group` suffix, or a `.pairs` or `.allValidPairs` path, gzipped or not, or one of these read with its rule as `gb.Signal.read(...)` or `gb.Contacts.read(...)` | none. `genome.measure` reads a bigWig onto a loci block, and a contact matrix or read pairs onto joined pairs of rows or a pairs block. The printed genome says `signal`, `contacts (matrix)` or `contacts (read pairs)` after the kind, then the file and the options its rule states, as `hic  handle  contacts (matrix), LNCaP.mcool, resolution 5,000` |
 
 Every block keeps the columns it came with.
 
@@ -75,10 +94,19 @@ The relation between the records and their positions is named `position`. `TypeE
 
 An object whose class has a `__genomeblock__()` method is added as what the method returns, a `gb.Block`, a `Loci`, a `Pairs` or a table. `Genes.__genomeblock__()` returns the gene records standing at one promoter each.
 
-#### `gb.Block.make(source, *, samples=None, keep=False, fields=None, within=None, genotypes="alt")`
-{: #gbblockmakesource--samplesnone-keepfalse-fieldsnone-withinnone }
+#### `gb.Table(data)` and `gb.Table.read(path, **options)`
 
-The alleles of a VCF (`.vcf`, `.vcf.gz`, `.vcf.bgz`) as a `gb.Block` of records, `Block(records, at=("chrom", "start", "end"), key="sample")`. There is one record per alternate allele that a sample carries. `Loci.make` reads the sites of a VCF, one row per line at POS, and `Block.make` reads the alleles. Another file raises `ValueError` and names the reader that takes it.
+Records with no position of their own, as an expression table or a sample sheet: a dict of read-only numpy columns, the table a `table` block holds. `data` is a dict of equal-length columns, a DataFrame or another table. Columns of different lengths raise `ValueError`, and other data `TypeError`. `gb.Table.read` reads a `.tsv`, `.txt` or `.csv` file, gzipped or not, as `genome.add(name, path)` reads it: `pandas.read_csv` with a tab as separator (a comma for `.csv`) unless `sep=` says otherwise, with `options` passed to it. Another file raises `ValueError` and names the reader that takes it.
+
+```python
+genome.add("expression", gb.Table.read("expression.tsv"), key="gene_name")      # as genome.add("expression", "expression.tsv", key="gene_name")
+genome.add("segments", gb.Block(gb.Table.read("segments.tsv"), at=("chrom", "start", "end"), key="sample"))
+```
+
+#### `gb.Variants.read(source, *, samples=None, keep=False, fields=None, within=None, genotypes="alt")`
+{: #gbvariantsreadsource--samplesnone-keepfalse-fieldsnone-withinnone }
+
+The alleles of a VCF (`.vcf`, `.vcf.gz`, `.vcf.bgz`) as a `gb.Variants`, a `gb.Block` of records, `Variants(records, at=("chrom", "start", "end"), key="sample")`. There is one record per alternate allele that a sample carries. `Loci.read` reads the sites of a VCF, one row per line at POS, and `Variants.read` reads the alleles. Another file raises `ValueError` and names the reader that takes it. `genome.add("calls", gb.Variants.read(path))` adds the records and their positions as `calls_loci`, as for any `gb.Block`.
 
 `source` is one path, whose sample columns name the records, or a mapping `{sample: path}` of one file per sample, read in its order. Each file of a mapping gives at most one sample column after `samples=`, or none. A file without sample columns (sites only) gives every alternate allele of every line to the sample of its key, and one path without sample columns raises. The files of one mapping all have sample columns or all have none.
 
@@ -112,11 +140,11 @@ Nothing is left-aligned against a reference sequence and no `mnv` is split, whic
 | Argument | Meaning |
 |---|---|
 | `samples` | the sample columns to read, as a name or a list. All by default. A name that the file lacks raises `ValueError` listing the samples it has |
-| `keep` | INFO keys and `id`, `qual`, `filter`, as for `Loci.make`. `True` keeps them all and a mapping renames them |
+| `keep` | INFO keys and `id`, `qual`, `filter`, as for `Loci.read`. `True` keeps them all and a mapping renames them |
 | `fields` | FORMAT keys, as a name, a list or a mapping that renames them, typed by the `##FORMAT` header. `True` keeps every key the header declares |
 | `within` | a `Loci`. Only the records that overlap one of its rows are kept, and the others are dropped as the file is read. Chromosome names in another style than its raise |
 
-A key with one value per alternate allele (`Number=A`) gives the value of the record's allele, and a key with one value per allele (`Number=R`) gives `<name>_ref` and `<name>_alt`, so `fields="AD"` gives `AD_ref` and `AD_alt`. Other keys are typed as `Loci.make` types INFO keys. `ValueError` is raised for a line whose FORMAT does not start with GT, for a file of a mapping with several sample columns, for a mapping that mixes files with and without sample columns, and for two columns of one name. [`read_vcf_records`]({{ '/api/backends/' | relative_url }}#read_vcf_records) does the reading.
+A key with one value per alternate allele (`Number=A`) gives the value of the record's allele, and a key with one value per allele (`Number=R`) gives `<name>_ref` and `<name>_alt`, so `fields="AD"` gives `AD_ref` and `AD_alt`. Other keys are typed as `Loci.read` types INFO keys. `ValueError` is raised for a line whose FORMAT does not start with GT, for a file of a mapping with several sample columns, for a mapping that mixes files with and without sample columns, and for two columns of one name. [`read_vcf_records`]({{ '/api/backends/' | relative_url }}#read_vcf_records) does the reading.
 
 #### `genome.add`
 
@@ -127,7 +155,7 @@ genome.add(name, data, *, key=None, promoters=1000, **read)
 | Argument | Meaning |
 |---|---|
 | `name` | The block name. A name the genome already has raises `ValueError`, since a block is added once. |
-| `data` | A `Loci`, a `Pairs`, a table of columns, a `Genes`, or a bigWig, `.cool` or `.mcool` path for a handle. Another path is read first by its extension. `.gtf`, `.gff` and `.gff3` go to `Genes.make`, `.bedpe` to `Pairs.make`, `.tsv`, `.txt` and `.csv` to `pandas.read_csv`, and anything else to `Loci.make`. A `.gz` suffix is looked through. |
+| `data` | A `Loci`, a `Pairs`, a table of columns, a `Genes`, or a handle: a bigWig, `.cool`, `.mcool`, `.pairs` or `.allValidPairs` path, or a `gb.Signal` / `gb.Contacts`. Another path is read first by its extension. `.gtf`, `.gff` and `.gff3` go to `Genes.read`, `.bedpe` to `Pairs.read`, `.tsv`, `.txt` and `.csv` to `pandas.read_csv`, and anything else to `Loci.read`. A `.gz` suffix is looked through. |
 | `key` | The column that `genome[name][value]` looks values up in, and the column other tables meet this one by. A name that is not a column raises `ValueError`. |
 | `promoters` | For a `Genes` only. The window of each gene's promoter, as a number of bases on each side of the start or `(upstream, downstream)`. `None` adds the gene records alone. |
 | `read` | Options of the reader, as in `genome.add("cre", "atac.narrowPeak", keep=["signalValue"])`. With data that is not a path they raise `TypeError`. |
@@ -139,58 +167,114 @@ A `Genes` gives two blocks. `name` is a table of the gene records, with `gene_na
 | Member | Does |
 |---|---|
 | `genome[name] = data` | `genome.add(name, data)`. |
-| `genome[name]`, `genome.name` | A [`Chain`](#chain) of every row of the block. A handle has no rows and raises `TypeError`. |
-| `name in genome` | Whether the genome has a block of that name. |
+| `genome[name]`, `genome.name` | A [`Chain`](#chain) of every row of the block. A handle gives its `gb.Signal` or `gb.Contacts`, named after the block, which has no rows. A kept measurement gives the thing measured, see [Measure](#measure). |
+| `name in genome` | Whether the genome has a block or a kept measurement of that name. |
 | `genome.data(name)` | The stored object. While it is a block, the table refuses to replace or remove one of its columns in place (`ValueError` naming `genome.column(..., overwrite=True)`). A new column can be added to it, and a copy is free of the genome. A table comes back as a `Props`, and `genome.data(name).to_pandas()` reads it as a DataFrame. |
 | `genome.blocks` | `{name: kind}` in the order added. The kind is `loci`, `pairs`, `table` or `handle`. |
-| `genome.column(block, name, values, *, overwrite=False)` | Add a column of a block, one value per row. The column is kept in the genome, and the stored object is not changed. `block` may be a relation, `(a, b)` or `(a, b, pairs)`. The column is then a column of the joined pairs, one value per pair, in the order of `genome.edges`. A name the block or the relation already has raises `ValueError`. `overwrite=True` replaces the column. A question written before keeps its rows, which were chosen on the old values, and its table shows the new ones. |
-| `genome.measure(block, signal, *, stat=None, name=None, r=None, missing=None, workers=None, resolution=None, balance=False, share=False, flank=None, min_distance=1000, overwrite=False, verbose=True)` | Read a handle into a column, named after the handle unless `name` is given. See [Measure](#measure). |
-| `genome.profile(block, signal, *, bins, r=None, stat="mean", missing=None, workers=None, verbose=True)` | The signal of every row of a loci block in `bins` bins, as a new array of rows by bins. See [Measure](#measure). |
+| `genome.column(block, name, values, *, overwrite=False)` | Add a column of a block, one value per row. The column is kept in the genome, and the stored object is not changed. `block` may be a relation, `(a, b)` or `(a, b, pairs)`. The column is then a column of the joined pairs, one value per pair, in the order of `genome.edges`. A name the block or the relation already has raises `ValueError`. `overwrite=True` replaces the column. A question written before keeps its rows, which were chosen on the old values, and its table shows the new ones. `genome.measured` records the column as set by hand. |
+| `genome.measure(target, handle, *, name=None, stat=None, r=None, missing=None, workers=None, resolution=None, balance=None, share=None, flank=None, min_distance=None, overwrite=False, verbose=True)` | Read a handle and return the values as a new array. `name=` also keeps them, as a name of the genome. See [Measure](#measure). |
+| `genome.profile(target, handle, *, bins, name=None, r=None, stat=None, missing=None, workers=None, overwrite=False, verbose=True)` | The signal of every row of a loci block in `bins` bins, as a new array of rows by bins. `name=` also keeps it as a profile of the block. See [Measure](#measure). |
+| `genome.measured` | How each column added through the genome was made, as a DataFrame. See [Measure](#measure). |
 
 ### Measure
 
 ```python
-genome.measure(block, signal, *, stat=None, name=None, r=None, missing=None, workers=None, resolution=None, balance=False, share=False, flank=None, min_distance=1000, overwrite=False, verbose=True)
-genome.profile(block, signal, *, bins, r=None, stat="mean", missing=None, workers=None, verbose=True)
+genome.measure(target, handle, *, name=None, stat=None, r=None, missing=None, workers=None, resolution=None, balance=None, share=None, flank=None, min_distance=None, overwrite=False, verbose=True)
+genome.profile(target, handle, *, bins, name=None, r=None, stat=None, missing=None, workers=None, overwrite=False, verbose=True)
 ```
 
-A name the block or the relation already has raises `ValueError` before any file is read. `overwrite=True` replaces the column, as in `genome.column`. The same name on two relations is two columns.
+```python
+genome.measure(genome.cre, genome.h3k27ac, stat="sum", r=500, name="lncap_ac")
+genome.measure(genome.cre @ genome.loops @ genome.cre, genome.hic(resolution=5000), name="hic_cf")
+genome.measure(genome.loops, genome.hichip(flank=2500), name="reads")
+genome.lncap_ac.where("lncap_ac > 5")              # genome.cre.lncap_ac: the rows of cre with the column as weight
+genome.hic_cf.sum(1), genome.hic_cf.array(), genome.hic_cf.top(20), genome.hic_cf.where("loops.hic_cf > 5")
+```
 
-| Handle | `block` | Result |
+`target` is what is measured: a block, `genome.cre` (a block of rows, records or a pairs block), or a join of two blocks, `genome.cre @ genome.loops @ genome.cre` through a pairs block or `genome.cre @ genome.promoters` for two blocks that meet without one. Names and tuples are taken too: `"cre"`, `("cre", "cre", "loops")`, `("cre", "promoters")`. Some rows of one block, `genome.cre.where("chrom == 'chr8'")`, `genome.cre & genome.snps` or a key lookup, are read alone when nothing is kept: the array has one value per row of `chain.rows()`, in that order, and `name=` with them raises `ValueError`, since a kept column has one value per row of the block. A longer route, a join left open (`genome.cre @ genome.loops`), a filtered join (measure the whole relation, then filter with `where`), a join or block with a weight or a computed column, and a chain of another genome raise `ValueError` naming what a target is.
+
+`handle` is a handle of the genome, `genome.h3k27ac`, its name, `"h3k27ac"`, the handle called with options, `genome.hic(resolution=5000)`, or a `gb.Signal` / `gb.Contacts` that is not in the genome. Each option is the value given to `measure`, else the one the handle states, else the default.
+
+`measure` returns a new numpy array: one value per row of a block, per pair of a pairs block, or per pair of rows of a relation in the order of `genome.edges`. That is what `genome.column` takes. Nothing is kept unless a name is given. `name=` keeps the values as a column of the target and makes the name a name of the genome, and the call still returns them. `genome.<name>` and `genome[name]` then give the thing measured, ready to use as it is or in a join:
+
+| Measured on | `genome.<name>` |
+|---|---|
+| a block with rows | `genome.cre.<name>`: the rows of the block with the column as the weight |
+| a pairs block | `genome.loops.<name>` |
+| a relation through a pairs block, `(a, b, "loops")` | the join `genome.a @ genome.loops.<name> @ genome.b`, so `.sum(1)`, `.array()`, `.top(n)` and `.where("loops.<name> > 5")` work on it directly |
+| a relation of two blocks of their own, `(a, b)` | the join `genome.a @ genome.b`, weighted by the column (its relation is named in `array("overlap.<name>")`) |
+| a profile | its array of rows by bins, read-only |
+
+The name is unique in the genome and is checked before any file is read: the name of a block (handles included), of another kept measurement, a column the target already has, a column of the target set by hand, a name `Genome` uses itself (`measure`, `edges`) and a name the rule of block names refuses raise `ValueError`. `overwrite=True` replaces a kept measurement on the same target; on another target it raises and says where the name is kept, and without a name it raises `TypeError`. `genome.add` with the name of a kept measurement raises. `name in genome` is True for it, `genome.blocks` lists blocks only, and the per-block forms work as for any column: `genome.cre.where("lncap_ac > 5")`, `sum("loops.hic_cf")`, `genome.loops.hic_cf`. A column set with `genome.column` is not a name of the genome: it stays a column of its block or relation, and the same name may be set on several.
+
+| Handle | `block` | Result, one value per |
 |---|---|---|
-| a bigWig (signal) | a loci block | A column of that block. `stat` is a statistic of the bigWig handle (`mean`, `min`, `max`, `sum`, `std`, `coverage`, default `mean`) over the bases of the row, or of the window of `r` bases on each side of its midpoint. A row without data in a file gets `missing`. Several files are averaged, NaN left out. |
-| a bigWig (signal) | records that stand at positions: gene records at their promoter, the records of a `gb.Block(..., at=)` | A column of the records, read through their positions: each record takes the value of its position, so two genes that share a start each get it, and a record that stands at none gets `missing`. A record that stands at several positions (genes added after a `promoters` block of your own that holds a gene twice) raises `ValueError` naming the positions block to measure instead. |
-| a contact matrix or read pairs (contacts) | a relation of two blocks with positions, `(a, b, pairs)` for the rows a pairs block joins or `(a, b)` for two blocks that meet without one | A column of those pairs of rows. |
-| a contact matrix or read pairs (contacts) | a pairs block | A column of that block. The two rows of a pair are its two ends. |
+| a bigWig (signal) | a loci block | row. `stat` is a statistic of the bigWig handle (`mean`, `min`, `max`, `sum`, `std`, `coverage`, default `mean`) over the bases of the row, or of the window of `r` bases on each side of its midpoint. A row without data in a file gets `missing`. Several files are averaged, NaN left out. |
+| a bigWig (signal) | records that stand at positions: gene records at their promoter, the records of a `gb.Block(..., at=)` | record, read through their positions: each record takes the value of its position, so two genes that share a start each get it, and a record that stands at none gets `missing`. A record that stands at several positions (genes added after a `promoters` block of your own that holds a gene twice) raises `ValueError` naming the positions block to measure instead. |
+| a contact matrix or read pairs (contacts) | a relation of two blocks with positions, `(a, b, pairs)` for the rows a pairs block joins or `(a, b)` for two blocks that meet without one | pair of rows, between the two rows. Kept, a column of those pairs of rows. |
+| a contact matrix or read pairs (contacts) | a pairs block | pair, between its two ends. Kept, a column of that block. |
 
 The value read from a contact matrix is the pixel (bin of one row's midpoint, bin of the other's) of the matrix at `resolution`, as the file stores it, and 0 where no pixel is stored.
+
+A block of records that stand at positions (gene records at their promoter, the records of a `gb.Block(..., at=)`) named in a relation stands for the block of its positions, as it does for signal: `genome.measure(genome.genes @ genome.loops @ genome.cre, genome.hic, name="hic_gc")` is measured on, and kept on, `("promoters", "cre", "loops")`, and `genome.genes @ genome.loops.hic_gc @ genome.cre` reads it. A record that stands at several positions raises `ValueError` naming the relation of the positions to measure.
 
 The value read from read pairs is the number of read pairs between the two rows, counted from the file at base-pair resolution, with no bins. A read pair has two ends of one base each, and position `pos` of the file is the 0-based base `pos - 1`. An end belongs to the row that holds it, else to the nearest row within `flank` bases, else to no row. The distance is how far the row must grow to hold the end, and a tie goes to the left row. Every row of the block competes, also rows in no pair, so rows that overlap raise `ValueError` naming the first two. On one block the count of rows `i` and `j` is the number of read pairs with one end belonging to `i` and the other to `j`, so a read pair counts for at most one pair of rows and a row paired with itself gets 0. For a relation of two blocks an end is placed among the rows of each block apart, and a read pair counts for a pair of rows when one end belongs to its row of `a` and the other to its row of `b`, in either order, and once when both orders hold. The counts are raw. Rows on chromosomes no read lies on get 0. See [`ReadPairsHandle.count`]({{ '/api/backends/' | relative_url }}#readpairshandle) for the layouts read.
 
 | Argument | Handle | Meaning |
 |---|---|---|
 | `stat` | signal | The statistic, `mean` by default. |
-| `name` | all | The name of the new column. The default is the name of the handle. |
+| `name` | all | Keeps the values under that name, a name of the genome. Without it nothing is kept. |
 | `r` | signal | Read the window of `r` bases on each side of the row's midpoint, `(start + end) // 2`, in place of the row (`profile` centres a `-` row on `(start + end + 1) // 2`). Two rows that share a midpoint each get the window. The window is not clipped: bases past the end of a chromosome have no data. |
 | `missing` | signal | The value of a row without data in a file, NaN unless given. A row on a chromosome the file lacks has no data. Several files are averaged with NaN left out, so the default averages the files with data, and `missing=0` counts a file without data as 0. |
 | `workers` | signal | Read in that many processes. The default, `None`, reads in one process below 5,000 rows and otherwise in one process per 1,000 rows, up to the cpus this process may use (its scheduler affinity, and `SLURM_CPUS_PER_TASK` when set) and at most 8. Inside a worker of a `multiprocessing.Pool`, which may not start processes, it reads in that worker. A number given wins. The values are the same, bit for bit, for every number of workers. Calls from several threads that read in processes take turns, one pool of processes at a time. |
-| `resolution` | contact matrix | The bin size of the matrix to read. It may be left out for a file with one resolution. An `.mcool` with several raises `ValueError` naming them. |
+| `resolution` | contact matrix | The bin size of the matrix to read. It may be left out for a file with one resolution, and `genome.measured` then gives the one read. An `.mcool` with several raises `ValueError` naming them. |
 | `balance` | contact matrix | `True` multiplies the count by the `weight` of the two bins. A string names another column of the bin table, as [`CoolerHandle.pixels`]({{ '/api/backends/' | relative_url }}#coolerhandle) reads it. A bin without a valid weight gives NaN. |
 | `share` | contact matrix | `True` divides each pixel equally among the pairs of rows that fall in it, and gives 0 to one whose two rows fall in one bin. |
 | `flank` | read pairs | How far, in bases, an end outside every row may lie from the row it belongs to. It has no default: a missing `flank` raises `TypeError` stating the rule. `flank=0` counts inside the rows only. |
 | `min_distance` | read pairs | A cis read pair whose ends are fewer than `min_distance` bases apart is left out, as the short-range signal. 1,000 by default; trans read pairs count. |
+| `overwrite` | all | `True` replaces the kept measurement of that name on the same target. |
 | `verbose` | all | `False` leaves out the warning for rows on chromosomes a file lacks. |
 
 The rows are read grouped by chromosome and in order, and a run of adjacent rows of one width, as `Loci.tile_genome` gives, is read with one binned call. Each value equals [`PyBigToolsHandle.stats_array`]({{ '/api/backends/' | relative_url }}#pybigtoolshandle) over its row.
 
-`stat`, `r`, `missing` and `workers` on a contacts handle raise `TypeError`, and so do `resolution`, `balance` and `share` on read pairs, `flank` and `min_distance` on a contact matrix, the options of either on a signal handle, a relation measured with a signal handle and a loci block measured with a contacts handle. Each message names the options of the handle given. A file whose chromosomes are named in another style raises `ValueError` naming `Loci.rename_chroms`, and so does a bigWig that shares no chromosome with the block. Rows on chromosomes the file lacks get NaN (`missing` for signal; 0 for read pairs, on chromosomes no read lies on), with one `UserWarning` that counts them unless `verbose=False`. `measure` returns the genome.
+`stat`, `r`, `missing` and `workers` on a contacts handle raise `TypeError`, and so do `resolution`, `balance` and `share` on read pairs, `flank` and `min_distance` on a contact matrix, the options of either on a signal handle, a relation measured with a signal handle and a loci block measured with a contacts handle. Each message names the options of the handle given. A file whose chromosomes are named in another style raises `ValueError` naming `Loci.rename_chroms`, and so does a bigWig that shares no chromosome with the block. Rows on chromosomes the file lacks get NaN (`missing` for signal; 0 for read pairs, on chromosomes no read lies on), with one `UserWarning` that counts them unless `verbose=False`.
 
-`genome.profile` reads a signal handle as `measure` does, in `bins` bins per row: a new float64 array of rows by bins, in the order of the block's rows. The bins split the row, or the window of `r` bases, as `stats_array` splits a window. A row on the `-` strand reads 5' to 3', as the mirror image of a `+` row: with `r` its window is centred on `(start + end + 1) // 2`, and its bin `b` covers the bases `[end - floor(n*(b+1)/bins), end - floor(n*b/bins))` of its window `[start, end)` of `n` bases, so its bin 0 is the window's right end. A `+` row and a `-` row that mirror each other over mirrored signal give the same profile. `measure` reads every row unstranded, so `profile(block, signal, bins=1)[:, 0]` is the column `measure` gives for rows read without `r`, and with `r` for every row not on the `-` strand or with an even `start + end`. A profile is not kept in the genome, since a column holds one value per row. It feeds a heatmap (`plt.imshow(p)`), a mean profile (`np.nanmean(p, axis=0)`), or a column of the genome through `genome.column`.
+A column kept on a pairs block is a column of its pairs, and in every relation through it, as `(a, b, "loops")`, it is summed per pair of rows over the pairs that join them, each pair once, as a numeric column of the `Pairs` file is: `a @ genome.loops.pixel @ b`, `sum("loops.pixel")`, `where("loops.pixel > 5")`. A relation built before the column was kept takes it too, and a replaced column replaces its sums. A column kept on a relation through a pairs block, `(a, b, "loops")`, is `genome.loops.hic_cf` in a join of `a` and `b`, and in a join of two other blocks through `loops` it raises `ValueError` naming the `genome.measure` call that measures it between them. A name means one thing per pairs block: keeping a measured column on the pairs block under a name a relation through it holds, or on such a relation under a name the pairs block has (`score` included), raises `ValueError` before any file is read, `overwrite=True` included.
+
+#### Handles: `genome.hic(...)`, `gb.Signal.read` and `gb.Contacts.read`
+
+`genome.hic` is the handle of the block `hic`, a `gb.Contacts` (a bigWig gives a `gb.Signal`) that goes by the block name. Its repr says the name, the kind, the file and the options it states. Calling it gives a new handle of the same file and name with the options given laid over its rule: `genome.hic(resolution=5000)`, `genome.hichip(flank=2500, min_distance=5000)`, `genome.h3k27ac(r=500, stat="sum")`. The call takes the options of `read` for its kind, validated the same way; an option of the other kind, or another name, raises `TypeError`. The block keeps its own rule. Handles cannot be changed, and two are equal when their files, name and rule are. A handle has no rows: `len`, `&`, `-`, `@`, `|`, `where`, `[...]` and iteration raise `TypeError` saying it is read onto rows with `genome.measure` or `genome.profile`. A kept measurement records the handle by its block name.
 
 ```python
-genome.measure("cre", "h3k27ac", r=500, name="h3k27ac_1kb")            # the 1 kb around each midpoint
-genome.measure("bins", "h3k27ac", workers=16)                           # 5 kb tiles, sixteen processes
-p = genome.profile("cre", "h3k27ac", bins=200, r=3000)                  # rows x 200 bins over 6 kb
+gb.Signal.read(paths, *, stat=None, r=None, missing=None)
+gb.Contacts.read(path, *, resolution=None, balance=False, share=False, flank=None, min_distance=None)
+```
+
+`read` gives a handle that states how it is measured, once. `paths` is one bigWig path or a list of them. `path` is a `.cool` or `.mcool` path, with or without a `::group` suffix, or a `.pairs` or `.allValidPairs` path, gzipped or not. It opens nothing. `genome.add(name, handle)` adds it as a handle, as a path is added, and a plain path is a handle that states no rule. The same file may be added under two names with two rules, as `genome.add("hic", gb.Contacts.read(path))` and `genome.add("hic_balanced", gb.Contacts.read(path, balance=True))`. Given to `measure` without being added, it goes by its file name.
+
+`measure` and `profile` take each option from the call, else from the handle's rule, else the default: `stat` mean, `r` the whole row, `missing` NaN, `balance` and `share` False, `min_distance` 1,000. `flank` has no default, so read pairs measured with no `flank` in the call or the rule raise `TypeError`. An option of the other kind of file raises `TypeError` naming the options of the file, as in `gb.Contacts.read("x.mcool", flank=100)`, and a path of another kind raises `ValueError` naming what the class takes.
+
+#### `genome.measured`
+
+A DataFrame with one row per column kept through the genome (`measure` and `profile` with `name=`, and `column`), in the order added. A replaced column replaces its row. An empty genome gives an empty frame with the same columns.
+
+| Column | Value |
+|---|---|
+| `on` | the block, or the relation as `cre -- promoters by loops` |
+| `column` | the name of the column |
+| `handle` | the handle read, by its block name, or its file name for a `gb.Signal` / `gb.Contacts` that is not in the genome. None for a column set by hand |
+| `kind` | `signal`, `contacts (matrix)`, `contacts (read pairs)` or `set by hand` |
+| `stat`, `r`, `missing`, `files`, `bins`, `resolution`, `balance`, `share`, `flank`, `min_distance` | the options used, with the defaults filled in. `r` None is the whole row, `files` the number of bigWig files averaged, `bins` 1 for `measure`, `resolution` the one read. None or NaN where an option does not apply |
+| `says` | the recipe as one sentence, as `mean of h3k27ac (1 file) over each row`, `pixel of hic at 5,000 between the two rows, raw` or `read pairs of hichip between the two ends of each pair, flank 2,500, cis pairs under 1,000 bases left out, raw` |
+
+`print(genome)` gives the same sentence under each block, and under each relation that holds kept columns, declared or not, one line per column.
+
+`genome.profile` reads a signal handle as `measure` does, in `bins` bins per row: a new float64 array of rows by bins, in the order of the block's rows. The bins split the row, or the window of `r` bases, as `stats_array` splits a window. A row on the `-` strand reads 5' to 3', as the mirror image of a `+` row: with `r` its window is centred on `(start + end + 1) // 2`, and its bin `b` covers the bases `[end - floor(n*(b+1)/bins), end - floor(n*b/bins))` of its window `[start, end)` of `n` bases, so its bin 0 is the window's right end. A `+` row and a `-` row that mirror each other over mirrored signal give the same profile. `measure` reads every row unstranded, so `profile(block, signal, bins=1)[:, 0]` is the array `measure` gives for rows read without `r`, and with `r` for every row not on the `-` strand or with an even `start + end`. It feeds a heatmap (`plt.imshow(p)`) or a mean profile (`np.nanmean(p, axis=0)`). `name=` keeps it as a profile of the block, with its row in `genome.measured` and its line in the printed genome stating the number of bins, and `genome.<name>` and `chain.column(name)` give it, rows by bins. It is not a column of a table (`to_pandas`, `collect` and the printed rows leave it out), and `where`, `sum`, `top` and a weight on it raise `TypeError`.
+
+```python
+genome.measure(genome.cre, genome.h3k27ac(r=500), name="h3k27ac_1kb")  # the 1 kb around each midpoint, kept
+genome.measure(genome.bins, genome.h3k27ac, workers=16)                 # 5 kb tiles, sixteen processes, an array
+p = genome.profile(genome.cre, genome.h3k27ac(r=3000), bins=200)        # rows x 200 bins over 6 kb
 ```
 
 ### How blocks meet
@@ -235,13 +319,13 @@ The pairs of rows that a pairs block joins carry three kinds of columns.
 | `n` | the number of those pairs |
 | `d` | the distance between the midpoints of the two rows, `inf` when they lie on two chromosomes |
 
-`genome.measure` and `genome.column` add more. A question reads them as `"loops.score"` in `where`, `sum` and `collect`.
+`genome.measure` and `genome.column` add more, on the relation or on the pairs block, as [Measure](#measure) says. A question reads them as `"loops.score"` in `where`, `sum` and `collect`.
 
 | Member | Does |
 |---|---|
 | `genome.relations` | `(a, b, name)` of every declared relation, in the order declared, the relation of gene records to their promoters included. The relations the genome reads from its blocks are not listed. |
 | `genome.edges(a, b, via=None)` | A relation as a DataFrame with one row per pair of rows. Its columns are the row of `a`, the row of `b`, then the columns of the pairs. `via` names a pairs block, and the relation through it is built when needed. The two row columns are named after the blocks. A block joined to itself gives `name` and `name_2`, the lower row first. A block named twice without `via` raises `ValueError`, and a `via` block that is not a pairs block raises `TypeError`. |
-| `genome.matrix(a, b, via=None, weight=None)` | The same as a scipy CSR matrix over (rows of `a`, rows of `b`). It holds 1 (int8) for every pair of rows, or the column `weight` (float64). A block joined to itself gives a symmetric matrix. An unknown `weight` raises `ValueError` naming the columns. It is the matrix of the whole join, `(genome.a @ genome.loops @ genome.b).matrix("loops.weight")`, and [`Chain.matrix`](#chain) takes any join. |
+| `genome.array(a, b, via=None, weight=None)` | The same as a scipy sparse array (`csr_array`) over (rows of `a`, rows of `b`). It holds 1 (int8) for every pair of rows, or the column `weight` (float64). A block joined to itself gives a symmetric array. An unknown `weight` raises `ValueError` naming the columns. It is the array of the whole join, `(genome.a @ genome.loops @ genome.b).array("loops.weight")`, and [`Chain.array`](#chain) takes any join. |
 | `genome.column((a, b, pairs), name, values, *, overwrite=False)` | Add a column of the joined pairs, one value per pair in the order of `edges`. A name the relation already has raises `ValueError` unless `overwrite=True`. A filter written after a replacement sees the new values. |
 
 ---
@@ -264,13 +348,15 @@ A chain is the rows of one block, or the pairs of rows of two blocks that meet. 
 | `a ^ b` | The rows of either that the other does not match. |
 | `.count(by=None, name="count")` | Of a join, per row of the block it starts from, the number of distinct rows it is joined to. `by` names another block of the join. The result is the rows of that block with the new column, and a row joined to nothing gets 0. |
 | `.sum(col, by=None, name=None)` | The same, summing `col` over the distinct rows or pairs. `col` is a column of the block the join ends on, `"block.column"` of another block of the join, or `"loops.score"` of the pairs joined through `loops`. Each row and each pair counts once per row of `by`. NaN adds 0. An expression over such names (`"cre.signalValue * loops.hic"`) is summed over the distinct routes through the blocks it names and needs `name`. |
-| `.top(n, col=None)` | The `n` rows with the highest `col`, by default the column of the last `count` or `sum`. |
-| `genome.loops.score` | The pairs block with one of its numeric columns chosen as the weight of a join through it. `a @ genome.loops.score @ b` is `a @ genome.loops @ b` whose `matrix()` and `sum()` read `loops.score`. A column that is not a number raises `TypeError`. |
-| `genome.calls.dosage` | A block with rows (loci, a table or records) with one of its numeric columns chosen as the weight of a join it is part of. `genome.cre @ genome.calls.dosage @ genome.patients` is `genome.cre @ genome.calls @ genome.patients` whose `matrix()` and `sum()` read `calls.dosage`. The weight belongs to the block where it is written, so in `a @ genome.loops @ a.x` it is on the second `a`, and a filtered block keeps its filter, as in `genome.calls.where("type == 'deletion'").dosage`. A join has one weight: a second weighted block or pairs block in it raises `ValueError`, since more than one weight is a product of matrices. A column that is not a number raises `TypeError`. A column named as a method or attribute of a chain (`count`, `block`) is that method or attribute, and is named as a weight in `matrix("calls.count")`. A column of a join, as `(genome.cre @ genome.calls).dosage`, raises `AttributeError`. |
-| `.matrix(weight=None)` | The join as a scipy CSR matrix, one row per row of the block it starts from and one column per row of the block it ends on. Without a weight an entry is 1 (int8) where two rows are joined. `weight` is one of three names. `"loops.hic"`, a column of the pairs a join was made through, gives the sum of that column over the pairs that join the two rows, each pair once (float64). `"calls.dosage"`, a numeric column of a block of the join named by its label in the join (`cre_2` for a block met twice), gives the sum of that column over the distinct rows of that block on a route between the two rows (float64). It is `compose(start, calls) @ diag(dosage) @ compose(calls, end)` with the 0/1 patterns of the two sides, so a row counts once for a pair of rows however many routes pass through it, and NaN adds 0. `"calls"`, a block of the join, gives the number of its distinct rows between the two rows (int64). A name that is a column of the pairs and of a block is the column of the pairs. A join written with a weight uses it when none is named. A column that is not a number raises `TypeError`, and another name raises `ValueError` listing the blocks of the join and the pairs blocks it goes through. Past the matrix it is linear algebra, as in `m @ vector` and `m.T`. |
-| `.sum()`, `.sum(1)`, `.sum(0)` | On a join with a weight, `sum()` sums the weight per row of the block the join starts from, as `sum("loops.score")` or `sum("calls.dosage")` does. It adds each pair, or each row of the weighted block, once per row of the block the join starts from, and the row sums of `matrix()` add it once for every row of the block the join ends on that it leads to. On a join of two blocks through one pairs block, `a @ genome.loops.score @ b`, the two have the same bits, and on a join weighted on the block it ends on the same values; on a longer route they differ where a pair or a row leads to several rows. `sum(1)` and `sum(0)` are the row sums and the column sums of `matrix()` as numpy arrays, one value per row of the block the join starts from or ends on. A block joined to itself gives `sum(0)` equal to `sum(1)`. Another number raises `ValueError`, and `sum()` on a join without a weight raises `TypeError`. |
+| `.top(n, col=None)` | The `n` rows with the highest `col`, by default the column of the last `count` or `sum`, else, on a join with a weight, the summed weight, and on a block with a weight, that column: `genome.contact.top(20)`. |
+| `genome.loops.score` | The pairs block with one of its numeric columns chosen as the weight of a join through it. `a @ genome.loops.score @ b` is `a @ genome.loops @ b` whose `array()` and `sum()` read `loops.score`. A column kept on the pairs block with `measure` or `column` is such a column. A column kept on a relation through it, `genome.measure(genome.cre @ genome.loops @ genome.promoters, genome.hic, name="hic_cp")`, is `genome.loops.hic_cp` too: a join of `cre` and `promoters` through `loops` reads it, and a join of two other blocks through `loops` raises `ValueError` naming the call that measures it between them. A column that is not a number raises `TypeError`. |
+| `genome.calls.dosage` | A block with rows (loci, a table or records) with one of its numeric columns chosen as the weight of a join it is part of. `genome.cre @ genome.calls.dosage @ genome.patients` is `genome.cre @ genome.calls @ genome.patients` whose `array()` and `sum()` read `calls.dosage`. The weight belongs to the block where it is written, so in `a @ genome.loops @ a.x` it is on the second `a`, and a filtered block keeps its filter, as in `genome.calls.where("type == 'deletion'").dosage`. A join has one weight: a second weighted block or pairs block in it raises `ValueError`, since more than one weight is a product of matrices. A column that is not a number raises `TypeError`. A column named as a method or attribute of a chain (`count`, `block`) is that method or attribute, and is named as a weight in `array("calls.count")`. A column of a join, as `(genome.cre @ genome.calls).dosage`, raises `AttributeError`. |
+| `.array(weight=None)` | The join as a scipy sparse array (`csr_array`), one row per row of the block it starts from and one column per row of the block it ends on. Without a weight an entry is 1 (int8) where two rows are joined. `weight` is one of three names. `"loops.hic"`, a column of the pairs a join was made through, gives the sum of that column over the pairs that join the two rows, each pair once (float64). `"calls.dosage"`, a numeric column of a block of the join named by its label in the join (`cre_2` for a block met twice), gives the sum of that column over the distinct rows of that block on a route between the two rows (float64). It is `compose(start, calls) @ diag(dosage) @ compose(calls, end)` with the 0/1 patterns of the two sides, so a row counts once for a pair of rows however many routes pass through it, and NaN adds 0. `"calls"`, a block of the join, gives the number of its distinct rows between the two rows (int64). A name that is a column of the pairs and of a block is the column of the pairs. A join written with a weight uses it when none is named. A column that is not a number raises `TypeError`, and another name raises `ValueError` listing the blocks of the join and the pairs blocks it goes through. Past the array it is linear algebra: on a sparse array `*` multiplies entry by entry and `@` is the matrix product, so `C * a` weighs each entry by the value of its column and `C @ a` sums them per row, and `C.sum(axis=1)` is a 1-D numpy array. `np.asarray(chain)` is not this array but the table of the chain, as `to_pandas()` gives it. |
+| `.sum()`, `.sum(1)`, `.sum(0)` | On a join with a weight, `sum()` sums the weight per row of the block the join starts from, as `sum("loops.score")` or `sum("calls.dosage")` does. It adds each pair, or each row of the weighted block, once per row of the block the join starts from, and the row sums of `array()` add it once for every row of the block the join ends on that it leads to. On a join of two blocks through one pairs block, `a @ genome.loops.score @ b`, the two have the same bits, and on a join weighted on the block it ends on the same values; on a longer route they differ where a pair or a row leads to several rows. `sum(1)` and `sum(0)` are the row sums and the column sums of `array()` as numpy arrays, one value per row of the block the join starts from or ends on. A block joined to itself gives `sum(0)` equal to `sum(1)`. Another number raises `ValueError`, and `sum()` on a join without a weight raises `TypeError`. |
+| `.max(col=None, by=None, name=None)`, `.min(...)`, `.mean(...)` | The largest, the smallest and the mean value per row of the block the join starts from (or of `by`), with the forms of `sum` and over the same rows and pairs: a column of the block the join ends on, `"block.column"`, `"loops.score"`, an expression over such names with `name=` (reduced over the distinct routes), or without `col` the weight of a join written with one. NaN values are left out, and a row joined to nothing, or to values that are all NaN, gets NaN, so the column is float64. `mean` is the sum of the values that are not NaN divided by their number. The column is named as by `sum`, and `top(n)` after it keeps the highest rows, as in `(genome.genes @ genome.loops @ genome.ac).max().top(20)`. `max(1)` and `max(0)` (and `min`, `mean`) reduce the stored entries of `array()` along that axis as numpy arrays, NaN for a row with none. |
+| `join @ values`, `values @ join` | The product of `array()` with a numpy array, as a numpy array: `values` holds one number per row of the block the join ends on and the result one per row of the block it starts from (the other way for `values @ join`), and a 2-D `values` with that many rows (columns for `values @ join`) gives the 2-D product. A list, a tuple of numbers or a pandas Series is taken as `np.asarray` gives it. It is the plain product, so a NaN value stays NaN where it is used (`sum` leaves NaN out). The rows of one block raise `ValueError` naming the join to write, a wrong length raises `ValueError` naming the block and the length, and an array that is not numbers raises `TypeError`. |
 
-The answer of `&`, `-`, `|` and `^` is always rows of the block on the left. A join on the left of `&` or `-` answers with the rows of the block it starts from, so `(a @ b) & c` is the rows of `a` that meet a row of `b` that meets `c`. A join on the right is tested on the rows it ends on. `|` and `^` combine rows, and a join on either side of them raises `ValueError`. `@` joins blocks of one genome, and `&` and `-` also compare two genomes, by overlap for loci blocks and by key for tables. `count`, `sum` and `matrix` on the rows of one block, or on a join left open after a pairs block, raise `ValueError`. A weight, on a block or on a pairs block, stays on the rows of one block kept by `&` or `-`, so `(genome.calls.dosage & genome.cre) @ genome.patients` is weighted. A join on the left of `&` or `-` answers without it, and the right side of `&` or `-` and both sides of `|` and `^` give rows only.
+The answer of `&`, `-`, `|` and `^` is always rows of the block on the left. A join on the left of `&` or `-` answers with the rows of the block it starts from, so `(a @ b) & c` is the rows of `a` that meet a row of `b` that meets `c`. A join on the right is tested on the rows it ends on. `|` and `^` combine rows, and a join on either side of them raises `ValueError`. `@` joins blocks of one genome, and `&` and `-` also compare two genomes, by overlap for loci blocks and by key for tables. `count`, `sum`, `max`, `min`, `mean` and `array` on the rows of one block, or on a join left open after a pairs block, raise `ValueError`. A weight, on a block or on a pairs block, stays on the rows of one block kept by `&` or `-`, so `(genome.calls.dosage & genome.cre) @ genome.patients` is weighted. A join on the left of `&` or `-` answers without it, and the right side of `&` or `-` and both sides of `|` and `^` give rows only.
 
 Rows meet as [How blocks meet](#how-blocks-meet) says. A block meets itself only through a pairs block, and a row is never joined to itself. Gene records stand at their promoter, so `genome.genes @ genome.loops @ genome.cre` walks `genes`, `promoters`, `loops` and `cre`, and `genome.genes @ genome.calls` walks `genes`, `promoters`, `calls_loci` and `calls`.
 
@@ -286,7 +372,7 @@ Python sets the order of the operators. `@` binds tighter than `-`, and `-` bind
 | `.to_polars()`, `.to_arrow()`, `np.asarray(chain)` | The same table in polars, Arrow or numpy. The Arrow C stream, dataframe interchange and narwhals protocols hand it over as it is, so `pl.DataFrame(chain)` and `pa.table(chain)` work. |
 | `.block` | The block the chain stands on, the one a join ends on. |
 | `.rows(at=None)` | Row numbers selected at block `at` of the join, by default the block the chain stands on. They are the rows that lie on a complete route. |
-| `.column(name, at=None)` | The values of a column as a new numpy array, one per row of `.rows(at)` and in its order. `name` is a column of the block, the columns added through the genome included, or a column `count` or `sum` computed: `(genome.genes @ genome.cre).count().column("count")` is the counts per gene. |
+| `.column(name, at=None)` | The values of a column as a new numpy array, one per row of `.rows(at)` and in its order. `name` is a column of the block, the columns added through the genome included, or a column `count` or `sum` computed: `(genome.genes @ genome.cre).count().column("count")` is the counts per gene. A kept profile comes back as rows by bins. |
 | `.mask(at=None)` | The rows of `.rows(at)` as a new boolean array over every row of the block, True on the rows the chain holds. |
 | `.collect()` | Every complete route as a DataFrame, one row per route. Each block gives its row number in a column named after it (a block met twice is `name_2`), `block.key` when it has a key, and the columns computed by `count` / `sum`. A join through a pairs block gives the columns of the pair as `loops.column`, after the block it leaves. |
 | `.collect("snps", "genes")` | Each combination of rows of the named blocks, once. Blocks that are not next to each other on the route are joined through the rows between them. The columns of a pair come only when both of its blocks are named. |

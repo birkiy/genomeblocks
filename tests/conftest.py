@@ -154,10 +154,10 @@ def cre():
 @pytest.fixture
 def genes(gtf_path):
     from genomeblocks import Genes
-    return Genes.make(gtf_path)
+    return Genes.read(gtf_path)
 
 
 @pytest.fixture
 def pairs(bedpe_path):
     from genomeblocks import Pairs
-    return Pairs.make(bedpe_path)
+    return Pairs.read(bedpe_path)

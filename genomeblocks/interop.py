@@ -6,8 +6,8 @@ tables every library reads:
     ===================  =====================================  ===================================
     library / format     in                                     out
     ===================  =====================================  ===================================
-    BED / narrowPeak     ``Loci.make(path)``                    ``L.to_bed(path)``
-    bedGraph, VCF        ``Loci.make(path)``                    —
+    BED / narrowPeak     ``Loci.read(path)``                    ``L.to_bed(path)``
+    bedGraph, VCF        ``Loci.read(path)``                    —
     parquet              ``Loci.load(path)``                    ``L.save(path)``
     pandas               ``Loci.from_frame(df)``                ``L.to_pandas()``
     polars               ``Loci.from_frame(df)``                ``L.to_polars()``
@@ -298,14 +298,14 @@ def _read_table_file(path: str, *, assembly=None, keep=True, on_duplicate: str =
 
 def _read_path(path: str, *, assembly=None, keep=True, on_duplicate: str = "raise"):
     """A table of intervals from a file, in file order: parquet through ``Loci.load``, ``.csv`` /
-    ``.tsv`` / ``.txt`` through the delimited-table reader, anything else through ``Loci.make``."""
+    ``.tsv`` / ``.txt`` through the delimited-table reader, anything else through ``Loci.read``."""
     from .loci import Loci
     low = path.lower().removesuffix(".gz")
     if low.endswith((".parquet", ".pq")):
         return Loci.load(path, assembly=assembly, on_duplicate=on_duplicate)
     if low.endswith((".csv", ".tsv", ".txt")):
         return _read_table_file(path, assembly=assembly, keep=keep, on_duplicate=on_duplicate)
-    return Loci.make(path, assembly=assembly, keep=keep, sort=False, on_duplicate=on_duplicate)
+    return Loci.read(path, assembly=assembly, keep=keep, sort=False, on_duplicate=on_duplicate)
 
 
 # ── out of Loci ────────────────────────────────────────────────────────────

@@ -181,7 +181,7 @@ def main_gtf(tmp_path):
 
 @pytest.fixture
 def G(main_gtf):
-    return Genes.make(main_gtf, assembly=Assembly(sizes=SIZES))
+    return Genes.read(main_gtf, assembly=Assembly(sizes=SIZES))
 
 
 # TSS windows at r = 100 (in brackets), and the values two bigWigs hold there:
@@ -216,7 +216,7 @@ GA_PEAKS = [("chr1", 950, 1050), ("chr1", 1450, 1550), ("chr1", 1950, 2050)]
 TA2_PEAK = [("chr1", 1950, 2050)]
 
 
-# ── Genes.make ───────────────────────────────────────────────────────────────
+# ── Genes.read ───────────────────────────────────────────────────────────────
 
 def test_make_records_point_to_distinct_intervals(G, main_gtf):
     s = snap(G)
@@ -253,18 +253,18 @@ def test_make_column_dtypes_and_read_only(G):
 
 def test_make_assembly_shared_and_extended(main_gtf):
     a = Assembly(["chrX"], sizes=SIZES)
-    G = Genes.make(main_gtf, assembly=a)
+    G = Genes.read(main_gtf, assembly=a)
     assert G.spans.assembly is a and G.tss.assembly is a and G.features.assembly is a
     assert {"chr1", "chr2", "chrX"} <= set(a.names)
-    fresh = Genes.make(main_gtf)
+    fresh = Genes.read(main_gtf)
     assert fresh.spans.assembly is fresh.tss.assembly is fresh.features.assembly
 
 
 def test_make_chr_map_and_path_argument(tmp_path):
     p = tmp_path / "ens.gtf"
     p.write_text(MAIN_GTF.replace("chr1\t", "1\t"))
-    G = Genes.make(p, chr_map={"1": "chr1"})                       # PathLike accepted, unmapped chr2 kept
-    assert snap(G) == snap(Genes.make(write(tmp_path, "m.gtf", MAIN_GTF)))
+    G = Genes.read(p, chr_map={"1": "chr1"})                       # PathLike accepted, unmapped chr2 kept
+    assert snap(G) == snap(Genes.read(write(tmp_path, "m.gtf", MAIN_GTF)))
     assert G.filename == str(p)
 
 
@@ -272,8 +272,8 @@ def test_make_gz_and_sniffed_names(tmp_path, G):
     p = tmp_path / "main.gtf.gz"
     with gzip.open(p, "wt") as f:
         f.write(MAIN_GTF)
-    assert snap(Genes.make(str(p))) == snap(G)
-    assert snap(Genes.make(write(tmp_path, "main.txt", MAIN_GTF))) == snap(G)     # sniffed as GTF
+    assert snap(Genes.read(str(p))) == snap(G)
+    assert snap(Genes.read(write(tmp_path, "main.txt", MAIN_GTF))) == snap(G)     # sniffed as GTF
 
 
 def test_make_record_rules(tmp_path):
@@ -289,7 +289,7 @@ def test_make_record_rules(tmp_path):
         _tx("chr1", 701, 800, "+", "G1", "T5"),                               # pair repeated within the gene
         _ft("chr1", "exon", 701, 750, "+", "G1", "T5", 1),                    # one link per matching record
     ]
-    G = Genes.make(write(tmp_path, "r.gtf", gtf_text(rows)))
+    G = Genes.read(write(tmp_path, "r.gtf", gtf_text(rows)))
     s = snap(G)
     assert s["genes"][0] == ("G1", "G1", "", 1, "chr1:100-200(+)", "chr1:100-101(+)")
     assert [x[:3] for x in s["genes"]] == [("G1", "G1", ""), ("G2", "G2", "")]   # transcript-only gene appended
@@ -301,14 +301,14 @@ def test_make_record_rules(tmp_path):
 
 def test_make_without_transcript_lines(tmp_path):
     rows = [r for r in MAIN_ROWS if r[1] != "transcript"]
-    G = Genes.make(write(tmp_path, "nt.gtf", gtf_text(rows)))
+    G = Genes.read(write(tmp_path, "nt.gtf", gtf_text(rows)))
     assert len(G) == 6 and len(G.transcripts["transcript_id"]) == 0 and len(G.links["feature"]) == 0
     assert G.counts() == {"genes": 6, "transcripts": 0, "exons": 0, "CDS": 0, "UTR": 0}
 
 
 def test_make_gene_name_key_and_unstranded_tss(tmp_path):
     rows = [_gene("chr1", 101, 200, ".", "G1", gene_symbol="SYM", biotype="lnc")]
-    G = Genes.make(write(tmp_path, "k.gtf", gtf_text(rows)), gene_name_key="gene_symbol", gene_type_key="biotype")
+    G = Genes.read(write(tmp_path, "k.gtf", gtf_text(rows)), gene_name_key="gene_symbol", gene_type_key="biotype")
     assert snap(G)["genes"] == [("G1", "SYM", "lnc", 0, "chr1:100-200(.)", "chr1:100-101(.)")]
 
 
@@ -349,10 +349,10 @@ def test_make_gff3(tmp_path, name):
             f.write(GFF3)
     else:
         p.write_text(GFF3)
-    _gff3_check(Genes.make(str(p)))
+    _gff3_check(Genes.read(str(p)))
 
 
-# ── Genes.make_ucsc ──────────────────────────────────────────────────────────
+# ── Genes.read_ucsc ──────────────────────────────────────────────────────────
 
 REFFLAT = "\n".join("\t".join(map(str, r)) for r in [
     ("#geneName", "name", "chrom", "strand", "txStart", "txEnd", "cdsStart", "cdsEnd", "exonCount",
@@ -387,7 +387,7 @@ def _ucsc_links(G):
 def test_make_ucsc_refflat(tmp_path):
     path = write(tmp_path, "refFlat.txt", REFFLAT)
     a = Assembly()
-    G = Genes.make_ucsc(path, assembly=a)
+    G = Genes.read_ucsc(path, assembly=a)
     assert G.spans.assembly is a and "chr1" in a.names
     s, links = _ucsc_links(G)
     assert G.filename == path
@@ -409,7 +409,7 @@ def test_make_ucsc_refflat(tmp_path):
 
 
 def test_make_ucsc_keep_alt_contigs(tmp_path):
-    G = Genes.make_ucsc(write(tmp_path, "refFlat.txt", REFFLAT), keep_alt_contigs=True)
+    G = Genes.read_ucsc(write(tmp_path, "refFlat.txt", REFFLAT), keep_alt_contigs=True)
     s = snap(G)
     assert [x[0] for x in s["genes"]] == ["GENE_U", "GENE_M", "GENE_U__chr5", "GENE#X"]
     assert s["genes"][2][4] == "chr5:100-200(+)"                  # gene_name of the copy: page leaves it open
@@ -427,21 +427,21 @@ GP_ROW = ("NM_1", "chr1", "+", 1000, 5000, 1100, 4300, 3, "1000,2000,4000,", "12
     (GP_ROW, "NM_1"),                                                               # plain genePred
 ])
 def test_make_ucsc_genepred_layouts(tmp_path, row, symbol):
-    G = Genes.make_ucsc(write(tmp_path, "gp.txt", "\t".join(map(str, row)) + "\n"))
+    G = Genes.read_ucsc(write(tmp_path, "gp.txt", "\t".join(map(str, row)) + "\n"))
     s, links = _ucsc_links(G)
     assert s["genes"] == [(symbol, symbol, "", 1, "chr1:1000-5000(+)", "chr1:1000-1001(+)")]
     assert [u for _, u, _ in links] == sorted(u for t, u, _ in UCSC_LINKS if t == "NM_1")
 
 
 def test_make_ucsc_chr_map_and_rejects_gtf(tmp_path):
-    G = Genes.make_ucsc(write(tmp_path, "refFlat.txt", REFFLAT), chr_map={"chr1": "1"})
+    G = Genes.read_ucsc(write(tmp_path, "refFlat.txt", REFFLAT), chr_map={"chr1": "1"})
     assert snap(G)["genes"][0][4] == "1:1000-6000(+)"
     with pytest.raises(ValueError):
-        Genes.make_ucsc(write(tmp_path, "x.gtf", MAIN_GTF))
+        Genes.read_ucsc(write(tmp_path, "x.gtf", MAIN_GTF))
 
 
 def test_make_ucsc_with_peaks_selects(tmp_path):
-    G = Genes.make_ucsc(write(tmp_path, "refFlat.txt", REFFLAT), cre=loci(("chr1", 1950, 2050)), r=R,
+    G = Genes.read_ucsc(write(tmp_path, "refFlat.txt", REFFLAT), cre=loci(("chr1", 1950, 2050)), r=R,
                         kw={"verbose": False})
     assert G.genes["canonical"].tolist() == [1, 3, 4]              # NM_2 starts at 2000; others fall back
 
@@ -651,7 +651,7 @@ LOOKUP_GTF = gtf_text([
 
 
 def test_string_keys_par_y_and_exact_id(tmp_path):
-    G = Genes.make(write(tmp_path, "l.gtf", LOOKUP_GTF))
+    G = Genes.read(write(tmp_path, "l.gtf", LOOKUP_GTF))
     assert G["ENSG07.9_PAR_Y"].row == 1 and G["ENSG07_PAR_Y"].row == 1
     assert G["ENSG07.1"].row == 0 and G["ENSG07"].row == 0           # the X copy, not the PAR_Y one
     assert G["MYC"].row == 2                                       # exact gene_id beats the name 'myc'
@@ -770,7 +770,7 @@ def test_promoters_aligned_to_tss_and_clipped(G):
 
 
 def test_promoters_unclipped_without_sizes_and_collision(G, main_gtf):
-    P = Genes.make(main_gtf).promoters(1000)                               # Assembly without sizes
+    P = Genes.read(main_gtf).promoters(1000)                               # Assembly without sizes
     assert "chr2:6899-8900(-)" in uids(P)
     with pytest.raises(ValueError):                                        # chr2 starts 100 and 300 both
         G.promoters(9000)                                                  # become [0, 8000)
@@ -855,13 +855,13 @@ def test_labels_follow_the_winner_start(G):
 def test_labels_window_clipped_at_chromosome_end(G, main_gtf):
     L = loci(("chr2", 8100, 8200))
     assert G.labels(L, r=1000).tolist() == [0]                            # DELTA's window ends at 8000
-    assert Genes.make(main_gtf).labels(L, r=1000).tolist() == [5]          # no sizes: [6899, 8900)
+    assert Genes.read(main_gtf).labels(L, r=1000).tolist() == [5]          # no sizes: [6899, 8900)
 
 
 def test_labels_inputs_and_naming(G):
-    with pytest.raises(TypeError, match="Loci.make"):
+    with pytest.raises(TypeError, match="Loci.read"):
         G.labels([("chr1", 100, 200)])
-    with pytest.raises(TypeError, match="Loci.make"):
+    with pytest.raises(TypeError, match="Loci.read"):
         G.labels(loci(*LQ).to_pandas())
     with pytest.raises(ValueError, match="rename_chroms"):
         G.labels(loci(("1", 1050, 1060)))
@@ -925,7 +925,7 @@ def test_nearest_max_distance(G):
 
 
 def test_nearest_unstranded_gene_sign(tmp_path):
-    G = Genes.make(write(tmp_path, "u.gtf", gtf_text([_gene("chr1", 1001, 2000, ".", "G1", "U")])))
+    G = Genes.read(write(tmp_path, "u.gtf", gtf_text([_gene("chr1", 1001, 2000, ".", "G1", "U")])))
     df = G.nearest(loci(("chr1", 500, 600), ("chr1", 2500, 2600)))
     assert _nearest_rows(df) == [(0, "U", -400.0), (0, "U", 1499.0)]      # as on '+'
 
@@ -935,7 +935,7 @@ def test_nearest_missing_chromosome_and_inputs(G):
         df = G.nearest(loci(("chr3", 0, 10), ("chr1", 500, 600)))
     assert df["gene"].tolist() == [-1, 0] and pd.isna(df["gene_name"][0]) and np.isnan(df["distance"][0])
     assert "chr3" in G.spans.assembly.names
-    with pytest.raises(TypeError, match="Loci.make"):
+    with pytest.raises(TypeError, match="Loci.read"):
         G.nearest([("chr1", 500, 600)])
     with pytest.raises(ValueError, match="rename_chroms"):
         G.nearest(loci(("1", 500, 600)))
@@ -1051,7 +1051,7 @@ def test_select_isoforms_errors_and_warnings(G, tmp_path):
     with pytest.raises(ValueError):
         G.select_isoforms(None, [], verbose=False)
     for bad in ([("chr1", 1950, 2050)], "peaks.bed", cre.to_pandas()):
-        with pytest.raises(TypeError, match="Loci.make"):
+        with pytest.raises(TypeError, match="Loci.read"):
             G.select_isoforms(bad, verbose=False)
     with pytest.raises(ValueError, match="rename_chroms"):
         G.select_isoforms(loci(("1", 1950, 2050)), r=R, verbose=False)
@@ -1075,10 +1075,10 @@ def test_select_isoforms_verbose(G, capsys):
 
 
 def test_make_with_cre_or_bw(G, main_gtf, bw_a):
-    M = Genes.make(main_gtf, assembly=Assembly(sizes=SIZES), cre=loci(*TA2_PEAK), r=R, kw={"verbose": False})
+    M = Genes.read(main_gtf, assembly=Assembly(sizes=SIZES), cre=loci(*TA2_PEAK), r=R, kw={"verbose": False})
     S = G.select_isoforms(loci(*TA2_PEAK), r=R, verbose=False)
     assert snap(M) == snap(S) and M.genes["canonical"].tolist() == S.genes["canonical"].tolist()
-    W = Genes.make(main_gtf, bw=bw_a, r=R, kw={"verbose": False})
+    W = Genes.read(main_gtf, bw=bw_a, r=R, kw={"verbose": False})
     assert W.genes["canonical"].tolist() == WIN + [-1, -1]
     assert W.transcripts["tss_score"].tolist() == [1.0, 5.0, 3.0, 4.0, 2.0, 7.0, 1.5]
 
@@ -1135,7 +1135,7 @@ def test_representative(G, tmp_path):
     S = G.select_isoforms(loci(*TA2_PEAK), r=R, verbose=False)
     assert S.representative().tolist() == WIN + [-1, -1]
     assert S.representative(canonical=False).tolist() == [0, 3, 5, 6, -1, -1]
-    U = Genes.make_ucsc(write(tmp_path, "refFlat.txt", REFFLAT))
+    U = Genes.read_ucsc(write(tmp_path, "refFlat.txt", REFFLAT))
     assert U.representative().tolist() == [0, 3, 4]                 # NM_1 and NM_2 tie at 4000 bp: lower row
 
 
@@ -1251,13 +1251,13 @@ def test_to_gtf_layout(G, tmp_path):
 
 
 def test_to_gtf_round_trip(G, tmp_path):
-    assert snap(Genes.make(G.to_gtf(str(tmp_path / "o.gtf")))) == snap(G)
+    assert snap(Genes.read(G.to_gtf(str(tmp_path / "o.gtf")))) == snap(G)
     S = G.select_isoforms(loci(*TA2_PEAK), r=R, verbose=False)
     out = S.to_gtf(str(tmp_path / "s.gtf"))
     text = open(out).read()
     assert "canonical" not in text and "tss_score" not in text and "tss_support" not in text
     assert text.splitlines()[0].split("\t")[3:5] == ["2001", "5000"]      # the winner's body
-    assert snap(Genes.make(out), sizes=False) == snap(S, sizes=False)
+    assert snap(Genes.read(out), sizes=False) == snap(S, sizes=False)
 
 
 def test_to_gtf_writes_kind_4_as_utr(tmp_path):
@@ -1415,7 +1415,7 @@ def test_geneview_exons(G):
 # ── the shared fixture annotation (cases kept from 2.0.1) ────────────────────
 
 def test_fixture_annotation(gtf_path):
-    F = Genes.make(gtf_path)
+    F = Genes.read(gtf_path)
     assert F.counts() == {"genes": 3, "transcripts": 4, "exons": 7, "CDS": 4, "UTR": 2}   # lower-case UTR types
     assert (F[0].start, F[0].end) == (1000, 5000)                  # GTF 1001-5000 -> [1000, 5000)
     assert F["GENE_A"].tss.start == 1000 and F["GENE_B"].tss.start == 10_999
@@ -1430,7 +1430,7 @@ def test_fixture_annotation(gtf_path):
 
 
 def test_fixture_select_isoforms(gtf_path, bw_path, tmp_path):
-    F = Genes.make(gtf_path)
+    F = Genes.read(gtf_path)
     peaks = loci(("chr1", 1900, 2100))                             # over T1b's start, not T1's
     S = F.select_isoforms(peaks, r=200, verbose=False)
     c = S.genes["canonical"]

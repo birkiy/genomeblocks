@@ -201,23 +201,30 @@ def test_a_read_pairs_path_is_a_contacts_block(genome, tmp_path):
     assert genome.blocks["hichip"] == "handle"
     assert "handle     contacts (read pairs), t.allValidPairs" in repr(genome)
     with pytest.raises(TypeError, match="'hichip' is a contacts handle: it has no rows"):
-        genome["hichip"]
+        len(genome["hichip"])
 
 
 def test_measure_on_a_pairs_block_and_on_a_relation(genome):
     with pytest.warns(UserWarning, match=r"1 rows of 'loops' have an end on chromosomes no read of .*t\.allValidPairs "
                                          r"lies on \(chrX\): they get 0"):
-        assert genome.measure("loops", "hichip", flank=100) is genome
-    assert genome.loops.to_pandas()["hichip"].tolist() == [3, 1, 1, 0, 1, 1, 0]
+        values = genome.measure("loops", "hichip", flank=100, name="reads")
+    assert genome.loops.to_pandas()["reads"].tolist() == values.tolist() == [3, 1, 1, 0, 1, 1, 0]
+    row = genome.measured.iloc[0]
+    assert (row.on, row.kind, row.flank, row.min_distance) == ("loops", "contacts (read pairs)", 100, 1000)
+    assert row.says == "read pairs of hichip between the two ends of each pair, flank 100, cis pairs under 1,000 bases " \
+                       "left out, raw"
     with warnings.catch_warnings():
         warnings.simplefilter("error")
         genome.measure("loops", "hichip", flank=0, min_distance=0, name="inside", verbose=False)
     assert genome.loops.to_pandas()["inside"].tolist() == [2, 0, 0, 1, 1, 1, 0]
     genome.relate("cre", "cre", by="loops")
-    genome.measure(("cre", "cre", "loops"), "hichip", flank=100, verbose=False)
+    with pytest.raises(ValueError, match="'loops' has a column 'reads'.* A name means one thing per pairs block"):
+        genome.measure(("cre", "cre", "loops"), "hichip", flank=100, verbose=False, name="reads", overwrite=True)
+    genome.measure(("cre", "cre", "loops"), "hichip", flank=100, verbose=False, name="between")
     e = genome.edges("cre", "cre", "loops")
-    got = dict(zip(zip(e["cre"], e["cre_2"]), e["hichip"]))
+    got = dict(zip(zip(e["cre"], e["cre_2"]), e["between"]))
     assert got == dict(zip(PAIRS, [3.0, 1, 1, 0, 1, 1, 0]))
+    assert e["reads"].tolist() == e["between"].tolist()       # one pair per pair of rows: the sum of the pairs
 
 
 def test_rows_in_no_pair_on_a_chromosome_without_reads_give_no_warning(rows, pairs_file):
@@ -231,7 +238,7 @@ def test_rows_in_no_pair_on_a_chromosome_without_reads_give_no_warning(rows, pai
         warnings.simplefilter("error")
         c.measure("loops", "H3K27ac HiChIP read pairs", flank=100, name="n")
     assert c.loops.to_pandas()["n"].tolist() == [3, 1, 1, 0, 1, 1]
-    lines = repr(c).splitlines()[1:]
+    lines = [line for line in repr(c).splitlines()[1:] if not line.startswith("    ")]   # blocks, not their columns
     assert len({line.index(word) for line, word in zip(lines, ("loci", "pairs", "handle"))}) == 1   # one column
 
 
@@ -245,9 +252,9 @@ def test_measure_on_a_relation_of_two_blocks(tmp_path):
     c["hichip"] = _write(tmp_path / "t.allValidPairs.gz", [("chr1", 1001, "chr1", 2501), ("chr1", 30050, "chr1", 10050),
                                                            ("chr1", 10050, "chr1", 30050), ("chr1", 1500, "chr1", 30001)],
                          "HiC-Pro")
-    c.measure(("a", "b", "links"), "hichip", flank=0)
+    c.measure(("a", "b", "links"), "hichip", flank=0, name="reads")
     e = c.edges("a", "b", "links")
-    assert dict(zip(zip(e["a"], e["b"]), e["hichip"])) == {(0, 0): 1, (1, 1): 2, (0, 1): 1}
+    assert dict(zip(zip(e["a"], e["b"]), e["reads"])) == {(0, 0): 1, (1, 1): 2, (0, 1): 1}
 
 
 def test_measure_names_the_options_of_each_kind_of_file(genome, tmp_path):

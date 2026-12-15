@@ -30,7 +30,7 @@ dependencies = [
     "pandas>=2.0",
     "pyarrow",
     "narwhals>=1.0",
-    "scipy",
+    "scipy>=1.13",             # sparse arrays (csr_array, diags_array) with 1-D reductions along an axis
     "polars>=1.44",            # file readers; tested on 1.44 and on 2.x
     "pybigtools>=0.3.0",       # bigWig signal (the fillna interface)
     "h5py>=3.0",               # contact matrices (.cool / .mcool)

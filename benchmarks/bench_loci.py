@@ -5,7 +5,7 @@ What is measured (A and B are n-peak sets, n = 1k .. 1M):
 
   intersect   A & B  -> loci of A overlapping any locus of B   (bedtools -u)
   merge       A.merge()                                         (bedtools merge)
-  make        Loci.make(bed)  BED parsing into a Loci
+  read        Loci.read(bed)  BED parsing into a Loci
   latency     one overlap query against a table with its layers kept (interactive use)
   caching     1st call (layers built + query) vs. later calls (query only)
 
@@ -35,7 +35,7 @@ HAS_INTERVALTREE = importlib.util.find_spec("intervaltree") is not None
 # ── engines ──────────────────────────────────────────────────────────────────
 
 def read(path) -> Loci:
-    return Loci.make(str(path), on_duplicate="first")
+    return Loci.read(str(path), on_duplicate="first")
 
 
 def forget(L: Loci):
@@ -157,17 +157,17 @@ def bench_merge(rec: Recorder, tmp: Path):
 
 def bench_make(rec: Recorder):
     import pyranges as pr
-    print("\n== make (BED parse) ==")
+    print("\n== read (BED parse) ==")
     for n in SIZES:
         pa = str(DATA / f"peaks_A_{n}.bed")
         rep = 5 if n <= 100_000 else 3
         t = timeit(lambda: read(pa), repeat=rep)
-        rec.add(op="make", engine="genomeblocks", n=n, seconds=t["median"], runs=t["runs"])
+        rec.add(op="read", engine="genomeblocks", n=n, seconds=t["median"], runs=t["runs"])
         t = timeit(lambda: pd.read_csv(pa, sep="\t", header=None, usecols=[0, 1, 2]),
                    repeat=rep)
-        rec.add(op="make", engine="pandas.read_csv", n=n, seconds=t["median"], runs=t["runs"])
+        rec.add(op="read", engine="pandas.read_csv", n=n, seconds=t["median"], runs=t["runs"])
         t = timeit(lambda: pr.read_bed(pa), repeat=rep)
-        rec.add(op="make", engine="pyranges", n=n, seconds=t["median"], runs=t["runs"])
+        rec.add(op="read", engine="pyranges", n=n, seconds=t["median"], runs=t["runs"])
 
 
 def bench_latency(rec: Recorder):

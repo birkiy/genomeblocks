@@ -15,7 +15,7 @@ dependencies:
   - pandas>=2
   - pyarrow
   - narwhals
-  - scipy
+  - scipy>=1.13         # sparse arrays with 1-D reductions along an axis
   - polars>=1.44
   - pybigtools>=0.3.0   # bigWig signal
   - h5py>=3             # contact matrices (.cool / .mcool)

@@ -36,7 +36,7 @@
  },
  "rows": [
   {
-   "step": "Genes.make",
+   "step": "Genes.read",
    "genes": 60649,
    "transcripts": 111832,
    "links": 1580709,

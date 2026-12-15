@@ -11,10 +11,10 @@ or be summed over it.
 
     import genomeblocks as gb
 
-    cre   = gb.Loci.make("atac.narrowPeak")                # positions, with any columns
-    genes = gb.Genes.make("genes.gtf")                     # a gene model
-    sites = gb.Loci.make("gwas.vcf", keep=["id", "P"])     # positions again, one base each
-    loops = gb.Pairs.make("loops.bedpe")                   # two positions per loop
+    cre   = gb.Loci.read("atac.narrowPeak")                # positions, with any columns
+    genes = gb.Genes.read("genes.gtf")                     # a gene model
+    sites = gb.Loci.read("gwas.vcf", keep=["id", "P"])     # positions again, one base each
+    loops = gb.Pairs.read("loops.bedpe")                   # two positions per loop
 
     genome = gb.Genome("LNCaP", assembly="hg38")
     genome.add("cre", cre)
@@ -22,7 +22,7 @@ or be summed over it.
     genome.add("snps", sites, key="id")
     genome.add("loops", loops)
     genome.add("h3k27ac", "h3k27ac.bw")
-    genome.measure("cre", "h3k27ac", stat="mean")
+    genome.measure(genome.cre, genome.h3k27ac, stat="mean", name="lncap_ac")  # kept: genome.lncap_ac
 
     genome.snps & (genome.cre & genome.genes["KLK3"] @ genome.loops)  # SNPs in a region that loops to KLK3
     (genome.genes @ genome.loops @ genome.cre).count()                # regions per gene
@@ -49,7 +49,11 @@ _EXPORTS: Dict[str, tuple] = {
     "Pairs": (".bedpe", "Pairs"),
     "Genome": (".genome", "Genome"),
     "Block": (".genome", "Block"),
+    "Variants": (".genome", "Variants"),
+    "Table": (".genome", "Table"),
     "Chain": (".genome", "Chain"),
+    "Signal": (".genome", "Signal"),
+    "Contacts": (".genome", "Contacts"),
     # readers
     "read_fasta": (".backends.fasta", "read_fasta"),
 }

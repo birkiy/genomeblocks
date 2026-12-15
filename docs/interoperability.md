@@ -10,7 +10,7 @@ permalink: /interoperability/
 {: .no_toc }
 
 genomeblocks tables go in and out of the Python ecosystem without glue code.
-Each kind of input has a named reader on the class (`Loci.make`,
+Each kind of input has a named reader on the class (`Loci.read`,
 `Loci.from_frame`, `Loci.from_anndata`, ...), and the functions that do the
 work take the resulting table. Every container converts back out to pandas,
 polars and Arrow, and speaks the Arrow and dataframe protocols, so polars,
@@ -40,7 +40,7 @@ region takes a region string or a `Locus`. Outputs are explicit too:
 container.
 
 **Row order is kept.** A frame's rows, an AnnData's `var`, a parquet file's
-rows and the resulting `Loci` line up one to one. Only `Loci.make` sorts (into
+rows and the resulting `Loci` line up one to one. Only `Loci.read` sorts (into
 genome order, unless `sort=False`).
 
 ```python
@@ -70,8 +70,8 @@ L.to_polars().shape  # -> (3, 6)   the same rows, chrom and strand as categorica
 
 | Input | Reader |
 |---|---|
-| a BED / narrowPeak / broadPeak file (`.gz` too) | `Loci.make(path)`, sorted into genome order; `sort=False` keeps file order |
-| a bedGraph or VCF file (`.gz` too; `.vcf.bgz`) | `Loci.make(path)`: a bedGraph's 4th column is `value`; a VCF record is the one base at POS |
+| a BED / narrowPeak / broadPeak file (`.gz` too) | `Loci.read(path)`, sorted into genome order; `sort=False` keeps file order |
+| a bedGraph or VCF file (`.gz` too; `.vcf.bgz`) | `Loci.read(path)`: a bedGraph's 4th column is `value`; a VCF record is the one base at POS |
 | a parquet file written by `save` | `Loci.load(path)` |
 | pandas DataFrame, polars DataFrame or LazyFrame, pyarrow Table | `Loci.from_frame(df)` (also `from_pandas`, `from_polars`, `from_arrow`) |
 | a bioframe frame | `Loci.from_bioframe(df)` |
@@ -107,8 +107,8 @@ gb.Loci.from_frame(duckdb.sql("select * from df where score > 15"))          # a
 L.save("peaks.parquet")
 gb.Loci.from_frame(pl.scan_parquet("peaks.parquet").filter(pl.col("score") > 15))   # lazy polars
 # -> Loci(n=2, chroms=2, cols=[name, score])
-gb.Loci.make("peaks.bed") & df
-# -> TypeError: expected a Loci, a region string ('chr1:1,000-2,000') or a Locus, not DataFrame: build Locus(chrom, start, end) for one region, or a table with Loci.make / Loci.from_frame / Loci.from_records
+gb.Loci.read("peaks.bed") & df
+# -> TypeError: expected a Loci, a region string ('chr1:1,000-2,000') or a Locus, not DataFrame: build Locus(chrom, start, end) for one region, or a table with Loci.read / Loci.from_frame / Loci.from_records
 ```
 
 ### Column names: lenient on input, strict internally
@@ -173,14 +173,14 @@ mapping, (L & ens.rename_chroms(mapping)).uid.tolist()
 
 | Format | Read with | Notes |
 |---|---|---|
-| BED, narrowPeak, broadPeak (`.gz`) | `Loci.make(path)` | blank, `#`, `track`, `browser` lines skipped; `keep=True` names the standard columns (`name`, `score`, `signalValue`, `pValue`, `qValue`, `peak`) |
-| bedGraph (`.bedGraph`, `.bdg`, `.gz`) | `Loci.make(path)` | column 4 is the float column `value` |
-| VCF (`.vcf`, `.vcf.gz`, `.vcf.bgz`) | `Loci.make(path)` | one row per record on the base at POS; `keep=` names `id`, `ref`, `alt`, `qual`, `filter` and INFO keys, typed by the `##INFO` header; FORMAT and samples not read |
+| BED, narrowPeak, broadPeak (`.gz`) | `Loci.read(path)` | blank, `#`, `track`, `browser` lines skipped; `keep=True` names the standard columns (`name`, `score`, `signalValue`, `pValue`, `qValue`, `peak`) |
+| bedGraph (`.bedGraph`, `.bdg`, `.gz`) | `Loci.read(path)` | column 4 is the float column `value` |
+| VCF (`.vcf`, `.vcf.gz`, `.vcf.bgz`) | `Loci.read(path)` | one row per record on the base at POS; `keep=` names `id`, `ref`, `alt`, `qual`, `filter` and INFO keys, typed by the `##INFO` header; FORMAT and samples not read |
 | CSV / TSV with a header row | `Loci.from_frame(pl.read_csv(path, separator=...))` | any column names `from_frame` recognises |
 | parquet (`Loci.save`) | `Loci.load(path)` | chrom / strand are dictionary columns |
-| BEDPE (`.gz`) | `Pairs.make(path)` | six anchor columns, then name, score, strand1, strand2 |
-| GTF / GFF3 (`.gz`), GENCODE / Ensembl / RefSeq | `Genes.make(path)` | 1-based starts become 0-based |
-| UCSC genePred (refGene, refFlat, knownGene) | `Genes.make_ucsc(path)` | already 0-based |
+| BEDPE (`.gz`) | `Pairs.read(path)` | six anchor columns, then name, score, strand1, strand2 |
+| GTF / GFF3 (`.gz`), GENCODE / Ensembl / RefSeq | `Genes.read(path)` | 1-based starts become 0-based |
+| UCSC genePred (refGene, refFlat, knownGene) | `Genes.read_ucsc(path)` | already 0-based |
 | FASTA (`.fai` built when missing; `.gz` / `.bgz` read into memory) | `Loci.sequences`, `Loci.gc`, `gb.read_fasta`, `Assembly.from_fasta` | a path or a `{chrom: str}` dict |
 | bigWig | a `Genome` handle (`genome.measure`), `Genes.promoter_signal`, `Genes.select_isoforms` | a path for a `Genome`; paths, a `{name: path}` dict or open pybigtools handles for `Genes` |
 | `.cool`, `.mcool` | a `Genome` handle (`genome.measure` on a relation or a pairs block) | a path. `"file.mcool::resolutions/5000"` names one matrix of the file |
@@ -189,7 +189,7 @@ mapping, (L & ens.rename_chroms(mapping)).uid.tolist()
 | UCSC chain | `Loci.liftover` | needs pyliftover |
 
 ```python
-cre = gb.Loci.make("peaks.bed", keep=True)                              # genome order, name and score kept
+cre = gb.Loci.read("peaks.bed", keep=True)                              # genome order, name and score kept
 gb.Loci.from_frame(pl.read_csv("peaks.tsv", separator="\t"))            # chrom,start,end header
 # -> Loci(n=7, chroms=2, cols=[name, score])
 gb.Loci.load("peaks.parquet")                                           # what L.save() wrote
@@ -282,10 +282,10 @@ cis loops of a `Pairs`.
 ### pandas, polars, pyarrow
 
 ```python
-G = gb.Genes.make("genes.gtf")
+G = gb.Genes.read("genes.gtf")
 G.to_pandas("transcripts").columns.tolist()
 # -> ['chrom', 'start', 'end', 'strand', 'tss_start', 'transcript_id', 'gene', 'gene_id', 'gene_name', 'span', 'tss']
-P = gb.Pairs.make("loops.bedpe")
+P = gb.Pairs.read("loops.bedpe")
 pl.DataFrame(P).shape                 # -> (4, 10)
 duckdb.sql("select count(*) from P where chrom1 = chrom2").fetchall()     # -> [(3,)]
 ```
@@ -396,10 +396,10 @@ keeps:
 | pyranges | all; `.` rows kept in `Strand` | all | grouped by chromosome on pyranges 0.x, see below |
 | pybedtools (through `to_bed`) | all | `name` and `score` only (BED6) | kept |
 | AnnData `var` | all | all, as `var` columns | kept |
-| BED (`to_bed` / `Loci.make`) | all | `name` and `score` by choice | `Loci.make` sorts; `sort=False` keeps |
+| BED (`to_bed` / `Loci.read`) | all | `name` and `score` by choice | `Loci.read` sorts; `sort=False` keeps |
 | records / uids | all | none | kept |
-| `Genes.to_gtf` → `Genes.make` | 0-based ↔ 1-based handled | gene_id, transcript_id, gene_name, gene_type, exon_number | — |
-| `Pairs.to_bedpe` → `Pairs.make` | both anchors and strands | name, score | kept |
+| `Genes.to_gtf` → `Genes.read` | 0-based ↔ 1-based handled | gene_id, transcript_id, gene_name, gene_type, exon_number | — |
+| `Pairs.to_bedpe` → `Pairs.read` | both anchors and strands | name, score | kept |
 
 Chromosome names round-trip as given (`chr1` stays `chr1`, `1` stays `1`); a
 `Assembly` only maps names to codes.
@@ -437,8 +437,7 @@ peaks = gb.Loci.from_anndata(adata)                # var order kept
 genome = gb.Genome("scATAC")
 genome.add("peaks", peaks)
 genome.add("h3k27ac", "k27ac.bw")
-genome.measure("peaks", "h3k27ac")                   # the mean signal over each peak
-adata.var["H3K27ac"] = genome["peaks"].to_pandas()["h3k27ac"].to_numpy()   # row i is var i
+adata.var["H3K27ac"] = genome.measure(genome.peaks, genome.h3k27ac)   # the mean signal over each peak; row i is var i
 adata.var
 # ->                  H3K27ac
 #    chr1:900-1100   6.598316
@@ -455,7 +454,7 @@ join.
 ```python
 import polars as pl, bioframe as bf
 cre = gb.Loci.from_frame(pl.scan_csv("peaks.tsv", separator="\t").filter(pl.col("score") > 25))
-rows, dist = cre.nearest(gb.Genes.make("genes.gtf").tss)        # (row in the TSS table, distance)
+rows, dist = cre.nearest(gb.Genes.read("genes.gtf").tss)        # (row in the TSS table, distance)
 cre["tss_distance"] = dist
 report = bf.cluster(cre.to_pandas(), min_dist=1000)             # bioframe's clustering
 tidy = cre.to_polars().with_columns(pl.col("tss_distance").log1p().alias("log_d"))
