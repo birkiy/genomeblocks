@@ -884,7 +884,7 @@ def test_names_with_spaces_are_blocks_and_columns_quoted_in_expressions(bw_path)
     assert j.sum("HiChIP loops.score").column("HiChIP loops_score").tolist() == [7.0, 2.0, 5.0]
     s = j.sum("`open chromatin_2`.start * `HiChIP loops`.score", name="far")
     assert s.column("far").tolist() == [2.0 * 1000 + 5.0 * 5000, 2.0 * 0, 5.0 * 0]
-    assert (cre @ c["HiChIP loops"].score @ cre).matrix().toarray()[0].tolist() == [0.0, 2.0, 5.0]
+    assert (cre @ c["HiChIP loops"].score @ cre).array().toarray()[0].tolist() == [0.0, 2.0, 5.0]
     c.column("open chromatin", "peak score", np.array([1.0, 2.0, 3.0]))
     assert cre.where("`peak score` >= 2").rows().tolist() == [1, 2]
     c["edges"] = c.data("open chromatin")                     # a name Genome uses is a block of c["edges"]

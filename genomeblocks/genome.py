@@ -58,7 +58,7 @@ import numpy as np
 import scipy.sparse as sp
 
 from ._props import Props, freeze
-from ._table import FrameTable
+from ._table import FrameTable, TableMixin
 from .backends.cooler import is_cooler
 from .backends.readpairs import is_read_pairs
 from .bedpe import Pairs
@@ -144,14 +144,63 @@ def _distinct(*cols):
     return [c[new] for c in s], inverse
 
 
-def _diag(mask) -> sp.csr_matrix:
+def _csr(data, row, col, shape) -> sp.csr_array:
+    """A CSR array from (value, row, column) triples. Its index arrays are int32 when every size
+    fits, as scipy's compiled passes are fastest with, and int64 past that: a sparse array keeps
+    the index dtype it is given."""
+    idx = np.int32 if max(*shape, len(data)) < 2**31 - 1 else np.int64
+    return sp.csr_array((data, (np.asarray(row).astype(idx, copy=False), np.asarray(col).astype(idx, copy=False))),
+                        shape=shape)
+
+
+def _diag(mask) -> sp.csr_array:
     on = np.flatnonzero(mask)
-    return sp.csr_matrix((np.ones(len(on), np.int64), (on, on)), shape=(len(mask), len(mask)))
+    return _csr(np.ones(len(on), np.int64), on, on, (len(mask), len(mask)))
 
 
-def _reach(m: sp.csr_matrix, mask: np.ndarray) -> np.ndarray:
+def _reach(m: sp.csr_array, mask: np.ndarray) -> np.ndarray:
     """Rows of ``m`` with an entry in a column of ``mask``."""
     return (m @ mask.astype(np.int64)) > 0
+
+
+def _grouped(op: str, keys: np.ndarray, values: np.ndarray, n: int, ordered: bool = False) -> np.ndarray:
+    """``max``, ``min`` or ``mean`` of ``values`` per key ``0 .. n - 1``, as float64. NaN values
+    are left out, and a key with no value left gives NaN. ``ordered``: the keys are ascending."""
+    keep = ~np.isnan(values)
+    keys, values = keys[keep], values[keep]
+    out = np.full(n, np.nan)
+    if op == "mean":
+        count = np.bincount(keys, minlength=n)
+        has = count > 0
+        out[has] = np.bincount(keys, weights=values, minlength=n)[has] / count[has]
+        return out
+    if not len(keys):
+        return out
+    if not ordered:
+        order = np.argsort(keys, kind="stable")
+        keys, values = keys[order], values[order]
+    starts = np.flatnonzero(np.r_[True, keys[1:] != keys[:-1]])
+    out[keys[starts]] = (np.maximum if op == "max" else np.minimum).reduceat(values, starts)
+    return out
+
+
+def _per_row(op: str, m: sp.csr_array, values) -> np.ndarray:
+    """:func:`_grouped` over the rows of a CSR array: ``values`` holds one value per stored entry."""
+    rows = np.repeat(np.arange(m.shape[0]), np.diff(m.indptr))
+    return _grouped(op, rows, np.asarray(values, float), m.shape[0], ordered=True)
+
+
+def _is_values(other) -> bool:
+    """Whether ``other`` is an array of values to multiply a join by (a numpy array, a Series, a
+    list or tuple of numbers), rather than a block, a chain or a table of the package."""
+    if isinstance(other, (str, bytes, TableMixin, _Handle, _Through, Block)):
+        return False
+    if isinstance(other, (list, tuple)):
+        try:
+            return np.asarray(other).dtype.kind in "biuf"
+        except ValueError:                                  # ragged: not an array of numbers
+            return False
+    return isinstance(other, np.ndarray) or hasattr(other, "__array__")
 
 
 def _names(values) -> str:
@@ -634,7 +683,7 @@ class _Relation:
             self.added.append(name)
         self._mats = {k: m for k, m in self._mats.items() if isinstance(k, bool)}     # filtered matrices are stale
 
-    def mat(self, reverse: bool, where: Optional[str] = None) -> sp.csr_matrix:
+    def mat(self, reverse: bool, where: Optional[str] = None) -> sp.csr_array:
         """CSR over (rows of the block walked from, rows of the block walked to); values = edge + 1.
         ``where`` keeps the edges for which an expression over the edge columns holds."""
         if where is not None:
@@ -648,7 +697,7 @@ class _Relation:
             return self._mats[(reverse, where)]
         if reverse not in self._mats:
             self._edges()
-            m = sp.csr_matrix((self.eid + 1, (self.i, self.j)), shape=self._shape)
+            m = _csr(self.eid + 1, self.i, self.j, self._shape)
             m.sort_indices()
             self._mats[False] = m
             self._mats[True] = m if self.a == self.b else m.T.tocsr()
@@ -661,7 +710,7 @@ def _by_overlap(la: Loci, lb: Loci):
     return i, j, np.arange(len(i)), {}
 
 
-def _cross(x: sp.csr_matrix, ax, y: sp.csr_matrix, ay):
+def _cross(x: sp.csr_array, ax, y: sp.csr_array, ay):
     """(row of x, row of y, loop) for every loop whose ends ``ax`` / ``ay`` are met by those rows."""
     nx, ny = np.diff(x.indptr)[ax], np.diff(y.indptr)[ay]
     k = np.repeat(np.arange(len(ax)), nx)
@@ -690,7 +739,7 @@ def _by_pairs(la: Loci, lb: Loci, p: Pairs, same: bool, r: Optional[int] = None,
 
     def meets(loci):
         rows, end = loci.overlap_pairs(anchors)
-        return sp.csr_matrix((np.ones(len(rows), np.int8), (end, rows)), shape=(len(anchors), len(loci)))
+        return _csr(np.ones(len(rows), np.int8), end, rows, (len(anchors), len(loci)))
 
     x = meets(la)
     y = x if same else meets(lb)
@@ -1945,9 +1994,10 @@ class Genome:
         i, j = r.ends() if r.a == a else r.ends()[::-1]
         return pd.DataFrame({a: i, (b if b != a else f"{b}_2"): j, **r.cols})
 
-    def matrix(self, a: str, b: str, via: Optional[str] = None, weight: Optional[str] = None) -> sp.csr_matrix:
-        """A relation as a scipy CSR matrix over (rows of ``a``, rows of ``b``): 1 for every edge,
-        or the edge column ``weight``. A block related to itself gives a symmetric matrix."""
+    def array(self, a: str, b: str, via: Optional[str] = None, weight: Optional[str] = None) -> sp.csr_array:
+        """A relation as a scipy sparse array (``csr_array``) over (rows of ``a``, rows of ``b``): 1
+        for every edge, or the edge column ``weight``. A block related to itself gives a symmetric
+        array."""
         r = self._relation((a, b) if via is None else (a, b, via))
         if weight is not None and weight not in r.cols:
             raise ValueError(f"the {r} has no edge column {weight!r}; it has {_names(r.cols)}")
@@ -2070,8 +2120,10 @@ class Chain(FrameTable):
 
     - ``a & b`` (``a.having(b)``) keeps the rows of ``a`` that meet a row of ``b``;
     - ``a - b`` (``a.lacking(b)``) keeps the rows of ``a`` that meet none;
-    - ``a @ b`` (``a.join(b)``) is the pairs of rows that meet. ``count`` and ``sum`` reduce it
-      to one value per row of ``a``, ``a @ b @ c`` walks on, and ``collect`` gives the routes.
+    - ``a @ b`` (``a.join(b)``) is the pairs of rows that meet. ``count``, ``sum``, ``max``,
+      ``min`` and ``mean`` reduce it to one value per row of ``a``, ``a @ b @ c`` walks on, and
+      ``collect`` gives the routes. ``(a @ b) @ values`` is the product of the join's
+      :meth:`array` with a numpy array.
 
     ``a | b`` (``a.either(b)``) is the rows of either and ``a ^ b`` the rows of either that the
     other does not match. The result of ``&``, ``-``, ``|`` and ``^`` is always rows of the block
@@ -2155,7 +2207,7 @@ class Chain(FrameTable):
     def __getattr__(self, name: str) -> "Chain":
         """``genome.loops.score``: the pairs block with one of its columns chosen as the weight of a
         join through it. ``a @ genome.loops.score @ b`` is ``a @ genome.loops @ b`` whose
-        :meth:`matrix` and :meth:`sum` read ``loops.score``.
+        :meth:`array` and :meth:`sum` read ``loops.score``.
 
         ``genome.calls.dosage`` does the same for a block with rows: its rows, with one of its
         number columns chosen as the weight of a join they are part of, so
@@ -2165,7 +2217,7 @@ class Chain(FrameTable):
         A join has one weight, since more than one is a product of matrices. A column that is not a
         number is not an attribute of the block (``hasattr(genome.cre, "chrom")`` is False). A
         column named as a method or attribute of a chain (``count``, ``block``) is that method or
-        attribute here, and is named as a weight in ``matrix("calls.count")``.
+        attribute here, and is named as a weight in ``array("calls.count")``.
 
         ``genome.loops.hic_cp`` is also the column kept on a relation through ``loops``,
         ``genome.measure(("cre", "promoters", "loops"), "hic", name="hic_cp")``: a join of ``cre``
@@ -2194,11 +2246,11 @@ class Chain(FrameTable):
             return out
         hint = (f"; the column {name!r} of {b.name!r} is read with column({name!r}), where() or sum(), and weighs a "
                 f"join written on the block itself, genome.{b.name}.{name}, or named in "
-                f"matrix('{self._labels()[-1]}.{name}')" if name in b.columns() else "")
+                f"array('{self._labels()[-1]}.{name}')" if name in b.columns() else "")
         raise AttributeError(f"{type(self).__name__!r} has no attribute {name!r}{hint}")
 
     def _chosen(self) -> Optional[str]:
-        """The weight the chain was written with, named as :meth:`matrix` and :meth:`sum` take it:
+        """The weight the chain was written with, named as :meth:`array` and :meth:`sum` take it:
         ``"loops.score"``, or ``"calls.dosage"`` with the label of the block in the route
         (``cre_2`` for a block walked twice). None without one."""
         if self._weight is not None:
@@ -2211,7 +2263,7 @@ class Chain(FrameTable):
         mine = self._chosen()
         if mine is not None and theirs is not None:
             raise ValueError(f"a join has one weight, and {mine} and {theirs} are two: more than one weight is a product "
-                             f"of matrices, so write a join for each and multiply their matrix()")
+                             f"of matrices, so write a join for each and multiply their array()")
 
     def __getitem__(self, value) -> "Chain":
         b = self._genome._block(self.block)
@@ -2289,7 +2341,12 @@ class Chain(FrameTable):
             chain = chain._joined(other)
         return chain
 
-    def __matmul__(self, other) -> "Chain":
+    # numpy hands ``values @ chain`` back to the chain, which takes it as the product with its array
+    __array_ufunc__ = None
+
+    def __matmul__(self, other):
+        if _is_values(other):
+            return self._times(other, False)
         return self._joined(other)
 
     def __rshift__(self, other):
@@ -2297,6 +2354,8 @@ class Chain(FrameTable):
                         "a pairs block, and a & b keeps the rows of a that meet b")
 
     def __rmatmul__(self, other):
+        if _is_values(other):
+            return self._times(other, True)
         if not isinstance(other, Loci):
             return NotImplemented
         if self._kind() == "pairs":                         # loci @ genome.loops
@@ -2306,6 +2365,27 @@ class Chain(FrameTable):
             return _Through(other, self.block)
         genome, name = self._genome._with(other)
         return genome[name]._joined(self._on(genome, self._via))
+
+    def _times(self, values, left: bool) -> np.ndarray:
+        """``join @ values`` (``values @ join`` when ``left``): the product of :meth:`array` with a
+        numeric array, as a numpy array. It is the plain product, so a NaN value stays NaN in every
+        value it is part of."""
+        shown = "values @ chain" if left else "chain @ values"
+        if not self._hops and self._via[0] is None:
+            raise ValueError(f"{shown} is the product of a join with an array; {self.block!r} is the rows of one "
+                             f"block, so write the join: genome.a @ genome.b @ values")
+        v = np.asarray(values)
+        if v.dtype.kind not in "biuf" or v.ndim not in (1, 2):
+            raise TypeError(f"{shown}: values is a numeric array of 1 or 2 dimensions, got "
+                            f"{v.ndim}-dimensional {v.dtype}")
+        m = self.array()
+        p = 0 if left else len(self._pos) - 1
+        n, got = m.shape[0 if left else 1], v.shape[-1 if left else 0]
+        if n != got:
+            which = "starts from" if left else "ends on"
+            raise ValueError(f"{shown}: values holds one value per row of {self._labels()[p]!r}, the block the join "
+                             f"{which}, which has {n:,} rows; got {got:,}")
+        return v @ m if left else m @ v
 
     def _joined(self, other) -> "Chain":
         if isinstance(other, _Handle):
@@ -2548,12 +2628,15 @@ class Chain(FrameTable):
         block of the route to count for."""
         p = self._by(by)
 
-        return self._aggregated(p, name, np.asarray(self._compose(p, len(self._pos) - 1).sum(axis=1)).ravel())
+        return self._aggregated(p, name, self._compose(p, len(self._pos) - 1).sum(axis=1))
 
-    def matrix(self, weight: Optional[str] = None) -> sp.csr_matrix:
-        """The join as a scipy sparse matrix: one row per row of the block it starts from, one
-        column per row of the block it ends on. From here on it is linear algebra: ``m.sum(1)``,
-        ``m @ vector``, ``m.multiply(other)``, ``m.T``.
+    def array(self, weight: Optional[str] = None) -> sp.csr_array:
+        """The join as a scipy sparse array (``csr_array``): one row per row of the block it starts
+        from, one column per row of the block it ends on. From here on it is linear algebra: on a
+        sparse array ``*`` is element-wise and ``@`` the matrix product, so ``C * a`` weighs each
+        entry and ``C @ a`` sums over the rows the join ends on, and ``C.sum(axis=1)`` is a 1-D
+        array. ``chain @ values`` is ``chain.array() @ values``. ``np.asarray(chain)`` is something
+        else: the table of the chain, as ``to_pandas()`` gives it.
 
         Without a weight an entry is 1 where two rows are joined. ``weight`` names one of three
         things, and an entry is then a sum over what lies between the two rows:
@@ -2571,11 +2654,11 @@ class Chain(FrameTable):
         pairs. A join written with a weight, ``a @ genome.loops.score @ b`` or
         ``a @ genome.calls.dosage @ b``, uses that weight when none is given."""
         if self._via[0] is not None:
-            raise ValueError(f"the pairs block {self._via[0]!r} has no block after it: matrix() is of a join that "
-                             f"names both ends, as (a @ genome.{self._via[0]} @ b).matrix()")
+            raise ValueError(f"the pairs block {self._via[0]!r} has no block after it: array() is of a join that "
+                             f"names both ends, as (a @ genome.{self._via[0]} @ b).array()")
         if len(self._pos) == 1:
-            raise ValueError("matrix() is of a join, over the rows of the block it starts from and the rows of the "
-                             "block it ends on: (genome.genes @ genome.cre).matrix(). Rows of one block have no matrix")
+            raise ValueError("array() is of a join, over the rows of the block it starts from and the rows of the "
+                             "block it ends on: (genome.genes @ genome.cre).array(). Rows of one block have no array")
         weight = self._chosen() if weight is None else weight
         last = len(self._pos) - 1
         if weight is None:
@@ -2586,7 +2669,7 @@ class Chain(FrameTable):
             labels = self._labels()
             if weight not in labels:
                 via = sorted({h[0].name for h in self._hops if h[0].how == "pairs"})
-                raise ValueError(f"matrix({weight!r}): the weight is a block of the route ({_names(labels)}), "
+                raise ValueError(f"array({weight!r}): the weight is a block of the route ({_names(labels)}), "
                                  f"\"block.column\" for a column of one, or \"relation.column\" for a column of the pairs "
                                  f"joined through {_names(via) if via else 'a pairs block (none here)'}")
             hop, q, column = None, labels.index(weight), None
@@ -2598,14 +2681,14 @@ class Chain(FrameTable):
             return (self._compose(0, q) @ self._compose(q, last)).astype(np.int64, copy=False)
         values = np.asarray(self._genome._block(self._pos[q].block).flat(column))
         if values.dtype.kind not in "biuf":
-            raise TypeError(f"matrix({weight!r}): {self._labels()[q]}.{column} is not a number column, so it cannot "
+            raise TypeError(f"array({weight!r}): {self._labels()[q]}.{column} is not a number column, so it cannot "
                             f"weigh a join")
-        weighted = sp.diags(np.nan_to_num(np.asarray(values, float)), format="csr")
+        weighted = sp.diags_array(np.nan_to_num(np.asarray(values, float)), offsets=0, format="csr")
         return (self._compose(0, q) @ weighted @ self._compose(q, last)).tocsr()
 
-    def _weighted(self, hop: int, column: str) -> sp.csr_matrix:
-        """Join ``hop`` of the route as a matrix over (rows it leaves, rows it reaches) whose values
-        are the pair column ``column``, on the rows that lie on a complete route. NaN is 0."""
+    def _weighted(self, hop: int, column: str) -> sp.csr_array:
+        """Join ``hop`` of the route as a sparse array over (rows it leaves, rows it reaches) whose
+        values are the pair column ``column``, on the rows that lie on a complete route. NaN is 0."""
         alive, r = self._run().alive, self._hops[hop][0]
         m = (_diag(alive[hop]) @ self._mat(hop) @ _diag(alive[hop + 1])).tocsr().astype(np.float64)
         m.data = np.nan_to_num(np.asarray(r.cols[column], float))[m.data.astype(np.int64) - 1]
@@ -2623,53 +2706,88 @@ class Chain(FrameTable):
         A join with a weight, ``a @ genome.loops.score @ b`` or ``a @ genome.calls.dosage @ b``,
         sums that weight when no column is given, as ``sum("loops.score")`` or
         ``sum("calls.dosage")`` does. That adds each pair, or each row of the weighted block, once
-        per row of the block the join starts from, and the row sums of :meth:`matrix` add it once
+        per row of the block the join starts from, and the row sums of :meth:`array` add it once
         for each row of the block the join ends on that it leads to, so the two differ where it
-        leads to several. ``sum(1)`` and ``sum(0)`` are the row and column sums of :meth:`matrix`
-        as plain arrays, one value per row of the block the join starts from (``1``) or ends on (``0``)."""
+        leads to several. ``sum(1)`` and ``sum(0)`` are the row and column sums of :meth:`array`
+        as plain arrays, one value per row of the block the join starts from (``1``) or ends on (``0``).
+
+        ``join @ values`` is the plain product with :meth:`array`, where a NaN value stays NaN;
+        ``sum`` leaves NaN out."""
+        return self._reduce("sum", col, by, name)
+
+    def max(self, col=None, by: Optional[str] = None, name: Optional[str] = None):
+        """Of a join: per row of the block it starts from, the largest value of ``col`` over the
+        distinct rows (or pairs) it is joined to, with the forms of :meth:`sum`. A row joined to
+        nothing, or to values that are all NaN, gives NaN; NaN values are left out. ``max(1)`` and
+        ``max(0)`` reduce the stored entries of :meth:`array` along that axis."""
+        return self._reduce("max", col, by, name)
+
+    def min(self, col=None, by: Optional[str] = None, name: Optional[str] = None):
+        """Of a join: per row of the block it starts from, the smallest value of ``col``, as
+        :meth:`max` gives the largest."""
+        return self._reduce("min", col, by, name)
+
+    def mean(self, col=None, by: Optional[str] = None, name: Optional[str] = None):
+        """Of a join: per row of the block it starts from, the mean of ``col`` over the distinct rows
+        (or pairs) it is joined to: the sum of the values that are not NaN divided by their number.
+        A row joined to nothing, or to values that are all NaN, gives NaN. ``mean(1)`` and
+        ``mean(0)`` reduce the stored entries of :meth:`array` along that axis."""
+        return self._reduce("mean", col, by, name)
+
+    def _reduce(self, op: str, col, by: Optional[str], name: Optional[str]):
+        """``sum``, ``max``, ``min`` or ``mean`` of a join: one value per row of the block ``by``
+        (default: the one it starts from), over the things :meth:`sum` adds."""
         if isinstance(col, (int, np.integer)) and not isinstance(col, bool):
             if col not in (0, 1):
-                raise ValueError(f"sum(axis) of a join is sum(1), per row of the block it starts from, or sum(0), "
+                raise ValueError(f"{op}(axis) of a join is {op}(1), per row of the block it starts from, or {op}(0), "
                                  f"per row of the block it ends on; got {col}")
-            m = self.matrix()
+            m = self.array()
             if col == 0:
                 m = m.T.tocsr()                              # rows of the transpose: a symmetric join gives
-            return np.asarray(m.sum(axis=1)).ravel()         # sum(0) equal to sum(1), bit for bit
+            if op == "sum":                                  # sum(0) equal to sum(1), bit for bit
+                return m.sum(axis=1)
+            return _per_row(op, m, m.data)
         if col is None:
             col = self._chosen()
             if col is None:
-                raise TypeError("sum() needs a column, or a join with a weight: (a @ genome.loops.score @ b).sum(), "
-                                "(a @ genome.calls.dosage @ b).sum()")
+                raise TypeError(f"{op}() needs a column, or a join with a weight: (a @ genome.loops.score @ b).{op}(), "
+                                f"(a @ genome.calls.dosage @ b).{op}()")
         p = self._by(by)
         text, held = _unquote(col)
         if held and _NAME.match(text):                       # `class`, `my loops`.score: a path in backticks
             col = ".".join(held.get(x, x) for x in text.split("."))
         if not (_NAME.match(col) or self._is_path(col)):
-            return self._sum_of(col, p, name)
+            return self._reduce_of(op, col, p, name)
         hop, q, column = self._column(col)
 
         name, res = name or col.replace(".", "_"), self._run()
         if hop is None:
-            v = np.nan_to_num(np.asarray(self._genome._block(self._pos[q].block).flat(column), float))
-            return self._aggregated(p, name, self._compose(p, q) @ v)
+            v = np.asarray(self._genome._block(self._pos[q].block).flat(column), float)
+            reach = self._compose(p, q)
+            if op == "sum":
+                return self._aggregated(p, name, reach @ np.nan_to_num(v))
+            return self._aggregated(p, name, _per_row(op, reach, v[reach.indices]))
         r = self._hops[hop][0]
         m = self._mat(hop)                                   # rows at hop -> rows at hop + 1, values = edge + 1
         m = (_diag(res.alive[hop]) @ m @ _diag(res.alive[hop + 1])).tocoo()
         row, col, edge = m.row[m.data > 0], m.col[m.data > 0], m.data[m.data > 0] - 1
         side, at = (row, hop) if p <= hop else (col, hop + 1)
-        touch = sp.csr_matrix((np.ones(len(edge), np.int64), (side, edge)),
-                              shape=(len(res.alive[at]), r.n_edges))
+        touch = _csr(np.ones(len(edge), np.int64), side, edge, (len(res.alive[at]), r.n_edges))
         reach = (self._compose(p, at) @ touch).tocsr()
         reach.sort_indices()                                 # edges in order, each once per row of `by`
-        reach.data = np.nan_to_num(np.asarray(r.cols[column], float))[reach.indices]
-        # the bits of matrix().sum(1) on a join a @ loops @ b; on a longer route that adds a pair once for
+        values = np.asarray(r.cols[column], float)[reach.indices]
+        if op != "sum":
+            return self._aggregated(p, name, _per_row(op, reach, values))
+        reach.data = np.nan_to_num(values)
+        # the bits of array().sum(1) on a join a @ loops @ b; on a longer route that adds a pair once for
         # every row of the last block it leads to, and this once
-        return self._aggregated(p, name, np.asarray(reach.sum(axis=1)).ravel())
+        return self._aggregated(p, name, reach.sum(axis=1))
 
-    def _sum_of(self, expr: str, p: int, name: Optional[str]) -> "Chain":
-        """``sum`` of an expression: one value per distinct route through the blocks it names."""
+    def _reduce_of(self, op: str, expr: str, p: int, name: Optional[str]) -> "Chain":
+        """``sum`` (``max``, ``min``, ``mean``) of an expression: one value per distinct route
+        through the blocks it names."""
         if name is None:
-            raise ValueError(f"sum({expr!r}): the sum of an expression needs name=, the column it becomes")
+            raise ValueError(f"{op}({expr!r}): the {op} of an expression needs name=, the column it becomes")
         labels, via = self._labels(), [hop[0].name for hop in self._hops]
         want = {}
 
@@ -2699,15 +2817,15 @@ class Chain(FrameTable):
                 h = via.index(head)
                 if column not in self._hops[h][0]._edges().cols:
                     self._absent(self._hops[h][0], self._pos[h].block, self._pos[h + 1].block, [column])
-                    raise ValueError(f"sum({expr!r}): the pairs joined through {head!r} have no column {column!r}; "
+                    raise ValueError(f"{op}({expr!r}): the pairs joined through {head!r} have no column {column!r}; "
                                      f"they have {_names(self._hops[h][0].cols)}")
                 chosen.setdefault(labels[h], [])
                 chosen.setdefault(labels[h + 1], [])
             elif head in via:
-                raise ValueError(f"sum({expr!r}): {via.count(head)} joins of the route go through {head!r}; "
-                                 f"sum one at a time")
+                raise ValueError(f"{op}({expr!r}): {via.count(head)} joins of the route go through {head!r}; "
+                                 f"{op} one at a time")
             else:
-                raise ValueError(f"sum({expr!r}): {head!r} is neither a block of the route ({_names(labels)}) nor "
+                raise ValueError(f"{op}({expr!r}): {head!r} is neither a block of the route ({_names(labels)}) nor "
                                  f"a relation of it ({_names(sorted(set(via)))})")
         import pandas as pd
         routes = self.collect(**chosen)
@@ -2715,9 +2833,11 @@ class Chain(FrameTable):
                              index=range(len(routes)))
         values = np.asarray(frame.eval(text, engine="python", local_dict={"inf": np.inf, "nan": np.nan}), float)
         if values.shape != (len(routes),):
-            raise ValueError(f"sum({expr!r}) must give one number per route; it gave shape {values.shape}")
-        total = np.bincount(routes[labels[p]].to_numpy(), weights=np.nan_to_num(values), minlength=len(self._fwd[p]))
-        return self._aggregated(p, name, total)
+            raise ValueError(f"{op}({expr!r}) must give one number per route; it gave shape {values.shape}")
+        rows, n = routes[labels[p]].to_numpy(), len(self._fwd[p])
+        if op == "sum":
+            return self._aggregated(p, name, np.bincount(rows, weights=np.nan_to_num(values), minlength=n))
+        return self._aggregated(p, name, _grouped(op, rows, values, n))
 
     def top(self, n: int, col: Optional[str] = None) -> "Chain":
         """The ``n`` rows with the highest ``col`` (default: the column of the last ``count`` /
@@ -2888,10 +3008,11 @@ class Chain(FrameTable):
     def _by(self, by: Optional[str]) -> int:
         p = 0 if by is None else self._at(by)
         if self._via[0] is not None:
-            raise ValueError(f"the pairs block {self._via[0]!r} has no block after it: count() and sum() reduce a "
-                             f"join that names both ends, as (a @ genome.{self._via[0]} @ b).count()")
+            raise ValueError(f"the pairs block {self._via[0]!r} has no block after it: count(), sum(), max(), min() and "
+                             f"mean() reduce a join that names both ends, as (a @ genome.{self._via[0]} @ b).count()")
         if p == len(self._pos) - 1:
-            raise ValueError("count() and sum() reduce a join to one value per row of the block it starts from: "
+            raise ValueError("count(), sum(), max(), min() and mean() reduce a join to one value per row of the block it "
+                             "starts from: "
                              "(genome.genes @ genome.cre).count(). Rows of one block have nothing to count" if by is None
                              else f"by={by!r} is the block the join ends on; name an earlier block of the route")
         return p
@@ -2907,7 +3028,7 @@ class Chain(FrameTable):
         if len(hops) == 1:
             return hops[0], None, column
         if len(hops) > 1:
-            raise ValueError(f"{col!r}: {len(hops)} joins of the route go through {head!r}; sum one at a time")
+            raise ValueError(f"{col!r}: {len(hops)} joins of the route go through {head!r}; reduce one at a time")
         if head in labels:
             q = labels.index(head)
             self._genome._block(self._pos[q].block).flat(column)
@@ -2936,7 +3057,7 @@ class Chain(FrameTable):
         return Chain._start(self._genome, block, self._fwd[p], {name: freeze(np.asarray(values))},
                             label=f"{block} + {name} ({self._steps()})")
 
-    def _compose(self, p: int, q: int) -> sp.csr_matrix:
+    def _compose(self, p: int, q: int) -> sp.csr_array:
         """Pattern over (rows at position p, rows at position q): q is reached from p along the
         route through rows that lie on a complete route."""
         alive = self._run().alive
@@ -2949,8 +3070,8 @@ class Chain(FrameTable):
             m.data[:] = 1
         return m
 
-    def _mat(self, h: int, flip: bool = False) -> sp.csr_matrix:
-        """Hop ``h`` as a matrix over (rows walked from, rows walked to), as it was when the hop
+    def _mat(self, h: int, flip: bool = False) -> sp.csr_array:
+        """Hop ``h`` as a sparse array over (rows walked from, rows walked to), as it was when the hop
         was written; ``flip`` walks it backwards."""
         return self._hops[h][4 if flip else 3]
 

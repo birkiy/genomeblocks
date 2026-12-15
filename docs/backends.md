@@ -35,7 +35,7 @@ the rules each one is held to, and how the objects you hand in are used.
 | read pairs | counting the read pairs of `.pairs` and `.allValidPairs` files, gzip too, between rows | pyarrow's CSV reader and genomeblocks' numpy kernels, through `ReadPairsHandle` | `Genome.measure` on a relation or a pairs block |
 | FASTA | fetching sequence | genomeblocks' `.fai` + mmap reader (`IndexedSource`); in memory (`MemorySource`) for dicts and gzip files | `Assembly.from_fasta`, `Locus.sequence`, `Loci.sequences`, `Loci.gc`, `Loci.to_fasta` |
 | text tables | parsing BED, narrowPeak, bedGraph, VCF, BEDPE, GTF / GFF3, UCSC genePred | polars | `Loci.read`, `Pairs.read`, `Genes.read`, `Genes.read_ucsc` |
-| relations | walking the joins of a `Genome` | scipy.sparse | `&`, `-`, `@`, `count`, `sum`, `matrix`, `collect`, `Genome.matrix` |
+| relations | walking the joins of a `Genome` | scipy.sparse | `&`, `-`, `@`, `count`, `sum`, `max`, `min`, `mean`, `array`, `collect`, `Genome.array` |
 
 Every library above is a requirement and installs with genomeblocks (see
 [Installation]({{ '/installation/' | relative_url }})). Each library is

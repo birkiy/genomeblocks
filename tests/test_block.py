@@ -51,7 +51,7 @@ def test_records_meet_other_blocks_where_they_stand(genome):
 def test_records_are_joined_through_a_pairs_block_at_either_end(genome):
     j = (genome.hits @ genome.loops @ genome.hits).to_pandas()
     assert sorted(j[["hits", "hits_2"]].values.tolist()) == [[0, 3], [1, 3], [3, 0], [3, 1]]
-    m = (genome.hits @ genome.loops.w @ genome.hits).matrix()
+    m = (genome.hits @ genome.loops.w @ genome.hits).array()
     assert m.shape == (5, 5) and m[0, 3] == 9.0 and m[3, 1] == 9.0 and m.sum() == 36.0
     assert (genome.peaks @ genome.loops @ genome.hits).to_pandas()[["peaks", "hits"]].values.tolist() == [[0, 3], [3, 0], [3, 1]]
     assert (genome.hits & (genome.hits["C"] @ genome.loops)).rows().tolist() == [0, 1]
@@ -152,7 +152,7 @@ def test_gene_records_are_joined_to_gene_records_through_loops():
     assert sorted(zip(j["genes.gene_name"], j["genes_2.gene_name"])) == [("A", "B"), ("B", "A"), ("B", "C"), ("C", "B")]
     assert (c.genes["B"] @ c.loops @ c.genes).to_pandas()["genes_2.gene_name"].tolist() == ["A", "C"]
     assert (c.promoters @ c.loops @ c.genes).to_pandas()["genes.gene_name"].tolist() == ["B", "A", "C"]
-    assert np.array_equal((c.genes @ c.loops.score @ c.genes).matrix().toarray(), [[0, 0, 3], [0, 0, 3], [3, 3, 0]])
+    assert np.array_equal((c.genes @ c.loops.score @ c.genes).array().toarray(), [[0, 0, 3], [0, 0, 3], [3, 3, 0]])
 
 
 @pytest.mark.parametrize("make, error, message", [
@@ -218,7 +218,7 @@ def test_make_reads_the_genotypes_with_no_called_allele_as_a_block_of_their_own(
     assert (g.patients & (g.calls & first)).column("sample").tolist() == ["P2"]
     assert (g.patients & (g.uncalled & first)).column("sample").tolist() == ["P1"]
     assert (g.patients - (g.calls & first) - (g.uncalled & first)).column("sample").tolist() == ["P3"]
-    assert np.array_equal((g.cre @ g.uncalled @ g.patients).matrix().toarray(), [[1, 0, 0], [0, 1, 0]])
+    assert np.array_equal((g.cre @ g.uncalled @ g.patients).array().toarray(), [[1, 0, 0], [0, 1, 0]])
 
 
 def test_make_reads_the_missing_genotypes_of_a_mapping_of_files(tmp_path):
@@ -261,8 +261,8 @@ def test_two_blocks_of_records_meet_where_their_positions_overlap(records):
     assert (g.genes & g.calls.where("type == 'deletion'")).rows().tolist() == [0]
     j = g.genes @ g.calls
     assert repr(j).startswith("Chain(records: genes @ genes_loci @ calls_loci @ calls)")
-    assert np.array_equal(j.matrix().toarray(), [[1, 1, 1, 0, 0], [1, 0, 0, 0, 0], [0, 0, 0, 0, 1], [0, 0, 0, 0, 0]])
-    assert np.array_equal((g.calls @ g.genes).matrix().toarray(), j.matrix().toarray().T)
+    assert np.array_equal(j.array().toarray(), [[1, 1, 1, 0, 0], [1, 0, 0, 0, 0], [0, 0, 0, 0, 1], [0, 0, 0, 0, 0]])
+    assert np.array_equal((g.calls @ g.genes).array().toarray(), j.array().toarray().T)
     assert j.count().to_pandas()["count"].tolist() == [3, 1, 1, 0]
     assert j.sum("calls.dosage").to_pandas()["calls_dosage"].tolist() == [4.0, 1.0, 2.0, 0.0]
     assert j.collect("genes", "calls")[["genes", "calls"]].values.tolist() == [[0, 0], [0, 1], [0, 2], [1, 0], [2, 4]]
@@ -270,13 +270,13 @@ def test_two_blocks_of_records_meet_where_their_positions_overlap(records):
 
 def test_the_gene_by_patient_matrix_of_the_calls_in_the_windows(records):
     g = records
-    m = (g.genes @ g.calls.dosage @ g.patients).matrix()
+    m = (g.genes @ g.calls.dosage @ g.patients).array()
     assert np.array_equal(m.toarray(), [[2, 2, 0, 0], [1, 0, 0, 0], [0, 2, 0, 0], [0, 0, 0, 0]])
-    assert np.array_equal((g.genes @ g.calls @ g.patients).matrix("calls").toarray(),
+    assert np.array_equal((g.genes @ g.calls @ g.patients).array("calls").toarray(),
                           [[2, 1, 0, 0], [1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 0, 0]])
     some = g.genes.where(gene_name=["G2", "G3"])
     assert (some & g.calls).rows().tolist() == [1, 2]
-    assert np.array_equal((some @ g.calls.dosage @ g.patients).matrix().toarray()[1:3], [[1, 0, 0, 0], [0, 2, 0, 0]])
+    assert np.array_equal((some @ g.calls.dosage @ g.patients).array().toarray()[1:3], [[1, 0, 0, 0], [0, 2, 0, 0]])
 
 
 def test_records_at_one_loci_block_meet_at_its_rows_not_by_overlap(records):
@@ -286,7 +286,7 @@ def test_records_at_one_loci_block_meet_at_its_rows_not_by_overlap(records):
     assert (g.genes & g.marks).rows().tolist() == [0, 3]                    # G2 overlaps G1's window: not its row
     j = g.marks @ g.genes
     assert repr(j).startswith("Chain(records: marks @ genes_loci @ genes)")
-    assert np.array_equal(j.matrix().toarray(), [[1, 0, 0, 0], [0, 0, 0, 1]])
+    assert np.array_equal(j.array().toarray(), [[1, 0, 0, 0], [0, 0, 0, 1]])
 
 
 def test_a_shared_key_wins_over_the_positions(records):
@@ -305,7 +305,7 @@ def test_two_blocks_of_records_meet_through_a_pairs_block(records):
                                              ("chrom1", "start1", "end1", "chrom2", "start2", "end2", "w"))))
     j = g.genes @ g.loops @ g.calls
     assert repr(j).startswith("Chain(records: genes @ genes_loci @ loops @ calls_loci @ calls)")
-    assert np.array_equal(j.matrix().toarray(), [[0, 0, 0, 1, 0]] + [[0] * 5] * 3)   # G1's window to c3
+    assert np.array_equal(j.array().toarray(), [[0, 0, 0, 1, 0]] + [[0] * 5] * 3)   # G1's window to c3
     assert (g.genes & g.calls @ g.loops).rows().tolist() == [0]
 
 

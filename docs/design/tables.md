@@ -215,7 +215,7 @@ m = P.anchors.overlap_any(cre); m[P.a] & m[P.b]      # -> array([ True,  True,  
 distinct pairs `(row of a, row of b)`, and a join through a `Pairs` block also
 holds the loop columns summed per pair, the loop count `n` and the distance
 `d` between the two rows. It is built on first use and walked in either
-direction as a sparse matrix.
+direction as a sparse array.
 
 ```python
 genome = gb.Genome("demo")

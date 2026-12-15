@@ -625,7 +625,7 @@ A row is selected when it lies on a complete route. A filter at the end of a joi
 ## Aggregates
 {: .sec-navy }
 
-`count` and `sum` reduce a join to one value per row of the block it starts from. The result is the rows of that block with one more column.
+`count`, `sum`, `max`, `min` and `mean` reduce a join to one value per row of the block it starts from. The result is the rows of that block with one more column.
 
 ```python
 per_gene = genome.genes @ genome.loops @ genome.cre
@@ -691,20 +691,31 @@ cc.sum("loops.score").top(2).to_pandas()[["name", "loops_score"]]
 # -> 1      e1          8.0
 ```
 
-`count` and `sum` on the rows of one block raise `ValueError`, and so does a join left open after a pairs block.
+`max`, `min` and `mean` take the same columns as `sum` and reduce the same rows and pairs. A row joined to nothing has no value, so it gets NaN, not 0, and NaN values are left out. On a join with a weight they reduce the weight, as `sum()` does.
+
+```python
+(genome.genes @ genome.loops @ genome.ac).max().to_pandas()[["gene_name", "cre_ac"]]   # the strongest region looped to each gene
+# ->   gene_name  cre_ac
+# -> 0      KLK3    22.0
+# -> 1      KLK2    22.0
+# -> 2      KLK4     NaN
+per_gene.mean("ac").column("ac")                               # -> array([18., 22., nan])
+```
+
+`count`, `sum`, `max`, `min` and `mean` on the rows of one block raise `ValueError`, and so does a join left open after a pairs block.
 
 ---
 
-## A join as a matrix
+## A join as a sparse array
 {: .sec-navy }
 
-A join is also a matrix, with one row per row of the block it starts from and one column per row of the block it ends on. `genome.loops.score` picks a numeric column of a pairs block as the weight of a join through it. `matrix()` hands the join to scipy as a CSR matrix, and from there it is plain linear algebra.
+A join is also a matrix, with one row per row of the block it starts from and one column per row of the block it ends on. `genome.loops.score` picks a numeric column of a pairs block as the weight of a join through it. `array()` hands the join to scipy as a sparse array (`csr_array`), and from there it is plain linear algebra. `np.asarray(join)` is not this array: it is the table of the join.
 
 ```python
 import numpy as np
 
 w = genome.cre @ genome.loops.score @ genome.cre
-m = w.matrix()
+m = w.array()
 m.shape, m.nnz                    # -> ((6, 6), 8)
 m.toarray()[1]                    # -> array([0., 0., 5., 3., 0., 0.])
 w.sum(1)                          # -> array([ 8.,  8., 13.,  3.,  2.,  2.])   row sums, one per row of cre
@@ -712,31 +723,47 @@ w.sum(0)                          # -> array([ 8.,  8., 13.,  3.,  2.,  2.])   c
 m @ np.ones(6)                    # -> array([ 8.,  8., 13.,  3.,  2.,  2.])
 ```
 
-An entry is the sum of the weight over the pairs that join the two rows, each pair once. A block joined to itself gives a symmetric matrix with an empty diagonal. `sum(1)` and `sum(0)` are the row sums and the column sums as numpy arrays. `sum()` without a column sums the weight too, and gives the rows of the left block with the column `loops_score`, as `sum("loops.score")` does.
+An entry is the sum of the weight over the pairs that join the two rows, each pair once. A block joined to itself gives a symmetric array with an empty diagonal. `sum(1)` and `sum(0)` are the row sums and the column sums as numpy arrays, and `max(1)`, `min(1)` and `mean(1)` (or `0`) reduce the stored entries the same way. `sum()` without a column sums the weight too, and gives the rows of the left block with the column `loops_score`, as `sum("loops.score")` does.
 
 ```python
 w.sum().to_pandas()["loops_score"].tolist()                    # -> [8.0, 8.0, 13.0, 3.0, 2.0, 2.0]
 ```
 
-Without a weight an entry is 1 where two rows are joined. `matrix("loops.contact")` names the weight when the matrix is asked for, and `genome.contact.matrix()` is that matrix.
+Without a weight an entry is 1 where two rows are joined. `array("loops.contact")` names the weight when the array is asked for, and `genome.contact.array()` is that array.
 
 ```python
-cc.matrix().toarray()[1]                                       # -> array([0, 0, 1, 1, 0, 0], dtype=int8)
-cc.matrix("loops.contact").toarray()[1]                        # -> array([ 0.,  0., 20.,  5.,  0.,  0.])
+cc.array().toarray()[1]                                       # -> array([0, 0, 1, 1, 0, 0], dtype=int8)
+cc.array("loops.contact").toarray()[1]                        # -> array([ 0.,  0., 20.,  5.,  0.,  0.])
 ```
 
-A longer join gives the matrix between its two ends. Gene records stand at their promoters, so this one is genes by regions. Multiplied by a column of `cre`, it gives the `abc` column of [Aggregates](#aggregates).
+A longer join gives the array between its two ends. Gene records stand at their promoters, so this one is genes by regions. Multiplied by a column of `cre`, it gives the `abc` column of [Aggregates](#aggregates), and the join multiplies the same way without asking for the array.
 
 ```python
-g = (genome.genes @ genome.loops.score @ genome.cre).matrix()
+g = (genome.genes @ genome.loops.score @ genome.cre).array()
 g.toarray()
 # -> array([[8., 5., 0., 0., 0., 0.],
 # ->        [0., 3., 0., 0., 0., 0.],
 # ->        [0., 0., 0., 0., 0., 0.]])
 g @ genome.cre.to_pandas()["ac"].to_numpy()                      # -> array([222.,  66.,   0.])
+gc = genome.genes @ genome.loops.score @ genome.cre
+a = genome.cre.column("ac")
+gc @ a                                                           # -> array([222.,  66.,   0.])   the same product
 ```
 
-`genome.matrix("cre", "cre", "loops", weight="score")` gives the same matrix as `w.matrix()`. It reads the pairs of two blocks that a pairs block joins, whole. `join.matrix()` takes a join of any length, and keeps only the rows the join was written with. `matrix()` on the rows of one block, or on a join left open after a pairs block, raises `ValueError`. The weight can also be a column of a block of the join, as [A cohort](#a-cohort) shows.
+On a sparse array `@` is the matrix product and `*` multiplies entry by entry: `C * a` weighs each entry by the value of its column, and `C @ a` sums those per row. A reduction along an axis is a 1-D numpy array.
+
+```python
+C = gc.array()
+(C * a).toarray()
+# -> array([[112., 110.,   0.,   0.,   0.,   0.],
+# ->        [  0.,  66.,   0.,   0.,   0.,   0.],
+# ->        [  0.,   0.,   0.,   0.,   0.,   0.]])
+(C * a).sum(axis=1)                                              # -> array([222.,  66.,   0.])   = C @ a
+```
+
+`join @ values` takes one value per row of the block the join ends on and gives one per row of the block it starts from, and `values @ join` goes the other way. It is the plain product, so a NaN value stays NaN where it is used, where `sum` leaves NaN out.
+
+`genome.array("cre", "cre", "loops", weight="score")` gives the same array as `w.array()`. It reads the pairs of two blocks that a pairs block joins, whole. `join.array()` takes a join of any length, and keeps only the rows the join was written with. `array()` on the rows of one block, or on a join left open after a pairs block, raises `ValueError`. The weight can also be a column of a block of the join, as [A cohort](#a-cohort) shows.
 
 ---
 
@@ -771,10 +798,10 @@ len(study.calls), len(study.patients)                                         # 
 
 The first question is the regions that carry a variant, and the second the patients that carry one in a region. P4 carries none.
 
-The patients are a table of their own, so grouping the calls by patient is a join onto it. `study.cre @ study.calls @ study.patients` joins each region to the patients whose calls lie in it, and its matrix is the carrier matrix, regions by patients. `study.calls.dosage` chooses the dosage of the calls as the weight of the join, and the matrix is then the burden: per region and patient, the summed dosage of the calls.
+The patients are a table of their own, so grouping the calls by patient is a join onto it. `study.cre @ study.calls @ study.patients` joins each region to the patients whose calls lie in it, and its `array()` is the carrier matrix, regions by patients. `study.calls.dosage` chooses the dosage of the calls as the weight of the join, and the array is then the burden: per region and patient, the summed dosage of the calls.
 
 ```python
-(study.cre @ study.calls @ study.patients).matrix().toarray()
+(study.cre @ study.calls @ study.patients).array().toarray()
 # -> array([[1, 1, 0, 0],
 # ->        [1, 0, 1, 0],
 # ->        [0, 1, 0, 0],
@@ -783,7 +810,7 @@ The patients are a table of their own, so grouping the calls by patient is a joi
 # ->        [0, 0, 0, 0]], dtype=int8)
 
 burden = study.cre @ study.calls.dosage @ study.patients
-burden.matrix().toarray()
+burden.array().toarray()
 # -> array([[1., 2., 0., 0.],
 # ->        [2., 0., 1., 0.],
 # ->        [0., 1., 0., 0.],
@@ -792,10 +819,10 @@ burden.matrix().toarray()
 # ->        [0., 0., 0., 0.]])
 ```
 
-The genotype `1/2` of P1 in `e2` gives two records, one per allele, so the burden of P1 in `e2` is 2, and P2 carries two copies of the variant in `e1`. A call counts once for a region and a patient however many routes lead to it. Any number column of a block of the join can be the weight. It is written on the block it belongs to, as `study.calls.dosage` or `study.cre.signalValue`, or named when the matrix is asked for: `matrix("calls.dosage")` is the same matrix, and `matrix("calls")` counts the calls. `sum()` without a column sums the weight per region, each call once.
+The genotype `1/2` of P1 in `e2` gives two records, one per allele, so the burden of P1 in `e2` is 2, and P2 carries two copies of the variant in `e1`. A call counts once for a region and a patient however many routes lead to it. Any number column of a block of the join can be the weight. It is written on the block it belongs to, as `study.calls.dosage` or `study.cre.signalValue`, or named when the matrix is asked for: `array("calls.dosage")` is the same matrix, and `array("calls")` counts the calls. `sum()` without a column sums the weight per region, each call once.
 
 ```python
-(study.cre @ study.calls @ study.patients).matrix("calls").toarray()[1]     # -> array([2, 0, 1, 0])
+(study.cre @ study.calls @ study.patients).array("calls").toarray()[1]     # -> array([2, 0, 1, 0])
 burden.sum().to_pandas()[["name", "calls_dosage"]]
 # ->      name  calls_dosage
 # -> 0      e1           3.0
@@ -819,7 +846,7 @@ targets = study.genes & study["AR targets"]
 # -> 0     P2  52001   A       1
 # -> 1     P2  72001   T       2
 # -> 2     P3  72001   T       1
-(targets @ study.calls.dosage @ study.patients).matrix().toarray()
+(targets @ study.calls.dosage @ study.patients).array().toarray()
 # -> array([[0., 1., 0., 0.],
 # ->        [0., 2., 1., 0.],
 # ->        [0., 0., 0., 0.]])
@@ -836,7 +863,7 @@ e1 = study.cre.where(name="e1")
 (study.patients & (study.calls & e1)).to_pandas()["sample"].tolist()                          # -> ['P1', 'P2']
 (study.patients & (study.uncalled & e1)).to_pandas()["sample"].tolist()                       # -> ['P4']
 (study.patients - (study.calls & e1) - (study.uncalled & e1)).to_pandas()["sample"].tolist()  # -> ['P3']
-(study.cre @ study.uncalled @ study.patients).matrix().toarray()
+(study.cre @ study.uncalled @ study.patients).array().toarray()
 # -> array([[0, 0, 0, 1],
 # ->        [0, 0, 0, 0],
 # ->        [0, 0, 1, 0],
@@ -1046,12 +1073,12 @@ narrow.edges("cre", "cre", "loops")
 
 The pair of `e3` and `e4` is gone. The window of the loop end near `e3` is 121,500 to 123,500, and `e3` ends at 121,500, so the two no longer overlap. `narrow.cre @ narrow.loops @ narrow.cre` uses the declared relation.
 
-### Joined rows as a table and a matrix
+### Joined rows as a table and a sparse array
 
-`genome.edges(a, b, "loops")` is a DataFrame with one row per pair of rows that `loops` joins. The two row columns are named after the blocks. A block joined to itself gives `cre` and `cre_2`, the lower row first, then the columns of the pairs. `genome.matrix(a, b, "loops", weight=None)` is the same as a scipy CSR matrix over the rows of `a` and `b`. It holds 1 for every pair, or the column `weight`, and a block joined to itself gives a symmetric matrix. It is the matrix of `genome.a @ genome.loops @ genome.b`, which [A join as a matrix](#a-join-as-a-matrix) writes as `join.matrix()`. Two blocks that meet without a pairs block are named as `(a, b)`, as in `genome.edges("motifs", "cre")`.
+`genome.edges(a, b, "loops")` is a DataFrame with one row per pair of rows that `loops` joins. The two row columns are named after the blocks. A block joined to itself gives `cre` and `cre_2`, the lower row first, then the columns of the pairs. `genome.array(a, b, "loops", weight=None)` is the same as a scipy sparse array (`csr_array`) over the rows of `a` and `b`. It holds 1 for every pair, or the column `weight`, and a block joined to itself gives a symmetric array. It is the array of `genome.a @ genome.loops @ genome.b`, which [A join as a sparse array](#a-join-as-a-sparse-array) writes as `join.array()`. Two blocks that meet without a pairs block are named as `(a, b)`, as in `genome.edges("motifs", "cre")`.
 
 ```python
-m = genome.matrix("cre", "cre", "loops", weight="contact")
+m = genome.array("cre", "cre", "loops", weight="contact")
 m.shape, m.nnz                        # -> ((6, 6), 8)
 m.toarray()[2]                        # -> array([30., 20.,  0.,  0.,  0.,  0.])
 ```

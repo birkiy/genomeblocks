@@ -1,4 +1,4 @@
-"""The weight of a join from a block of its route: ``a @ genome.calls.dosage @ b``, ``matrix("calls.dosage")``.
+"""The weight of a join from a block of its route: ``a @ genome.calls.dosage @ b``, ``array("calls.dosage")``.
 
 The example is small enough to check by hand. Four CREs, the first two overlapping; six variant
 records of three patients, two of them at one base that lies in both overlapping CREs; a fourth
@@ -64,19 +64,19 @@ def genome():
 
 def test_the_carrier_and_the_burden_matrix_of_a_cohort(genome):
     burden = genome.cre @ genome.calls @ genome.patients
-    carrier = burden.matrix()
+    carrier = burden.array()
     assert carrier.dtype == np.int8 and np.array_equal(carrier.toarray(), CARRIER)
-    m = burden.matrix("calls.dosage")
+    m = burden.array("calls.dosage")
     assert m.dtype == np.float64 and np.array_equal(m.toarray(), DOSAGE)
-    count = burden.matrix("calls")
+    count = burden.array("calls")
     assert count.dtype == np.int64 and np.array_equal(count.toarray(), COUNT)
 
 
 def test_a_column_of_a_block_chosen_as_the_weight_of_the_join(genome):
     burden = genome.cre @ genome.calls.dosage @ genome.patients
     assert repr(burden).startswith("Chain(cohort: cre @ calls_loci @ calls.dosage @ patients)")
-    assert np.array_equal(burden.matrix().toarray(), DOSAGE)
-    assert np.array_equal(burden.matrix("calls").toarray(), COUNT)               # a weight named wins
+    assert np.array_equal(burden.array().toarray(), DOSAGE)
+    assert np.array_equal(burden.array("calls").toarray(), COUNT)               # a weight named wins
     per_cre = burden.sum().to_pandas()
     assert per_cre["calls_dosage"].tolist() == [4.0, 4.0, 2.0, 0.0]               # r0 + r1 + r2, r0 + r1 + r5, r3
     assert per_cre.equals((genome.cre @ genome.calls @ genome.patients).sum("calls.dosage").to_pandas())
@@ -90,51 +90,51 @@ def test_sum_counts_a_weighted_row_once_per_starting_row_and_the_matrix_once_per
 
 
 def test_the_weight_on_the_first_and_on_the_last_block(genome):
-    pattern = (genome.calls @ genome.cre).matrix().toarray()
+    pattern = (genome.calls @ genome.cre).array().toarray()
     dosage = np.array([1, 2, 1, 2, 1, 1], float)
-    assert np.array_equal((genome.calls.dosage @ genome.cre).matrix().toarray(), dosage[:, None] * pattern)
-    assert np.array_equal((genome.cre @ genome.calls.dosage).matrix().toarray(), pattern.T * dosage[None, :])
-    assert np.array_equal((genome.calls @ genome.cre).matrix("cre.x").toarray(),
+    assert np.array_equal((genome.calls.dosage @ genome.cre).array().toarray(), dosage[:, None] * pattern)
+    assert np.array_equal((genome.cre @ genome.calls.dosage).array().toarray(), pattern.T * dosage[None, :])
+    assert np.array_equal((genome.calls @ genome.cre).array("cre.x").toarray(),
                           pattern * np.nan_to_num([1.0, 10.0, 100.0, np.nan])[None, :])
 
 
 def test_the_weight_belongs_to_the_occurrence_where_it_is_written(genome):
-    pattern = (genome.cre @ genome.loops @ genome.cre).matrix().toarray()
+    pattern = (genome.cre @ genome.loops @ genome.cre).array().toarray()
     assert np.array_equal(pattern, [[0, 0, 1, 0], [0, 0, 0, 1], [1, 0, 0, 0], [0, 1, 0, 0]])
     second = genome.cre @ genome.loops @ genome.cre.x
     assert repr(second).startswith("Chain(cohort: cre @ loops @ cre.x)")
-    assert np.array_equal(second.matrix().toarray(), [[0, 0, 100, 0], [0, 0, 0, 0], [1, 0, 0, 0], [0, 10, 0, 0]])
-    assert np.array_equal(second.matrix().toarray(), second.matrix("cre_2.x").toarray())
+    assert np.array_equal(second.array().toarray(), [[0, 0, 100, 0], [0, 0, 0, 0], [1, 0, 0, 0], [0, 10, 0, 0]])
+    assert np.array_equal(second.array().toarray(), second.array("cre_2.x").toarray())
     first = genome.cre.x @ genome.loops @ genome.cre
-    assert np.array_equal(first.matrix().toarray(), [[0, 0, 1, 0], [0, 0, 0, 10], [100, 0, 0, 0], [0, 0, 0, 0]])
-    assert np.array_equal(first.matrix().toarray(), first.matrix("cre.x").toarray())
+    assert np.array_equal(first.array().toarray(), [[0, 0, 1, 0], [0, 0, 0, 10], [100, 0, 0, 0], [0, 0, 0, 0]])
+    assert np.array_equal(first.array().toarray(), first.array("cre.x").toarray())
 
 
 def test_a_block_weight_through_a_pairs_block(genome):
     j = genome.genes @ genome.loops @ genome.cre.x
-    assert np.array_equal(j.matrix().toarray(), [[1, 0, 0, 0], [0, 10, 0, 0]])
-    assert np.array_equal(j.matrix("loops.score").toarray(), [[3, 0, 0, 0], [0, 5, 0, 0]])     # the pairs column
+    assert np.array_equal(j.array().toarray(), [[1, 0, 0, 0], [0, 10, 0, 0]])
+    assert np.array_equal(j.array("loops.score").toarray(), [[3, 0, 0, 0], [0, 5, 0, 0]])     # the pairs column
     assert j.sum().to_pandas()["cre_x"].tolist() == [1.0, 10.0]
 
 
 def test_nan_adds_nothing(genome):
-    m = (genome.cre @ genome.calls.vaf @ genome.patients).matrix().toarray()
+    m = (genome.cre @ genome.calls.vaf @ genome.patients).array().toarray()
     assert np.array_equal(m, [[0.75, 0, 0, 0], [0.5, 0.125, 0, 0], [0.75, 0, 0, 0], [0, 0, 0, 0]])   # r1 is NaN
-    assert np.array_equal((genome.cre @ genome.loops @ genome.cre.x).matrix().toarray()[1], [0, 0, 0, 0])
+    assert np.array_equal((genome.cre @ genome.loops @ genome.cre.x).array().toarray()[1], [0, 0, 0, 0])
 
 
 def test_a_filtered_block_keeps_its_filter_and_its_weight(genome):
     deletions = genome.calls.where("type == 'deletion'").dosage
     j = genome.cre @ deletions @ genome.patients
-    assert np.array_equal(j.matrix().toarray(), [[0, 0, 0, 0], [0, 0, 0, 0], [2, 0, 0, 0], [0, 0, 0, 0]])
+    assert np.array_equal(j.array().toarray(), [[0, 0, 0, 0], [0, 0, 0, 0], [2, 0, 0, 0], [0, 0, 0, 0]])
     p1 = genome.cre @ genome.calls["P1"].dosage
-    assert np.array_equal(p1.matrix().sum(1).A1, [2, 1, 2, 0])
+    assert np.array_equal(p1.array().sum(1), [2, 1, 2, 0])
 
 
 def test_the_set_operators_treat_a_weighted_block_as_a_weighted_pairs_block(genome):
     kept = genome.calls.dosage & genome.cre.where("x >= 100")                    # rows of calls, weight kept
     assert kept.rows().tolist() == [3]
-    assert np.array_equal((kept @ genome.patients).matrix().toarray(), [[0, 0, 0, 0]] * 3 + [[2, 0, 0, 0]] + [[0] * 4] * 2)
+    assert np.array_equal((kept @ genome.patients).array().toarray(), [[0, 0, 0, 0]] * 3 + [[2, 0, 0, 0]] + [[0] * 4] * 2)
     assert (genome.cre & genome.calls.dosage).rows().tolist() == [0, 1, 2]      # on the right: rows only
     started = (genome.cre @ genome.calls.dosage) & genome.patients["P2"]           # a join answers with its start
     assert started.rows().tolist() == [0, 1]
@@ -157,7 +157,7 @@ def test_what_cannot_weigh_a_join_raises(genome):
     with pytest.raises(ValueError, match="cannot parse region"):
         gb.Locus.parse(genome.cre)
     with pytest.raises(TypeError, match="calls.type is not a number column"):
-        (genome.cre @ genome.calls @ genome.patients).matrix("calls.type")
+        (genome.cre @ genome.calls @ genome.patients).array("calls.type")
     with pytest.raises(ValueError, match="one weight, and cre.x and calls.dosage are two"):
         genome.cre.x @ genome.calls.dosage
     with pytest.raises(ValueError, match="one weight, and cre.x and loops.score are two"):
@@ -166,13 +166,13 @@ def test_what_cannot_weigh_a_join_raises(genome):
         genome.calls.dosage.vaf
     j = genome.cre @ genome.calls @ genome.patients
     with pytest.raises(ValueError, match=r"block of the route \('cre', 'calls_loci', 'calls', 'patients'\)"):
-        j.matrix("dosage")
+        j.array("dosage")
     with pytest.raises(ValueError, match="neither a block of the route"):
-        j.matrix("nope.dosage")
+        j.array("nope.dosage")
     with pytest.raises(ValueError, match="no column 'nope'"):
-        j.matrix("calls.nope")
-    with pytest.raises(AttributeError, match=r"named in matrix\('calls.dosage'\)"):
-        (genome.cre @ genome.calls).dosage                                          # a join: name it in matrix()
+        j.array("calls.nope")
+    with pytest.raises(AttributeError, match=r"named in array\('calls.dosage'\)"):
+        (genome.cre @ genome.calls).dosage                                          # a join: name it in array()
     assert callable(genome.calls.count)                                            # a method of Chain is never a column
 
 
@@ -198,7 +198,7 @@ def test_the_weighted_matrix_is_the_pivot_of_the_routes(seed):
     dosage, count = np.zeros(shape), np.zeros(shape, np.int64)
     np.add.at(dosage, (routes[:, 0], routes[:, 2]), calls["dosage"].to_numpy()[routes[:, 1]])
     np.add.at(count, (routes[:, 0], routes[:, 2]), 1)
-    assert np.array_equal(j.matrix("calls.dosage").toarray(), dosage)
-    assert np.array_equal((g.cre @ g.calls.dosage @ g.patients).matrix().toarray(), dosage)
-    assert np.array_equal(j.matrix("calls").toarray(), count)
-    assert np.array_equal(j.matrix().toarray(), (count > 0).astype(np.int8))
+    assert np.array_equal(j.array("calls.dosage").toarray(), dosage)
+    assert np.array_equal((g.cre @ g.calls.dosage @ g.patients).array().toarray(), dosage)
+    assert np.array_equal(j.array("calls").toarray(), count)
+    assert np.array_equal(j.array().toarray(), (count > 0).astype(np.int8))

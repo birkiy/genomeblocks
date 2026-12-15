@@ -312,7 +312,7 @@ def test_a_column_kept_on_the_pairs_block_is_summed_in_every_relation_through_it
     cc = genome.cre @ genome.loops @ genome.cre
     weighted = genome.cre @ genome.loops.pixel @ genome.cre
     np.testing.assert_array_equal(weighted.sum().column("loops_pixel"), cc.sum("loops.pixel").column("loops_pixel"))
-    np.testing.assert_array_equal(weighted.matrix().toarray(), cc.matrix("loops.pixel").toarray())
+    np.testing.assert_array_equal(weighted.array().toarray(), cc.array("loops.pixel").toarray())
     e = genome.edges("cre", "cre", "loops")
     strong = e[e["pixel"] >= 20]
     assert cc.where("loops.pixel >= 20").rows().tolist() == sorted(set(strong["cre"]) | set(strong["cre_2"]))
@@ -331,21 +331,21 @@ def test_a_column_kept_on_a_relation_is_read_between_its_two_blocks(genome):
     genome.measure(genome.cre @ genome.loops @ genome.cre, genome.hic(resolution=RES), name="hic_cc")
     cc = genome.cre @ genome.loops @ genome.cre
     weighted = genome.cre @ genome.loops.hic_cc @ genome.cre
-    np.testing.assert_array_equal(weighted.matrix().toarray(), cc.matrix("loops.hic_cc").toarray())
+    np.testing.assert_array_equal(weighted.array().toarray(), cc.array("loops.hic_cc").toarray())
     np.testing.assert_array_equal(weighted.sum().column("loops_hic_cc"), cc.sum("loops.hic_cc").column("loops_hic_cc"))
     elsewhere = (r"loops\.hic_cc is a column of the pairs of rows of 'cre' and 'cre' joined through 'loops', not of "
                  r"those of 'cre' and 'promoters'\. Measure it between the blocks of this join under a name of its own: "
                  r"genome\.measure\(\('cre', 'promoters', 'loops'\), 'hic', resolution=5000, name=\.\.\.\)")
     cp = genome.cre @ genome.loops @ genome.promoters
     for ask in (lambda: genome.cre @ genome.loops.hic_cc @ genome.promoters, lambda: cp.sum("loops.hic_cc"),
-                lambda: cp.matrix("loops.hic_cc"), lambda: cp.where("loops.hic_cc > 1")):
+                lambda: cp.array("loops.hic_cc"), lambda: cp.where("loops.hic_cc > 1")):
         with pytest.raises(ValueError, match=elsewhere):
             ask()
     with pytest.raises(ValueError, match=r"the relation 'loops' of 'cre' and 'cre' holds a column 'hic_cc'"):
         genome.measure("loops", "hic", resolution=RES, name="hic_cc", overwrite=True)
     genome.measure(cp, genome.hic(resolution=RES), name="hic_cp")             # measured between them
-    np.testing.assert_array_equal((genome.cre @ genome.loops.hic_cp @ genome.promoters).matrix().toarray(),
-                                  cp.matrix("loops.hic_cp").toarray())
+    np.testing.assert_array_equal((genome.cre @ genome.loops.hic_cp @ genome.promoters).array().toarray(),
+                                  cp.array("loops.hic_cp").toarray())
 
 
 def test_a_kept_measurement_is_a_name_of_the_genome(genome, cool):
@@ -361,13 +361,13 @@ def test_a_kept_measurement_is_a_name_of_the_genome(genome, cool):
     for kept, by_hand, weight in ((genome.hic_cf, genome.cre @ genome.loops.hic_cf @ genome.cre, "loops.hic_cf"),
                                   (genome["hic_cf"], genome.cre @ genome.loops @ genome.cre, "loops.hic_cf"),
                                   (genome.near, genome.cre @ genome.promoters, "overlap.near")):
-        np.testing.assert_array_equal(kept.sum(1), np.asarray(by_hand.matrix(weight).sum(axis=1)).ravel())
-        np.testing.assert_array_equal(kept.matrix().toarray(), by_hand.matrix(weight).toarray())
+        np.testing.assert_array_equal(kept.sum(1), by_hand.array(weight).sum(axis=1))
+        np.testing.assert_array_equal(kept.array().toarray(), by_hand.array(weight).toarray())
     assert len(genome.hic_cf.where("loops.hic_cf >= 20")) == len(
         (genome.cre @ genome.loops @ genome.cre).where("loops.hic_cf >= 20"))
     import pickle
     back = pickle.loads(pickle.dumps(genome))
-    np.testing.assert_array_equal(back.hic_cf.matrix().toarray(), genome.hic_cf.matrix().toarray())
+    np.testing.assert_array_equal(back.hic_cf.array().toarray(), genome.hic_cf.array().toarray())
     # every clash raises before a file is read: the handle points at no file
     genome.add("gone", gb.Contacts.read(str(cool / "gone.mcool"), resolution=RES))
     for target, name, says in (("loops", "cre", "is a block of the genome"), ("loops", "hic", "is a block"),
@@ -638,13 +638,13 @@ def test_r_meets_rows_within_a_window_of_the_end_midpoints():
 def test_a_relation_is_an_edge_table_and_a_matrix(genome):
     e = genome.edges("cre", "cre", "loops")
     n = len(genome.data("cre"))
-    m = genome.matrix("cre", "cre", "loops")
+    m = genome.array("cre", "cre", "loops")
     assert m.shape == (n, n) and m.nnz == 2 * len(e) and (m != m.T).nnz == 0 and m.max() == 1
-    w = genome.matrix("cre", "cre", "loops", weight="score").toarray()
+    w = genome.array("cre", "cre", "loops", weight="score").toarray()
     assert np.array_equal(w[e["cre"], e["cre_2"]], e["score"]) and np.array_equal(w, w.T)
     with pytest.raises(ValueError, match="no edge column 'nope'"):
-        genome.matrix("cre", "cre", "loops", weight="nope")
-    for op in (lambda: genome.edges("cre", "cre"), lambda: genome.matrix("cre", "cre")):
+        genome.array("cre", "cre", "loops", weight="nope")
+    for op in (lambda: genome.edges("cre", "cre"), lambda: genome.array("cre", "cre")):
         with pytest.raises(ValueError, match="meets itself only through a pairs block"):
             op()
     # a column set from outside is one value per edge, in the order of edges()
@@ -663,7 +663,7 @@ def test_a_relation_is_an_edge_table_and_a_matrix(genome):
     ab, ba = genome.edges("points", "cre"), genome.edges("cre", "points")
     assert list(ab.columns) == ["points", "cre"] and list(ba.columns) == ["cre", "points"]
     assert ab["cre"].tolist() == ba["cre"].tolist() and len(ab) == 5
-    assert genome.matrix("cre", "points").shape == (n, 5) and genome.matrix("points", "cre").shape == (5, n)
+    assert genome.array("cre", "points").shape == (n, 5) and genome.array("points", "cre").shape == (5, n)
     genome["edges"] = genome.data("cre")                     # a name Genome uses: reached as genome["edges"]
     assert len(genome["edges"]) == n and callable(genome.edges)
 
