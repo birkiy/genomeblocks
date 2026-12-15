@@ -6,9 +6,8 @@ number in prostate cancer**, in LNCaP cells plus a patient cohort.
 ## Status of this version
 
 This version is written in the interface built on the branch `measure-spec` (commit `a932b6b`,
-not merged, not pushed). **All 50 questions run as written** on that branch, against synthetic
-stand-in files: every code block of this file was executed. The one block that does not run is the
-algebraic alternative given for B7, which needs a piece that is not built.
+not merged, not pushed). **All 51 questions run as written** on that branch, against synthetic
+stand-in files: every code block of this file was executed.
 
 - No real data has been downloaded. Thresholds (`> 5`, `log2fc > 1`, `log2 > 0.3`) and the example
   names (`rs42`, `KLK3`, `PTEN`) are placeholders.
@@ -23,7 +22,8 @@ algebraic alternative given for B7, which needs a piece that is not built.
 | `genome.measure(target, handle, name=...)` with the blocks themselves as target | built |
 | A kept measurement as a name of the genome, `genome.ac`, `genome.contact` | built |
 | The recipe of every kept measurement in the printout and in `genome.measured` | built |
-| Several weights in one join, multiplied as matrices (question B7) | not started |
+| Several weights in one join, multiplied as matrices (no question here needs it) | not started |
+| `max`, `mean` and `min` beside `count` and `sum` (B10 does it in scipy) | not started |
 | A handle type of one's own, by subclassing `gb.Signal` or `gb.Contacts` | not started |
 
 ## Why this project
@@ -234,20 +234,14 @@ genome.contact.sum().top(20)
 (genome.cre & ar) @ genome.loops @ (genome.cre & ar)
 ```
 
-**B7. Which genes receive the most activity by contact from their looped elements?**
-(new spelling)
+**B7. What is the summed activity of the elements that loop to each gene?** (new spelling)
 
 ```python
-(genome.genes @ genome.cre @ genome.loops @ genome.cre).sum("ac * loops.contact", name="abc").top(20)
+(genome.genes @ genome.loops @ genome.ac).sum().top(20)
 ```
 
-The gene is reached through the element at its promoter. Each looped element adds its contact
-times its acetylation, and the sum is taken per gene. The algebraic form, which does not run yet
-because a join takes one weight today, is
-
-```python
-(genome.genes @ genome.cre @ genome.loops.contact @ genome.ac).sum().top(20)
-```
+`genome.ac` is the elements with their acetylation as weight, so the sum per gene adds the
+acetylation of each looped element once.
 
 **B8. Which looped pairs of elements have read pairs between them that the 5 kb grid misses?**
 (new spelling)
@@ -260,6 +254,21 @@ genome.contact.where("loops.contact >= 5 and loops.pixel == 0")
 
 ```python
 ((genome.cre & ar) @ genome.loops @ genome.cre).count()
+```
+
+**B10. Which genes loop to the most strongly acetylated element?** (new spelling)
+
+The join is handed to scipy as a matrix and the measurement to numpy as an array, and the rest is
+ordinary linear algebra. `C` is genes by elements with 1 where a loop joins them, and `a` holds one
+value per element.
+
+```python
+C = gc.matrix()                                            # genes x elements, 0/1
+a = genome.cre.column("ac")                                # one value per element
+
+total = C @ a                                              # the sums of B7, as an array
+best  = C.multiply(a).max(axis=1).toarray().ravel()        # the highest activity among the looped elements
+order = np.argsort(-best)[:20]                             # the 20 genes with the highest
 ```
 
 ## C. Expression
@@ -494,15 +503,16 @@ genome.cre & genome.cn.where("value >= 4")
   generated stand-ins: a bigWig, a read-pairs file, a 30-sample VCF of 5,999 sites, a patient
   sheet, 1,041 copy number segments of the 30 patients and a segment file for the line, with
   `KLK3` in place of `PTEN` and `AR`. The code blocks were taken from this file and executed in
-  order, with only the file names and those gene names replaced. The algebraic alternative of B7
-  raised, as expected.
+  order, with only the file names and those gene names replaced. B7 and B10 were written later and
+  were executed on their own, with the same setup lines.
 - **Equal to an independent count:** A1 (a filter on the returned array), B5 (sums over the joined
   pairs), B8 (a filter on the pairs), E4, E5, F1 and F5 (brute-force overlap), and E6 (the sum of
   dosage over the distinct gene and call combinations, so a call is counted once per gene).
 - **Equal to `main`:** the measured values themselves (signal, profile, 5 kb pixel, read-pair
   counts) are bit-identical to genomeblocks 3.0.0, and the full test suite of the branch passes
   (2,424 passed, 5 skipped).
-- **Only ran, not checked for correctness:** B7, B9, C2–C5, E7–E11, F2–F4 and F6–F9. F10 equalled
+- **B7 and B10** equalled brute-force sums and maxima over the looped elements of each gene.
+- **Only ran, not checked for correctness:** B9, C2–C5, E7–E11, F2–F4 and F6–F9. F10 equalled
   a brute-force count on 3.0.0 and was not rechecked. The ones taken from the benchmark (B1–B4,
   D2, D3, D5–D7) were checked against other libraries, but under the old `Cell` names and before
   this interface.
@@ -513,8 +523,8 @@ genome.cre & genome.cn.where("value >= 4")
 ## Library problems this exposed
 
 1. **Read pairs between promoters and elements fail.** Counting read pairs raises an error when
-   two rows of a block overlap, and promoters of divergent genes do. B7 reaches the gene through
-   the element at its promoter for this reason. Still open.
+   two rows of a block overlap, and promoters of divergent genes do. Still open; no question here
+   needs it, since contact is measured between elements.
 2. **A column measured on the loops block was not visible in joins.** Fixed on `measure-spec`:
    `genome.loops.contact` is usable wherever a column of the loops file is.
 
