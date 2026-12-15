@@ -5,7 +5,7 @@ number in prostate cancer**, in LNCaP cells plus a patient cohort.
 
 ## Status of this version
 
-This version is written in the interface built on the branch `measure-spec` (commit `a932b6b`,
+This version is written in the interface built on the branch `measure-spec` (commit `8c7781a`,
 not merged, not pushed). **All 51 questions run as written** on that branch, against synthetic
 stand-in files: every code block of this file was executed.
 
@@ -22,8 +22,9 @@ stand-in files: every code block of this file was executed.
 | `genome.measure(target, handle, name=...)` with the blocks themselves as target | built |
 | A kept measurement as a name of the genome, `genome.ac`, `genome.contact` | built |
 | The recipe of every kept measurement in the printout and in `genome.measured` | built |
+| `max`, `mean` and `min` beside `count` and `sum` | built |
+| A join as a scipy sparse array, `.array()`, and a join times a numpy array, `join @ a` | built |
 | Several weights in one join, multiplied as matrices (no question here needs it) | not started |
-| `max`, `mean` and `min` beside `count` and `sum` (B10 does it in scipy) | not started |
 | A handle type of one's own, by subclassing `gb.Signal` or `gb.Contacts` | not started |
 
 ## Why this project
@@ -259,17 +260,23 @@ genome.contact.where("loops.contact >= 5 and loops.pixel == 0")
 
 **B10. Which genes loop to the most strongly acetylated element?** (new spelling)
 
-The join is handed to scipy as a matrix and the measurement to numpy as an array, and the rest is
-ordinary linear algebra. `C` is genes by elements with 1 where a loop joins them, and `a` holds one
-value per element.
+```python
+(genome.genes @ genome.loops @ genome.ac).max().top(20)
+```
+
+`max`, `min` and `mean` are used like `sum`. A gene with no looped element gets no value (NaN),
+not 0.
+
+**Leaving the library.** A join is a sparse array, and a measurement is a numpy array. `.array()`
+hands out the first, and from there the rest is ordinary scipy and numpy. `C` is genes by elements
+with 1 where a loop joins them, and `a` holds one value per element.
 
 ```python
-C = gc.matrix()                                            # genes x elements, 0/1
-a = genome.cre.column("ac")                                # one value per element
+C = gc.array()                     # scipy sparse array, genes x elements
+a = genome.cre.column("ac")        # numpy array, one value per element
 
-total = C @ a                                              # the sums of B7, as an array
-best  = C.multiply(a).max(axis=1).toarray().ravel()        # the highest activity among the looped elements
-order = np.argsort(-best)[:20]                             # the 20 genes with the highest
+gc @ a                             # the sums of B7 as an array; the same as C @ a
+C * a                              # element-wise: the activity of each looped element, still genes x elements
 ```
 
 ## C. Expression
@@ -355,7 +362,7 @@ t[t["eqtl.gene_name"] == t["genes.gene_name"]]
 
 `genome.patients` is the sample sheet: one row per patient, with clinical columns. Every call
 carries its patient in the column `sample`, which is the key of the sheet. `@ genome.patients`
-therefore means "per patient": `count()` counts patients, and `matrix()` has one column per
+therefore means "per patient": `count()` counts patients, and `array()` has one column per
 patient, where a patient who carries nothing still has a column, of zeros. `&` with the sheet
 keeps patients, and `genome.patients.where(...)` chooses them by a clinical column.
 
@@ -388,14 +395,14 @@ other factors?** Reproduces Morova 2020; the comparison by factor is a group-by 
 matrix of summed allele dosage.
 
 ```python
-(genome.cre @ genome.calls.dosage @ genome.patients).matrix()
+(genome.cre @ genome.calls.dosage @ genome.patients).array()
 ```
 
 **E6. What is the regulatory mutation burden of every gene in every patient, counted over the
 elements that loop to the gene?** A gene-by-patient matrix.
 
 ```python
-(genome.genes @ genome.loops @ genome.cre @ genome.calls.dosage @ genome.patients).matrix()
+(genome.genes @ genome.loops @ genome.cre @ genome.calls.dosage @ genome.patients).array()
 ```
 
 **E7. Which patients carry a mutation in an element that loops to an androgen-induced gene?**
@@ -464,7 +471,7 @@ genome.patients & (gain & (genome.cre & genome.genes["AR"] @ genome.loops))
 of the log2 ratio. An element that crosses a breakpoint adds the values of both segments.
 
 ```python
-(genome.cre @ genome.cnv.log2 @ genome.patients).matrix()
+(genome.cre @ genome.cnv.log2 @ genome.patients).array()
 ```
 
 **F6. Which elements are gained in the most patients?**
@@ -500,19 +507,19 @@ genome.cre & genome.cn.where("value >= 4")
 
 ## What was checked
 
-- **All 51 were run** on `measure-spec` (`a932b6b`) on the benchmark's synthetic files plus
+- **All 51 were run** on `measure-spec` (`8c7781a`) on the benchmark's synthetic files plus
   generated stand-ins: a bigWig, a read-pairs file, a 30-sample VCF of 5,999 sites, a patient
   sheet, 1,041 copy number segments of the 30 patients and a segment file for the line, with
   `KLK3` in place of `PTEN` and `AR`. The code blocks were taken from this file and executed in
-  order, with only the file names and those gene names replaced. B7 and B10 were written later and
-  were executed on their own, with the same setup lines.
+  order, with only the file names and those gene names replaced.
 - **Equal to an independent count:** A1 (a filter on the returned array), B5 (sums over the joined
   pairs), B8 (a filter on the pairs), E4, E5, F1 and F5 (brute-force overlap), and E6 (the sum of
   dosage over the distinct gene and call combinations, so a call is counted once per gene).
 - **Equal to `main`:** the measured values themselves (signal, profile, 5 kb pixel, read-pair
   counts) are bit-identical to genomeblocks 3.0.0, and the full test suite of the branch passes
-  (2,424 passed, 5 skipped).
-- **B7 and B10** equalled brute-force sums and maxima over the looped elements of each gene.
+  (2,436 passed, 5 skipped).
+- **B7 and B10** equalled brute-force sums and maxima over the looped elements of each gene, and
+  `gc @ a` equalled `C @ a`.
 - **Only ran, not checked for correctness:** B9, C2–C5, E7–E11, F2–F4 and F6–F9. F10 equalled
   a brute-force count on 3.0.0 and was not rechecked. The ones taken from the benchmark (B1–B4,
   D2, D3, D5–D7) were checked against other libraries, but under the old `Cell` names and before
