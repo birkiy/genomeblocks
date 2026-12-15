@@ -61,6 +61,7 @@ path is detected from its extension. `gb.Block` is for records of one's own, as 
 segments here: a table that is stood at its positions.
 
 ```python
+import numpy as np
 import genomeblocks as gb
 
 genome = gb.Genome("LNCaP", assembly="hg38")
@@ -499,7 +500,7 @@ genome.cre & genome.cn.where("value >= 4")
 
 ## What was checked
 
-- **All 50 were run** on `measure-spec` (`a932b6b`) on the benchmark's synthetic files plus
+- **All 51 were run** on `measure-spec` (`a932b6b`) on the benchmark's synthetic files plus
   generated stand-ins: a bigWig, a read-pairs file, a 30-sample VCF of 5,999 sites, a patient
   sheet, 1,041 copy number segments of the 30 patients and a segment file for the line, with
   `KLK3` in place of `PTEN` and `AR`. The code blocks were taken from this file and executed in
