@@ -198,7 +198,7 @@ view's coordinates and hash never change.
 | `repr` | `Locus[row](uid)`. |
 
 ```python
-cre = gb.Loci.make("peaks.bed", keep=True)
+cre = gb.Loci.read("peaks.bed", keep=True)
 v = cre[0]
 v, type(v).__name__, isinstance(v, Locus)
 # -> (Locus[0](chr1:900-1100(+)), 'LocusView', True)

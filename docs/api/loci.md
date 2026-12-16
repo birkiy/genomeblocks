@@ -29,7 +29,7 @@ from genomeblocks import Loci, Assembly, Locus
 
 Arguments that take a set of intervals (`overlap_pairs`, `nearest`,
 `count_overlaps`, `&`, `|`, ...) take a `Loci`. Any other type raises
-`TypeError` naming `Loci.make`, `Loci.from_frame` and `Loci.from_records`.
+`TypeError` naming `Loci.read`, `Loci.from_frame` and `Loci.from_records`.
 `overlaps`, `overlap_any`, `overlap_rows` and `difference` also take one
 region: a region string such as `"chr1:1,000-2,000"` or a
 [`Locus`]({{ '/api/locus/' | relative_url }}). When the other table holds
@@ -91,7 +91,7 @@ Loci([0, 0, 0], [5, 50, 5], [9, 60, 9], assembly=assembly, on_duplicate="first")
 # -> [('chr1', 5, 9, '.'), ('chr1', 50, 60, '.')]
 Loci([0, 0], [5, 60], [9, 50], assembly=assembly)
 # -> ValueError: 1 row with end < start or start < 0; the first is row 1: chr1:60-50
-cre = Loci.make("peaks.bed", keep=True)
+cre = Loci.read("peaks.bed", keep=True)
 cre
 # -> Loci(n=7, chroms=2, sorted, cols=[name, score])
 cre.columns, cre.shape
@@ -105,7 +105,7 @@ Every reader takes `assembly=` (names are added to that `Assembly`) and, except
 
 | Method | Signature | One line |
 |---|---|---|
-| `Loci.make` | `make(filename, *, assembly=None, sort=True, keep=False, on_duplicate="raise")` | Read a BED / narrowPeak / broadPeak, bedGraph or VCF file (`.gz` too); rows sorted into genome order unless `sort=False`. |
+| `Loci.read` | `read(filename, *, assembly=None, sort=True, keep=False, on_duplicate="raise")` | Read a BED / narrowPeak / broadPeak, bedGraph or VCF file (`.gz` too); rows sorted into genome order unless `sort=False`. |
 | `Loci.from_frame` | `from_frame(df, chrom=None, start=None, end=None, strand=None, *, keep=True, assembly=None, on_duplicate="raise")` | From a table (pandas, polars eager or lazy, pyarrow, bioframe or PyRanges frame, dict of columns, narwhals frame); columns found by name; row order kept. |
 | `Loci.from_pandas`, `from_polars`, `from_arrow`, `from_bioframe` | `from_polars(df, **kw)`, ... | The same as `from_frame`. |
 | `Loci.from_pyranges` | `from_pyranges(gr, **kw)` | From a PyRanges. |
@@ -117,7 +117,7 @@ Every reader takes `assembly=` (names are added to that `Assembly`) and, except
 | `Loci.tile_genome` | `tile_genome(chrom_sizes, size, chroms=None, *, assembly=None)` | Tiles over every chromosome of `chrom_sizes`, or over `chroms` in that order. |
 | `Loci.load` | `load(path, *, assembly=None, on_duplicate="raise")` | Read back a parquet file written by [`save`](#persistence). |
 
-For a BED-like file, `make` always reads coordinates and strand (column 6 when present).
+For a BED-like file, `read` always reads coordinates and strand (column 6 when present).
 `keep=True` also keeps the other columns under their BED / narrowPeak / BED12
 names (`name`, `score`, `signalValue`, `pValue`, `qValue`, `peak`, ...); a
 list keeps the named columns, and a string keeps the one column of that name.
@@ -130,27 +130,27 @@ are float, `peak`, `thickStart`, `thickEnd` and `blockCount` are int, and the
 other kept columns are strings. Leading blank lines and lines starting with
 `#`, `track` or `browser` are skipped. A column-name header line is not:
 it raises `ValueError` for a start that is not an integer. `.gtf` / `.gff`
-and `.bedpe` files are refused with a pointer to `Genes.make` / `Pairs.make`.
+and `.bedpe` files are refused with a pointer to `Genes.read` / `Pairs.read`.
 
 ```python
-Loci.make("peaks.bed", keep=["name"]).columns
+Loci.read("peaks.bed", keep=["name"]).columns
 # -> ['chrom', 'start', 'end', 'strand', 'name']
-Loci.make("peaks.bed", keep={"name": "peak_id"}).columns
+Loci.read("peaks.bed", keep={"name": "peak_id"}).columns
 # -> ['chrom', 'start', 'end', 'strand', 'peak_id']
-Loci.make("peaks.bed", keep=["name", "signalValue"])
+Loci.read("peaks.bed", keep=["name", "signalValue"])
 # -> ValueError: peaks.bed: keep= names 'signalValue', not a column this file can keep; it has 'name', 'score' (chrom, start, end and strand are always read)
-Loci.make("peaks.bed", sort=False).is_sorted, Loci.make("peaks.bed").is_sorted
+Loci.read("peaks.bed", sort=False).is_sorted, Loci.read("peaks.bed").is_sorted
 # -> (True, True)
-Loci.make("genes.gtf")
-# -> ValueError: this is a gene annotation: use Genes.make()
+Loci.read("genes.gtf")
+# -> ValueError: this is a gene annotation: use Genes.read()
 from pathlib import Path
 Path("header.bed").write_text("chrom\tstart\tend\nchr1\t1\t5\n")
-Loci.make("header.bed")
+Loci.read("header.bed")
 # -> ValueError: header.bed: cannot read as a tab-separated BED-like table (column 2): conversion from `str` to `i64` failed in column 'c1' for 1 out of 2 values: ["start"]. Header lines must start with '#', 'track' or 'browser'; a file with a column-name header is read as a frame: Loci.from_frame(polars.read_csv(path, separator='\t'))
 Path("twice.bed").write_text("chr1\t5\t9\nchr1\t50\t60\nchr1\t5\t9\n")
-Loci.make("twice.bed")
+Loci.read("twice.bed")
 # -> ValueError: twice.bed: 1 row repeats an earlier interval; the first is chr1:5-9(.) (row 2). A Loci holds each interval once: pass on_duplicate='first' to keep the first row of each interval
-Loci.make("twice.bed", on_duplicate="first")
+Loci.read("twice.bed", on_duplicate="first")
 # -> Loci(n=2, chroms=1, sorted)
 ```
 
@@ -186,17 +186,17 @@ takes the same names as keys and renames them, as in
 the header does not declare and no record holds raises `ValueError` listing
 the declared keys. Two records at one position repeat an interval. They
 raise `ValueError` unless `on_duplicate="first"` keeps the first, and the
-message points to `gb.Block.make`, which reads every record. FORMAT and
-the sample columns are not read: `Loci.make` reads the sites of a VCF, one
+message points to `gb.Variants.read`, which reads every record. FORMAT and
+the sample columns are not read: `Loci.read` reads the sites of a VCF, one
 row per line at POS, and
-[`gb.Block.make`]({{ '/api/genome/' | relative_url }}#gbblockmakesource--samplesnone-keepfalse-fieldsnone-withinnone)
+[`gb.Variants.read`]({{ '/api/genome/' | relative_url }}#gbvariantsreadsource--samplesnone-keepfalse-fieldsnone-withinnone)
 reads its alleles, one record per alternate allele a sample carries.
 [`read_vcf`]({{ '/api/backends/' | relative_url }}#read_vcf) is the reader
 underneath.
 
 ```python
 Path("cpgs.bedGraph").write_text("chr1\t1000\t1001\t0.85\nchr2\t540\t541\t1.0\nchr1\t1060\t1061\t0.10\n")
-Loci.make("cpgs.bedGraph", keep=True).to_pandas()
+Loci.read("cpgs.bedGraph", keep=True).to_pandas()
 # ->   chrom  start   end strand  value
 #    0  chr1   1000  1001      .   0.85
 #    1  chr1   1060  1061      .   0.10
@@ -211,7 +211,7 @@ Path("gwas.vcf").write_text(
     "chr1\t1001\trs1\tA\tG\t50\tPASS\tP=3e-9;N=120;AF=0.3\tGT\t0/1\n"
     "chr1\t2051\trs2\tACT\tA\t.\tPASS\tP=0.2;N=118\tGT\t0/0\n"
     "chr1\t10501\trs3\tC\tT,G\t99\tq10\tP=1e-12;N=130;AF=0.1,0.05;SOMATIC\tGT\t1/2\n")
-v = Loci.make("gwas.vcf", keep=True)
+v = Loci.read("gwas.vcf", keep=True)
 v.columns
 # -> ['chrom', 'start', 'end', 'strand', 'id', 'ref', 'alt', 'qual', 'filter', 'P', 'N', 'AF', 'SOMATIC']
 {k: a.dtype for k, a in v.cols.items()}
@@ -221,7 +221,7 @@ v.to_pandas()[["start", "end", "ref", "alt", "qual", "AF", "SOMATIC"]]
 #    0   1000   1001    A    G  50.0       0.3    False
 #    1   2050   2051  ACT    A   NaN      None    False
 #    2  10500  10501    C  T,G  99.0  0.1,0.05     True
-Loci.make("gwas.vcf", keep=["id", "rsid"])
+Loci.read("gwas.vcf", keep=["id", "rsid"])
 # -> ValueError: gwas.vcf: no record has the INFO key 'rsid'; the header declares: P, N, AF, SOMATIC
 ```
 
@@ -470,7 +470,7 @@ identity.
 assembly = Assembly.from_sizes("genome.chrom.sizes")
 assembly, assembly.sizes
 # -> (Assembly(2 chroms: chr1, chr2), {'chr1': 20000, 'chr2': 8000})
-a = Loci.make("peaks.bed", assembly=assembly); b = Loci.from_records(["chr1:1,000-2,000"], assembly=assembly)
+a = Loci.read("peaks.bed", assembly=assembly); b = Loci.from_records(["chr1:1,000-2,000"], assembly=assembly)
 a.assembly is b.assembly
 # -> True
 h = Assembly(["chr2", "chr1"])
@@ -556,7 +556,7 @@ cre.overlap_rows("chr1:1,000-2,000"), cre.overlap_rows(Locus("chr1", 1000, 2000)
 cre.overlaps("chr1:1,000-2,000").to_records()
 # -> [('chr1', 900, 1100, '+'), ('chr1', 1900, 2100, '-')]
 cre.overlap_rows(("chr1", 1000, 2000))
-# -> TypeError: expected a Loci, a region string ('chr1:1,000-2,000') or a Locus, not tuple: build Locus(chrom, start, end) for one region, or a table with Loci.make / Loci.from_frame / Loci.from_records
+# -> TypeError: expected a Loci, a region string ('chr1:1,000-2,000') or a Locus, not tuple: build Locus(chrom, start, end) for one region, or a table with Loci.read / Loci.from_frame / Loci.from_records
 other = Loci.from_records([("chr1", 1000, 1050), ("chr2", 0, 10_000)])
 cre.overlap_any(other)
 # -> array([ True, False, False, False, False,  True,  True])
@@ -617,7 +617,7 @@ centre and strand, or windows that clipping brings together. A negative `n`
 shrinks rows; one that would end before its start raises `ValueError`.
 
 ```python
-s = Loci.make("peaks.bed", assembly=Assembly.from_sizes("genome.chrom.sizes"))
+s = Loci.read("peaks.bed", assembly=Assembly.from_sizes("genome.chrom.sizes"))
 s.slop(1000).to_records()[:2], s.slop(1000).to_records()[-1]
 # -> ([('chr1', 0, 2100, '+'), ('chr1', 900, 3100, '-')], ('chr2', 4000, 6100, '+'))
 s.resize(10).to_records()[:2]
@@ -726,7 +726,7 @@ cre.to_bed(name="name", score="score").splitlines()[:2]
 # -> ['chr1\t900\t1100\tp1\t10.0\t+', 'chr1\t1900\t2100\tp2\t20.0\t-']
 cre.to_bed("cre.bed", name="name")
 # -> 'cre.bed'
-Loci.make("cre.bed", keep=True).columns
+Loci.read("cre.bed", keep=True).columns
 # -> ['chrom', 'start', 'end', 'strand', 'name', 'score']
 ```
 

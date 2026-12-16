@@ -62,7 +62,7 @@ values on chr1 only, `signal.bw`.
 import numpy as np
 import genomeblocks as gb
 
-genes = gb.Genes.make("genes.gtf")
+genes = gb.Genes.read("genes.gtf")
 genes
 # -> Genes(3 genes, 4 transcripts, 7 exons)
 genes.counts()
@@ -130,11 +130,11 @@ genes.describe()
 
 ---
 
-## Parsing GTF / GFF3: `Genes.make`
+## Parsing GTF / GFF3: `Genes.read`
 {: .sec-navy }
 
 ```python
-genes = gb.Genes.make("genes.gtf")
+genes = gb.Genes.read("genes.gtf")
 ```
 
 | arg | default | meaning |
@@ -166,9 +166,9 @@ The three common sources parse without options except `chr_map`:
 | RefSeq GFF3 | `GCF_000001405.40_GRCh38.p14_genomic.gff` | `ID=gene-TP53`, `Name`, `gene_biotype`; transcripts take `transcript_id` (`NM_...`) | `ID` / `Parent`; `NC_000001.11` names → `chr_map` |
 
 ```python
-ens = gb.Genes.make("Homo_sapiens.GRCh38.110.gtf", chr_map={"1": "chr1", "2": "chr2"},
+ens = gb.Genes.read("Homo_sapiens.GRCh38.110.gtf", chr_map={"1": "chr1", "2": "chr2"},
                     gene_type_key="gene_biotype")
-refseq = gb.Genes.make("GCF_000001405.40_GRCh38.p14_genomic.gff", chr_map={"NC_000001.11": "chr1"})
+refseq = gb.Genes.read("GCF_000001405.40_GRCh38.p14_genomic.gff", chr_map={"NC_000001.11": "chr1"})
 ```
 
 {: .warning }
@@ -180,7 +180,7 @@ refseq = gb.Genes.make("GCF_000001405.40_GRCh38.p14_genomic.gff", chr_map={"NC_0
 
 ---
 
-## Parsing UCSC tables: `Genes.make_ucsc`
+## Parsing UCSC tables: `Genes.read_ucsc`
 {: .sec-navy }
 
 UCSC genePred dumps — `refGene.txt`, `ncbiRefSeq.txt`, `knownGene.txt`,
@@ -192,7 +192,7 @@ position of the strand column, with or without the leading `bin` column.
 open("refFlat.txt", "w").write(
     "GENE_A\tNM_1\tchr1\t+\t1000\t5000\t1100\t4300\t3\t1000,2000,4000,\t1200,2500,5000,\n"
     "GENE_B\tNR_2\tchr1\t-\t10000\t11000\t11000\t11000\t2\t10000,10600,\t10400,11000,\n")
-ref = gb.Genes.make_ucsc("refFlat.txt")
+ref = gb.Genes.read_ucsc("refFlat.txt")
 ref
 # -> Genes(2 genes, 2 transcripts, 5 exons)
 ref.to_pandas("transcripts")[["chrom", "start", "end", "strand", "transcript_id", "gene_id", "gene_name"]]
@@ -215,9 +215,9 @@ ref.to_pandas("transcripts")[["chrom", "start", "end", "strand", "transcript_id"
 - A transcript id repeated within one gene (MHC paralogs) gets a `__2`,
   `__3` suffix, so nothing is dropped silently.
 - Only lines that start with `#` are skipped.
-- `chr_map`, `assembly`, `cre` / `bw` / `r` / `kw` work as in `make`.
+- `chr_map`, `assembly`, `cre` / `bw` / `r` / `kw` work as in `read`.
 
-A GTF handed to `make_ucsc` raises a `ValueError` that names `Genes.make`.
+A GTF handed to `read_ucsc` raises a `ValueError` that names `Genes.read`.
 
 ---
 
@@ -231,7 +231,7 @@ yourself. Columns are found by name, ignoring case: the chromosome
 `Start`, `End`, `Strand`, `gene_id`, `transcript_id`, `gene_name`,
 `gene_type` / `gene_biotype` and `exon_number`. `gene_id` and `transcript_id`
 are required: they link the records. The tables are built with the same rules
-as `make`.
+as `read`.
 
 ```python
 import pyranges as pr
@@ -356,7 +356,7 @@ column: `values[genes.genes.tss]` gives one value per gene from one value per
 because several genes can share a start.
 
 ```python
-n_peaks = P.count_overlaps(gb.Loci.make("peaks.bed"))    # one count per tss row
+n_peaks = P.count_overlaps(gb.Loci.read("peaks.bed"))    # one count per tss row
 n_peaks[genes.genes.tss]                                 # one count per gene
 # -> array([2, 2, 0])
 ```
@@ -452,7 +452,7 @@ The promoter windows are not in `annot`: they depend on `r`, so they come from
 ```python
 genes.annot["exon"].to_records()
 # -> [('chr1', 1000, 1200, '+'), ('chr1', 2000, 5000, '+'), ('chr1', 10000, 10400, '-'), ('chr1', 10600, 11000, '-'), ('chr2', 20000, 30000, '+')]
-cre = gb.Loci.make("peaks.bed")
+cre = gb.Loci.read("peaks.bed")
 prom = genes.promoters(1000).take(np.unique(genes.genes.tss))
 cre.subtract(prom).to_records()                     # the parts of the peaks away from gene starts
 # -> [('chr1', 2001, 2100, '-'), ('chr1', 4900, 5100, '+'), ('chr1', 9950, 9999, '.'), ('chr2', 500, 600, '+'), ('chr2', 5000, 5100, '+')]
@@ -479,7 +479,7 @@ genes.annotations(cre)
 highest-priority class a row overlaps wins: **Promoter-TSS > 5UTR > 3UTR >
 Exonic > Intronic > Intergenic**. A row inside a gene body that touches no exon
 is Intronic. `L` must be a `Loci`; a frame or a path raises `TypeError`
-naming `Loci.make` / `Loci.from_frame`.
+naming `Loci.read` / `Loci.from_frame`.
 
 <figure class="gb-fig"><div class="gb-fig-body">
 {% include diagrams/genes-annot.svg %}
@@ -595,8 +595,8 @@ Either evidence argument works alone: peaks gate first, then the signal cut.
 The readers run it for you when given `cre` or `bw`:
 
 ```python
-atac = gb.Loci.make("peaks.bed")
-genes_atac = gb.Genes.make("genes.gtf", cre=atac, bw="signal.bw", r=200)
+atac = gb.Loci.read("peaks.bed")
+genes_atac = gb.Genes.read("genes.gtf", cre=atac, bw="signal.bw", r=200)
 # -> [INFO] Isoform support: 2/3 genes with an open TSS (3/4 isoforms), 1 fell back to the longest isoform.
 genes_atac.genes.canonical
 # -> array([0, 2, 3])
@@ -667,7 +667,7 @@ gb.Genes.load("genes_dir").genes.canonical
 `to_bed12(path=None, canonical=True)` writes to `path` when given, else
 returns the text; `canonical=False` always draws the longest isoform.
 `to_gtf` writes each shared interval once per record that points to it, so
-the file reads back with `make` to the same tables. Saved tables load onto any
+the file reads back with `read` to the same tables. Saved tables load onto any
 `Assembly` (`load(path, assembly=assembly)`) with the columns of `select_isoforms` and
 the source filename restored.
 
@@ -680,8 +680,8 @@ the source filename restored.
 import genomeblocks as gb
 from genomeblocks.genes import LABELS
 
-cre   = gb.Loci.make("atac.narrowPeak")
-genes = gb.Genes.make("gencode.v44.annotation.gtf", cre=cre, bw="atac.bw")   # isoforms with an open TSS
+cre   = gb.Loci.read("atac.narrowPeak")
+genes = gb.Genes.read("gencode.v44.annotation.gtf", cre=cre, bw="atac.bw")   # isoforms with an open TSS
 
 near = genes.nearest(cre)
 cre["annot"] = LABELS[genes.labels(cre, r=1000)]

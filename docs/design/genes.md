@@ -24,7 +24,7 @@ tables.
 <figure class="gb-fig"><div class="gb-fig-body">
 {% include diagrams/genes-model.svg %}
 </div><figcaption>
-<strong>Three record tables, three interval tables, linked by row number.</strong> <code>genes</code>, <code>transcripts</code> and <code>links</code> are <code>Props</code> of numpy columns; their pointer columns (<code>genes.span</code>, <code>genes.tss</code>, <code>transcripts.gene</code>, <code>transcripts.span</code>, <code>transcripts.tss</code>, <code>links.transcript</code>, <code>links.feature</code>) hold row numbers into <code>genes</code>, <code>transcripts</code> or the <code>Loci</code> <code>spans</code>, <code>tss</code> and <code>features</code>, which share one <code>Assembly</code> and hold each interval once. <code>make</code> reads the file with polars and applies <code>start − 1</code> once while parsing. Records that share an interval point to one row: GENE_A and T1 to <code>spans</code> row 0, an exon and a CDS piece of T1 to <code>features</code> row 1.
+<strong>Three record tables, three interval tables, linked by row number.</strong> <code>genes</code>, <code>transcripts</code> and <code>links</code> are <code>Props</code> of numpy columns; their pointer columns (<code>genes.span</code>, <code>genes.tss</code>, <code>transcripts.gene</code>, <code>transcripts.span</code>, <code>transcripts.tss</code>, <code>links.transcript</code>, <code>links.feature</code>) hold row numbers into <code>genes</code>, <code>transcripts</code> or the <code>Loci</code> <code>spans</code>, <code>tss</code> and <code>features</code>, which share one <code>Assembly</code> and hold each interval once. <code>read</code> reads the file with polars and applies <code>start − 1</code> once while parsing. Records that share an interval point to one row: GENE_A and T1 to <code>spans</code> row 0, an exon and a CDS piece of T1 to <code>features</code> row 1.
 </figcaption></figure>
 
 An annotation repeats intervals. Isoforms share exons, a gene body is often
@@ -56,7 +56,7 @@ On GENCODE v38 basic the three interval tables hold 124,175 bodies for
 import numpy as np
 import genomeblocks as gb
 
-genes = gb.Genes.make("genes.gtf")
+genes = gb.Genes.read("genes.gtf")
 genes
 # -> Genes(3 genes, 4 transcripts, 7 exons)
 G, T, K = genes.genes, genes.transcripts, genes.links
@@ -99,7 +99,7 @@ the row of its interval. A repeated interval is therefore never an error. The
 constructor checks that every pointer is in range, that the columns of one
 record table have one length, and that the three `Loci` share one `Assembly`.
 
-- **GTF / GFF3** (`Genes.make`) is read once with polars into a frame of
+- **GTF / GFF3** (`Genes.read`) is read once with polars into a frame of
   `chrom, feature, start, end, strand` plus one column per attribute. GFF3 is
   told apart by the extension or by the attribute column (`key=value` against
   `key "value"`); its links follow `ID` / `Parent`, and GENCODE's `gene_id` /
@@ -108,14 +108,14 @@ record table have one length, and that the three `Loci` share one `Assembly`.
   and a generic `UTR` is resolved to 5′ or 3′ by its position relative to the
   transcript's CDS. Features link to transcripts on (`gene_id`,
   `transcript_id`), so a `transcript_id` that appears under two genes builds.
-- **UCSC genePred** (`Genes.make_ucsc`: refGene, ncbiRefSeq, knownGene,
+- **UCSC genePred** (`Genes.read_ucsc`: refGene, ncbiRefSeq, knownGene,
   genePredExt, refFlat, with or without the leading `bin` column) is already
   0-based. The layout is found from the strand column, exons come from the
   `exonStarts` / `exonEnds` lists, and CDS / UTR pieces are cut from them with
   `cdsStart` / `cdsEnd`.
 - **A GTF-like frame** (`Genes.from_frame`: `pyranges.read_gtf`, gtfparse, a
   polars or pandas frame) is converted to a polars frame and built by the same
-  code as `make`. `one_based` is decided from the input (PyRanges and a
+  code as `read`. `one_based` is decided from the input (PyRanges and a
   column named `Start` are 0-based) unless given.
 - `chr_map` renames chromosomes before they are encoded; `gene_name_key` /
   `gene_type_key` pick the attribute names (GENCODE defaults); transcripts
@@ -193,7 +193,7 @@ builds the promoter set on each call, from the windows of the gene starts,
 merged.
 
 ```python
-cre = gb.Loci.make("peaks.bed")
+cre = gb.Loci.read("peaks.bed")
 {k: len(v) for k, v in genes.annot.items()}
 # -> {'body': 3, 'exon': 5, 'utr5': 1, 'utr3': 1}
 genes.labels(cre)                               # int8 codes into genes.LABELS
@@ -277,7 +277,7 @@ gene without transcripts) is what `to_bed12` writes.
 |---|---|
 | `to_pandas(table)`, `to_polars(table)`, `to_arrow(table)` | one record table (`genes`, `transcripts`, `links`) with the coordinates of the pointed-to interval joined in and the pointers kept (`transcripts` gains `gene_id` / `gene_name`, `links` the `kind` name, `transcript_id`, `gene_id`) |
 | `spans.to_pandas()`, `tss.to_pandas()`, `features.to_pandas()` | the interval tables, as any `Loci` |
-| `to_gtf(path)` | a GTF again, 1-based (`start + 1`): genes, then transcripts, then links; a shared interval is written once per record, so `make` reads it back to the same tables |
+| `to_gtf(path)` | a GTF again, 1-based (`start + 1`): genes, then transcripts, then links; a shared interval is written once per record, so `read` reads it back to the same tables |
 | `to_bed12(path=None, canonical=True)` | one BED12 line per gene from its representative transcript; exons as blocks, CDS as the thick part |
 | `save(dir)` / `Genes.load(dir)` | six parquet files plus `meta.json` (format `genomeblocks.Genes/3`, source filename, coordinates) |
 | `shape`, `columns`, `head()`, protocols | the genes frame, through `TableMixin` |

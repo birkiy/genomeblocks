@@ -1,4 +1,4 @@
-<svg class="gbd" viewBox="0 0 940 284" role="img" aria-label="Pairs.make reads a BEDPE with polars, keeps each distinct anchor interval once in P.anchors (a Loci) and stores, per loop, the rows of its two anchors in P.a and P.b, with name and score in P.cols; a Genome relation, P.anchors_overlap and P.overlaps take that table." xmlns="http://www.w3.org/2000/svg">
+<svg class="gbd" viewBox="0 0 940 284" role="img" aria-label="Pairs.read reads a BEDPE with polars, keeps each distinct anchor interval once in P.anchors (a Loci) and stores, per loop, the rows of its two anchors in P.a and P.b, with name and score in P.cols; a Genome relation, P.anchors_overlap and P.overlaps take that table." xmlns="http://www.w3.org/2000/svg">
 <rect class="bx dark" x="20" y="30" width="262" height="224" rx="8"></rect>
 <text class="cap" x="34" y="50">LOOPS.BEDPE</text>
 <text class="ms w" x="34" y="80">chr1</text>
@@ -34,7 +34,7 @@
 <text class="s w2" x="34" y="234">Parquet: Pairs.load</text>
 <polyline class="ln" points="284,140 332,140"/>
 <polygon class="hd" points="336.0,140.0 329.8,143.3 329.8,136.7"/>
-<text class="ms" x="310" y="128" text-anchor="middle">make</text>
+<text class="ms" x="310" y="128" text-anchor="middle">read</text>
 <text class="ms" x="310" y="158" text-anchor="middle">polars</text>
 <rect class="bx purple" x="338" y="30" width="404" height="224" rx="8"></rect>
 <text class="t" x="352" y="52">Pairs</text>

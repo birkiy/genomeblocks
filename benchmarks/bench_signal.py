@@ -43,7 +43,7 @@ def read_loci(path: str):
         import pandas as pd
         d = pd.read_parquet(path, columns=["chrom", "start", "end"])
         return gb.Loci.from_frame(d.astype({"chrom": str}), on_duplicate="first")
-    return gb.Loci.make(path, on_duplicate="first")
+    return gb.Loci.read(path, on_duplicate="first")
 
 
 def per_row(path, L):
@@ -131,9 +131,8 @@ def main(loci_path: str, bigwigs: list):
                     t = timeit(lambda: reader_2x(bw, L, w), repeat=3, warmup=0)
                 rec.add(bigwig=Path(bw).name, workload=work, rows=len(L), impl="2x_reader", workers=w,
                         equal=bool(np.array_equal(got, want, equal_nan=True)), seconds=t["median"], runs=t["runs"])
-                genome.measure("rows", "track", workers=w, overwrite=True, verbose=False)
-                got = genome.rows.to_pandas()["track"].to_numpy()
-                t = timeit(lambda: genome.measure("rows", "track", workers=w, overwrite=True, verbose=False),
+                got = genome.measure("rows", "track", workers=w, verbose=False)
+                t = timeit(lambda: genome.measure("rows", "track", workers=w, verbose=False),
                            repeat=3, warmup=0)
                 rec.add(bigwig=Path(bw).name, workload=work, rows=len(L), impl="measure", workers=w,
                         equal=bool(np.array_equal(got, want, equal_nan=True)), seconds=t["median"], runs=t["runs"])

@@ -33,7 +33,7 @@ else in the package is built on these two, and every whole-set operation on a
 import numpy as np
 import genomeblocks as gb
 
-L = gb.Loci.make("peaks.bed", keep=True)
+L = gb.Loci.read("peaks.bed", keep=True)
 L
 # -> Loci(n=7, chroms=2, sorted, cols=[name, score])
 L.codes.dtype, L.starts.dtype, L.ends.dtype, L.strands.dtype
@@ -168,11 +168,11 @@ spellings; `L.uid` and `L.uids` (`uid → row`) are built once per table.
 An argument that takes a set of intervals takes a `Loci`, and an argument
 that takes one region takes a region string or a `Locus`. Anything else (a
 frame, a path, a tuple, a list) raises `TypeError` naming the reader to use:
-`Loci.make`, `Loci.from_frame` or `Loci.from_records` for a table,
+`Loci.read`, `Loci.from_frame` or `Loci.from_records` for a table,
 `Locus(chrom, start, end)` for one region. Conversion happens once, where a
 table is built, and it is visible in the code that builds it.
 
-`Loci.make` reads BED, narrowPeak, broadPeak, bedGraph and VCF files. The
+`Loci.read` reads BED, narrowPeak, broadPeak, bedGraph and VCF files. The
 fourth column of a bedGraph becomes the float column `value`. A VCF record
 becomes the one base at `POS`, and `keep=` names the fixed columns and INFO
 keys to keep, with INFO keys typed by the header.
@@ -192,7 +192,7 @@ import pandas as pd
 
 df = pd.DataFrame({"Chromosome": ["chr1", "chr2"], "Start": [1000, 0], "End": [1050, 10_000]})
 L & df
-# -> TypeError: expected a Loci, a region string ('chr1:1,000-2,000') or a Locus, not DataFrame: build Locus(chrom, start, end) for one region, or a table with Loci.make / Loci.from_frame / Loci.from_records
+# -> TypeError: expected a Loci, a region string ('chr1:1,000-2,000') or a Locus, not DataFrame: build Locus(chrom, start, end) for one region, or a table with Loci.read / Loci.from_frame / Loci.from_records
 hits = L & gb.Loci.from_frame(df)
 hits.to_records(), hits["name"]       # rows of L come back whole, with their columns
 # -> ([('chr1', 900, 1100, '+'), ('chr2', 500, 600, '+'), ('chr2', 5000, 5100, '+')], array(['p1', 'p6', 'p7'], dtype=object))
@@ -225,7 +225,7 @@ or the sizes `self.assembly` holds) give one `UserWarning` with their count, and
 the call goes on.
 
 ```python
-a = gb.Loci.make("peaks.bed")
+a = gb.Loci.read("peaks.bed")
 b = gb.Loci.from_records(["chr2:400-700", "chrX:1-2"])
 a.assembly.names, b.assembly.names
 # -> (['chr1', 'chr2'], ['chr2', 'chrX'])
@@ -408,7 +408,7 @@ objects.
 ## Costs
 {: .sec-green }
 
-- **Reading:** `Loci.make` parses the file with polars, encodes chromosome
+- **Reading:** `Loci.read` parses the file with polars, encodes chromosome
   names once per distinct name, checks coordinates and duplicates with one
   lexsort, and sorts once.
 - **`A & B`:** a sort of B by start (kept with B) plus `searchsorted` passes

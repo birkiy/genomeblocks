@@ -112,11 +112,11 @@ class Pairs(TableMixin):
     def __init__(self, anchors: Loci, a, b, cols=None, *, filename: Optional[str] = None):
         if not isinstance(anchors, Loci):
             raise TypeError(f"anchors must be a Loci of the distinct anchor intervals, not "
-                            f"{type(anchors).__name__}; per-loop coordinates go through Pairs.make "
+                            f"{type(anchors).__name__}; per-loop coordinates go through Pairs.read "
                             f"(BEDPE) or Pairs.from_frame (frame)")
         if isinstance(a, Loci) or isinstance(b, Loci):
             raise TypeError("a and b are rows of anchors (int arrays), not Loci; per-loop coordinates "
-                            "go through Pairs.make (BEDPE) or Pairs.from_frame (frame)")
+                            "go through Pairs.read (BEDPE) or Pairs.from_frame (frame)")
         a, b = freeze(a, np.int64), freeze(b, np.int64)
         if len(a) != len(b):
             raise ValueError("both ends need one row per loop")
@@ -152,7 +152,7 @@ class Pairs(TableMixin):
     def _from_ends(cls, assembly: Assembly, end1, end2, cols=None, *, filename=None, on_duplicate="raise",
                    fix="pass on_duplicate='first' to keep the first row of each loop") -> "Pairs":
         """A Pairs from per-loop anchor coordinates, ``end1`` / ``end2`` = (codes, starts, ends, strands
-        or None), as ``make``, ``from_frame`` and the loop callers have them: the distinct anchors by one
+        or None), as ``read``, ``from_frame`` and the loop callers have them: the distinct anchors by one
         lexsort over the ``2n`` ends, then the repeated-loop rule of ``on_duplicate``."""
         _check_on_duplicate(on_duplicate)
         n = len(end1[0])
@@ -177,7 +177,7 @@ class Pairs(TableMixin):
 
     # ── construction ──────────────────────────────────────────────────────
     @classmethod
-    def make(cls, filename: str, *, assembly: Optional[Assembly] = None, min_score: Optional[float] = None,
+    def read(cls, filename: str, *, assembly: Optional[Assembly] = None, min_score: Optional[float] = None,
              max_distance: Optional[float] = None, on_duplicate: str = "raise", verbose: bool = True) -> "Pairs":
         """Read a BEDPE (``.gz`` too, FitHiChIP IGV BEDPE included): the six anchor columns, then
         name, score, strand1, strand2 when present; further columns are kept as ``col11`` ...
@@ -398,7 +398,7 @@ class Pairs(TableMixin):
         from ._intervals import IntervalForm
         if not isinstance(loci, Loci):
             raise TypeError(f"anchors_overlap takes a Loci, not {type(loci).__name__}; build one with "
-                            f"Loci.make(path) or Loci.from_frame(df)")
+                            f"Loci.read(path) or Loci.from_frame(df)")
         codes = self._codes_of(loci, "anchors_overlap")
         A = self._anchors
         starts, ends = (np.maximum(A.starts - r, 0), A.ends + r) if r else (A.starts, A.ends)

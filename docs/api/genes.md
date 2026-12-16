@@ -45,7 +45,7 @@ values on chr1 only, `signal.bw`.
 ## The six tables
 {: .sec-navy }
 
-<figure class="gb-fig"><div class="gb-fig-body">{% include diagrams/genes-model.svg %}</div><figcaption><strong>Three record tables point by row number into three <code>Loci</code> of distinct intervals.</strong> <code>Genes.make</code> reads the GTF with polars, takes one off each 1-based start and stores every interval once. The pointer columns <code>genes.span</code>, <code>genes.tss</code>, <code>transcripts.gene</code>, <code>transcripts.span</code>, <code>transcripts.tss</code>, <code>links.transcript</code> and <code>links.feature</code> hold int64 row numbers. GENE_A and its isoform T1 have the same body, so both point to <code>spans</code> row 0; exon 2 of T1 and its second CDS piece cover the same bases, so links 1 and 4 both point to <code>features</code> row 1. <code>spans</code>, <code>tss</code> and <code>features</code> share one <code>Assembly</code>.</figcaption></figure>
+<figure class="gb-fig"><div class="gb-fig-body">{% include diagrams/genes-model.svg %}</div><figcaption><strong>Three record tables point by row number into three <code>Loci</code> of distinct intervals.</strong> <code>Genes.read</code> reads the GTF with polars, takes one off each 1-based start and stores every interval once. The pointer columns <code>genes.span</code>, <code>genes.tss</code>, <code>transcripts.gene</code>, <code>transcripts.span</code>, <code>transcripts.tss</code>, <code>links.transcript</code> and <code>links.feature</code> hold int64 row numbers. GENE_A and its isoform T1 have the same body, so both point to <code>spans</code> row 0; exon 2 of T1 and its second CDS piece cover the same bases, so links 1 and 4 both point to <code>features</code> row 1. <code>spans</code>, <code>tss</code> and <code>features</code> share one <code>Assembly</code>.</figcaption></figure>
 
 | Table | Type | Columns | One row per |
 |---|---|---|---|
@@ -77,7 +77,7 @@ transcript `k` by the same rule. After `select_isoforms`, `genes.tss[g]`
 points to the start of the chosen transcript.
 
 ```python
-G = Genes.make("genes.gtf")
+G = Genes.read("genes.gtf")
 G
 # -> Genes(3 genes, 4 transcripts, 7 exons)
 G.genes.gene_name, G.genes.span, G.genes.tss
@@ -139,7 +139,7 @@ yields one [`GeneView`](#geneviewlocus) per gene.
 
 ```python
 Genes({}, {}, {}, G.spans, G.tss, G.features)
-# -> ValueError: Genes: the genes table lacks the column(s) ['gene_id', 'gene_name', 'gene_type', 'strand', 'span', 'tss']; build with Genes.make / make_ucsc / from_frame
+# -> ValueError: Genes: the genes table lacks the column(s) ['gene_id', 'gene_name', 'gene_type', 'strand', 'span', 'tss']; build with Genes.read / read_ucsc / from_frame
 G.columns, G.shape, len(G)
 # -> (['chrom', 'start', 'end', 'strand', 'tss_start', 'gene_id', 'gene_name', 'gene_type', 'span', 'tss'], (3, 10), 3)
 G.describe()
@@ -169,8 +169,8 @@ that share an exon count it once each.
 
 | Method | Signature | One line |
 |---|---|---|
-| `Genes.make` | `make(filename, *, gene_name_key="gene_name", gene_type_key="gene_type", assembly=None, chr_map=None, cre=None, bw=None, r=1000, kw=None)` | Parse a GTF or GFF3 (GENCODE, Ensembl, RefSeq; `.gz` too). |
-| `Genes.make_ucsc` | `make_ucsc(filename, *, assembly=None, chr_map=None, keep_alt_contigs=False, cre=None, bw=None, r=1000, kw=None)` | Parse a UCSC genePred table (refGene, ncbiRefSeq, knownGene, genePredExt, refFlat; with or without the leading `bin` column). |
+| `Genes.read` | `read(filename, *, gene_name_key="gene_name", gene_type_key="gene_type", assembly=None, chr_map=None, cre=None, bw=None, r=1000, kw=None)` | Parse a GTF or GFF3 (GENCODE, Ensembl, RefSeq; `.gz` too). |
+| `Genes.read_ucsc` | `read_ucsc(filename, *, assembly=None, chr_map=None, keep_alt_contigs=False, cre=None, bw=None, r=1000, kw=None)` | Parse a UCSC genePred table (refGene, ncbiRefSeq, knownGene, genePredExt, refFlat; with or without the leading `bin` column). |
 | `Genes.from_frame` | `from_frame(df, *, one_based=None, assembly=None)` | Build from a GTF-like table with one row per gene, transcript, exon, CDS or UTR record. |
 | `Genes.load` | `load(path, *, assembly=None)` | Read a directory written by [`save`](#conversions-and-persistence). |
 
@@ -180,7 +180,7 @@ repeated interval never raises: records simply point to the same row.
 `assembly` is the `Assembly` to encode chromosome names on (a new one when
 `None`); the readers add the file's names to it.
 
-**`make`** reads the file with polars. It decides GFF3 by the extension
+**`read`** reads the file with polars. It decides GFF3 by the extension
 (`.gff3`, `.gff`) or, failing that, by the first record's attribute column
 (`key=value` without quotes). Records of feature `gene` and `transcript`
 build the gene and transcript records; `exon`, `CDS`, `five_prime_UTR`,
@@ -196,18 +196,18 @@ record is dropped. GFF3 links follow `ID` / `Parent` (the `gene:` and
 `gene_biotype`. `gene_name_key` / `gene_type_key` name the attributes that
 hold the symbol and the biotype. `chr_map` renames chromosomes before they
 are encoded (`{'1': 'chr1'}`; unmapped names are kept). When `cre` or `bw`
-is given, `make` returns `select_isoforms(cre, bw, r=r, **kw)` of the parsed
+is given, `read` returns `select_isoforms(cre, bw, r=r, **kw)` of the parsed
 annotation (`kw` is a dict of its other keywords).
 
 ```python
-Genes.make("genes.gtf", chr_map={"chr1": "1"}).spans.chroms
+Genes.read("genes.gtf", chr_map={"chr1": "1"}).spans.chroms
 # -> array(['1', '1', 'chr2', '1'], dtype=object)
 peak = gb.Loci.from_records([("chr1", 1900, 2100)])
-Genes.make("genes.gtf", cre=peak, r=200, kw={"verbose": False}).genes.canonical
+Genes.read("genes.gtf", cre=peak, r=200, kw={"verbose": False}).genes.canonical
 # -> array([1, 2, 3])
 ```
 
-**`make_ucsc`** reads a genePred or refFlat table, which is already 0-based.
+**`read_ucsc`** reads a genePred or refFlat table, which is already 0-based.
 It finds the layout from the position of the strand column and raises
 `ValueError` when the file is neither (for example a GTF). It keeps one gene
 per symbol and primary chromosome (the symbol is refFlat's first column,
@@ -222,16 +222,16 @@ that start with `#` are skipped.
 
 ```python
 open("refFlat.txt", "w").write("GENE_A\tNM_1\tchr1\t+\t1000\t5000\t1100\t4300\t3\t1000,2000,4000,\t1200,2500,5000,\n")
-u = Genes.make_ucsc("refFlat.txt")
+u = Genes.read_ucsc("refFlat.txt")
 u, u.counts(), u.spans.to_records()
 # -> (Genes(1 genes, 1 transcripts, 3 exons), {'genes': 1, 'transcripts': 1, 'exons': 3, 'CDS': 3, 'UTR': 2}, [('chr1', 1000, 5000, '+')])
-Genes.make_ucsc("genes.gtf")
-# -> ValueError: genes.gtf: expected a UCSC genePred table: [bin] name chrom strand txStart txEnd cdsStart cdsEnd exonCount exonStarts exonEnds [...] (refGene, ncbiRefSeq, knownGene, genePredExt) or refFlat (geneName name chrom strand ...); for GTF / GFF3 use Genes.make()
+Genes.read_ucsc("genes.gtf")
+# -> ValueError: genes.gtf: expected a UCSC genePred table: [bin] name chrom strand txStart txEnd cdsStart cdsEnd exonCount exonStarts exonEnds [...] (refGene, ncbiRefSeq, knownGene, genePredExt) or refFlat (geneName name chrom strand ...); for GTF / GFF3 use Genes.read()
 ```
 
 **`from_frame`** takes any table that pandas, polars, pyarrow or PyRanges
 can give, with one GTF record per row, and builds the tables with the same
-rules as `make`. Columns are matched by name, ignoring case: the chromosome
+rules as `read`. Columns are matched by name, ignoring case: the chromosome
 (`chromosome`, `chrom`, `seqname`, `seqnames`, `seqid`, `chr`), the feature
 type (`feature`, `type`, `feature_type`), `start`, `end`, optional `strand`
 (missing strand is `.`), `gene_id`, `transcript_id`, optional `gene_name`,
@@ -318,7 +318,7 @@ G.take([2, 0]).genes.gene_name
 # -> array(['GENE_C', 'GENE_A'], dtype=object)
 G.overlaps("chr1:4,500-10,500").genes.gene_name
 # -> array(['GENE_A', 'GENE_B'], dtype=object)
-G.overlaps(gb.Loci.make("peaks.bed")).genes.gene_name
+G.overlaps(gb.Loci.read("peaks.bed")).genes.gene_name
 # -> array(['GENE_A', 'GENE_B'], dtype=object)
 ```
 
@@ -398,7 +398,7 @@ G.promoter_signal({"ATAC": "signal.bw"}, r=200, pick="gene")[0].round(3)
 | `annotations` | `annotations(L, *, r=1000) -> DataFrame` | `uid` and `annotation` (the label as text), one row per row of `L`. |
 | `nearest` | `nearest(L, *, max_distance=None) -> DataFrame` | The nearest gene start per row of `L`: `gene`, `gene_name`, signed `distance`. |
 
-`L` is a `Loci`; anything else raises `TypeError` naming `Loci.make` /
+`L` is a `Loci`; anything else raises `TypeError` naming `Loci.read` /
 `Loci.from_frame`. A `Loci` on another `Assembly` is re-encoded onto the
 annotation's `Assembly`. Its chromosome names meet the annotation's through
 the naming check: a naming-style mismatch raises `ValueError` naming both
@@ -435,7 +435,7 @@ start is farther than `max_distance`, get `(-1, None, NaN)`.
 ```python
 G.annot.keys(), G.annot["exon"].to_records()
 # -> (dict_keys(['body', 'exon', 'utr5', 'utr3']), [('chr1', 1000, 1200, '+'), ('chr1', 2000, 5000, '+'), ('chr1', 10000, 10400, '-'), ('chr1', 10600, 11000, '-'), ('chr2', 20000, 30000, '+')])
-cre = gb.Loci.make("peaks.bed")
+cre = gb.Loci.read("peaks.bed")
 G.labels(cre)
 # -> array([5, 5, 3, 5, 5, 0, 0], dtype=int8)
 G.annotations(cre)
@@ -461,7 +461,7 @@ G.nearest(cre)
 G.nearest(cre, max_distance=1000).gene.tolist()
 # -> [0, 0, -1, 1, 1, -1, -1]
 G.labels(cre.to_pandas())
-# -> TypeError: L must be a Loci, got DataFrame; build one with Loci.make / Loci.from_frame
+# -> TypeError: L must be a Loci, got DataFrame; build one with Loci.read / Loci.from_frame
 ```
 
 ### `select_isoforms`
@@ -603,7 +603,7 @@ G.to_pandas("exons")
 attributes `gene_id`, `gene_name`, `gene_type` (genes), plus `transcript_id`
 (transcripts), or `gene_id`, `transcript_id`, `gene_name`, `exon_number`
 (links). A shared interval is written once per record that points to it, so
-the file reads back with `make` to the same tables. Columns added by
+the file reads back with `read` to the same tables. Columns added by
 `select_isoforms` are not written; after `collapse=True` the gene lines carry
 the winner's body.
 
@@ -618,7 +618,7 @@ as blocks.
 the format `genomeblocks.Genes/3`, the coordinate convention), overwriting
 files of the same name. `load` restores records, rows, column dtypes and the
 columns `select_isoforms` adds. It raises `ValueError` for a directory of
-another format (rebuild it with `make` and `save`) and `FileNotFoundError`
+another format (rebuild it with `read` and `save`) and `FileNotFoundError`
 for a missing file.
 
 ```python
@@ -630,7 +630,7 @@ G.to_gtf("out.gtf")
 # -> 'out.gtf'
 open("out.gtf").readline()
 # -> 'chr1\tgenomeblocks\tgene\t1001\t5000\t.\t+\t.\tgene_id "G1"; gene_name "GENE_A"; gene_type "protein_coding";\n'
-Genes.make("out.gtf").genes.tss.tolist() == G.genes.tss.tolist()
+Genes.read("out.gtf").genes.tss.tolist() == G.genes.tss.tolist()
 # -> True
 import os
 S.save("genes_dir")

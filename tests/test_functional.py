@@ -15,11 +15,11 @@ import genomeblocks as gb
 
 @pytest.fixture
 def genome(bed_path, gtf_path, bedpe_path, bw_path):
-    cre = gb.Loci.make(bed_path, keep=["name"]).slop(50)
-    genes = gb.Genes.make(gtf_path)
+    cre = gb.Loci.read(bed_path, keep=["name"]).slop(50)
+    genes = gb.Genes.read(gtf_path)
     sites = gb.Loci.from_records([("chr1", 950, 951), ("chr1", 2000, 2001), ("chr1", 5000, 5001), ("chr2", 550, 551)])
     sites["id"] = np.array(["rs1", "rs2", "rs3", "rs4"], object)
-    loops = gb.Pairs.make(bedpe_path)
+    loops = gb.Pairs.read(bedpe_path)
 
     genome = gb.Genome("LNCaP", assembly="hg19")
     genome["cre"] = cre
@@ -33,7 +33,7 @@ def genome(bed_path, gtf_path, bedpe_path, bw_path):
     genome.relate("cre", "cre", by="loops")
     genome.relate("genes", "promoters", rows="tss")
     with pytest.warns(UserWarning, match="2 rows of 'cre' lie on chromosomes .* lacks \\(chr2\\)"):
-        genome.measure("cre", "h3k27ac", stat="mean")             # the bigWig has data on chr1 only
+        genome.measure(genome.cre, genome.h3k27ac, stat="mean", name="ac")   # the bigWig has data on chr1 only
     return genome
 
 
@@ -42,7 +42,7 @@ def test_the_blocks_have_the_five_kinds(genome):
                            "loops": "pairs", "h3k27ac": "handle"}
     assert genome.relations == [("snps", "cre", "overlap"), ("cre", "promoters", "loops"), ("cre", "cre", "loops"),
                               ("genes", "promoters", "tss")]
-    h = genome.cre.to_pandas()["h3k27ac"].to_numpy()
+    h = genome.cre.to_pandas()["ac"].to_numpy()
     assert (h[:5] > 0).all() and np.isnan(h[5:]).all()            # the bigWig has data on chr1 only
 
 

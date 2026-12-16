@@ -34,8 +34,8 @@ the rules each one is held to, and how the objects you hand in are used.
 | contacts | reading the pixels of `.cool` and `.mcool` files | h5py (`>=3.0`), through `CoolerHandle` | `Genome.measure` on a relation or a pairs block |
 | read pairs | counting the read pairs of `.pairs` and `.allValidPairs` files, gzip too, between rows | pyarrow's CSV reader and genomeblocks' numpy kernels, through `ReadPairsHandle` | `Genome.measure` on a relation or a pairs block |
 | FASTA | fetching sequence | genomeblocks' `.fai` + mmap reader (`IndexedSource`); in memory (`MemorySource`) for dicts and gzip files | `Assembly.from_fasta`, `Locus.sequence`, `Loci.sequences`, `Loci.gc`, `Loci.to_fasta` |
-| text tables | parsing BED, narrowPeak, bedGraph, VCF, BEDPE, GTF / GFF3, UCSC genePred | polars | `Loci.make`, `Pairs.make`, `Genes.make`, `Genes.make_ucsc` |
-| relations | walking the joins of a `Genome` | scipy.sparse | `&`, `-`, `@`, `count`, `sum`, `matrix`, `collect`, `Genome.matrix` |
+| text tables | parsing BED, narrowPeak, bedGraph, VCF, BEDPE, GTF / GFF3, UCSC genePred | polars | `Loci.read`, `Pairs.read`, `Genes.read`, `Genes.read_ucsc` |
+| relations | walking the joins of a `Genome` | scipy.sparse | `&`, `-`, `@`, `count`, `sum`, `max`, `min`, `mean`, `array`, `collect`, `Genome.array` |
 
 Every library above is a requirement and installs with genomeblocks (see
 [Installation]({{ '/installation/' | relative_url }})). Each library is
@@ -145,7 +145,7 @@ h.close()
 from genomeblocks.backends.cooler import open_cooler, write_cool
 write_cool("toy.cool", {"chr1": 20_000, "chr2": 8_000}, 2000, [0, 1, 10], [2, 5, 12], [7, 4, 3])
 h = open_cooler("toy.cool")
-bins, lacking = h.bins(gb.Loci.make("peaks.bed"))      # the bin of each peak's midpoint
+bins, lacking = h.bins(gb.Loci.read("peaks.bed"))      # the bin of each peak's midpoint
 bins
 # -> array([ 0,  1,  2,  5,  5, 10, 12])
 h.pixels(bins[[0, 1, 5, 0]], bins[[2, 3, 6, 1]])       # the last pair has no stored pixel
@@ -228,7 +228,7 @@ columns are not read.
 from pathlib import Path
 Path("calls.vcf").write_text("#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
                              "chr1\t1001\trs1\tACT\tA\t30\tPASS\tDP=12\n")
-calls = gb.Loci.make("calls.vcf", keep=["ref", "DP"])
+calls = gb.Loci.read("calls.vcf", keep=["ref", "DP"])
 calls.to_records(), calls["ref"], calls["DP"]    # a 3-base REF, one row on its first base
 # -> ([('chr1', 1000, 1001, '.')], array(['ACT'], dtype=object), array([12.]))
 ```
@@ -257,7 +257,7 @@ or `.allValidPairs`, with `.gz` or not, and `genome.measure` reads it once per
 call.
 
 ```python
-genes = gb.Genes.make("genes.gtf")
+genes = gb.Genes.read("genes.gtf")
 h = open_bigwig("signal.bw")
 values, transcript = genes.promoter_signal(h, r=200)   # the handle stays open
 # -> UserWarning: rows on chromosomes a bigWig lacks stay 0: 1 on track 0 (chr2)
@@ -282,7 +282,7 @@ another style than the file (`1` against `chr1`) raise `ValueError` naming
 `UserWarning` with their count and read as empty (0, NaN or `''`).
 
 ```python
-cre = gb.Loci.make("peaks.bed")
+cre = gb.Loci.read("peaks.bed")
 cre.sequences("genome.fa", r=2)[:2]
 # -> ['GCAC', 'TGTT']
 cre.rename_chroms({"chr1": "1", "chr2": "2"}).sequences("genome.fa", r=2)

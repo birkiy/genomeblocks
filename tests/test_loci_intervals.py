@@ -27,7 +27,7 @@ OTHER_INSERT = ["chrX", "chr1", "chr10", "chr2"]              # the same names i
 CHROMS = ("chr1", "chr2", "chr10", "chrX")
 SYM = ".+-"
 SCODE = {".": 0, "+": 1, "-": 2}
-CONSTRUCTOR = r"make|from_frame|from_records"
+CONSTRUCTOR = r"read|from_frame|from_records"
 
 
 def build(rows, assembly=None, cols=None, **kw):

@@ -48,7 +48,7 @@ Every bigWig read goes through pybigtools' Rust core. That is `Genome.measure`, 
 ### polars — text files and a hand-off target
 {: #polars }
 
-Every text file is read with polars. That is BED, narrowPeak, bedGraph and VCF in `Loci.make`, GTF and GFF3 in `Genes.make`, genePred in `Genes.make_ucsc` and BEDPE in `Pairs.make`. polars is also what `to_polars()` returns on every table, and `Loci.from_polars` reads it.
+Every text file is read with polars. That is BED, narrowPeak, bedGraph and VCF in `Loci.read`, GTF and GFF3 in `Genes.read`, genePred in `Genes.read_ucsc` and BEDPE in `Pairs.read`. polars is also what `to_polars()` returns on every table, and `Loci.from_polars` reads it.
 
 - **Authors:** Ritchie Vink and the polars contributors
 - **Repository:** [github.com/pola-rs/polars](https://github.com/pola-rs/polars)

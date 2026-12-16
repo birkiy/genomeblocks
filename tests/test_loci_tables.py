@@ -354,7 +354,7 @@ def test_assigning_cols_wraps_a_new_props():
     assert not L.cols["a"].flags.writeable and not np.shares_memory(L.cols["a"], a)
 
 
-# ── Loci.make ────────────────────────────────────────────────────────────────
+# ── Loci.read ────────────────────────────────────────────────────────────────
 
 BED = (
     "# a comment\n"
@@ -369,7 +369,7 @@ BED = (
 
 def test_make_skips_header_lines_and_sorts_in_natural_order(tmp_path):
     p = _write(tmp_path / "peaks.bed", BED)
-    L = Loci.make(p)
+    L = Loci.read(p)
     assert L.to_records() == [("chr1", 500, 600, "."), ("chr2", 10, 40, "."),
                               ("chr2", 50, 80, "-"), ("chr10", 100, 200, "+")]
     assert L.is_sorted and _flag_shown(L)
@@ -379,26 +379,26 @@ def test_make_skips_header_lines_and_sorts_in_natural_order(tmp_path):
 
 def test_make_without_sort_keeps_file_order(tmp_path):
     p = _write(tmp_path / "peaks.bed", BED)
-    L = Loci.make(p, sort=False)
+    L = Loci.read(p, sort=False)
     assert L.uid.tolist() == ["chr10:100-200(+)", "chr2:50-80(-)", "chr1:500-600(.)", "chr2:10-40(.)"]
     assert not L.is_sorted
 
 
 def test_make_bed_without_header_lines(tmp_path):
     p = _write(tmp_path / "plain.bed", "chr1\t5\t9\nchr1\t1\t3\n")
-    L = Loci.make(p, sort=False)
+    L = Loci.read(p, sort=False)
     assert L.to_records() == [("chr1", 5, 9, "."), ("chr1", 1, 3, ".")]
 
 
 def test_make_accepts_a_path_object(tmp_path):
     p = tmp_path / "plain.bed"
     p.write_text("chr1\t5\t9\n")
-    assert Loci.make(p).to_records() == [("chr1", 5, 9, ".")]
+    assert Loci.read(p).to_records() == [("chr1", 5, 9, ".")]
 
 
 def test_make_keep_true_names_bed6_columns(tmp_path):
     p = _write(tmp_path / "peaks.bed", BED)
-    L = Loci.make(p, keep=True, sort=False)
+    L = Loci.read(p, keep=True, sort=False)
     assert list(L.cols) == ["name", "score"]
     assert L.cols["name"].tolist() == ["p1", "p2", "p3", "p4"]
     assert L.cols["score"].dtype.kind == "f" and L.cols["score"].tolist() == [10.0, 20.0, 30.0, 40.0]
@@ -407,13 +407,13 @@ def test_make_keep_true_names_bed6_columns(tmp_path):
 
 def test_make_keep_list_takes_strand_as_read_and_raises_on_unknown_names(tmp_path):
     p = _write(tmp_path / "peaks.bed", BED)
-    L = Loci.make(p, keep=["score", "strand"], sort=False)         # strand is in the table anyway
+    L = Loci.read(p, keep=["score", "strand"], sort=False)         # strand is in the table anyway
     assert list(L.cols) == ["score"]
     assert L.columns.count("strand") == 1
     assert L.strand.tolist() == ["+", "-", ".", "."]
     with pytest.raises(ValueError, match=r"peaks\.bed: keep= names 'nope', not a column this file can keep; "
                                          r"it has 'name', 'score' \(chrom, start, end and strand are always read\)"):
-        Loci.make(p, keep=["score", "strand", "nope"], sort=False)
+        Loci.read(p, keep=["score", "strand", "nope"], sort=False)
 
 
 NARROWPEAK = (
@@ -424,7 +424,7 @@ NARROWPEAK = (
 
 def test_make_reads_narrowpeak_columns_with_types(tmp_path):
     p = _write(tmp_path / "x.narrowPeak", NARROWPEAK)
-    L = Loci.make(p, keep=True, sort=False)
+    L = Loci.read(p, keep=True, sort=False)
     assert list(L.cols) == ["name", "score", "signalValue", "pValue", "qValue", "peak"]
     assert np.isnan(L.cols["score"][0]) and L.cols["score"][1] == 515.0     # '.' is not a number
     assert L.cols["signalValue"].tolist() == [13.5, 12.5]
@@ -436,7 +436,7 @@ def test_make_reads_narrowpeak_columns_with_types(tmp_path):
 
 def test_make_reads_narrowpeak_named_bed(tmp_path):
     p = _write(tmp_path / "peaks.bed", NARROWPEAK)        # columns 7-9 are not BED12 integers
-    L = Loci.make(p, keep=True, sort=False)
+    L = Loci.read(p, keep=True, sort=False)
     assert list(L.cols) == ["name", "score", "signalValue", "pValue", "qValue", "peak"]
 
 
@@ -444,8 +444,8 @@ def test_make_reads_gzip(tmp_path):
     p = tmp_path / "peaks.bed.gz"
     with gzip.open(p, "wt") as f:
         f.write(BED)
-    plain = Loci.make(_write(tmp_path / "peaks.bed", BED), keep=True)
-    L = Loci.make(str(p), keep=True)
+    plain = Loci.read(_write(tmp_path / "peaks.bed", BED), keep=True)
+    L = Loci.read(str(p), keep=True)
     assert L.equals(plain, cols=True)
 
 
@@ -454,54 +454,54 @@ def test_make_rejects_other_compression(tmp_path):
     with bz2.open(p, "wt") as f:
         f.write(BED)
     with pytest.raises(ValueError):
-        Loci.make(str(p))
+        Loci.read(str(p))
 
 
 def test_make_empty_and_header_only_files(tmp_path):
     for name, text in (("e.bed", ""), ("h.bed", "# only a comment\ntrack name=x\n")):
-        L = Loci.make(_write(tmp_path / name, text))
+        L = Loci.read(_write(tmp_path / name, text))
         assert isinstance(L, Loci) and len(L) == 0
 
 
 def test_make_first_data_line_needs_three_fields(tmp_path):
     with pytest.raises(ValueError):
-        Loci.make(_write(tmp_path / "s.bed", "# x\nchr1\t5\n"))
+        Loci.read(_write(tmp_path / "s.bed", "# x\nchr1\t5\n"))
 
 
 def test_make_non_integer_coordinate_names_the_file(tmp_path):
     p = _write(tmp_path / "bad_start.bed", "chr1\t1\t5\nchr1\tten\t20\n")
     with pytest.raises(ValueError, match="bad_start.bed"):
-        Loci.make(p)
+        Loci.read(p)
 
 
 def test_make_inverted_row_names_the_file_and_count(tmp_path):
     p = _write(tmp_path / "inverted.bed", "chr1\t1\t5\nchr1\t30\t20\nchr1\t50\t40\n")
     with pytest.raises(ValueError, match="inverted.bed") as e:
-        Loci.make(p)
+        Loci.read(p)
     assert re.search(r"\b2\b", str(e.value).replace("inverted.bed", ""))
 
 
 def test_make_duplicates_raise_or_keep_the_first_in_file_order(tmp_path):
     p = _write(tmp_path / "dups.bed", "chr2\t1\t5\tq1\t0\t+\nchr1\t7\t9\tq2\t0\t+\nchr2\t1\t5\tq3\t0\t+\n")
     with pytest.raises(ValueError, match="dups.bed") as e:
-        Loci.make(p)
+        Loci.read(p)
     assert "chr2:1-5(+)" in str(e.value) and "on_duplicate" in str(e.value)
-    L = Loci.make(p, keep=True, on_duplicate="first")
+    L = Loci.read(p, keep=True, on_duplicate="first")
     assert L.uid.tolist() == ["chr1:7-9(+)", "chr2:1-5(+)"]     # then sorted
     assert L.cols["name"].tolist() == ["q2", "q1"]
 
 
-@pytest.mark.parametrize("suffix, fix", [(".gtf", "Genes.make"), (".gff", "Genes.make"),
-                                         (".gff3", "Genes.make"), (".bedpe", "Pairs.make")])
+@pytest.mark.parametrize("suffix, fix", [(".gtf", "Genes.read"), (".gff", "Genes.read"),
+                                         (".gff3", "Genes.read"), (".bedpe", "Pairs.read")])
 def test_make_refuses_other_formats(tmp_path, suffix, fix):
     p = _write(tmp_path / f"x{suffix}", "chr1\t1\t5\tchr1\t10\t20\n")
     with pytest.raises(ValueError, match=re.escape(fix)):
-        Loci.make(p)
+        Loci.read(p)
 
 
 def test_make_adds_names_to_the_given_assembly(tmp_path):
     a = Assembly(["chr1"])
-    L = Loci.make(_write(tmp_path / "x.bed", "chr1\t1\t5\nchr3\t1\t5\n"), assembly=a)
+    L = Loci.read(_write(tmp_path / "x.bed", "chr1\t1\t5\nchr3\t1\t5\n"), assembly=a)
     assert L.assembly is a and a.names == ["chr1", "chr3"]
 
 
@@ -509,7 +509,7 @@ def test_make_naming_style_mismatch_raises_before_adding_names(tmp_path):
     a = Assembly(["chr1", "chr2"])
     p = _write(tmp_path / "ensembl.bed", "1\t1\t5\n2\t1\t5\n")
     with pytest.raises(ValueError, match="rename_chroms"):
-        Loci.make(p, assembly=a)
+        Loci.read(p, assembly=a)
     assert a.names == ["chr1", "chr2"]
 
 
@@ -518,7 +518,7 @@ def test_make_rows_without_a_size_warn_once_with_the_count(tmp_path):
     p = _write(tmp_path / "x.bed", "chr1\t1\t5\nchr5\t1\t5\nchr5\t10\t15\n")
     with warnings.catch_warnings(record=True) as rec:
         warnings.simplefilter("always")
-        L = Loci.make(p, assembly=a)
+        L = Loci.read(p, assembly=a)
     user = [w for w in rec if issubclass(w.category, UserWarning)]
     assert len(user) == 1
     assert re.search(r"\b2\b", str(user[0].message)) and "chr5" in str(user[0].message)
@@ -690,7 +690,7 @@ def test_from_bedtool_file_backed_reads_like_make_in_file_order(tmp_path):
     pybedtools = pytest.importorskip("pybedtools")
     p = _write(tmp_path / "peaks.bed", BED)
     L = Loci.from_bedtool(pybedtools.BedTool(p))
-    ref = Loci.make(p, keep=True, sort=False)
+    ref = Loci.read(p, keep=True, sort=False)
     assert L.equals(ref, cols=True)
     assert L.columns == ["chrom", "start", "end", "strand", "name", "score"]   # keep defaults to True
     a = Assembly(["chr1"])
@@ -1253,7 +1253,7 @@ def test_to_bed_writes_overwrites_and_reads_back(tmp_path):
     p.write_text("old content\n" * 10)
     assert L.to_bed(str(p)) == str(p)
     assert p.read_text() == L.to_bed() + "\n"
-    assert Loci.make(str(p), sort=False).equals(L)
+    assert Loci.read(str(p), sort=False).equals(L)
     e = tmp_path / "empty.bed"
     Loci().to_bed(str(e))
     assert e.read_text() == ""

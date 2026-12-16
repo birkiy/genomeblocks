@@ -36,10 +36,10 @@ Which GWAS variants sit in a regulatory element that loops to the promoter of KL
 import genomeblocks as gb
 
 # each dataset becomes a block
-cre   = gb.Loci.make("atac.narrowPeak", keep=["name"])     # positions, with a name each
-genes = gb.Genes.make("genes.gtf")                         # a gene model
-sites = gb.Loci.make("gwas.vcf", keep=["id", "P"])         # positions again, one base each
-loops = gb.Pairs.make("loops.bedpe")                       # two positions per loop
+cre   = gb.Loci.read("atac.narrowPeak", keep=["name"])     # positions, with a name each
+genes = gb.Genes.read("genes.gtf")                         # a gene model
+sites = gb.Loci.read("gwas.vcf", keep=["id", "P"])         # positions again, one base each
+loops = gb.Pairs.read("loops.bedpe")                       # two positions per loop
 
 # blocks go into one genome
 genome = gb.Genome("LNCaP", assembly="hg38")
@@ -49,8 +49,8 @@ genome.add("snps", sites, key="id")
 genome.add("loops", loops)
 genome.add("h3k27ac", "h3k27ac.bw")
 genome.add("hic", "hic.cool")
-genome.measure("cre", "h3k27ac", stat="mean")
-genome.measure(("cre", "cre", "loops"), "hic", resolution=5000)
+genome.measure(genome.cre, genome.h3k27ac, stat="mean", name="ac")       # kept, and a name: genome.ac
+genome.measure(genome.cre @ genome.loops @ genome.cre, genome.hic(resolution=5000), name="contact")
 
 # blocks meet by overlap, by key, or through the pairs block named between them
 genome.snps & (genome.cre & genome.genes["KLK3"] @ genome.loops)
@@ -70,8 +70,8 @@ genome.snps.having(genome.cre.having(genome.genes["KLK3"].join(genome.loops)))
 #    1 chr19  72000 77000      +      72000      G2      KLK2 protein_coding          3.0
 
 # contacts are a column of the joined pairs, so a join can filter on them
-(genome.cre.where(name="p_klk3") @ genome.loops @ genome.cre).where("loops.hic >= 10").collect(cre="name", cre_2="name")
-#    cre cre.name  loops.score  loops.n  loops.d  loops.hic  cre_2 cre_2.name
+(genome.cre.where(name="p_klk3") @ genome.loops @ genome.cre).where("loops.contact >= 10").collect(cre="name", cre_2="name")
+#    cre cre.name  loops.score  loops.n  loops.d  loops.contact  cre_2 cre_2.name
 # 0    2   p_klk3          8.0        1  40750.0       30.0      0         e1
 # 1    2   p_klk3          5.0        1  20750.0       20.0      1         e2
 ```
@@ -138,7 +138,7 @@ Two blocks meet row by row, and the genome reads how from the blocks.
 | gene records and a block with positions | the promoter of each gene | `genome.genes & genome.cpgs` |
 | anything else | what `genome.relate` declares | `genome.relate("gwas", "snps", by=("rsid", "id"))`, `rows="peak"`, `by="loops", r=2500` |
 
-The pairs of rows that a pairs block joins carry the sum of each numeric pair column, the number of pairs `n` and the distance `d` between the two rows. `genome.measure` adds the contacts of a matrix as one more column, and `where("loops.hic >= 10")` on a join filters on them.
+The pairs of rows that a pairs block joins carry the sum of each numeric pair column, the number of pairs `n` and the distance `d` between the two rows. `genome.measure(..., name=)` keeps the contacts of a matrix as one more column, and `where("loops.contact >= 10")` on a join filters on them.
 
 ### Questions
 {: .no_toc }
@@ -148,7 +148,7 @@ A question is an expression over blocks, written with three operators and a few 
 | Step | Spelling | What it does |
 |---|---|---|
 | start | `genome.cre` or `genome["cre"]` | stands for every row of a block |
-| filter | `where("h3k27ac > 10")`, `genome.genes["KLK3"]` | keeps the rows a condition holds for |
+| filter | `where("ac > 10")`, `genome.genes["KLK3"]` | keeps the rows a condition holds for |
 | keep rows | `a & b` or `a.having(b)` | the rows of `a` that meet a row of `b` |
 | drop rows | `a - b` or `a.lacking(b)` | the rows of `a` that meet no row of `b` |
 | join | `a @ b`, `a @ genome.loops @ b` or `a.join(...)` | the pairs of rows that meet |
@@ -162,9 +162,9 @@ The answer of `&`, `-`, `|` and `^` is always rows of the block on the left. Eac
 
 | In | Out |
 |---|---|
-| `Loci.make` reads BED, narrowPeak, broadPeak, bedGraph and VCF, gzip too | `to_bed(path)`, `save(path)` as parquet |
-| `Pairs.make` reads BEDPE | `to_bedpe(path)`, `save(path)` |
-| `Genes.make` reads GTF and GFF3, `Genes.make_ucsc` reads genePred tables | `to_gtf(path)`, `to_bed12(path)`, `save(path)` |
+| `Loci.read` reads BED, narrowPeak, broadPeak, bedGraph and VCF, gzip too | `to_bed(path)`, `save(path)` as parquet |
+| `Pairs.read` reads BEDPE | `to_bedpe(path)`, `save(path)` |
+| `Genes.read` reads GTF and GFF3, `Genes.read_ucsc` reads genePred tables | `to_gtf(path)`, `to_bed12(path)`, `save(path)` |
 | `Loci.from_frame` and `Pairs.from_frame` take pandas, polars and Arrow tables. `Loci` also reads bioframe, PyRanges, pybedtools and AnnData objects | `to_pandas()`, `to_polars()`, `to_arrow()` |
 | a bigWig path added as a handle | a column of a loci block, through `genome.measure` |
 | a `.cool` or `.mcool` path added as a handle | a column of the pairs of rows that a pairs block joins, or of the pairs block, through `genome.measure` |

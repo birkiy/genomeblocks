@@ -11,11 +11,12 @@ def test_every_export_resolves():
     for name in gb.__all__:
         assert getattr(gb, name) is not None, name
     assert sorted(gb.__all__) == gb.__all__
+    assert {"Block", "Variants", "Table", "Signal", "Contacts"} <= set(gb.__all__)
 
 
 def test_removed_names_stay_gone():
     for name in ("set_backend", "make_genome", "Pair", "read_bedpe", "columnar", "to_legacy",
-                 "Architecture", "Atlas", "Contacts", "Expression", "View", "browser", "igv_html", "load_motifs",
+                 "Architecture", "Atlas", "Expression", "View", "browser", "igv_html", "load_motifs",
                  "fithichip", "maps", "mustache", "hiccups"):
         assert not hasattr(gb, name), name
     for module in ("signal", "motifs", "stats", "se", "hichip", "bam", "loops", "architecture", "atlas"):

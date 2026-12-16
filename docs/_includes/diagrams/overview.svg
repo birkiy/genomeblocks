@@ -87,8 +87,8 @@
 <text class="s" x="98" y="544" text-anchor="end">objects inside</text>
 <rect class="bx page" x="110" y="486" width="830" height="106" rx="8"></rect>
 <text class="cap" x="126" y="506">IN</text>
-<text class="ms" x="172" y="506">Loci.make (BED · narrowPeak · bedGraph · VCF) · Loci.from_frame · Loci.from_records</text>
-<text class="ms" x="172" y="522">Genes.make · Genes.make_ucsc · Pairs.make · Pairs.from_frame · gb.read_fasta   (one reader per kind of input)</text>
+<text class="ms" x="172" y="506">Loci.read (BED · narrowPeak · bedGraph · VCF) · Loci.from_frame · Loci.from_records</text>
+<text class="ms" x="172" y="522">Genes.read · Genes.read_ucsc · Pairs.read · Pairs.from_frame · gb.read_fasta   (one reader per kind of input)</text>
 <text class="cap" x="126" y="544">OUT</text>
 <text class="ms" x="172" y="544">to_pandas · to_polars · to_arrow · to_numpy · to_bed · to_bedpe · to_gtf · to_bed12 · save</text>
 <text class="ms" x="172" y="560">__arrow_c_stream__ · __dataframe__ · __narwhals_dataframe__ → polars, DuckDB, seaborn, altair</text>

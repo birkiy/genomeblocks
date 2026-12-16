@@ -122,9 +122,9 @@ def overview():
     row_label(d, by + 44, "In · out", "objects inside", x=LX)
     d.rect(X0, by, X1 - X0, 106, "bx page")
     d.text(X0 + 16, by + 20, "IN", "cap", "start")
-    d.text(X0 + 62, by + 20, "Loci.make (BED · narrowPeak · bedGraph · VCF) · Loci.from_frame · Loci.from_records",
+    d.text(X0 + 62, by + 20, "Loci.read (BED · narrowPeak · bedGraph · VCF) · Loci.from_frame · Loci.from_records",
            "ms", "start")
-    d.text(X0 + 62, by + 36, "Genes.make · Genes.make_ucsc · Pairs.make · Pairs.from_frame · gb.read_fasta   "
+    d.text(X0 + 62, by + 36, "Genes.read · Genes.read_ucsc · Pairs.read · Pairs.from_frame · gb.read_fasta   "
                              "(one reader per kind of input)", "ms", "start")
     d.text(X0 + 16, by + 58, "OUT", "cap", "start")
     d.text(X0 + 62, by + 58, "to_pandas · to_polars · to_arrow · to_numpy · to_bed · to_bedpe · to_gtf · "
@@ -258,13 +258,13 @@ def loci_index():
 @fig
 def genes_model():
     d = Diagram("genes-model", 940, 500,
-                "Genes.make reads a GTF with polars into three record tables, genes, transcripts and links, "
+                "Genes.read reads a GTF with polars into three record tables, genes, transcripts and links, "
                 "whose pointer columns hold row numbers into three Loci of distinct intervals, spans, tss and "
                 "features, on one Assembly; records that share an interval point to the same row.")
     d.rect(20, 12, 404, 26, "bx dark")
     d.text(32, 29, 'chr1  x  gene  1001  5000  .  +  .  gene_id "G1"; …', "m w", "start")
     d.arrow([(430, 25), (462, 25)])
-    d.text(470, 29, "Genes.make, read with polars: start − 1, end kept, each interval once", "s", "start")
+    d.text(470, 29, "Genes.read, read with polars: start − 1, end kept, each interval once", "s", "start")
     d.text(20, 62, "RECORD TABLES · PROPS OF NUMPY COLUMNS", "cap", "start")
     d.text(650, 62, "INTERVAL TABLES · LOCI ON ONE GENOME", "cap", "start")
     ends = {}
@@ -434,7 +434,7 @@ def genes_isoforms():
 @fig
 def bedpe_reader():
     d = Diagram("bedpe-reader", 940, 284,
-                "Pairs.make reads a BEDPE with polars, keeps each distinct anchor interval once in P.anchors "
+                "Pairs.read reads a BEDPE with polars, keeps each distinct anchor interval once in P.anchors "
                 "(a Loci) and stores, per loop, the rows of its two anchors in P.a and P.b, with name and score "
                 "in P.cols; a Genome relation, P.anchors_overlap and P.overlaps take that table.")
     # the file: loops.bedpe of the guide
@@ -452,7 +452,7 @@ def bedpe_reader():
     d.text(34, 218, "a frame: Pairs.from_frame", "s w2", "start")
     d.text(34, 234, "Parquet: Pairs.load", "s w2", "start")
     d.arrow([(284, 140), (336, 140)])
-    d.text(310, 128, "make", "ms")
+    d.text(310, 128, "read", "ms")
     d.text(310, 158, "polars", "ms")
     # the Pairs: anchors once, loops by row
     px = 338
@@ -774,7 +774,7 @@ def interop_path():
     d.text(863, 88, "numpy columns", "s")
     d.text(863, 104, "one Assembly", "s")
     d.text(863, 120, "input row order", "s")
-    d.text(20, 160, "a function handed a frame raises TypeError naming Loci.make · Loci.from_frame · "
+    d.text(20, 160, "a function handed a frame raises TypeError naming Loci.read · Loci.from_frame · "
                     "Loci.from_records", "s", "start")
     # out
     d.text(20, 192, "OUT", "cap", "start")
