@@ -36,7 +36,7 @@ is on PyPI, so no conda environment and no other step is needed.
 | FASTA | genomeblocks' indexed (`.fai`) and in-memory readers | built in |
 | text files: BED, narrowPeak, bedGraph, VCF, BEDPE, GTF / GFF3, genePred | [polars](https://pola.rs/) | `polars>=1.44` |
 | frames and the table protocols, read pairs (`.pairs`, `.allValidPairs`) | pandas, [pyarrow](https://arrow.apache.org/), [narwhals](https://github.com/narwhals-dev/narwhals) | `pandas>=2.0`, `pyarrow`, `narwhals>=1.0` |
-| arrays, the sparse matrices of `Genome` relations | numpy, scipy | `numpy`, `scipy` |
+| arrays, the sparse arrays of `Genome` relations | numpy, scipy | `numpy`, `scipy>=1.13` |
 
 The pybigtools floor carries an upstream fix. Version 0.3.0 has the `fillna` interface and native binned sums. Heavy modules are imported when they are first used, so `import genomeblocks` stays light. See the [Credits page]({{ '/credits/' | relative_url }}) for the citation of every library.
 
