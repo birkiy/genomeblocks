@@ -989,6 +989,25 @@ class Genes(FrameTable):
         names = ["chrom", "start", "end"] + [c for c in self.genes if c not in ("span", "tss", "canonical")]
         return self.take(where_mask("the genes", len(self), names, self._column_of, expr, equals))
 
+    def _named(self, name: str) -> np.ndarray:
+        names = ["chrom", "start", "end", "strand"] + [c for c in self.genes if c not in ("span", "tss", "canonical")]
+        if name not in names:
+            raise ValueError(f"the genes have no column {name!r}; they have {', '.join(map(repr, names))}")
+        return self._column_of(name)
+
+    def top(self, n: int, by) -> "Genes":
+        """The ``n`` genes with the highest ``by``, highest first, as :meth:`take` builds them: a
+        number column of the genes (``"tpm"``) or an array of one number per gene. NaN is never on
+        top; ties keep gene order."""
+        from ._ops import top_rows
+        return self.take(top_rows(n, self._named(by) if isinstance(by, str) else by, len(self)))
+
+    def indicator(self, column: str):
+        """``(M, levels)``: the genes grouped by the values of a gene column, as
+        :meth:`Loci.indicator` (``G.indicator("gene_type")``)."""
+        from ._ops import indicator
+        return indicator(self._named(column))
+
     def measure(self, handle, **options) -> np.ndarray:
         """The signal at the promoter of every gene, one value per gene, as a Genome reads gene
         records: 1,000 bases on each side of the start of the canonical (else the longest)

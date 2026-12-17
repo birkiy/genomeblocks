@@ -329,6 +329,43 @@ def test_make_extra_columns_and_unknown_strand_symbols(tmp_path):
     assert P.a.tolist() == [0, 1] and P.b.tolist() == [2, 3]
 
 
+def test_make_keeps_columns_9_and_10_that_are_not_strands(tmp_path):
+    # bug: a ninth column (a p-value) read as strand1 and lost
+    P = Pairs.read(write(tmp_path, "p.bedpe", bedpe(("chr1", 0, 10, "chr1", 100, 110, "l1", 7, 0.01),
+                                                    ("chr1", 100, 110, "chr1", 200, 210, "l2", 9, 2.5))))
+    assert list(P.cols) == ["name", "score", "col9"] and P.cols["col9"].tolist() == ["0.01", "2.5"]
+    assert P.anchors.strands.tolist() == [0, 0, 0]
+    Q = Pairs.read(write(tmp_path, "q.bedpe", bedpe(("chr1", 0, 10, "chr1", 100, 110, "l1", 7, "+", "x", "y"),
+                                                    ("chr1", 100, 110, "chr1", 200, 210, "l2", 9, "-", "z", "w"))))
+    assert list(Q.cols) == ["name", "score", "col10", "col11"] and Q.cols["col10"].tolist() == ["x", "z"]
+    assert uids(Q.anchors) == ["chr1:0-10(+)", "chr1:100-110(.)", "chr1:100-110(-)", "chr1:200-210(.)"]
+    text = "#chr1\tx1\ty1\tchr2\tx2\ty2\tlabel\tPET\tPADJ\n" + bedpe(("chr1", 0, 10, "chr1", 100, 110, "a", 3, 0.5))
+    H = Pairs.read(write(tmp_path, "h.bedpe", text))                   # names from the header
+    assert list(H.cols) == ["label", "PET", "PADJ"] and H.cols["PET"].tolist() == [3.0]
+    assert H.cols["PADJ"].tolist() == ["0.5"]
+    T = Pairs.read(write(tmp_path, "t.bedpe", bedpe(("chr1", 0, 10, "chr1", 100, 110, "a", "high"))))
+    assert T.cols["score"].tolist() == ["high"]                         # not a number: kept as written
+
+
+LOOPS = "/groups/lackgrp/projects/inv-berkay-gbcases/data/ar/zenodo/H3K27ac_Loops.bedpe"
+
+
+def test_make_keeps_the_ninth_column_of_a_real_loop_file(tmp_path):
+    import os
+    if not os.path.exists(LOOPS):
+        pytest.skip("the loop file of the AR case is not on this machine")
+    with open(LOOPS) as f:
+        head = [next(f) for _ in range(1000)]
+    path = write(tmp_path, "loops.bedpe", "".join(head))
+    P = Pairs.read(path, on_duplicate="first")
+    raw = pd.read_csv(path, sep="\t", header=None, dtype=str)
+    assert raw.shape[1] == 9 and list(P.cols) == ["name", "score", "col9"]
+    by_name = dict(zip(raw[6], raw[8]))
+    assert len(P) == raw[6].nunique() and all(by_name[n] == v for n, v in zip(P.cols["name"], P.cols["col9"]))
+    assert np.allclose(P.cols["score"], raw.set_index(6)[7].astype(float).loc[P.cols["name"]].to_numpy())
+    assert (P.anchors.strands == 0).all()
+
+
 DUP_ROWS = [("chr1", 0, 10, "chr1", 100, 110, "d1", 1, "+", "+"),
             ("chr1", 0, 10, "chr2", 0, 10, "d2", 2, "+", "+"),
             ("chr1", 0, 10, "chr1", 100, 110, "d3", 9, "+", "+"),       # repeats d1

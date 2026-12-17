@@ -848,14 +848,16 @@ class Loci(TableMixin):
                          own(np.zeros(len(o), np.int8)), is_sorted=True)
 
     def __add__(self, other: "Loci") -> "Loci":
-        """Set union: the rows of ``self``, then the rows of ``other`` whose interval is not already
-        in ``self`` (columns both sides have are kept)."""
+        """``A + B``, concatenation: every row of ``A``, then every row of ``B``. An interval both
+        hold (the same chromosome, start, end and strand) is kept once, as the row of ``A``, since a
+        Loci never repeats an interval. The columns of both are kept: a column one side lacks is
+        NaN there (integers and booleans become float, text object)."""
+        from ._ops import stacked
         o = self._check(other)
-        keys = [k for k in self._cols if k in o._cols]
+        cols = stacked(self._cols, len(self), o._cols, len(o))
         codes = np.concatenate([self._codes, o._codes])
         starts, ends = np.concatenate([self._starts, o._starts]), np.concatenate([self._ends, o._ends])
         strands = np.concatenate([self._strands, o._strands])
-        cols = {k: np.concatenate([self._cols[k], o._cols[k]]) for k in keys}
         a = self._assembly
         form = K.IntervalForm.build(a.rank[codes], starts, ends)
         rep = _repeats(form, strands)
@@ -871,18 +873,22 @@ class Loci(TableMixin):
         return out
 
     def __or__(self, other) -> "Loci":
-        """``A | x``: the rows of ``A``, then the rows of ``x`` whose interval is not already in
-        ``A``. ``x`` takes the right-hand kinds of ``A & x``, as the intervals they stand at."""
-        from ._ops import as_loci
-        return self.__add__(as_loci(other))
-
-    union = __add__
-
-    def __xor__(self, other) -> "Loci":
-        """Rows of either set that do not overlap the other."""
+        """``A | x``, union: the rows of ``A``, then the rows of ``x`` that overlap no row of ``A``
+        (``A + (x - A)``), each site once. The columns of both are kept as :meth:`__add__` keeps
+        them. ``x`` takes the right-hand kinds of ``A & x``, as the intervals they stand at."""
         from ._ops import as_loci
         o = self._check(as_loci(other))
-        return (self - o) | (o - self)
+        return self + o._take_rows(~o._form().any(self._form()), o._sorted)
+
+    union = __or__
+
+    def __xor__(self, other) -> "Loci":
+        """``A ^ x``: the rows of ``A`` that overlap no row of ``x``, then the rows of ``x`` that
+        overlap no row of ``A``, with the columns of both."""
+        from ._ops import as_loci
+        o = self._check(as_loci(other))
+        return self._take_rows(~self._form().any(o._form()), self._sorted) + \
+            o._take_rows(~o._form().any(self._form()), o._sorted)
 
     def __matmul__(self, other):
         """``A @ x``: the join of the rows of ``A`` with ``x``, as a :class:`~genomeblocks.Chain`.
@@ -946,6 +952,21 @@ class Loci(TableMixin):
             raise ValueError(f"sample(n): n is between 0 and the {len(self):,} rows of the table, got {n}")
         rows = np.sort(np.random.default_rng(seed).choice(len(self), n, replace=False))
         return self._take_rows(rows, self._sorted)
+
+    def top(self, n: int, by) -> "Loci":
+        """The ``n`` rows with the highest ``by``, highest first, with their columns: ``by`` is a
+        number column (``"signalValue"``, ``"length"``) or an array of one number per row. NaN is
+        never on top; ties keep table order."""
+        from ._ops import top_rows
+        return self._take_rows(top_rows(n, self._column_of(by) if isinstance(by, str) else by, len(self)))
+
+    def indicator(self, column: str):
+        """``(M, levels)``: the rows grouped by the values of ``column`` as a scipy ``csr_array`` of
+        one row per row and one column per distinct value (sorted), 1 where the row holds it, and
+        the values in column order. A missing value is in no column. ``(cre @ L).array() @ M`` sums
+        per group."""
+        from ._ops import indicator
+        return indicator(self._column_of(column))
 
     def shuffle(self, seed=None, *, chroms=None) -> "Loci":
         """The same number of intervals, with the same lengths, strands and columns (row ``i`` is
@@ -1094,14 +1115,19 @@ class Loci(TableMixin):
         o = self._check(other)
         return self._form().nearest(o._form())
 
-    def liftover(self, chain_file: str, *, min_match: float = 0.95, verbose: bool = True) -> "Loci":
-        """Lift to another assembly with a UCSC chain file (pyliftover).
+    def liftover(self, chain_file: str, *, assembly=None, min_match: float = 0.95, verbose: bool = True) -> "Loci":
+        """Lift to another assembly with a UCSC chain file (pyliftover): the rows that lift, with
+        all their columns, on the target assembly.
 
         Each end that falls in a chain gap walks inward by up to ``1 - min_match`` of the length
         before giving up (UCSC's base-fraction rule). Rows that do not lift are dropped;
-        ``cols['source_row']`` says where each came from."""
+        ``cols['source_row']`` says which row each came from (it replaces a ``source_row`` the
+        table had). The result is on a new Assembly holding the target chromosome sizes of the
+        chain file, labelled ``assembly`` (a name such as ``"hg38"``), else the target of a file
+        named ``<from>To<To>.over.chain[.gz]`` (``hg19ToHg38.over.chain.gz``: ``"hg38"``), else
+        unlabelled. ``assembly`` may also be an Assembly, which the rows are then put on."""
         from .interop import liftover
-        return liftover(self, chain_file, min_match=min_match, verbose=verbose)
+        return liftover(self, chain_file, assembly=assembly, min_match=min_match, verbose=verbose)
 
     def rename_chroms(self, mapping) -> "Loci":
         """The same rows on a new Assembly whose names are this Assembly's with ``mapping`` applied

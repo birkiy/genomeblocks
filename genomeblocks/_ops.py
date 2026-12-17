@@ -80,18 +80,31 @@ def gene_windows(G):
 
 def block_positions(B) -> Loci:
     """The positions the records of a ``gb.Block`` stand at, each once."""
-    at, rows, data = B.at, B.rows, B.data
-    if isinstance(at, Loci):
-        if rows is None:
-            return at
-        p = np.asarray(data[rows] if isinstance(rows, str) else rows, np.int64)
-        return at.take(np.unique(p[p >= 0]))
-    if isinstance(at, (tuple, list)):
-        import pandas as pd
-        frame = pd.DataFrame({k: np.asarray(data[c]) for k, c in zip(("chrom", "start", "end", "strand"), at)})
-        return Loci.from_frame(frame.drop_duplicates(ignore_index=True), keep=False)
-    raise TypeError(f"gb.Block(at={at!r}) stands at a block of a Genome; outside one, at= is a Loci or the "
-                    f"position columns of the table")
+    at, pointer = B._placed()
+    if pointer is None:
+        return at
+    return at.take(np.unique(pointer[pointer >= 0]))
+
+
+def keyed(obj, key: str, side: str):
+    """``(key of each row, positions, row of its position)`` of a Loci, a Genes (at its promoters)
+    or a ``gb.Block`` (at its positions, -1 for a record that stands nowhere)."""
+    from .genome import Block
+    if isinstance(obj, Loci):
+        cols = obj.columns
+        at, row = obj, np.arange(len(obj))
+    elif _is_genes(obj):
+        cols = ["chrom", "start", "end", "strand"] + [c for c in obj.genes if c not in ("span", "tss", "canonical")]
+        at, row = gene_windows(obj)
+    elif isinstance(obj, Block):
+        cols = obj.columns
+        at, row = obj._placed()
+        row = np.arange(len(obj)) if row is None else row
+    else:
+        raise TypeError(f"link: {side} is a Loci, a Genes or a gb.Block, not {type(obj).__name__}")
+    if key not in cols:
+        raise ValueError(f"link: {side} has no column {key!r}; it has {', '.join(map(repr, cols))}")
+    return np.asarray(obj._column_of(key) if _is_genes(obj) else obj[key]), at, np.asarray(row, np.int64)
 
 
 def positions(x):
@@ -112,8 +125,9 @@ def positions(x):
     if isinstance(getattr(x, "chrom", None), str) and hasattr(x, "start") and hasattr(x, "end") \
             and not isinstance(x, (tuple, list)):
         return Locus.parse(x)
-    raise TypeError(f"& and - take a Loci, a Pairs, a Genes, a join (a @ b), a gb.Block, a Locus or a region "
-                    f"string, not {type(x).__name__}")
+    raise TypeError(f"&, -, | and ^ take a Loci, a Pairs, a Genes, a join (a @ b), a gb.Block, a Locus or a region "
+                    f"string, not {type(x).__name__}; build a table with Loci.read / Loci.from_frame / "
+                    f"Loci.from_records")
 
 
 def meets(loci: Loci, x) -> np.ndarray:
@@ -136,7 +150,8 @@ def as_loci(x) -> Loci:
             return Loci.from_records([Locus.parse(at)])
         except ValueError:
             raise TypeError(f"| and ^ take a Loci, a Pairs, a Genes, a join, a gb.Block, a Locus or a region "
-                            f"string ('chr1:1,000-2,000'), not {at!r}") from None
+                            f"string ('chr1:1,000-2,000'), not {at!r}; read a file with Loci.read (or "
+                            f"Loci.from_frame / Loci.from_records)") from None
     c = x._closed() if x._open() else x
     data = c._genome._block(c.block).data
     if not isinstance(data, Loci):
@@ -212,8 +227,89 @@ def attach_columns(keys, table, on: str, taken) -> dict:
         if hit.all():
             out[c] = v[pos]
             continue
-        fill = np.full(len(pos), np.nan, v.dtype if v.dtype.kind in "fc" else float if v.dtype.kind in "iub"
-                       else object)
+        fill = missing(v, len(pos))
         fill[hit] = v[pos[hit]]
         out[c] = fill
     return out
+
+
+def missing(v: np.ndarray, n: int) -> np.ndarray:
+    """``n`` missing values for a column like ``v``: NaN of its dtype for floats, NaN as float for
+    integers and booleans, NaN as object otherwise."""
+    kind = v.dtype.kind
+    return np.full(n, np.nan, v.dtype if kind in "fc" else float if kind in "iub" else object)
+
+
+def stacked(first: dict, n_first: int, second: dict, n_second: int) -> dict:
+    """The columns of two tables, the rows of ``first`` then those of ``second``: the columns of
+    ``first``, then those only ``second`` has. A column one side lacks is filled with
+    :func:`missing`; two sides of other kinds (text and numbers) meet as object."""
+    out = {}
+    for c in list(first) + [c for c in second if c not in first]:
+        parts = [np.asarray(first[c]) if c in first else None, np.asarray(second[c]) if c in second else None]
+        like = next(p for p in parts if p is not None)
+        parts = [missing(like, n) if p is None else p for p, n in zip(parts, (n_first, n_second))]
+        kinds = {p.dtype.kind for p in parts}
+        if len(kinds) > 1 and not kinds <= set("biuf"):
+            parts = [p.astype(object) for p in parts]
+        out[c] = np.concatenate(parts)
+    return out
+
+
+# ── top, indicator, weights ──────────────────────────────────────────────
+
+def top_rows(n: int, values, rows: int) -> np.ndarray:
+    """The ``n`` rows with the highest of ``values`` (one number per row), highest first; ties in
+    row order, NaN left out."""
+    import operator
+    n = operator.index(n)
+    if n < 0:
+        raise ValueError(f"top(n): n is 0 or more, got {n}")
+    v = np.asarray(values)
+    if v.shape != (rows,) or v.dtype.kind not in "biuf":
+        raise ValueError(f"top(n, by): by is a number column, or an array of one number per row ({rows:,}); got "
+                         f"{v.dtype} of shape {v.shape}")
+    v = v.astype(float, copy=False)
+    keep = np.flatnonzero(~np.isnan(v))
+    return keep[np.argsort(-v[keep], kind="stable")][:n]
+
+
+def indicator(values):
+    """``(M, levels)``: a ``csr_array`` of one row per value and one column per distinct value
+    (sorted), 1 where the row holds it, and the distinct values in column order. A missing value
+    (None, NaN) is in no column."""
+    import pandas as pd
+    import scipy.sparse as sp
+    codes, levels = pd.factorize(np.asarray(values), sort=True)
+    rows = np.flatnonzero(codes >= 0)
+    m = sp.csr_array((np.ones(len(rows), np.int8), (rows, codes[rows])), shape=(len(codes), len(levels)))
+    return m, np.asarray(levels)
+
+
+def number_column(owner, name: str, values) -> None:
+    """Raise ``AttributeError`` unless ``values`` is a number column: only those weigh a join."""
+    if np.asarray(values).dtype.kind not in "biuf":
+        raise AttributeError(f"{type(owner).__name__}.{name}: {name!r} is not a number column, so it does not weigh "
+                             f"a join; read it as obj[{name!r}]")
+
+
+class Weighted:
+    """``loops.score`` or ``calls.dosage``: an object with one of its number columns chosen as the
+    weight of the join it stands in, ``a @ loops.score @ b``. ``array()``, ``sum()`` and
+    ``join @ values`` of that join read the column; a join has one weight."""
+
+    __slots__ = ("obj", "column")
+
+    def __init__(self, obj, column: str):
+        self.obj, self.column = obj, column
+
+    def __repr__(self) -> str:
+        return f"{type(self.obj).__name__}[{len(self.obj):,}].{self.column}"
+
+    def __matmul__(self, other):
+        from .bedpe import Pairs
+        from .genome import Chain, _Scratch
+        if isinstance(self.obj, Pairs):
+            raise TypeError(f"the loops join two objects: a @ loops.{self.column} @ b")
+        g = _Scratch()
+        return Chain.__getattr__(g[g._add_object(self.obj)], self.column) @ other

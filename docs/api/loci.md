@@ -641,8 +641,9 @@ Loci.from_records([("chr1", 0, 10), ("chr1", 2, 8)]).resize(4)
 |---|---|---|
 | `a & b` | `a.overlaps(b)` | Rows of `a` overlapping any row of `b`, kept whole. |
 | `a - b` | `a.difference(b)` | Rows of `a` overlapping no row of `b`. |
-| `a + b`, `a | b` | `a.union(b)` | Set union by uid: every row of `a`, then the rows of `b` whose interval is not in `a`. Only the extra columns both sides have are kept; for a row on both sides `a`'s values win. |
-| `a ^ b` | | `(a - b) | (b - a)`: rows of either side that overlap nothing on the other. |
+| `a | b` | `a.union(b)` | Union, each site once: the rows of `a`, then the rows of `b` that overlap no row of `a` (`a + (b - a)`, so `len(a | b) == len(a) + len(b - a)`). |
+| `a ^ b` | | The rows of `a` that overlap no row of `b`, then the rows of `b` that overlap no row of `a`. |
+| `a + b` | | Concatenation: every row of `a`, then every row of `b`; an interval both hold (chromosome, start, end and strand) is kept once, as the row of `a`. |
 | `a @ b` | | A join, see [Without a genome](#without-a-genome). Inside a [`Chain`]({{ '/api/genome/' | relative_url }}) expression, `a @ genome.loops` is this table seen through the pairs block `loops` of the genome, as in `genome.cre & a @ genome.loops`. |
 
 The operators never clip intervals: `a & b` returns whole rows of `a`, with
@@ -654,14 +655,16 @@ start of its canonical, else longest, transcript), a
 join (the rows it reaches: `a & p @ loops` is the rows of `a` at the other end
 of the loops of `p`, since `@` binds tighter than `&`) or a `gb.Block` (the
 positions its records stand at). `|` and `^` take the same kinds, as the
-intervals they stand at; `a + b` takes a `Loci` only. Half-open rule: `[10, 20)`
+intervals they stand at; `a + b` takes a `Loci` only. `|`, `^` and `+` keep the
+columns of both sides: a column one side lacks is NaN on its rows (integers and
+booleans become float, text becomes object). Half-open rule: `[10, 20)`
 and `[20, 30)` share no base, so `&` is empty, while `merge` fuses them.
 
 ```python
-len(cre & other), len(cre - other), len(cre | other), len(cre ^ other)
-# -> (3, 4, 9, 4)
-(cre | other).columns                    # `other` has no name / score: nothing shared is kept
-# -> ['chrom', 'start', 'end', 'strand']
+len(cre & other), len(cre - other), len(cre | other), len(cre ^ other), len(cre + other)
+# -> (3, 4, 7, 4, 9)
+(cre + other)["name"].tolist()           # `other` has no name: NaN on its rows
+# -> ['p1', 'p2', 'p3', 'p4', 'p5', 'p6', 'p7', nan, nan]
 len(cre | cre.head(3)), (cre | cre.head(3)).equals(cre)     # an interval on both sides appears once
 # -> (7, True)
 a = Loci.from_records([("chr1", 10, 20)]); b = Loci.from_records([("chr1", 20, 30)])
@@ -701,6 +704,8 @@ its `Assembly`, and every operation between two objects checks it.
 | `sample` | `sample(n, seed=None) -> Loci` | `n` rows drawn without replacement, in table order. |
 | `shuffle` | `shuffle(seed=None, *, chroms=None) -> Loci` | The same intervals (lengths, strands, columns, row order) at uniformly random places of the assembly, inside chromosome bounds and each interval once. Needs the chromosome sizes of the `Assembly`; `chroms` keeps to some chromosomes. |
 | `attach` | `attach(table, on) -> Loci` | A new table with the columns of a DataFrame, a `gb.Table` or a dict of arrays, matched on the key column `on`. A row whose key the table lacks gets NaN; a key the table holds twice, or a column the table already has, raises `ValueError`. |
+| `top` | `top(n, by) -> Loci` | The `n` rows with the highest `by`, highest first, with their columns: `by` is a number column (`length` included) or an array of one number per row. NaN is never on top; ties keep table order. |
+| `indicator` | `indicator(column) -> (csr_array, ndarray)` | The rows grouped by the values of `column`: a scipy `csr_array` of one row per row and one column per distinct value (sorted), 1 where the row holds it, and the values in column order. A missing value is in no column. `(cre @ calls).array() @ M` sums per group. |
 
 A join has `len` (its pairs of rows), and `count()`, `sum(col)`, `max(col)`,
 `min(col)` and `mean(col)` give a numpy array with one value per row of the
@@ -712,6 +717,15 @@ with one value per joined pair, in the order of `collect()`, which `sum`,
 `where` and `collect` then read, and `join.measure(contacts)` gives the
 contacts between the two rows of each joined pair (a join of two steps).
 `&` and `-` with a join on the left give the rows of the object it starts from.
+
+`by=` names another step of the route to reduce for, the step the join ends on
+included: `(cre @ loops @ genes).count(by="genes")` counts, per gene, the
+distinct rows of `cre` it is joined to, and `sum`, `max`, `min` and `mean` reduce
+per row of that step the same way. A number column of a `Pairs` or a `gb.Block`
+written as an attribute weighs the join: `cre @ loops.score @ cre` is
+`cre @ loops @ cre` whose `array()`, `sum()` and `@ values` read `loops.score`
+(as `array("score")` and `sum("score")` do), and `cre @ calls.dosage` reads the
+dosage of each record. A join has one weight; a second raises `ValueError`.
 
 Steps are labelled by kind, left to right: `loci`, `loci_2`, ... for tables,
 `genes` and `promoters` for a `Genes`, `anchors` for the other ends of
@@ -745,6 +759,10 @@ j.where("d < 5000").collect()[["loci.name", "loci_2.name", "d"]]
 #    3        p7          p6  4500.0
 (cre @ loops).count(), len(cre @ loops)            # the other ends of the loops
 # -> (array([2, 1, 1, 0, 1, 2, 1]), 8)
+(cre @ loops @ genes).count(by="genes"), (cre @ loops.score @ cre).sum()    # per gene; weighted by loops.score
+# -> (array([3, 1, 0]), array([6., 3., 5., 0., 3., 3., 2.]))
+cre.top(3, "score")["name"].tolist()
+# -> ['p7', 'p6', 'p5']
 
 cre["signal"] = cre.measure("signal.bw")           # signal.bw: data on chr1 only
 cre["signal"].round(2)
@@ -869,7 +887,7 @@ Rows on a chromosome in another naming style than the FASTA raise
 | `sequences` | `sequences(fasta, r=None, *, strand=False, upper=False) -> list[str]` | The bases of every row, or of `[center - r, center + r)`, clipped to the chromosome. `strand=True` reverse-complements `-` rows (IUPAC codes complemented, case kept); `upper=True` upper-cases. |
 | `gc` | `gc(fasta, r=None) -> ndarray` | `float64` per row: (G + C) / (A + C + G + T) over the same window, soft-masked bases included; NaN when no base is called. |
 | `to_fasta` | `to_fasta(path, fasta, r=None, *, strand=False, width=60, upper=False) -> path` | Write the sequences as FASTA, one `>uid` record per row. |
-| `liftover` | `liftover(chain_file, *, min_match=0.95, verbose=True) -> Loci` | Lift to another assembly with a UCSC chain file (needs `pyliftover`). Rows that do not lift are dropped; `cols['source_row']` says where each row came from; all other columns are dropped. |
+| `liftover` | `liftover(chain_file, *, assembly=None, min_match=0.95, verbose=True) -> Loci` | Lift to another assembly with a UCSC chain file (needs `pyliftover`): the rows that lift, with all their columns, on the target assembly. Rows that do not lift are dropped; `cols['source_row']` says which row each came from (it replaces a `source_row` the table had). |
 
 ```python
 cre.sequences("genome.fa", r=5)[:3]
@@ -887,14 +905,17 @@ Loci.from_records([("chr1", 0, 10), ("chr3", 0, 10)]).sequences("genome.fa")
 
 `liftover` walks each end inward by up to `1 - min_match` of the length when
 it falls in a chain gap (UCSC's base-fraction rule) and keeps a row only when
-both ends land on one chromosome and strand. The result shares `self.assembly`,
-so the target chromosome names are added to it. Two rows that lift to one
+both ends land on one chromosome and strand. The result is on a new `Assembly`
+holding the target chromosome sizes the chain file states, labelled `assembly=`
+(`"hg38"`), else the target of a file named `<from>To<To>.over.chain[.gz]`
+(`hg19ToHg38.over.chain.gz` gives `"hg38"`), else unlabelled; `assembly=` may
+also be an `Assembly`, which the rows are then put on. Two rows that lift to one
 interval raise `ValueError` (`merge()` first).
 
 ```python
 # t.chain maps chr1 onto chrA shifted by +10,000 and says nothing about chr2
 out = cre.liftover("t.chain")
 # -> [INFO] liftover: 7 → 5 (2 dropped, min_match=0.95)
-out, out.to_records()[:2], out["source_row"]
-# -> (Loci(n=5, chroms=1, cols=[source_row]), [('chrA', 10900, 11100, '+'), ('chrA', 11900, 12100, '-')], array([0, 1, 2, 3, 4]))
+out, out.assembly.name, out.assembly.sizes, out.to_records()[:2], out["source_row"]
+# -> (Loci(n=5, chroms=1, cols=[name, score, source_row]), None, {'chrA': 30000}, [('chrA', 10900, 11100, '+'), ('chrA', 11900, 12100, '-')], array([0, 1, 2, 3, 4]))
 ```

@@ -126,8 +126,10 @@ def test_a_block_without_at_is_its_data():
     c.add("peaks", gb.Block(_peaks()))
     c.add("meta", gb.Block(pd.DataFrame({"motif": ["A", "B"], "family": ["x", "y"]}), key="motif"))
     assert c.blocks == {"peaks": "loci", "meta": "table"} and c.meta["B"].rows().tolist() == [1]
-    assert repr(gb.Block(_hits(), at=_peaks(), key="motif")) == "Block(DataFrame, at=Loci[4], key='motif')"
-    assert repr(gb.Block(_hits(), at="cre")) == "Block(DataFrame, at='cre')"
+    assert repr(gb.Block(_hits(), at=_peaks(), key="motif")) == \
+        "Block(5 records, at=Loci[4], key='motif', columns=[motif, peak, score])"
+    assert repr(gb.Block(_hits(), at="cre")) == "Block(5 records, at='cre', columns=[motif, peak, score])"
+    assert repr(gb.Block(_peaks())) == "Block(Loci)"
 
 
 def test_a_gene_model_is_a_block_of_the_same_kind():
@@ -206,7 +208,7 @@ def test_make_reads_the_genotypes_with_no_called_allele_as_a_block_of_their_own(
         ("chr1", "100", ".", "AC", "A", ".", "PASS", ".", "GT", "./.", "0/1", "0/0"),
         ("chr1", "200", ".", "G", "T", ".", "PASS", ".", "GT", "0/0", ".", "./1")])
     uncalled = gb.Variants.read(p, genotypes="missing")
-    assert uncalled.key == "sample" and uncalled.at == ("chrom", "start", "end")
+    assert uncalled.key == "sample" and uncalled.at.to_records() == [("chr1", 99, 101, "."), ("chr1", 199, 200, ".")]
     assert list(uncalled.data) == ["sample", "chrom", "start", "end", "pos", "ref"]
     assert pd.DataFrame(uncalled.data)[["sample", "start", "end"]].values.tolist() == [["P1", 99, 101], ["P2", 199, 200]]
     g = gb.Genome("c")

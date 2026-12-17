@@ -427,6 +427,8 @@ else longest, transcript.
 | `where` | `where(expr=None, **equals) -> Genes` | The genes for which an expression over the gene columns (`gene_id`, `gene_name`, `gene_type`, `strand` as `+` / `-`, the `chrom`, `start` and `end` of the body, any column added) holds, or a boolean mask; `column=value` keywords test equality, a list or array value means "is in". |
 | `measure` | `measure(handle, **options) -> ndarray` | The signal at the promoter of every gene, as `Genome.measure` reads gene records; options as [`Loci.measure`]({{ '/api/loci/' | relative_url }}#without-a-genome). For other windows, measure `promoters(...)`. |
 | `attach` | `attach(table, on) -> Genes` | A new `Genes` with the columns of a DataFrame, a `gb.Table` or a dict of arrays: matched on a transcript column (`transcript_id`) they are transcript columns, on a gene column (`gene_name`, `gene_id`) gene columns. A record whose key the table lacks gets NaN; a key the table holds twice raises `ValueError`. |
+| `top` | `top(n, by) -> Genes` | The `n` genes with the highest `by` (a number column of the genes, such as one added with `G[name] = values`, or an array of one number per gene), highest first, as `take` builds them; NaN is never on top. |
+| `indicator` | `indicator(column) -> (csr_array, ndarray)` | The genes grouped by the values of a gene column (`G.indicator("gene_type")`), as [`Loci.indicator`]({{ '/api/loci/' | relative_url }}#without-a-genome). |
 
 ```python
 cre = gb.Loci.read("peaks.bed", keep=True)

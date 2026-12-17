@@ -458,21 +458,39 @@ def write_fasta(L, path: str, fasta, r: Optional[int] = None, *, strand: bool = 
 # ── liftover ───────────────────────────────────────────────────────────────
 
 _LIFTOVER_CACHE: dict = {}
+_CHAIN_NAME = re.compile(r"^[^.]+To([A-Za-z0-9_]+)\.over\.chain(\.gz)?$")
 
 
-def liftover(L, chain_file: str, *, min_match: float = 0.95, verbose: bool = True):
+def _target_label(chain_file) -> str | None:
+    """The target assembly of a chain file named ``<from>To<To>.over.chain[.gz]``: ``hg38`` of
+    ``hg19ToHg38``, ``GRCh38`` of ``hg19ToGRCh38``; None for any other name."""
+    m = _CHAIN_NAME.match(os.path.basename(str(chain_file)))
+    if m is None:
+        return None
+    to = m.group(1)
+    return to[0].lower() + to[1:] if len(to) > 1 and not to[1].isupper() else to
+
+
+def liftover(L, chain_file: str, *, assembly=None, min_match: float = 0.95, verbose: bool = True):
     """UCSC-style liftover through pyliftover (see ``Loci.liftover``)."""
     try:
         from pyliftover import LiftOver
     except ImportError:
         raise ImportError("Loci.liftover needs pyliftover: pip install pyliftover") from None
     from ._props import own
+    from .assembly import Assembly
     from .loci import _SCODE, STRANDS, Loci, _repeated
+    if assembly is not None and not isinstance(assembly, (str, Assembly)):
+        raise TypeError(f"liftover(assembly=...): the name of the target assembly ('hg38') or an Assembly, not "
+                        f"{type(assembly).__name__}")
     key = (os.path.abspath(chain_file), os.path.getmtime(chain_file), os.path.getsize(chain_file))
-    lo = _LIFTOVER_CACHE.get(key)
-    if lo is None:
+    hit = _LIFTOVER_CACHE.get(key)
+    if hit is None:
         _LIFTOVER_CACHE.clear()                         # one chain at a time is the common case
-        lo = _LIFTOVER_CACHE[key] = LiftOver(chain_file)
+        lo = LiftOver(chain_file)
+        sizes = {c.target_name: c.target_size for c in lo.chain_file.chains}
+        hit = _LIFTOVER_CACHE[key] = (lo, sizes)
+    lo, sizes = hit
 
     def walk(chrom, pos, q_strand, step, budget):
         for off in range(budget + 1):
@@ -501,8 +519,11 @@ def liftover(L, chain_file: str, *, min_match: float = 0.95, verbose: bool = Tru
         en.append(b)
         sd.append(_SCODE[s_hit[2]] if d in ("+", "-") else 0)
         src.append(i)
-    assembly = L.assembly
-    codes = assembly.encode(ch) if ch else np.zeros(0, np.int32)
+    if isinstance(assembly, Assembly):
+        target = assembly
+    else:
+        target = Assembly(sizes=dict(sizes), name=_target_label(chain_file) if assembly is None else assembly)
+    codes = target.encode(ch) if ch else np.zeros(0, np.int32)
     starts, ends = np.asarray(st, np.int64), np.asarray(en, np.int64)
     strands, rows = np.asarray(sd, np.int8), np.asarray(src, np.int64)
     hit = _repeated(codes, starts, ends, strands)
@@ -511,7 +532,9 @@ def liftover(L, chain_file: str, *, min_match: float = 0.95, verbose: bool = Tru
         raise ValueError(f"liftover: rows {int(rows[a])} and {int(rows[b])} both lift to "
                          f"{ch[b]}:{st[b]}-{en[b]}({STRANDS[strands[b]]}); a Loci holds each interval once: "
                          f"merge() first")
-    out = Loci._new(assembly, own(codes), own(starts), own(ends), own(strands), {"source_row": own(rows)})
+    cols = {k: own(v[rows]) for k, v in L.cols.items() if k != "source_row"}
+    cols["source_row"] = own(rows)
+    out = Loci._new(target, own(codes), own(starts), own(ends), own(strands), cols)
     if verbose:
         print(f"[INFO] liftover: {len(L)} → {len(out)} ({len(L) - len(out)} dropped, min_match={min_match})")
     return out

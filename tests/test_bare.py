@@ -471,3 +471,208 @@ def test_genes_join_through_their_promoters_as_in_a_genome(genes):
     assert (j.array() != ref.array()).nnz == 0
     np.testing.assert_array_equal(j.count(), ref.count().column("count"))
     _same_rows(cre & genes @ P, g.data("cre").take(np.sort((g.cre & g.genes @ g.loops).rows())))
+
+
+# ── 9. concatenation and union of Pairs ────────────────────────────────────
+
+def _ov(c1, s1, e1, c2, s2, e2):
+    return c1 == c2 and s1 < e2 and s2 < e1
+
+
+def _loops(P):
+    A = P.anchors
+    ch, s, e = A.chroms, A.starts, A.ends
+    return [((ch[i], s[i], e[i]), (ch[j], s[j], e[j])) for i, j in zip(P.a.tolist(), P.b.tolist())]
+
+
+def _meet(x, y):
+    (p1, p2), (q1, q2) = x, y
+    return (_ov(*p1, *q1) and _ov(*p2, *q2)) or (_ov(*p1, *q2) and _ov(*p2, *q1))
+
+
+def test_two_pairs_combine_loop_by_loop(toy):
+    a, b, ar, P = toy
+    rng = np.random.default_rng(5)
+    shared = P.take(np.arange(0, len(P), 7))                          # loops both hold
+    Q = _pairs(rng, 80) + shared.take(np.arange(len(shared)))
+    Q["w"] = rng.uniform(0, 1, len(Q))
+    lp, lq = _loops(P), _loops(Q)
+    hit_p = np.array([any(_meet(x, y) for y in lq) for x in lp])
+    hit_q = np.array([any(_meet(y, x) for x in lp) for y in lq])
+    assert 0 < hit_p.sum() < len(P) and 0 < hit_q.sum() < len(Q)
+    assert _loops(P & Q) == [x for x, h in zip(lp, hit_p) if h] and np.array_equal((P & Q)["cf"], P["cf"][hit_p])
+    assert _loops(P - Q) == [x for x, h in zip(lp, hit_p) if not h]
+    U = P | Q
+    assert len(U) == len(P) + len(Q - P) and _loops(U) == lp + [y for y, h in zip(lq, hit_q) if not h]
+    assert list(U.cols) == ["score", "cf", "w"]
+    np.testing.assert_array_equal(U["w"], np.r_[np.full(len(P), np.nan), Q["w"][~hit_q]])
+    X = P ^ Q
+    assert _loops(X) == [x for x, h in zip(lp, hit_p) if not h] + [y for y, h in zip(lq, hit_q) if not h]
+    S = P + Q                                                          # a loop both hold is kept once, as P's
+    same = {frozenset(x) for x in lp}
+    assert _loops(S) == lp + [y for y in lq if frozenset(y) not in same]
+    np.testing.assert_array_equal(S["score"][:len(P)], P["score"])
+    assert np.isnan(S["w"][:len(P)]).all() and len(S) == len(P) + len(Q) - len(shared)
+    with pytest.raises(TypeError, match="concatenates loops"):
+        P + a
+
+
+# ── 10. records of a gb.Block as a table ──────────────────────────────────
+
+def _calls(b):
+    rng = np.random.default_rng(2)
+    n = 40
+    site = rng.integers(0, len(b), n)
+    return gb.Block({"sample": rng.choice(["P1", "P2", "P3"], n).astype(object),
+                     "chrom": b.chroms[site], "start": b.starts[site] + 1, "end": b.starts[site] + 2,
+                     "dosage": rng.integers(1, 3, n).astype(float), "vaf": rng.uniform(0, 1, n)},
+                    at=("chrom", "start", "end"), key="sample")
+
+
+def test_a_block_is_a_table_of_its_records(toy):
+    a, b, ar, P = toy
+    calls = _calls(b)
+    assert len(calls) == 40 and calls.columns == ["sample", "chrom", "start", "end", "dosage", "vaf"]
+    assert isinstance(calls.at, gb.Loci) and calls.rows.shape == (40,)
+    frame = calls.to_pandas()
+    assert list(frame.columns) == calls.columns and len(frame) == 40
+    assert calls.to_polars().shape == (40, 6) and calls.to_arrow().num_rows == 40
+    sub = calls.where("vaf > 0.5", sample=["P1", "P2"])
+    want = (frame["vaf"] > 0.5) & frame["sample"].isin(["P1", "P2"])
+    assert type(sub) is gb.Block and len(sub) == want.sum()
+    for c in calls.columns:                                            # a subset keeps its columns
+        assert sub[c].tolist() == frame[c][want].tolist()
+    assert len(calls.where(calls["dosage"] > 1)) == int((frame["dosage"] > 1).sum())
+    assert calls.take([3, 1])["vaf"].tolist() == [calls["vaf"][3], calls["vaf"][1]]
+    assert calls.head(3)["vaf"].tolist() == calls["vaf"][:3].tolist() and len(calls.sample(5, seed=1)) == 5
+    assert (sub.at is calls.at) and sub.rows.tolist() == calls.rows[want.to_numpy()].tolist()
+    calls["x"] = np.arange(40.0)
+    assert calls["x"][-1] == 39.0 and calls.where("x < 5")["x"].tolist() == [0, 1, 2, 3, 4]
+    with pytest.raises(KeyError, match="places the records"):
+        calls["start"] = 0
+    with pytest.raises(ValueError, match="3 values for 40 records"):
+        calls["y"] = [1, 2, 3]
+    more = calls.attach(pd.DataFrame({"sample": ["P1", "P2"], "age": [50, 60]}), on="sample")
+    assert np.array_equal(more["age"], np.where(frame["sample"] == "P1", 50.0, np.where(frame["sample"] == "P2", 60.0, np.nan)),
+                          equal_nan=True)
+    assert repr(calls.head(2)).startswith("Block(2 records, at=Loci[")
+
+
+def test_a_block_meets_by_where_its_records_stand(toy):
+    a, b, ar, P = toy
+    calls = _calls(b)
+    on_a = np.array([any(c == c2 and s < e2 and s2 < s + 1 for c2, s2, e2 in zip(a.chroms, a.starts, a.ends))
+                     for c, s in zip(calls["chrom"], calls["start"])])        # each record's base, by hand
+    assert (calls & a)["vaf"].tolist() == calls["vaf"][on_a].tolist()
+    assert (calls - a)["vaf"].tolist() == calls["vaf"][~on_a].tolist()
+    assert type(calls & P) is gb.Block
+    j, back = a @ calls, calls @ a
+    assert (j.array() != back.array().T).nnz == 0
+    assert np.array_equal(back.count(), np.asarray(j.array().sum(axis=0)).ravel())
+    assert type((calls @ a) & a) is gb.Block
+
+
+def test_a_block_is_measured_once_per_position(toy, bw_path):
+    a, b, ar, P = toy
+    near = gb.Loci.from_records([("chr1", 100, 900), ("chr1", 5000, 7000), ("chr1", 12_000, 12_500)])
+    hits = gb.Block({"motif": np.array(["A", "B", "A", "C", "D"], object), "site": np.array([0, 0, 2, -1, 1])},
+                    at=near, rows="site", key="motif")
+    whole = near.measure(bw_path)
+    got = hits.measure(bw_path)
+    np.testing.assert_array_equal(got[[0, 1, 2, 4]], whole[[0, 0, 2, 1]])
+    assert np.isnan(got[3])
+    prof, ref = hits.profile(bw_path, bins=4), near.profile(bw_path, bins=4)
+    np.testing.assert_array_equal(prof[[0, 1, 2, 4]], ref[[0, 0, 2, 1]])
+    assert np.isnan(prof[3]).all()
+    from genomeblocks.motifs import Hits
+    h = Hits({"motif": np.array(["A", "B"], object), "site": np.array([1, 2]), "score": np.array([1.0, 2.0])},
+             at=near, rows="site", key="motif")
+    assert type(h.where("score > 1")) is Hits and h.where("score > 1")["motif"].tolist() == ["B"]
+
+
+# ── 11. top, weights, indicator, Pairs.link, reductions per right-hand row ─
+
+def test_top_takes_the_highest_rows(toy, genes):
+    a, b, ar, P = toy
+    want = np.argsort(-a["sig"], kind="stable")[:5]
+    assert list(a.top(5, "sig").uid) == list(a.uid[want])
+    assert list(a.top(5, -a.lengths).uid) == list(a.uid[np.argsort(a.lengths, kind="stable")[:5]])
+    np.testing.assert_array_equal(P.top(3, "score")["score"], np.sort(P["score"])[::-1][:3])
+    G = genes.where(gene_name=list(genes.genes["gene_name"]))
+    G["tpm"] = np.array([2.0, np.nan, 5.0])
+    assert G.top(2, "tpm").genes["gene_name"].tolist() == [G.genes["gene_name"][2], G.genes["gene_name"][0]]
+    calls = _calls(b)
+    np.testing.assert_array_equal(calls.top(4, "vaf")["vaf"], np.sort(calls["vaf"])[::-1][:4])
+    with pytest.raises(ValueError, match="no column"):
+        P.top(2, "nope")
+
+
+def test_a_number_column_weighs_a_join(toy):
+    a, b, ar, P = toy
+    j, w = a @ P @ b, a @ P.score @ b
+    assert (w.array() != j.array("score")).nnz == 0
+    np.testing.assert_array_equal(w.sum(), j.sum("score"))
+    np.testing.assert_array_equal(w @ b["sig"], j.array("score") @ b["sig"])
+    calls = _calls(b)
+    d = a @ calls.dosage
+    assert (d.array() != (a @ calls).array("records.dosage")).nnz == 0
+    assert (calls.dosage @ a).array().shape == (len(calls), len(a))
+    np.testing.assert_array_equal((calls.dosage @ a).array().toarray(),
+                                  (calls @ a).array().toarray() * calls["dosage"][:, None])
+    with pytest.raises(ValueError, match="a join has one weight"):
+        a @ P.score @ calls.dosage
+    with pytest.raises(AttributeError, match="not a number column"):
+        calls.chrom
+    with pytest.raises(AttributeError):
+        P.nope
+
+
+def test_indicator_groups_rows_as_a_matrix(toy, genes):
+    a, b, ar, P = toy
+    calls = _calls(b)
+    M, levels = calls.indicator("sample")
+    assert levels.tolist() == ["P1", "P2", "P3"] and M.shape == (40, 3) and type(M).__name__ == "csr_array"
+    per = (a @ calls).array() @ M                                       # elements x patients
+    t = (a @ calls).collect()
+    want = pd.crosstab(t["loci"], t["sample"]).reindex(index=range(len(a)), columns=levels, fill_value=0)
+    np.testing.assert_array_equal(per.toarray(), want.to_numpy())
+    Mb, lb = b.indicator("kind")
+    assert lb.tolist() == ["x", "y"] and np.array_equal(Mb.toarray().argmax(1), (b["kind"] == "y").astype(int))
+    Mp, lp = P.indicator("chrom2")
+    assert Mp.sum() == len(P) and lp.tolist() == sorted(set(P._column_of("chrom2")))
+    Mg, lg = genes.indicator("gene_type")
+    assert lg.tolist() == ["lncRNA", "protein_coding"]
+    np.testing.assert_array_equal(Mg.toarray(), pd.get_dummies(genes.genes["gene_type"]).to_numpy(int))
+
+
+def test_link_turns_a_table_of_keys_into_pairs(genes):
+    snps = gb.Loci.from_records([("chr1", 3000, 3001), ("chr1", 8000, 8001), ("chr2", 100, 101)])
+    snps["id"] = np.array(["rs1", "rs2", "rs3"], object)
+    eqtl = pd.DataFrame({"id": ["rs1", "rs2", "rs1", "rs9", "rs3"], "gene_name": ["GENE_A", "GENE_B", "GENE_C", "GENE_A", "NOPE"],
+                         "beta": [0.5, -0.2, 0.1, 0.9, 0.3]})
+    with pytest.warns(UserWarning, match="2 of 5 rows"):
+        L = gb.Pairs.link(eqtl, snps, genes, on=("id", "gene_name"))
+    from genomeblocks._ops import gene_windows                         # genes stand at their promoters
+    windows, row = gene_windows(genes)
+    gi = pd.DataFrame({"gene_name": genes.genes["gene_name"], "g": np.arange(len(genes))})
+    si = pd.DataFrame({"id": snps["id"], "s": np.arange(len(snps))})
+    m = eqtl.merge(si, on="id").merge(gi, on="gene_name")
+    want = [(snps.uid[s], windows.uid[row[g]]) for s, g in zip(m["s"], m["g"])]
+    assert [(L.anchors.uid[i], L.anchors.uid[j]) for i, j in zip(L.a, L.b)] == want
+    assert L["beta"].tolist() == m["beta"].tolist() and L["gene_name"].tolist() == m["gene_name"].tolist()
+    with pytest.raises(ValueError, match="no column 'nope'"):
+        gb.Pairs.link(eqtl, snps, genes, on=("nope", "gene_name"))
+
+
+def test_a_join_reduces_per_row_of_the_object_it_ends_on(toy):
+    a, b, ar, P = toy
+    j = a @ P @ b
+    t = j.collect()
+    np.testing.assert_array_equal(j.count(by="loci_2"), (b @ P @ a).count())
+    np.testing.assert_array_equal(j.count(by="loci_2"), np.bincount(t["loci_2"], minlength=len(b)))
+    np.testing.assert_array_equal(j.sum("loci.sig", by="loci_2"), (b @ P @ a).sum("loci_2.sig"))
+    np.testing.assert_array_equal(j.sum("cf", by="loci_2"),
+                                  t.groupby("loci_2")["cf"].sum().reindex(range(len(b)), fill_value=0))
+    np.testing.assert_allclose(j.max("cf", by="loci_2"),
+                               t.groupby("loci_2")["cf"].max().reindex(range(len(b))).to_numpy())
+    np.testing.assert_array_equal(j.count(by="loci_2"), j.sum(0))

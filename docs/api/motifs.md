@@ -112,7 +112,7 @@ background does not compute them again.
 fasta = {"chr1": "TTTTGATTACACGTTTTTTTTTTTTACGTGTAATCTTTTTTTTTTTTTTTTTTTTTTGATTACACGTTTTT"}
 peaks = gb.Loci.from_records([("chr1", 0, 40), ("chr1", 20, 72)])
 hits = motifs.scan(peaks, lib, fasta=fasta, p=1e-5)
-hits                    # -> Hits(Table, at=Loci[3], key='motif')
+hits                    # -> Hits(4 records, at=Loci[3], key='motif', columns=[motif, score, row, site])
 hits.at.to_records()    # -> [('chr1', 4, 14, '+'), ('chr1', 25, 35, '-'), ('chr1', 57, 67, '+')]
 hits.data.to_pandas()
 # ->      motif      score  row  site
@@ -138,12 +138,16 @@ A [`Block`]({{ '/api/genome/' | relative_url }}) of hit records placed at sites:
 | `hits.summary(n_rows)` | `summary(hits, n_rows)`. |
 | `hits.compare(n_rows, other, n_other)` | `compare(hits, n_rows, other, n_other)`. |
 
-To carry a value per site over to the records, index it with `site`.
-Measuring a signal at the sites, for example:
+`Hits` is a table of its records, with the verbs of every
+[`Block`]({{ '/api/genome/' | relative_url }}): `len`, `columns`,
+`hits["score"]`, `where`, `take`, `top`, `indicator`, `to_pandas`, ...; a subset
+is a `Hits`. `hits & x` keeps the records whose site meets `x`, and
+`hits.measure(signal)` reads the signal once per site and gives each record the
+value of its site:
 
 ```python
-v = hits.at.measure(signal)          # one value per site
-v[hits.data["site"]]                 # one value per record
+hits.where(motif="GATTACA").top(2, "score")      # Hits of the two best records
+hits.measure(signal)                             # one value per record, as hits.at.measure(signal)[hits["site"]]
 ```
 
 A genome takes the block as it is. Its records then sit at their sites:

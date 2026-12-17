@@ -29,7 +29,9 @@ def test_a_multi_sample_file_gives_one_record_per_allele_a_sample_carries(tmp_pa
                                       "chr1 200 . G C . PASS . GT ./1 0|1 1|0 .",
                                       "chrX 300 . T G . PASS . GT 1 0 . 1/1/0"], ["S1", "S2", "S3", "S4"])
     b = gb.Variants.read(p)
-    assert b.at == ("chrom", "start", "end") and b.key == "sample"
+    assert b.key == "sample" and isinstance(b.at, gb.Loci)                     # the distinct positions, in order met
+    assert b.at.to_records() == [("chr1", 99, 100, "."), ("chr1", 199, 200, "."), ("chrX", 299, 300, ".")]
+    assert b.rows.tolist() == [0, 0, 1, 1, 1, 2, 2]
     assert list(b.data) == COLUMNS
     assert rows(b) == [("S1", "chr1", 99, 100, 100, "A", "T", "snv", 1, False),
                        ("S2", "chr1", 99, 100, 100, "A", "T", "snv", 2, False),
@@ -258,8 +260,10 @@ def test_the_alleles_are_a_kind_of_block_of_their_own(tmp_path):
     p = vcf(tmp_path / "v.vcf", ["chr1 100 . A T . PASS . GT 0/1 1/1"], ["P1", "P2"])
     v = gb.Variants.read(p)
     assert type(v) is gb.Variants and isinstance(v, gb.Block)
-    assert repr(v) == "Variants(dict, at=('chrom', 'start', 'end'), key='sample')"
+    assert repr(v) == f"Variants(2 records, at=Loci[1], key='sample', columns=[{', '.join(COLUMNS)}])"
     assert not hasattr(gb.Block, "read")
+    sub = v.where(sample="P2")                                          # a subset of the alleles is alleles
+    assert type(sub) is gb.Variants and sub["sample"].tolist() == ["P2"] and sub["dosage"].tolist() == [2]
     genome = gb.Genome("v")
     genome.add("calls", v)
     assert genome.blocks == {"calls": "table", "calls_loci": "loci"}

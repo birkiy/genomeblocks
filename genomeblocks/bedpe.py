@@ -81,6 +81,47 @@ def _bedpe_error(filename, exc) -> ValueError:
                       f"then name score strand1 strand2): {exc}")
 
 
+_STRAND_SYMBOLS = ["+", "-", ".", "*", "?"]
+
+
+def _header(filename, skip: int, ncol: int):
+    """The column names of a BEDPE's header: the last line before the data that names ``ncol``
+    columns (a leading ``#`` dropped), or None when it has none."""
+    from .backends.tables import _open_text
+    names = None
+    with _open_text(filename) as f:
+        for _, line in zip(range(skip), f):
+            fields = [x.strip() for x in line.rstrip("\r\n").split("\t")]
+            fields[0] = fields[0].lstrip("#").strip()
+            if len(fields) == ncol and _names_line(fields):
+                names = fields
+    return names
+
+
+def _extra_columns(df, ncol: int, header):
+    """The columns after the six coordinates: ``({name: values}, strand codes of column 9, of
+    column 10)``, as :meth:`Pairs.read` describes them."""
+    import polars as pl
+    cols, strands = {}, {8: None, 9: None}
+    taken = set(_BEDPE[:6]) | {"strand1", "strand2"}
+    for i in range(6, ncol):
+        c = df[f"c{i}"]
+        if i in strands and bool((c.is_in(_STRAND_SYMBOLS) | c.is_null()).all()):
+            strands[i] = _strand_codes(c.to_numpy())
+            continue
+        name = header[i] if header is not None else _BEDPE[i] if i < 8 else ""
+        if not name or name in taken:
+            name = f"col{i + 1}"
+        taken.add(name)
+        if i == 7:
+            num = c.cast(pl.Float64, strict=False)
+            if not bool((num.is_null() & c.is_not_null() & (c != ".")).any()):
+                cols[name] = num.to_numpy()
+                continue
+        cols[name] = c.to_numpy()
+    return cols, strands[8], strands[9]
+
+
 def _coordinates(column, filename, skip):
     """A BEDPE coordinate column (strings) as int64, and which rows held a non-integer value
     (truncated toward zero; None when every value is an integer)."""
@@ -180,7 +221,12 @@ class Pairs(TableMixin):
     def read(cls, filename: str, *, assembly: Optional[Assembly] = None, min_score: Optional[float] = None,
              max_distance: Optional[float] = None, on_duplicate: str = "raise", verbose: bool = True) -> "Pairs":
         """Read a BEDPE (``.gz`` too, FitHiChIP IGV BEDPE included): the six anchor columns, then
-        name, score, strand1, strand2 when present; further columns are kept as ``col11`` ...
+        every other column of the file. Columns 9 and 10 are the strands of the two anchors when
+        every value is a strand symbol (``+``, ``-``, ``.``; ``*`` and ``?`` read as ``.``), and
+        data columns otherwise. A data column is named by the header line when the file has one,
+        else ``name`` (column 7), ``score`` (column 8) or ``col<k>`` for column ``k`` (1-based:
+        ``col9``, ``col11``). Column 8 is a float when every value is a number or ``.``; the other
+        data columns are text, as written.
 
         Leading blank, ``#``, ``track``, ``browser`` and column-name lines are skipped; an empty file
         gives an empty Pairs. Non-integer coordinates are truncated (``meta["truncated"]`` holds the
@@ -197,7 +243,7 @@ class Pairs(TableMixin):
         if ncol < 6:
             raise ValueError(f"{filename}: a BEDPE needs at least 6 columns (chrom1 start1 end1 chrom2 start2 "
                              f"end2), found {ncol} on line {skip + 1}")
-        import polars as pl
+        header = _header(filename, skip, ncol) if skip else None
         df = read_text(filename, range(ncol), skip, error=_bedpe_error)
         for i in (0, 3):
             if df[f"c{i}"].null_count():
@@ -211,17 +257,8 @@ class Pairs(TableMixin):
                           f"truncated to integers", UserWarning, stacklevel=2)
         n = df.height
         codes = a.encode(np.concatenate([df["c0"].to_numpy(), df["c3"].to_numpy()]))
-
-        def strand(i):
-            return _strand_codes(df[f"c{i}"].to_numpy()) if i < df.width else None
-        cols = {}
-        if ncol > 6:
-            cols["name"] = df["c6"].to_numpy()
-        if ncol > 7:
-            cols["score"] = df["c7"].cast(pl.Float64, strict=False).to_numpy()
-        for i in range(10, ncol):
-            cols[f"col{i + 1}"] = df[f"c{i}"].to_numpy()
-        P = cls._from_ends(a, (codes[:n], s1, e1, strand(8)), (codes[n:], s2, e2, strand(9)), cols,
+        cols, strand1, strand2 = _extra_columns(df, ncol, header)
+        P = cls._from_ends(a, (codes[:n], s1, e1, strand1), (codes[n:], s2, e2, strand2), cols,
                            filename=str(filename), on_duplicate=on_duplicate)
         P.meta["truncated"] = truncated
         F = P.filter(min_score=min_score, max_distance=max_distance)
@@ -323,19 +360,146 @@ class Pairs(TableMixin):
 
     # ── without a genome ──────────────────────────────────────────────────
     def __and__(self, x) -> "Pairs":
-        """``P & x``: the loops with either anchor meeting ``x``, with their columns. ``x`` takes
-        the kinds ``Loci & x`` takes: a Loci, a Genes, a Pairs, a join, a ``gb.Block``, a Locus or a
-        region string."""
+        """``P & x``: the loops that meet ``x``, with their columns. A loop meets another Pairs when
+        both its anchors overlap the two anchors of one of its loops (in either orientation), and
+        any other kind ``Loci & x`` takes (a Loci, a Genes, a join, a ``gb.Block``, a Locus or a
+        region string) when either of its anchors meets it."""
         return self.take(self._meets(x))
 
     def __sub__(self, x) -> "Pairs":
-        """``P - x``: the loops with neither anchor meeting ``x``."""
+        """``P - x``: the loops that do not meet ``x``, as ``P & x`` meets."""
         return self.take(~self._meets(x))
 
     def _meets(self, x) -> np.ndarray:
+        if isinstance(x, Pairs):
+            return self._overlapping(x)[0]
         from ._ops import meets
         m = meets(self._anchors, x)
         return m[self._a] | m[self._b]
+
+    def _overlapping(self, other: "Pairs"):
+        """``(loop of self meets one of other, loop of other meets one of self)``: two loops meet
+        when each anchor of one overlaps an anchor of the other, the first with the first and the
+        second with the second or crosswise. The anchors are overlapped once; the candidates are
+        the loops whose first anchors meet, checked on the second."""
+        import scipy.sparse as sp
+        if not isinstance(other, Pairs):
+            raise TypeError(f"a Pairs combines with a Pairs here, not {type(other).__name__}")
+        i, j = self._anchors.overlap_pairs(other._anchors)
+        nb = len(other._anchors)
+        key = np.sort(i.astype(np.int64) * nb + j)
+        o = sp.csr_array((np.ones(len(i), np.int8), (i, j)), shape=(len(self._anchors), nb))
+        mine, theirs = np.zeros(len(self), bool), np.zeros(len(other), bool)
+
+        def ends(rows, n, nloops, flip):
+            k = np.arange(nloops)
+            return sp.csr_array((np.ones(nloops, np.int8), (rows, k) if flip else (k, rows)),
+                                shape=(n, nloops) if flip else (nloops, n))
+        first = ends(self._a, len(self._anchors), len(self), False) @ o
+        for e1, e2 in ((other._a, other._b), (other._b, other._a)):
+            c = (first @ ends(e1, nb, len(other), True)).tocoo()
+            x, y = c.row.astype(np.int64), c.col.astype(np.int64)
+            k = self._b[x] * nb + e2[y]
+            at = np.minimum(np.searchsorted(key, k), max(len(key) - 1, 0))
+            ok = key[at] == k if len(key) else np.zeros(len(k), bool)
+            mine[x[ok]] = True
+            theirs[y[ok]] = True
+        return mine, theirs
+
+    def __add__(self, other: "Pairs") -> "Pairs":
+        """``P + Q``: every loop of ``P``, then every loop of ``Q``; a loop both hold (the same two
+        anchors, in either order) is kept once, as the loop of ``P``. The columns of both are kept,
+        a column one side lacks being NaN there (as :meth:`Loci.__add__`)."""
+        from ._ops import stacked
+        if not isinstance(other, Pairs):
+            raise TypeError(f"Pairs + Pairs concatenates loops; got {type(other).__name__}")
+        A = self._anchors
+        B = A._check(other._anchors)                     # the other anchors on this Assembly
+
+        def end(rows, rows_other):
+            return tuple(np.concatenate([x[rows], y[rows_other]]) for x, y in
+                         ((A.codes, B.codes), (A.starts, B.starts), (A.ends, B.ends), (A.strands, B.strands)))
+        return Pairs._from_ends(A.assembly, end(self._a, other._a), end(self._b, other._b),
+                                stacked(self.cols, len(self), other.cols, len(other)), on_duplicate="first")
+
+    def __or__(self, other: "Pairs") -> "Pairs":
+        """``P | Q``, union: the loops of ``P``, then the loops of ``Q`` that meet no loop of ``P``
+        (``P + (Q - P)``), with the columns of both."""
+        _, theirs = self._overlapping(other)
+        return self + other.take(~theirs)
+
+    def __xor__(self, other: "Pairs") -> "Pairs":
+        """``P ^ Q``: the loops of ``P`` that meet no loop of ``Q``, then those of ``Q`` that meet
+        none of ``P``, with the columns of both."""
+        mine, theirs = self._overlapping(other)
+        return self.take(~mine) + other.take(~theirs)
+
+    @classmethod
+    def link(cls, table, a, b, *, on) -> "Pairs":
+        """The loops a table of keys names: for each row of ``table`` (a DataFrame, a ``gb.Table``
+        or a dict of arrays), a loop from every row of ``a`` whose column ``on[0]`` holds the row's
+        ``on[0]`` to every row of ``b`` whose column ``on[1]`` holds its ``on[1]``:
+        ``gb.Pairs.link(eqtl, snps, genes, on=("id", "gene_name"))``. ``a`` and ``b`` are a Loci, a
+        Genes (standing at its promoters, as in a join) or a ``gb.Block`` (at its positions). The
+        columns of the table, the two keys included, become loop columns, in table order. A row
+        whose key has no match on either side gives no loop, and neither does a link that repeats
+        an earlier one (the same two positions); one ``UserWarning`` counts each."""
+        import pandas as pd
+        from ._ops import _columns_of, keyed
+        try:
+            ka, kb = on
+        except (TypeError, ValueError):
+            raise TypeError(f"link(on=...): a pair of column names, (key of a, key of b), not {on!r}") from None
+        cols = _columns_of(table)
+        lack = [k for k in (ka, kb) if k not in cols]
+        if lack:
+            raise ValueError(f"link(on={on!r}): the table has no column {', '.join(map(repr, lack))}; it has "
+                             f"{', '.join(map(repr, cols))}")
+        n = len(cols[ka])
+        (va, la, ra), (vb, lb, rb) = keyed(a, ka, "a"), keyed(b, kb, "b")
+        left = pd.DataFrame({"t": np.arange(n), "ka": cols[ka], "kb": cols[kb]}).dropna()
+        sides = [pd.DataFrame({k: v, i: np.arange(len(v))})[r >= 0].dropna()
+                 for k, v, i, r in (("ka", va, "ia", ra), ("kb", vb, "ib", rb))]
+        m = left.merge(sides[0], on="ka").merge(sides[1], on="kb")
+        t = m["t"].to_numpy(np.int64)
+        lb = la._check(lb)                                # both ends on the Assembly of a
+        pa, pb = ra[m["ia"].to_numpy(np.int64)], rb[m["ib"].to_numpy(np.int64)]
+        P = cls._from_ends(la.assembly, (la.codes[pa], la.starts[pa], la.ends[pa], la.strands[pa]),
+                           (lb.codes[pb], lb.starts[pb], lb.ends[pb], lb.strands[pb]),
+                           {c: v[t] for c, v in cols.items()}, on_duplicate="first")
+        unmatched, repeated = n - len(np.unique(t)), len(t) - len(P)
+        if unmatched or repeated:
+            warnings.warn(f"Pairs.link: {unmatched:,} of {n:,} rows of the table match no row of a by {ka!r} or of "
+                          f"b by {kb!r}, and {repeated:,} link(s) repeat an earlier loop; neither gives a loop",
+                          UserWarning, stacklevel=2)
+        return P
+
+    def __getattr__(self, name: str):
+        """``P.score``: the loops with their number column ``score`` chosen as the weight of a join
+        through them, ``a @ P.score @ b``, whose ``array()``, ``sum()`` and ``@ values`` read it."""
+        cols = self.__dict__.get("cols")
+        if name.startswith("_") or cols is None or name not in cols:
+            raise AttributeError(f"'Pairs' object has no attribute {name!r}")
+        from ._ops import Weighted, number_column
+        number_column(self, name, cols[name])
+        return Weighted(self, name)
+
+    def top(self, n: int, by) -> "Pairs":
+        """The ``n`` loops with the highest ``by``, highest first: a number column (``"score"``,
+        ``"distance"``) or an array of one number per loop. NaN is never on top; ties keep loop order."""
+        from ._ops import top_rows
+        return self.take(top_rows(n, self._named(by) if isinstance(by, str) else by, len(self)))
+
+    def indicator(self, column: str):
+        """``(M, levels)``: the loops grouped by the values of ``column``, as :meth:`Loci.indicator`."""
+        from ._ops import indicator
+        return indicator(self._named(column))
+
+    def _named(self, name: str) -> np.ndarray:
+        names = _BEDPE[:6] + ["strand1", "strand2", "distance"] + list(self.cols)
+        if name not in names:
+            raise ValueError(f"the pairs have no column {name!r}; they have {', '.join(map(repr, names))}")
+        return self._column_of(name)
 
     def where(self, expr=None, **equals) -> "Pairs":
         """The loops for which ``expr`` holds: an expression over the loop columns, the anchor

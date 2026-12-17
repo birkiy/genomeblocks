@@ -235,7 +235,7 @@ Path("out.fa").read_text().splitlines()[:2]
 {: .sec-purple }
 
 ```python
-liftover(L, chain_file, *, min_match=0.95, verbose=True) -> Loci
+liftover(L, chain_file, *, assembly=None, min_match=0.95, verbose=True) -> Loci
 ```
 
 UCSC-style liftover through `pyliftover` (`pip install pyliftover`; the
@@ -243,12 +243,15 @@ UCSC-style liftover through `pyliftover` (`pip install pyliftover`; the
 chain gap walks inward by up to `1 - min_match` of the interval length before
 giving up (UCSC's base-fraction rule); a row is kept when both ends land on
 one chromosome and strand. A stranded row is looked up on its own strand and
-an unstranded row on `+`. Rows that do not lift are dropped;
-`cols['source_row']` says where each output row came from, so columns can be
-carried over with `L[k][out['source_row']]`. All other columns are dropped.
-The result lives on `L`'s `Assembly` (the target names are added to it). Two
-rows that lift to the same interval raise `ValueError` (`merge()` first).
-This is `Loci.liftover`.
+an unstranded row on `+`. Rows that do not lift are dropped; the rows that
+lift keep all their columns, and `cols['source_row']` says which row of `L`
+each came from (it replaces a `source_row` that `L` had). The result is on a
+new `Assembly` holding the target chromosome sizes the chain file states,
+labelled `assembly=` (a name), else the target of a file named
+`<from>To<To>.over.chain[.gz]` (`hg19ToHg38.over.chain.gz` gives `"hg38"`), else
+unlabelled; `assembly=` may also be an `Assembly`, which the rows are then put
+on. Two rows that lift to the same interval raise `ValueError` (`merge()`
+first). This is `Loci.liftover`.
 
 ```python
 # a chain that maps chr1 onto chrA shifted by +10,000 and says nothing about chr2
@@ -256,9 +259,9 @@ Path("t.chain").write_text("chain 1000 chr1 20000 + 0 20000 chrA 30000 + 10000 3
 out = interop.liftover(cre, "t.chain")
 # -> [INFO] liftover: 7 → 5 (2 dropped, min_match=0.95)
 out, out.to_records()[:2], out["source_row"]
-# -> (Loci(n=5, chroms=1, cols=[source_row]), [('chrA', 10900, 11100, '+'), ('chrA', 11900, 12100, '-')], array([0, 1, 2, 3, 4]))
-out.assembly is cre.assembly, cre["name"][out["source_row"]]
-# -> (True, array(['p1', 'p2', 'p3', 'p4', 'p5'], dtype=object))
+# -> (Loci(n=5, chroms=1, cols=[name, score, source_row]), [('chrA', 10900, 11100, '+'), ('chrA', 11900, 12100, '-')], array([0, 1, 2, 3, 4]))
+out.assembly is cre.assembly, out.assembly.sizes, out["name"]
+# -> (False, {'chrA': 30000}, array(['p1', 'p2', 'p3', 'p4', 'p5'], dtype=object))
 ```
 
 ---
