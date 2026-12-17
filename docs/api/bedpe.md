@@ -56,7 +56,7 @@ which build `anchors` for you.
 |---|---|---|
 | `P.anchors` | `Loci` | The distinct anchor intervals `(chrom, start, end, strand)`, in genome order. An anchor shared by several loops is one row. Two anchors with the same coordinates and different strands are two rows. |
 | `P.a`, `P.b` | read-only `int64` arrays | Row in `P.anchors` of each loop's first / second anchor. |
-| `P.cols` | `Props` of read-only arrays | Loop columns: `name`, `score`, `col11`, ... Add or replace a column with `P.cols[name] = arr`; writing into an array raises. A `Pairs` that is a block of a `Genome` adds a column and refuses to replace one (`ValueError`). Replace it with `genome.column(block, name, values, overwrite=True)`. |
+| `P.cols` | `Props` of read-only arrays | Loop columns: `name`, `score`, `col11`, ... Add or replace a column with `P[name] = arr` (or `P.cols[name] = arr`); writing into an array raises. A `Pairs` that is a block of a `Genome` adds a column and refuses to replace one (`ValueError`). Replace it with `genome.column(block, name, values, overwrite=True)`. |
 | `P.filename`, `P.meta` | `str` or `None`, `dict` | The source path from `read`; read notes (`meta["truncated"]`). |
 
 `anchors`, `a` and `b` cannot be reassigned and the arrays are read-only, so
@@ -233,6 +233,33 @@ P.anchors_overlap(P.to_pandas())
 # -> TypeError: anchors_overlap takes a Loci, not DataFrame; build one with Loci.read(path) or Loci.from_frame(df)
 P.overlaps(("chr1", 0, 1000))
 # -> TypeError: overlaps takes one region, a string 'chr1:1,000-2,000' or a Locus, not tuple; for a Loci use anchors_overlap
+```
+
+### Without a genome
+
+| Name | Signature | One line |
+|---|---|---|
+| `P[name] = values` | | Add or replace a loop column, one value per loop; an anchor coordinate (`chrom1` ... `strand2`) raises `KeyError`. |
+| `&`, `-` | `P & x`, `P - x` | The loops with either anchor meeting `x` (`&`), or neither (`-`), with their columns. `x` takes the kinds [`Loci & x`]({{ '/api/loci/' | relative_url }}#set-operators) takes: a `Loci`, a `Genes` (its promoters), a `Pairs`, a join, a `gb.Block`, a `Locus` or a region string. |
+| `where` | `where(expr=None, **equals) -> Pairs` | The loops for which an expression over the loop columns, `chrom1` ... `end2`, `strand1`, `strand2` and `distance` holds, or a boolean mask; `column=value` keywords test equality, a list or array value means "is in". |
+| `measure` | `measure(handle, **options) -> ndarray` | The contacts between the two anchors of each loop: `handle` is a `gb.Contacts` or a `.cool` / `.mcool` / read-pairs path, and the options (`resolution`, `balance`, `share`; `flank`, `min_distance` for read pairs) are those of `Genome.measure`. Nothing is kept: `P["cf"] = P.measure(...)` keeps it. |
+| `attach` | `attach(table, on) -> Pairs` | A new `Pairs` with the columns of a DataFrame, a `gb.Table` or a dict of arrays matched on the loop column `on`; as `Loci.attach`. |
+
+A `Pairs` joins two tables in `a @ P @ b`; its numeric columns are summed over
+the loops that join two rows, and a join reads them by name
+([Without a genome]({{ '/api/loci/' | relative_url }}#without-a-genome)).
+
+```python
+P["cf"] = [10.0, 3.0, 1.0, 6.0]
+P.where("cf > 2 and distance < 5000")["name"].tolist(), P.where(name=["l2", "l3"])["cf"]
+# -> (['l1', 'l4'], array([3., 1.]))
+genes = gb.Genes.read("genes.gtf")
+(P & cre.take([1]))["name"].tolist(), (P - genes)["name"].tolist()
+# -> (['l2'], ['l4'])
+P.attach({"name": ["l1", "l4"], "q": [0.1, 0.4]}, on="name")["q"]
+# -> array([0.1, nan, nan, 0.4])
+(cre @ P @ cre).sum("cf")
+# -> array([11.,  3., 10.,  0.,  3.,  7.,  6.])
 ```
 
 ### Export and persistence

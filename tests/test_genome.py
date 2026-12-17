@@ -1501,7 +1501,6 @@ def test_a_loci_joins_through_a_pairs_block_from_the_left(genome):
 
 def test_what_a_table_that_is_not_a_block_refuses(genome):
     peaks, _ = _peaks()
-    assert not hasattr(gb.Loci, "__matmul__")                                     # loci @ "loops" is gone
     with pytest.raises(TypeError, match="unsupported operand"):
         peaks @ "loops"
     with pytest.raises(ValueError, match="combines the rows of two blocks"):

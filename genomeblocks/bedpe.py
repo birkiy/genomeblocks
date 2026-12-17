@@ -16,7 +16,7 @@ from .backends.tables import _first_data_line, read_text
 from .assembly import Assembly, _check_names
 from ._props import Props, freeze, held_error, own
 from ._table import TableMixin
-from .loci import STRANDS, Loci, _need_loci, _strand_codes
+from .loci import STRANDS, Loci, _need_loci, _same_assembly, _strand_codes
 from .locus import Locus
 
 _BEDPE = ["chrom1", "start1", "end1", "chrom2", "start2", "end2", "name", "score", "strand1", "strand2"]
@@ -308,6 +308,70 @@ class Pairs(TableMixin):
             return self.cols[key]
         return self.take(key)
 
+    def __setitem__(self, key: str, values):
+        """``P['cf'] = values`` adds or replaces a loop column (one value per loop)."""
+        if not isinstance(key, str):
+            raise TypeError("only loop columns can be set: P['name'] = values")
+        if key in _BEDPE[:6] + ["strand1", "strand2"]:
+            raise KeyError(f"{key!r} is an anchor coordinate; build a new Pairs instead")
+        v = values if isinstance(values, np.ndarray) else np.asarray(values)
+        if v.ndim == 0:
+            v = np.full(len(self), v.item())
+        if len(v) != len(self):
+            raise ValueError(f"{len(v)} values for {len(self)} loops")
+        self.cols[key] = v
+
+    # ── without a genome ──────────────────────────────────────────────────
+    def __and__(self, x) -> "Pairs":
+        """``P & x``: the loops with either anchor meeting ``x``, with their columns. ``x`` takes
+        the kinds ``Loci & x`` takes: a Loci, a Genes, a Pairs, a join, a ``gb.Block``, a Locus or a
+        region string."""
+        return self.take(self._meets(x))
+
+    def __sub__(self, x) -> "Pairs":
+        """``P - x``: the loops with neither anchor meeting ``x``."""
+        return self.take(~self._meets(x))
+
+    def _meets(self, x) -> np.ndarray:
+        from ._ops import meets
+        m = meets(self._anchors, x)
+        return m[self._a] | m[self._b]
+
+    def where(self, expr=None, **equals) -> "Pairs":
+        """The loops for which ``expr`` holds: an expression over the loop columns, the anchor
+        coordinates (``chrom1`` ... ``end2``, ``strand1``, ``strand2``) and ``distance``, or a
+        boolean mask of one value per loop. ``column=value`` keywords test equality (a list or array
+        value: "is in")."""
+        from ._ops import where_mask
+        names = _BEDPE[:6] + ["strand1", "strand2", "distance"] + list(self.cols)
+        return self.take(where_mask("the pairs", len(self), names, self._column_of, expr, equals))
+
+    def _column_of(self, name: str) -> np.ndarray:
+        if name in self.cols:
+            return self.cols[name]
+        if name == "distance":
+            return self.distance
+        A, end = self._anchors, self._a if name.endswith("1") else self._b
+        return {"chrom": A.chroms, "start": A.starts, "end": A.ends, "strand": STRANDS[A.strands]}[name[:-1]][end]
+
+    def measure(self, handle, **options) -> np.ndarray:
+        """The contacts between the two anchors of each loop, as a new numpy array:
+        ``P["cf"] = P.measure(gb.Contacts.read("hic.mcool"))``. ``handle`` is a ``gb.Contacts`` or
+        a path, and the options are those of :meth:`Genome.measure` for contacts (``resolution``,
+        ``balance``, ``share``; ``flank``, ``min_distance`` for read pairs). Nothing is kept."""
+        from ._ops import measured
+        return measured(self, handle, options)
+
+    def attach(self, table, on: str) -> "Pairs":
+        """A new Pairs with the columns of ``table`` (a DataFrame, a ``gb.Table`` or a dict of
+        arrays) matched to the loops on the loop column ``on``; as :meth:`Loci.attach`."""
+        from ._ops import attach_columns
+        if on not in self.cols:
+            raise ValueError(f"attach(on={on!r}): the pairs have no loop column {on!r}; they have "
+                             f"{', '.join(map(repr, self.cols)) or 'none'}")
+        new = attach_columns(self.cols[on], table, on, self.columns)
+        return Pairs._new(self._anchors, self._a, self._b, {**self.cols, **new}, self.filename, dict(self.meta))
+
     def __iter__(self):
         A = self._anchors
         for i, j in zip(self._a.tolist(), self._b.tolist()):
@@ -378,6 +442,7 @@ class Pairs(TableMixin):
         another style raise; when ``assembly`` holds sizes, rows on names without a size warn once.
         ``assembly`` gains loci's names."""
         a = self.assembly
+        _same_assembly(a, loci.assembly)
         if loci.assembly is a:
             return loci.codes
         la = loci.assembly
