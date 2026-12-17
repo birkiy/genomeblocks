@@ -86,8 +86,9 @@ The rule is enforced in three places:
   `ValueError` naming the number of repeated rows, the first one and the fix,
   `on_duplicate="first"`, which keeps the first row of each interval.
 - **Subsets and set operations** are distinct by construction: slices, masks,
-  `head`, `tail`, `overlaps`, `difference`, `sort`, `copy`, `|` (a set union
-  by uid), `^`, `merge` and `complement`.
+  `head`, `tail`, `overlaps`, `difference`, `sort`, `copy`, `|` (a union:
+  each site once), `+` (every row of both, an identical interval once), `^`,
+  `merge` and `complement`.
 - **Row-wise transforms** that can map two rows onto one interval (`slop`,
   `resize`, `subtract`, `liftover`) raise `ValueError` naming the rows, the
   interval and the fix (`merge()` first), and `take` with a repeated row
@@ -256,8 +257,9 @@ re-coding.
 |---|---|
 | `A & B`, `A.overlaps(B)` | rows of A overlapping at least one row of B |
 | `A - B`, `A.difference(B)` | rows of A overlapping nothing in B |
-| `A + B`, `A | B`, `A.union(B)` | set union by uid; columns both sides have kept (follow with `.merge()` to fuse) |
-| `A ^ B` | `(A - B) | (B - A)` |
+| `A \| B`, `A.union(B)` | rows of A, then the rows of B that overlap no row of A: each site once; the columns both sides have are kept |
+| `A + B` | every row of both, an identical interval once (follow with `.merge()` to fuse) |
+| `A ^ B` | `(A - B) \| (B - A)` |
 | `A.overlap_any(B)` | boolean mask over A |
 | `A.overlap_pairs(B)` | `(rows of A, rows of B)` for every overlapping pair, sorted |
 | `A.count_overlaps(B)`, `A.coverage(B)` | per row of A: the number of overlapping rows of B, the bases B covers |

@@ -47,18 +47,18 @@ Wherever a handle is taken, a plain path is taken too. It is a handle that state
 | `h.path` | The path, or for a `gb.Signal` the tuple of paths. |
 | `h.rule` | The options the handle states, as a dict; an option it does not state is left out. |
 | `h.kind` | `"signal"`, `"contacts (matrix)"` or `"contacts (read pairs)"`. |
-| `h(**options)` | A new handle of the same file, with `options` laid over its rule. An option of the other kind, or an unknown name, raises `TypeError`. |
+| `h.label` | The file name, or the names of several bigWig files, as messages give it. |
 | `h == other`, `hash(h)` | Two handles are equal when their files and rules are. |
 
-A handle cannot be changed: call it for another one. It has no rows, so `len`, iteration, `[...]`, `where` and the operators `&`, `-`, `|`, `^` and `@` raise `TypeError`. Handles pickle, so they can be sent to worker processes.
+A handle cannot be changed. Other options for the same file go to another `read`, or to the `measure` or `profile` call, where they win over the handle's rule: `cre.measure(ac500, stat="max")`. A handle has no rows, so `len`, iteration, `[...]`, `where` and the operators `&`, `-`, `|`, `^` and `@` raise `TypeError`. Handles pickle, so they can be sent to worker processes.
 
 ```python
 ac = gb.Signal.read("h3k27ac.bw")
 ac, ac.rule, ac.kind
 # -> (Signal.read('h3k27ac.bw'), {}, 'signal')
 ac500 = gb.Signal.read("h3k27ac.bw", stat="sum", r=500)
-ac500, ac500(stat="max")
-# -> (Signal.read('h3k27ac.bw', stat='sum', r=500), Signal.read('h3k27ac.bw', stat='max', r=500))
+ac500, ac500.rule
+# -> (Signal.read('h3k27ac.bw', stat='sum', r=500), {'stat': 'sum', 'r': 500})
 hic = gb.Contacts.read("hic.cool", resolution=5000)
 reads = gb.Contacts.read("hichip.allValidPairs", flank=500)
 hic.kind, reads.kind, reads.rule
@@ -91,7 +91,7 @@ cre.measure(ac500)
 cre.measure(ac500, stat="mean")
 # -> array([14. , 22. , 35. , 16. ,  1.5,  3. ])
 loops.measure("hichip.allValidPairs")
-# -> TypeError: measure('pairs', 'hichip.allValidPairs'): read pairs need flank=, since an end of a read pair belongs to the row that holds it, else to the nearest row within flank bases, else to no row; flank=0 counts inside the rows only
+# -> TypeError: read pairs need flank=, since an end of a read pair belongs to the row that holds it, else to the nearest row within flank bases, else to no row; flank=0 counts inside the rows only
 ```
 
 ---
@@ -142,7 +142,7 @@ A row without data in a file gets `missing`. Several files are averaged with NaN
 
 ```python
 gb.Loci.from_records([("chr19", 0, 500), ("chr7", 0, 10)]).measure(ac)
-# -> UserWarning: 1 rows of 'loci' lie on chromosomes h3k27ac.bw lacks (chr7): they get NaN
+# -> UserWarning: 1 rows lie on chromosomes h3k27ac.bw lacks (chr7): they get NaN
 # -> array([nan, nan])
 gb.Loci.from_records([("chr19", 0, 500), ("chr7", 0, 10)]).measure(ac, missing=0, verbose=False)
 # -> array([0., 0.])
@@ -178,4 +178,29 @@ The rows are read grouped by chromosome and in order, and a run of adjacent rows
 ```python
 cre.measure(ac, workers=2)
 # -> array([14. , 22. , 35. , 16. ,  1.5,  3. ])
+```
+
+---
+
+## The functions underneath
+{: .sec-navy }
+
+```python
+from genomeblocks.handles import as_handle, read_signal, read_contacts
+as_handle(x)
+read_signal(loci, handle, *, bins=None, stat=None, r=None, missing=None, workers=None, verbose=True)
+read_contacts(la, i, lb, j, handle, *, resolution=None, balance=None, share=None, flank=None, min_distance=None, verbose=True)
+```
+
+Every `measure` and `profile` call reads through these. `as_handle` gives a `gb.Signal` or `gb.Contacts` as it is, and the handle of a bigWig path (or a list of them), a contact matrix path or a read-pairs path; anything else raises `TypeError`. `read_signal` gives the signal of every row of a `Loci`, one value per row, or a rows-by-`bins` array with `bins`. `read_contacts` gives, for every `k`, the contacts between row `i[k]` of the `Loci` `la` and row `j[k]` of the `Loci` `lb` (which may be `la`). The options, their precedence and what is read are those of the sections above.
+
+```python
+import numpy as np
+from genomeblocks.handles import as_handle, read_signal, read_contacts
+as_handle("hic.cool"), as_handle(["h3k27ac.bw"])
+# -> (Contacts.read('hic.cool'), Signal.read('h3k27ac.bw'))
+read_signal(cre, "h3k27ac.bw", stat="max")
+# -> array([14. , 22. , 35. , 16. ,  1.5,  3. ])
+read_contacts(cre, np.array([0, 1]), cre, np.array([2, 2]), "hic.cool")
+# -> array([30., 20.])
 ```

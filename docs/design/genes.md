@@ -133,7 +133,8 @@ in GENCODE v38 basic). The gene TSS stays where the annotation puts it, and
 `select_isoforms` moves it to a chosen transcript's start when asked.
 
 `promoters(r)` is `genes.tss.slop(r)`: one window per `tss` row, in row
-order. The window is an argument of every call that uses one and is never
+order, carrying the gene columns of the gene that starts there and the
+`transcript_id` it stands on. The window is an argument of every call that uses one and is never
 stored, so a result cannot be computed with a window the caller did not ask
 for. A per-window value becomes a per-gene value through the pointer column,
 `values[G.tss]`; the reverse direction needs a reduction, because genes can
@@ -277,6 +278,7 @@ gene without transcripts) is what `to_bed12` writes.
 |---|---|
 | `to_pandas(table)`, `to_polars(table)`, `to_arrow(table)` | one record table (`genes`, `transcripts`, `links`) with the coordinates of the pointed-to interval joined in and the pointers kept (`transcripts` gains `gene_id` / `gene_name`, `links` the `kind` name, `transcript_id`, `gene_id`) |
 | `spans.to_pandas()`, `tss.to_pandas()`, `features.to_pandas()` | the interval tables, as any `Loci` |
+| `cols["gene_name"]`, `G["x"] = values` | a gene column as a numpy array (`gene_id`, `gene_name`, `gene_type` and the columns added with `attach` or by assignment), one value per gene record |
 | `to_gtf(path)` | a GTF again, 1-based (`start + 1`): genes, then transcripts, then links; a shared interval is written once per record, so `read` reads it back to the same tables |
 | `to_bed12(path=None, canonical=True)` | one BED12 line per gene from its representative transcript; exons as blocks, CDS as the thick part |
 | `save(dir)` / `Genes.load(dir)` | six parquet files plus `meta.json` (format `genomeblocks.Genes/3`, source filename, coordinates) |

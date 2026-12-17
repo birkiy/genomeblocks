@@ -41,7 +41,7 @@ The list is open. `gb.Block(table, at=("chrom", "start", "end"))` makes records 
 
 An `Assembly` and a `Locus` support them. An `Assembly` holds the chromosome names and sizes that positions are written in, and a `Locus` is one position. Every object carries its own `Assembly`.
 
-There is no object that holds the others. A set of datasets is a plain dict, such as `{"lncap": gb.Loci.read(...), "pc3": gb.Loci.read(...)}`. The algebra acts on where objects sit, and the columns they carry come along. So a question can cross peaks, variants, loops, genes and an expression table, and filter or sum on any column of any of them.
+A set of datasets is a plain dict, such as `{"lncap": gb.Loci.read(...), "pc3": gb.Loci.read(...)}`. The algebra acts on where objects sit, and the columns they carry come along. So a question can cross peaks, variants, loops, genes and an expression table, and filter or sum on any column of any of them.
 
 The rest of this page shows how an object is stored, how two objects meet, and the rules every call follows.
 
@@ -134,7 +134,7 @@ A gene has no single position. A `Genes` holds gene and transcript records, and 
 ```python
 genes = gb.Genes.read("genes.gtf")
 
-genes.genes["gene_name"]     # -> array(['KLK3', 'KLK2', 'KLK4'], dtype=object)
+genes.cols["gene_name"]      # -> array(['KLK3', 'KLK2', 'KLK4'], dtype=object)
 genes.genes["tss"]           # -> array([0, 1, 2])   rows of genes.tss
 genes.tss.starts[genes.genes["tss"]]
 # -> array([52000, 72000, 95999])
@@ -181,28 +181,27 @@ Records take every verb of a `Loci`, and they meet other objects where they stan
 Every object is stored the same way, so every question looks the same.
 
 ```python
-klk3 = genes.where(gene_name="KLK3")
-(sites & (cre & klk3 @ loops))["id"]      # -> array(['rs1', 'rs2'], dtype=object)
+(sites & (cre & genes["KLK3"] @ loops))["id"]      # -> array(['rs1', 'rs2'], dtype=object)
 ```
 
 - Two objects **meet** row by row, and nothing has to be declared for it. Two objects with positions meet by overlap. A `Pairs` written between two objects joins the rows at its two ends. A gene record stands at its promoter, and a record at its position. A table without positions reaches an object through `attach` on a key column.
-- `a & b` keeps the rows of `a` that meet a row of `b`, `a - b` keeps the rows of `a` that meet none, and `|`, `^` and `+` combine rows. The answer is rows of `a`, with its columns.
-- `a @ b` is the **join**: the pairs of rows that meet. `count`, `sum`, `max`, `min` and `mean` reduce it to a numpy array with one value per row of `a`, and `collect` returns its pairs as a DataFrame.
+- `a & b` keeps the rows of `a` that meet a row of `b`, and `a - b` keeps the rows of `a` that meet none. The answer is rows of `a`, with its columns. `|` and `^` combine the rows of two objects, and `+` puts two objects of one kind together.
+- `a @ b` is the **join**: the pairs of rows that meet. `where` keeps the pairs a condition holds for, `count`, `sum`, `max`, `min` and `mean` reduce it to a numpy array with one value per row of `a`, `collect` returns its pairs as a DataFrame, and `array` as a scipy sparse array.
 
-The question above reads from the inside out. `klk3 @ loops` is the gene seen through the loops at its promoter, `cre & ...` keeps the regions those loops reach, and `sites & ...` keeps the variants in those regions. The operators see rows only. The question does not know that `cre` came from ATAC-seq or that `loops` came from HiChIP. [Combining tables]({{ '/guide/combine/' | relative_url }}) covers every operator.
+The question above reads from the inside out. `genes["KLK3"] @ loops` is the gene seen through the loops at its promoter, `cre & ...` keeps the regions those loops reach, and `sites & ...` keeps the variants in those regions. The operators see rows only. The question does not know that `cre` came from ATAC-seq or that `loops` came from HiChIP. [Combining tables]({{ '/guide/combine/' | relative_url }}) covers every operator.
 
-A join is a sparse matrix, rows of the left object by rows of the right one, so products of joins are matrix products. With the records above, the copy number each region sees in each patient is one product with the indicator matrix of the samples.
+A join is a sparse matrix, rows of the left object by rows of the right one, so products of joins are matrix products. With the records above, the copy number each region sees in each patient is one product with the indicator matrix of the samples. `levels=` fixes the columns of that matrix, so a patient without a record, here `p3`, is a column of zeros.
 
 ```python
-M, samples = calls.indicator("sample")        # records x samples
-samples                                       # -> array(['p1', 'p2'], dtype=object)
-((cre @ calls).array("cn") @ M).toarray()   # regions x samples
-# -> array([[4., 3.],
-# ->        [4., 3.],
-# ->        [0., 0.],
-# ->        [0., 0.],
-# ->        [1., 0.],
-# ->        [1., 0.]])
+M, samples = calls.indicator("sample", levels=["p1", "p2", "p3"])   # records x patients
+samples                                       # -> array(['p1', 'p2', 'p3'], dtype=object)
+((cre @ calls).array("cn") @ M).toarray()     # regions x patients
+# -> array([[4., 3., 0.],
+# ->        [4., 3., 0.],
+# ->        [0., 0., 0.],
+# ->        [0., 0., 0.],
+# ->        [1., 0., 0.],
+# ->        [1., 0., 0.]])
 ```
 
 Every step returns a table, a numpy array, a sparse array or a frame, and the next step takes it unchanged. Measuring follows the same rule: `cre.measure(signal)` returns one value per row, and nothing is stored until the array is assigned as a column.
@@ -341,7 +340,7 @@ Operators on two `Loci` are set operations by overlap, and each returns a table.
 |---|---|
 | `a & b` | rows of `a` that overlap `b` |
 | `a - b` | rows of `a` that overlap nothing in `b` |
-| `a | b` | the rows of `a`, then the rows of `b` that overlap no row of `a`: each site once |
+| `a \| b` | the rows of `a`, then the rows of `b` that overlap no row of `a`: each site once |
 | `a ^ b` | rows of either that overlap nothing in the other |
 | `a + b` | every row of both, an identical interval once |
 

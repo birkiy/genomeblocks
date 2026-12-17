@@ -145,20 +145,21 @@ genes = gb.Genes.read("genes.gtf")
 genes
 # -> Genes(3 genes, 3 transcripts, 3 exons)
 
-pd.DataFrame(genes.genes)
+pd.DataFrame(genes.genes)                # the gene records, with their pointers
 # ->   gene_id gene_name       gene_type  strand  span  tss
 # -> 0      G1      KLK3  protein_coding       1     0    0
 # -> 1      G2      KLK2  protein_coding       1     1    1
 # -> 2      G3      KLK4  protein_coding       2     2    2
+genes.cols["gene_name"]                  # -> array(['KLK3', 'KLK2', 'KLK4'], dtype=object)
 
-genes.promoters(1000).to_pandas()        # the start sites, widened by 1 kb, in the row order of genes.tss
-# ->    chrom  start    end strand
-# -> 0  chr19  51000  53001      +
-# -> 1  chr19  71000  73001      +
-# -> 2  chr19  94999  97000      -
+genes.promoters(1000).to_pandas()        # 1 kb on each side of each start site, with the gene columns
+# ->    chrom  start    end strand gene_id gene_name       gene_type transcript_id
+# -> 0  chr19  51000  53001      +      G1      KLK3  protein_coding          G1.1
+# -> 1  chr19  71000  73001      +      G2      KLK2  protein_coding          G2.1
+# -> 2  chr19  94999  97000      -      G3      KLK4  protein_coding          G3.1
 ```
 
-The `tss` column of a gene record is a row number of `genes.tss`, so following the pointer is array indexing.
+The `tss` column of a gene record is a row number of `genes.tss`, so following the pointer is array indexing. `genes["KLK3"]` is one gene. It prints as a gene, and in an operator it meets other objects at its promoter.
 
 ```python
 genes.tss[genes.genes["tss"][0]]         # -> Locus[0](chr19:52000-52001(+))
@@ -181,6 +182,10 @@ loops
 
 loops.a, loops.b            # -> (array([0, 1, 1, 4]), array([2, 2, 3, 5]))   rows of loops.anchors
 loops["score"]              # -> array([8., 5., 3., 2.])
+
+narrow = loops.resize(500)  # anchors of 500 bases on each side of each anchor's midpoint
+narrow.anchors.to_records()[:2]
+# -> [('chr19', 12000, 13000, '.'), ('chr19', 32000, 33000, '.')]
 ```
 
 See the [Pairs guide]({{ '/guide/bedpe/' | relative_url }}).
@@ -190,11 +195,12 @@ See the [Pairs guide]({{ '/guide/bedpe/' | relative_url }}).
 ## 4. Objects combine with operators
 {: .sec-purple }
 
-`a & b` keeps the rows of `a` that meet a row of `b`, and `a - b` keeps the rows of `a` that meet none. The answer is always rows of the object on the left, with its columns. The right-hand side may be a `Loci`, a `Genes` (it meets at the promoter of each gene, 1 kb on each side of the start site), a `Pairs` (it meets at either anchor), a region string or a `Locus`.
+`a & b` keeps the rows of `a` that meet a row of `b`, and `a - b` keeps the rows of `a` that meet none. The answer is always rows of the object on the left, with its columns. The right-hand side may be a `Loci`, a `Genes` (it meets at the promoter of each gene, 1 kb on each side of the start site), one gene such as `genes["KLK3"]`, a `Pairs` (it meets at either anchor), a region string or a `Locus`.
 
 ```python
 (cre & sites.where("P < 5e-8"))["name"]       # -> array(['e1', 'e2'], dtype=object)
 (cre - genes)["name"]                          # -> array(['e1', 'e2', 'e3', 'e4'], dtype=object)
+(cre & genes["KLK3"])["name"]                  # -> array(['p_klk3'], dtype=object)
 (cre & "chr19:30,000-60,000")["name"]          # -> array(['e2', 'p_klk3'], dtype=object)
 ```
 
@@ -226,16 +232,13 @@ Expression has no position of its own. It is a `Table`, and `attach` matches its
 ```python
 expression = gb.Table.read("expression.tsv")
 genes = genes.attach(expression, on="gene_name")
-genes.to_pandas()[["gene_name", "tpm"]]
-# ->   gene_name    tpm
-# -> 0      KLK3  850.0
-# -> 1      KLK2  310.0
-# -> 2      KLK4    0.4
+genes.cols["tpm"]
+# -> array([8.5e+02, 3.1e+02, 4.0e-01])
 
 # expressed genes with a methylated CpG in a promoter
 expressed = genes.where("tpm > 1")
-(expressed & cpgs.where("value > 0.8")).to_pandas()["gene_name"].tolist()
-# -> ['KLK2']
+(expressed & cpgs.where("value > 0.8")).cols["gene_name"]
+# -> array(['KLK2'], dtype=object)
 ```
 
 ---
@@ -265,10 +268,8 @@ per_gene.sum("score")            # -> array([13.,  3.,  0.])
 per_gene.count(by="loci")        # -> array([1, 2, 0, 0, 0, 0])      genes per region
 
 genes["loop_score"] = per_gene.sum("score")
-genes.top(2, "loop_score").to_pandas()[["gene_name", "loop_score"]]
-# ->   gene_name  loop_score
-# -> 0      KLK3        13.0
-# -> 1      KLK2         3.0
+genes.top(2, "loop_score").cols["gene_name"]
+# -> array(['KLK3', 'KLK2'], dtype=object)
 ```
 
 `where` on a join keeps the pairs a condition holds for, and `array` gives the join as a scipy sparse array, rows of the left object by rows of the right one, weighted by a column when one is named.
@@ -299,8 +300,7 @@ q.collect()[["id", "name", "score", "gene_name", "tpm"]]
 The variants that reach one gene are rows of `sites`.
 
 ```python
-klk3 = genes.where(gene_name="KLK3")
-(sites & (cre & klk3 @ loops))["id"]           # -> array(['rs1', 'rs2'], dtype=object)
+(sites & (cre & genes["KLK3"] @ loops))["id"]  # -> array(['rs1', 'rs2'], dtype=object)
 ```
 
 See [Combining tables]({{ '/guide/combine/' | relative_url }}).
@@ -310,11 +310,13 @@ See [Combining tables]({{ '/guide/combine/' | relative_url }}).
 ## 7. Signal and contacts are measured
 {: .sec-navy }
 
-A bigWig is a `Signal` and a contact matrix or a file of read pairs is a `Contacts`. Both are handles: the file is read when it is measured. `measure` returns a numpy array and stores nothing. An assignment keeps the values as a column.
+A bigWig is a `Signal` and a contact matrix or a file of read pairs is a `Contacts`. Both are handles: the file is read when it is measured. `measure` returns a numpy array and stores nothing. An assignment keeps the values as a column. Options are stated once on `read` or given to the call, and the call wins, so one handle can be measured several times with different options.
 
 ```python
 h3k27ac = gb.Signal.read("h3k27ac.bw")
 cre.measure(h3k27ac, stat="mean")       # -> array([14. , 22. , 35. , 16. ,  1.5,  3. ])
+cre.measure(h3k27ac, stat="coverage", r=1000)    # the share of the 2 kb around each midpoint with data
+# -> array([0.3 , 0.3 , 0.35, 0.25, 0.25, 0.3 ])
 
 cre["ac"] = cre.measure(h3k27ac, stat="mean")
 cre.where("ac > 15")["name"]            # -> array(['e2', 'p_klk3', 'p_klk2'], dtype=object)

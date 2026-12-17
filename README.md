@@ -19,9 +19,9 @@ genes = gb.Genes.read("genes.gtf")                         # a gene model
 snps  = gb.Loci.read("gwas.vcf", keep=["id", "P"])         # positions again, one base each
 loops = gb.Pairs.read("loops.bedpe")                       # two positions per loop
 
-# & keeps the rows that meet, and @ reads through the loops to their other ends
-klk3 = genes.where(gene_name="KLK3")                       # a gene meets other objects at its promoter
-(snps & (cre & klk3 @ loops)).to_pandas()
+# & keeps the rows that meet, and @ reads through the loops to their other ends;
+# a gene meets other objects at its promoter
+(snps & (cre & genes["KLK3"] @ loops)).to_pandas()
 #    chrom  start    end strand   id             P
 # 0  chr19  11300  11301      .  rs1  3.000000e-12
 # 1  chr19  31200  31201      .  rs2  4.000000e-09
@@ -63,13 +63,14 @@ Two objects meet row by row.
 |---|---|---|
 | two objects with positions | overlap, rows that share a base | `cre & snps` |
 | two objects with positions and a `Pairs` | a pair with one end on each row | `cre @ loops @ genes` |
-| a `Genes` and an object with positions | the promoter of each gene | `genes & cpgs` |
+| a `Genes` and an object with positions | the promoter of each gene | `genes & cpgs`, `cre & genes["KLK3"]` |
 | an object and a table without positions | equal values in a key column, once, as new columns | `genes.attach(expression, on="gene_name")` |
 
 Two objects on differently labelled assemblies do not combine: the operator raises.
 
 | Step | Spelling | What it does |
 |---|---|---|
+| columns | `t["x"]`, `t["x"] = values`, `genes.cols["tpm"]`, `t.indicator("sample", levels=)` | read or set a column; a sparse matrix of rows by the values of a column |
 | filter | `where("ac > 10")`, `where(name="e1")`, `top(n, "ac")` | keeps the rows a condition holds for |
 | keep rows | `a & b` | the rows of `a` that meet a row of `b` |
 | drop rows | `a - b` | the rows of `a` that meet no row of `b` |

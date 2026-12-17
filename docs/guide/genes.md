@@ -52,6 +52,10 @@ row, and a gene whose body equals one of its transcripts' bodies points to the
 same `spans` row, so no interval is stored twice and every interval table
 answers uid lookups exactly.
 
+`genes.cols` reads the gene columns, as `Loci.cols` and `Pairs.cols` do:
+`genes.cols["gene_name"]` holds one value per gene, and so does any column
+added with `attach` on a gene key or assigned with `genes["x"] = values`.
+
 The examples on this page use a small GTF, `genes.gtf`, with three genes:
 `GENE_A` (chr1:1000-5000, `+`, isoforms `T1` with three exons and `T1b` with
 one), `GENE_B` (chr1:10000-11000, `-`) and `GENE_C` (chr2:20000-30000, `+`).
@@ -298,7 +302,7 @@ genes.find("gene_")                 # substring match on the name, case-insensit
 # -> [Gene(GENE_A, chr1:1,000-5,000(+), protein_coding), Gene(GENE_B, chr1:10,000-11,000(-), lncRNA), Gene(GENE_C, chr2:20,000-30,000(+), protein_coding)]
 ```
 
-For whole-table work use the record tables: `genes.genes.gene_type` is a
+For whole-table work read the gene columns: `genes.cols["gene_type"]` is a
 numpy array, and `genes.transcripts.gene` tells you which gene row each
 transcript belongs to.
 
@@ -313,12 +317,12 @@ use. It covers every gene filter. `overlaps(region)` keeps the genes whose
 body overlaps a region string, a `Locus` or a `Loci`.
 
 ```python
-pc = genes.take(genes.genes.gene_type == "protein_coding")
-pc, pc.genes.gene_name
+pc = genes.take(genes.cols["gene_type"] == "protein_coding")
+pc, pc.cols["gene_name"]
 # -> (Genes(2 genes, 3 transcripts, 5 exons), array(['GENE_A', 'GENE_C'], dtype=object))
-genes.take(genes.rows(["GENE_C", "GENE_A"])).genes.gene_name
+genes.take(genes.rows(["GENE_C", "GENE_A"])).cols["gene_name"]
 # -> array(['GENE_C', 'GENE_A'], dtype=object)
-genes.overlaps("chr1:4,500-10,500").genes.gene_name
+genes.overlaps("chr1:4,500-10,500").cols["gene_name"]
 # -> array(['GENE_A', 'GENE_B'], dtype=object)
 ```
 
@@ -333,8 +337,9 @@ A per-gene array of `genes` lines up with the result as `values[rows]` or
 The starts are a `Loci` already: `genes.tss` holds every distinct start of a
 gene record or a transcript, and the index columns say whose start each row
 is. `promoters(r)` returns the window `[t - r, t + r + 1)` around every `tss`
-row, in the same row order; the window is given per call and nothing is
-stored.
+row, in the same row order, with the columns of its gene (`gene_id`,
+`gene_name`, `gene_type` and any added gene column) and the `transcript_id`
+whose start it is. The window is given per call and nothing is stored.
 
 ```python
 genes.tss.to_records()
@@ -342,10 +347,16 @@ genes.tss.to_records()
 gene_starts = genes.tss.take(np.unique(genes.genes.tss))      # the gene starts only
 gene_starts.to_records()
 # -> [('chr1', 1000, 1001, '+'), ('chr1', 10999, 11000, '-'), ('chr2', 20000, 20001, '+')]
-coding = genes.genes.tss[genes.genes.gene_type == "protein_coding"]
+coding = genes.genes.tss[genes.cols["gene_type"] == "protein_coding"]
 genes.tss.take(np.unique(coding)).to_records()
 # -> [('chr1', 1000, 1001, '+'), ('chr2', 20000, 20001, '+')]
 P = genes.promoters(1000)
+P.to_pandas()
+# ->   chrom  start    end strand gene_id gene_name       gene_type transcript_id
+# -> 0  chr1      0   2001      +      G1    GENE_A  protein_coding            T1
+# -> 1  chr1   9999  12000      -      G2    GENE_B          lncRNA            T2
+# -> 2  chr2  19000  21001      +      G3    GENE_C  protein_coding            T3
+# -> 3  chr1   1000   3001      +      G1    GENE_A  protein_coding           T1b
 P.take(np.unique(genes.genes.tss)).to_records()
 # -> [('chr1', 0, 2001, '+'), ('chr1', 9999, 12000, '-'), ('chr2', 19000, 21001, '+')]
 ```

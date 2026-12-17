@@ -157,6 +157,8 @@ np.ones(len(genes)) @ j
 | `j.to_pandas()`, `j.to_polars()`, `j.to_arrow()` | The table of `collect()`. The Arrow C stream, dataframe interchange and narwhals protocols hand it over as it is. |
 | `j.rows(at=None)` | The row numbers of step `at` (by default the last) that lie on a complete route. |
 | `j.mask(at=None)` | The same as a boolean array over every row of that step. |
+| `j.block` | The label of the last step. |
+| `j.melt(columns, id=None, variable="variable", value="value")` | The table of `collect()` in long form, one row per joined pair and column named, for seaborn: as `to_pandas().melt(...)`. |
 | `repr(j)`, `print(j)` | The route, the number of pairs, and the first and last five rows of the table. |
 
 A join is a table, not a sequence: iterating over it raises `TypeError`.
@@ -175,11 +177,21 @@ j.collect(genes="gene_name", loci=["name", "signalValue"])
 #    2      1      KLK2     1   e2         25.0
 j.rows(), j.rows("genes"), j.mask("genes")
 # -> (array([0, 1]), array([0, 1]), array([ True,  True, False]))
+j.block
+# -> 'loci'
+j.melt(["score", "signalValue"], id="gene_name")
+# ->   gene_name     variable  value
+#    0      KLK3        score    8.0
+#    1      KLK3        score    5.0
+#    2      KLK2        score    3.0
+#    3      KLK3  signalValue   12.0
+#    4      KLK3  signalValue   25.0
+#    5      KLK2  signalValue   25.0
 ```
 
 ### Rows of the objects: `&` and `-`
 
-`&` and `-` keep rows of the object on their left. With a join on the left, the answer is rows of the first object of the join. With a join on the right, a row is tested against the rows the join reaches. `(genes @ loops @ cre) & x` is the genes whose promoter loops to an element that meets `x`, and `cre & genes @ loops` the elements at the other end of a loop of a gene promoter. See [Set operators]({{ '/api/loci/' | relative_url }}#set-operators).
+`&` and `-` keep rows of the object on their left. With a join on the left, the answer is rows of the first object of the join. With a join on the right, a row is tested against the rows the join reaches. `(genes @ loops @ cre) & x` is the genes whose promoter loops to an element that meets `x`, `cre & genes @ loops` the elements at the other end of a loop of a gene promoter, and `cre & genes["KLK3"] @ loops` those that loop to the promoter of KLK3. See [Set operators]({{ '/api/loci/' | relative_url }}#set-operators).
 
 ```python
 (genes @ loops @ cre) & cre.where("signalValue > 20")
@@ -188,6 +200,8 @@ j.rows(), j.rows("genes"), j.mask("genes")
 # -> array(['e1', 'e2'], dtype=object)
 (cre - genes @ loops)["name"]
 # -> array(['p_klk3', 'p_klk2', 'e3', 'e4'], dtype=object)
+(cre & genes["KLK3"] @ loops)["name"]
+# -> array(['e1', 'e2'], dtype=object)
 ```
 
 ---
@@ -199,7 +213,7 @@ j.rows(), j.rows("genes"), j.mask("genes")
 j.where(expr=None, **equals) -> Chain
 ```
 
-`where` gives a new join with some of the pairs. An expression over the columns of the last step keeps the pairs that end on a row for which it holds, and `column=value` keywords test equality (a list means "is in"). An expression over the columns of the loops of the last hop (`score`, `n`, `d`, written bare or as `pairs.column`) keeps the joined pairs for which it holds. One expression over both raises `ValueError`; write two `where` calls. On an open join, `a @ L`, it filters the loops. To keep some rows of an earlier step, filter that object before the join: `genes.where(gene_name="KLK3") @ loops @ cre`.
+`where` gives a new join with some of the pairs. An expression over the columns of the last step keeps the pairs that end on a row for which it holds, and `column=value` keywords test equality (a list means "is in"). An expression over the columns of the loops of the last hop (`score`, `n`, `d`, written bare or as `pairs.column`) keeps the joined pairs for which it holds. One expression over both raises `ValueError`; write two `where` calls. On an open join, `a @ L`, it filters the loops. To keep some rows of an earlier step, filter that object before the join: `genes["KLK3"] @ loops @ cre` for one gene, `genes.where(gene_name=["KLK3", "KLK2"]) @ loops @ cre` for several.
 
 ```python
 pro = genes.promoters()
@@ -210,7 +224,7 @@ pc.where("d < 30000").count()
 # -> array([1, 0, 0])
 pc.where("signalValue > 20").where("score > 4").count()
 # -> array([1, 0, 0])
-(genes.where(gene_name="KLK3") @ loops @ cre).sum("signalValue")
+(genes["KLK3"] @ loops @ cre).sum("signalValue")
 # -> array([37.])
 ```
 
@@ -219,7 +233,7 @@ pc.where("signalValue > 20").where("score > 4").count()
 ## A value per joined pair
 {: .sec-navy }
 
-These need a join of two steps, such as `pro @ loops @ cre` or `cre @ loops @ cre`. A longer route raises `ValueError`; a `Genes` walks two steps (`genes`, `promoters`), so measure its promoter windows, `genes.promoters()`, instead.
+These need a join of two steps, such as `pro @ loops @ cre` or `cre @ loops @ cre`. A longer route raises `ValueError`; a `Genes` walks two steps (`genes`, `promoters`), so measure its promoter windows, `genes.promoters()`, which carry the gene columns, instead.
 
 | Written | Does |
 |---|---|
@@ -231,11 +245,11 @@ A pair of rows of one table, as in `cre @ loops @ cre`, is one pair listed in tw
 ```python
 pc["hic"] = pc.measure(gb.Contacts.read("hic.cool"))
 pc["reads"] = pc.measure("hichip.allValidPairs", flank=500)
-pc.collect()[["loci", "loci_2", "name", "score", "hic", "reads"]]
-# ->    loci  loci_2 name  score   hic  reads
-#    0     0       0   e1    8.0  30.0    6.0
-#    1     0       1   e2    5.0  20.0    4.0
-#    2     1       1   e2    3.0   5.0    2.0
+pc.collect()[["gene_name", "name", "score", "hic", "reads"]]
+# ->   gene_name name  score   hic  reads
+#    0      KLK3   e1    8.0  30.0    6.0
+#    1      KLK3   e2    5.0  20.0    4.0
+#    2      KLK2   e2    3.0   5.0    2.0
 pc.sum("hic"), pc.where("hic > 10").count()
 # -> (array([50.,  5.,  0.]), array([2, 0, 0]))
 ```

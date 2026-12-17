@@ -129,7 +129,7 @@ broadPeak columns are typed (`peak` int, `signalValue` float). A row with
 `end < start` or `start < 0` raises `ValueError` naming the file and the row.
 
 ```python
-summits = gb.Loci(atac.codes, atac.starts + atac["peak"], atac.starts + atac["peak"] + 1,
+summits = gb.Loci(atac.codes, atac.starts + atac["summit"], atac.starts + atac["summit"] + 1,
                   assembly=atac.assembly)             # 1-bp summits, same rows
 summits.to_records()[:2]
 # -> [('chr1', 1000, 1001, '.'), ('chr1', 2000, 2001, '.')]
@@ -205,7 +205,7 @@ Path("twice.vcf").write_text("#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
                              "chr1\t1001\trs1\tA\tG\t.\t.\t.\n"
                              "chr1\t1001\trs9\tA\tT\t.\t.\t.\n")
 gb.Loci.read("twice.vcf")
-# -> ValueError: twice.vcf: 1 row repeats an earlier interval; the first is chr1:1000-1001(.) (row 1). A Loci holds each interval once: pass on_duplicate='first' to keep the first row of each interval
+# -> ValueError: twice.vcf: 1 row repeats an earlier interval; the first is chr1:1000-1001(.) (row 1). A Loci holds each interval once: pass on_duplicate='first' to keep the first row of each interval. Variants.read reads every record, those at one position too
 gb.Loci.read("twice.vcf", keep=["id"], on_duplicate="first")["id"]
 # -> array(['rs1'], dtype=object)
 ```
@@ -263,7 +263,7 @@ reader that fits your input, then pass it on.
 
 ```python
 peaks & df
-# -> TypeError: expected a Loci, a region string ('chr1:1,000-2,000') or a Locus, not DataFrame: build Locus(chrom, start, end) for one region, or a table with Loci.read / Loci.from_frame / Loci.from_records
+# -> TypeError: &, -, | and ^ take a Loci, a Pairs, a Genes, a join (a @ b), a gb.Block, a Locus or a region string, not DataFrame; build a table with Loci.read / Loci.from_frame / Loci.from_records
 peaks.overlap_any(gb.Loci.from_frame(df).slop(500))
 # -> array([ True, False, False, False, False,  True, False])
 ```

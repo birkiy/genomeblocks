@@ -39,7 +39,7 @@ with open("cohort.vcf", "w") as f:
 {: .sec-navy #block }
 
 ```python
-gb.Block(data, at=None, *, rows=None)
+gb.Block(data, at, *, rows=None)
 ```
 
 | Argument | Meaning |
@@ -48,7 +48,7 @@ gb.Block(data, at=None, *, rows=None)
 | `at` | Where the records stand. The names of the `chrom`, `start` and `end` columns of `data`, and of a strand column if it has one, as a tuple: each distinct position becomes one row of `block.at`, in the order met, and `block.rows` holds the row of each record's position. Or a `Loci`: with `rows` the records stand at the rows it names, without `rows` record `i` stands at row `i`. |
 | `rows` | With a `Loci` as `at`: the row of `at` each record stands at, as the name of a column of `data` or an integer array, `-1` for a record that stands nowhere. |
 
-`at` a `Pairs` raises `TypeError`, and so does `rows` without `at`. A `Loci` and a number of records that differ without `rows`, and row numbers out of range, raise `ValueError` when the block is first used. A block without `at` is a table of records that stands nowhere: it has the table verbs, and `&`, `-`, `@` and `measure` raise `TypeError`.
+`at` of another kind (a `Pairs` included) raises `TypeError`, and so does `rows` with position columns. A `Loci` and a number of records that differ without `rows`, and row numbers out of range, raise `ValueError` when the block is made. Records with no position at all are a [`gb.Table`](#table).
 
 | Member | Signature | One line |
 |---|---|---|
@@ -60,9 +60,10 @@ gb.Block(data, at=None, *, rows=None)
 | `sample` | `sample(n, seed=None) -> Block` | `n` records drawn without replacement, in table order. |
 | `top` | `top(n, by) -> Block` | The `n` records with the highest `by` (a number column or an array of one number per record), highest first; NaN is never on top, ties keep record order. |
 | `attach` | `attach(table, on) -> Block` | A new block with the columns of a DataFrame, a `gb.Table` or a dict of arrays, matched on the key column `on`, as [`Loci.attach`]({{ '/api/loci/' | relative_url }}#joins-columns-and-measurements). |
-| `indicator` | `indicator(column) -> (csr_array, ndarray)` | The records grouped by the values of a column: a scipy `csr_array` of one row per record and one column per distinct value (sorted), and the values in column order. |
+| `indicator` | `indicator(column, levels=None) -> (csr_array, ndarray)` | The records grouped by the values of a column: a scipy `csr_array` of one row per record and one column per distinct value (sorted), and the values in column order. With `levels` (a list) the columns are exactly those values in that order: a level no row holds is a column of zeros, and a value the list lacks raises `ValueError`. |
 | `to_pandas`, `to_polars`, `to_arrow`, `melt` | | The table of records. |
 | `&`, `-` | `b & x`, `b - x` | The records whose position meets `x` (`&`), or meets nothing of it (`-`). `x` takes the kinds [`Loci & x`]({{ '/api/loci/' | relative_url }}#set-operators) takes. A record that stands nowhere meets nothing. |
+| `+` | `b + c` | The records of `b`, then those of `c`, two blocks of one kind (two cohorts read apart). Their positions are `b.at + c.at`, a position both hold once, and the columns of both are kept, NaN where one side lacks one. Blocks of two kinds raise `TypeError`. |
 | `x & b`, `x - b` | | The rows of `x` that meet the position of a record, or of none. |
 | `@` | `b @ x`, `x @ b` | A [join]({{ '/api/chain/' | relative_url }}) of the records at their positions. Its steps are `records` and `positions`. |
 | `b.dosage` | | A number column written as an attribute: the records with that column as the weight of a join, `cre @ calls.dosage`, whose `array()`, `sum()` and `@ values` read it. A column that is not a number raises `AttributeError`. |
@@ -94,7 +95,7 @@ hits.measure("h3k27ac.bw")
 
 ### Per-sample arrays
 
-A sample is a column. `indicator("sample")` gives an array of records by samples, and a join to the records multiplied by it gives one value per row and sample.
+A sample is a column. `indicator("sample")` gives an array of records by samples, and a join to the records multiplied by it gives one value per row and sample. `levels=` names the columns: a cohort list gives a column to a patient with no record, and two subsets of the records share their columns.
 
 ```python
 calls = gb.Variants.read("cohort.vcf")
@@ -117,6 +118,20 @@ samples
 #           [False, False, False]])
 calls.where(sample="P1")["alt"]
 # -> array(['G', 'C', 'G'], dtype=object)
+cohort = ["P1", "P2", "P3", "P4"]                     # P4 carries no allele
+M, samples = calls.indicator("sample", levels=cohort)
+((cre @ calls.dosage).array() @ M).toarray()[:3]
+# -> array([[1., 2., 0., 0.],
+#           [0., 0., 0., 0.],
+#           [0., 1., 1., 0.]])
+M_snv, _ = calls.where(type="snv").indicator("sample", levels=cohort)
+M_snv.shape
+# -> (4, 4)
+calls.indicator("sample", levels=["P1", "P2"])
+# -> ValueError: indicator('sample', levels=...): the column holds 'P3', which levels does not list
+both = calls.where(sample="P1") + calls.where(sample="P3")
+type(both).__name__, both["sample"], len(both.at)
+# -> ('Variants', array(['P1', 'P1', 'P1', 'P3'], dtype=object), 3)
 ```
 
 ### A kind of records of your own
@@ -241,7 +256,7 @@ A table has no position, so it joins nothing by itself. Its columns reach an obj
 expr = gb.Table.read("expression.tsv")
 expr
 # -> {'gene_name': array(['KLK3', 'KLK2', 'KLK4'], dtype=object), 'tpm': array([8.5e+02, 3.1e+02, 4.0e-01])}
-genes.attach(expr, on="gene_name").genes["tpm"]
+genes.attach(expr, on="gene_name").cols["tpm"]
 # -> array([8.5e+02, 3.1e+02, 4.0e-01])
 sheet = gb.Table({"sample": ["P1", "P2", "P3"], "age": [61, 70, 55]})
 calls.attach(sheet, on="sample").where("age > 60")["sample"]

@@ -33,22 +33,22 @@ pip install "genomeblocks<3"       # stay on 2.0.1
 
 ### The objects
 
-- **Each dataset is one object.** A `Loci` holds positions, each interval once, a `Pairs` two positions per row, and a `Genes` a gene model. Every object carries its `Assembly` and keeps every column it came with. There is no object that holds the others: a set of datasets is a plain dict, such as `{"lncap": gb.Loci.read(...), "pc3": gb.Loci.read(...)}`.
+- **Each dataset is one object.** A `Loci` holds positions, each interval once, a `Pairs` two positions per row, and a `Genes` a gene model. Every object carries its `Assembly` and keeps every column it came with. A set of datasets is a plain dict, such as `{"lncap": gb.Loci.read(...), "pc3": gb.Loci.read(...)}`.
 - **Records stand at positions.** `gb.Block(table, at=("chrom", "start", "end"))` holds several records at one position, such as copy-number segments of many patients, with a sample as one more column. `block.at` is the `Loci` of their distinct positions. Records take the verbs of a `Loci`, and they meet other objects where they stand. A kind of records of your own is a subclass of `gb.Block`, and its verbs return that subclass.
 - **`gb.Variants.read` reads the variant calls of a cohort from VCF** as records. `gb.Variants.read("cohort.vcf.gz")` gives one record per alternate allele that a sample carries, with a `sample` column, so a cohort of any size is one object, and homozygous reference and missing genotypes are not stored. A multi-allelic line is split into its alleles. `dosage` counts the copies of the allele and `phased` says the genotype is written with `|`. Each record stands at the reference bases its allele changes, after REF and ALT are cut to their shortest form, and `type` says `snv`, `deletion`, `insertion`, `mnv`, `delins` or `symbolic`. `pos`, `ref` and `alt` stay as the file writes them. A mapping `{sample: path}` reads one file per sample, `samples=` chooses sample columns, `keep=` and `fields=` add INFO and FORMAT keys with per-allele values split to the record's allele, and `within=` keeps the records that overlap a `Loci` as the file is read in pieces. `genotypes="missing"` reads the genotypes with no called allele as records of their own, which tells a patient not called in a region from one called there without a variant, and `vcf_samples(path)` in `genomeblocks.backends.tables` lists the sample columns of a file. `Loci.read` reads the sites of a VCF, one row per line, and when two lines share a position its message points to `Variants.read`.
 - **A table without positions joins by a key.** `gb.Table.read("expression.tsv")` reads a `.tsv`, `.txt` or `.csv` file. `obj.attach(table, on="gene_name")` matches its columns to the rows of a `Loci`, `Pairs`, `Genes` or records on a key column both hold. A row whose key the table lacks gets NaN, and a key the table holds twice raises.
-- **Genes meet at their promoters.** A `Genes` meets other objects at one promoter window per gene, 1 kb on each side of its start site, so `genes & cpgs` is the genes with a CpG in their promoter and `cre @ loops @ genes` joins regions to genes through loops at their promoters. `genes.promoters(r=, by=)` gives the windows as a `Loci` with the gene columns, and `by="tpm"` picks the transcript with the highest value of that column. `genes["KLK3"]` is one gene, and `genes.where(gene_name="KLK3")` the genes as an object.
-- **`gb.Pairs.link(table, a, b, on=(key_a, key_b))`** builds pairs from a table of keys, such as eQTL pairs of a variant and a gene.
-- **Handles.** `gb.Signal.read(path_or_paths, stat=, r=, missing=)` is a bigWig, or several averaged, and `gb.Contacts.read(path, resolution=, balance=, flank=, min_distance=)` a `.cool` or `.mcool` matrix or the read pairs of a `.pairs` or `.allValidPairs` file. A handle reads its file when it is measured. The options of a call win over those of the handle, and those of the handle over the defaults.
+- **Genes meet at their promoters.** A `Genes` meets other objects at one promoter window per gene, 1 kb on each side of its start site, so `genes & cpgs` is the genes with a CpG in their promoter and `cre @ loops @ genes` joins regions to genes through loops at their promoters. `genes["KLK3"]` is one gene and meets other objects the same way, as in `cre & genes["KLK3"] @ loops`. `genes.cols["tpm"]` reads a gene column, as `cols` does on a `Loci` and a `Pairs`. `genes.promoters(r=, by=)` gives the windows as a `Loci` with the gene columns and `transcript_id`, and `by="tpm"` picks the transcript with the highest value of that column.
+- **`gb.Pairs.link(table, a, b, on=(key_a, key_b))`** builds pairs from a table of keys, such as eQTL pairs of a variant and a gene. **`Pairs.resize(r)`** gives the same loops with anchors of `r` bases on each side of each anchor's midpoint.
+- **Handles.** `gb.Signal.read(path_or_paths, stat=, r=, missing=)` is a bigWig, or several averaged, and `gb.Contacts.read(path, resolution=, balance=, share=, flank=, min_distance=)` a `.cool` or `.mcool` matrix or the read pairs of a `.pairs` or `.allValidPairs` file. A handle reads its file when it is measured. The options of a call win over those of the handle, and those of the handle over the defaults.
 
 ### Operators and joins
 
-- **Set algebra keeps rows of the left object.** `a & b` keeps the rows of `a` that meet a row of `b`, and `a - b` the rows that meet none. `a | b` is the rows of `a`, then the rows of `b` that meet no row of `a`, so each site appears once. `a ^ b` is the rows of each that meet none of the other, and `a + b` every row of both, an identical interval once. The right-hand side may be a `Loci`, a `Genes` (at its promoters), a `Pairs` (at either anchor), records, a join (the rows it reaches), a `Locus` or a region string. Between two `Pairs`, `&`, `-`, `|` and `^` meet loop by loop, on both anchors.
+- **Set algebra keeps rows of the left object.** `a & b` keeps the rows of `a` that meet a row of `b`, and `a - b` the rows that meet none. `a | b` is the rows of `a`, then the rows of `b` that meet no row of `a`, so each site appears once. `a ^ b` is the rows of each that meet none of the other, and `a + b` puts two objects of one kind together, every row of both, an identical interval once. The right-hand side may be a `Loci`, a `Genes` (at its promoters), a `Pairs` (at either anchor), records, a join (the rows it reaches), a `Locus` or a region string. Between two `Pairs`, `&`, `-`, `|` and `^` meet loop by loop, on both anchors.
 - **`@` joins.** `a @ b` is the pairs of rows that overlap, `a @ L` the rows of `a` seen through the pairs `L` to their other ends, and `a @ L @ b` the rows of `a` and `b` with a pair between them, one end on each. Longer routes are written the same way, and `@` binds tighter than `&` and `-`. The result is a join, `gb.Chain`.
-- **A join is a table of its pairs.** Several loops between the same two rows are one pair, which carries the sum of each numeric loop column, the number of loops `n` and the distance `d` between the midpoints of the two rows. `collect()` returns the pairs as a DataFrame with the columns of every step, and `collect(once=True)` lists each unordered pair of one table once. A column only one step has is written bare (`j.sum("contact")`). A shared name is written `label.column`, with labels by kind (`loci`, `loci_2`, `pairs`, `genes`, `promoters`, `anchors`, `records`, `positions`).
+- **A join is a table of its pairs.** Several loops between the same two rows are one pair, which carries the sum of each numeric loop column, the number of loops `n` and the distance `d` between the midpoints of the two rows. `collect()` returns the pairs as a DataFrame with the columns of every step, and `collect(once=True)` lists each unordered pair of one table once. A column only one step has is written bare (`j.sum("contact")`). A shared name is written `label.column`, with labels by kind (`loci`, `loci_2`, `pairs`, `genes`, `promoters`, `anchors`, `records`, `positions`). A join has `where`, `count`, `sum`, `max`, `min`, `mean`, `measure`, `array`, `collect`, `rows`, `mask`, `block`, `melt`, `head`, `tail`, `shape`, `columns` and the `to_*` converters.
 - **Reductions are numpy arrays.** `count`, `sum`, `max`, `min` and `mean` give one value per row of the object a join starts from, and `by=` the label of the last step reduces per row of the object it ends on. A row joined to nothing gets 0 from `count` and `sum` and NaN from `max`, `min` and `mean`, and NaN values are left out. Assign the array to keep it: `genes["loops"] = (genes @ loops @ cre).count()`.
 - **`where` filters a join.** `(cre @ loops @ cre).where("d < 1e6 and contact >= 10")` keeps the pairs for which the expression holds. `j["x"] = values` sets a column of the pairs of a two-step join.
-- **A join is a sparse array.** `j.array()` is a scipy `csr_array`, rows of the left object by rows of the right one, and `j.array("score")` weighs it by a column. `a @ L.score @ b` and `a @ calls.dosage` make a numeric column of the pairs or of the records the weight of the join. `j @ values` is one value per row of the left object and `values @ j` goes the other way. A per-patient matrix is a product: `(cre @ calls).array() @ M` with `M, samples = calls.indicator("sample")`.
+- **A join is a sparse array.** `j.array()` is a scipy `csr_array`, rows of the left object by rows of the right one, and `j.array("score")` weighs it by a column. `a @ L.score @ b` and `a @ calls.dosage` make a numeric column of the pairs or of the records the weight of the join. `j @ values` is one value per row of the left object and `values @ j` goes the other way. A per-patient matrix is a product: `(cre @ calls).array() @ M` with `M, patients = calls.indicator("sample", levels=patients)`, where `levels=` keeps a column for every patient, also one without a record.
 - **Steps compute as they are written.** Every operator works out its rows on its own line, so a wrong name raises there.
 - **Two objects on different assemblies do not combine.** An operator between two objects whose assemblies are named differently raises `ValueError`. An object whose assembly has no name combines with either.
 
@@ -69,9 +69,9 @@ pip install "genomeblocks<3"       # stay on 2.0.1
 
 ### Columns and tables
 
-- **Columns are read and set by name.** `t["x"]` reads a column and `t["x"] = values` sets one. `t.where("x > 5")`, `t.where(mask)`, `t.where(name="e1")` and `t.where(klass=[...])` filter rows, `t.top(n, "x")` keeps the `n` rows with the highest values, `t.take(rows)` and `t.sample(n, seed=)` pick rows in table order, and `t.melt(columns, id=)` gives the long form for seaborn. `M, levels = t.indicator("sample")` is a sparse matrix of rows by distinct values.
+- **Columns are read and set by name.** `t["x"]` reads a column and `t["x"] = values` sets one, and `cols["x"]` reads one on a `Loci`, a `Pairs` and a `Genes` (its gene columns). `t.where("x > 5")`, `t.where(mask)`, `t.where(name="e1")` and `t.where(klass=[...])` filter rows, `t.top(n, "x")` keeps the `n` rows with the highest values, `t.take(rows)` and `t.sample(n, seed=)` pick rows in table order, and `t.melt(columns, id=)` gives the long form for seaborn. `M, levels = t.indicator(column, levels=None)` is a sparse matrix of rows by the values of a column: the distinct values, sorted, or exactly `levels` in that order, where a level no row holds is a column of zeros and a value not listed raises.
 - **`Loci.shuffle(seed=)`** places every row at random on its chromosome, keeping its length, strand and columns.
-- **`Pairs.read` keeps every column** of a BEDPE file, and `Loci.liftover` keeps every column and sets the new assembly.
+- **`Pairs.read` keeps every column** of a BEDPE file, and an extra column whose values are all numbers is read as a number. `Loci.liftover` keeps every column and sets the new assembly.
 - **`Loci.read` reads bedGraph.** For `.bedGraph` and `.bdg` files, gzip too, column 4 is the float column `value`.
 - **`keep=` renames columns as a file is read.** A mapping keeps its keys and names each column by its value, as in `Loci.read("cre.narrowPeak", keep={"signalValue": "signal"})` and `Loci.read("gwas.vcf", keep={"id": "rsid", "P": "pvalue"})`. `Loci.from_frame` and the other frame readers take it too. A new name given twice and a new name that is `chrom`, `start`, `end` or `strand` raise `ValueError`.
 - **`keep=` raises on a name that is absent.** `Loci.read("cre.narrowPeak", keep=["signalValue", "nope"])` raises `ValueError`, names the column and lists the columns the file can keep. The frame readers do the same. A string keeps the one column of that name, so `keep="name"` reads like `keep=["name"]`.
@@ -80,7 +80,7 @@ pip install "genomeblocks<3"       # stay on 2.0.1
 - `Genes.take`, `Genes.overlaps`, `Genes.promoters`, `Genes.promoter_signal` and `Genes.nearest`. Gene keys resolve without case or version, as in `G["tp53"]` and `G["ENSG00000141510.5"]`.
 - `Pairs.overlaps` and `Pairs.bin_size`. A loop has no direction: a row from `v` to `u` repeats an earlier row from `u` to `v`, and `on_duplicate=` decides what happens to it, so a loop listed both ways counts once.
 - `Assembly.from_bigwig` reads chromosome names and sizes from a bigWig header, so `Loci.tile_genome(Assembly.from_bigwig(path), 5000)` tiles the chromosomes a track covers.
-- `gb.__all__` lists the whole public surface.
+- `gb.__all__` lists the whole public surface: `Assembly`, `Block`, `Chain`, `Contacts`, `Genes`, `Loci`, `Locus`, `Pairs`, `Signal`, `Table`, `Variants` and `read_fasta`.
 
 ### Removed
 
@@ -112,41 +112,40 @@ import genomeblocks as gb
 
 cre = gb.Loci.read("atac.narrowPeak")                                           # the regions
 loops = gb.Pairs.read("loops.bedpe")
-cc = cre @ loops @ cre                                                           # the graph
+cc = cre @ loops.resize(2500) @ cre                                             # A = Architecture.make(cre, loops), r=2500
 cc["contact"] = cc.measure(gb.Contacts.read("hic.cool", resolution=5000, share=True))   # A.add_mcool(path, resolution=5000)
-cc.sum("contact")                                                               # A.strength("contact")
+cc.sum("contact")                                                               # A.strength("w")
 # -> array([30., 25., 50.,  5.,  8.,  8.])
 ```
 
-The rows marked *same numbers* were compared with the last `Architecture` on one set of synthetic files (9,000 regions, 6,000 loops and a 5 kb matrix, with `r=2500`) and gave equal results.
+The rows marked *same numbers* were compared with `Architecture` of genomeblocks 2.0.1 on one set of synthetic files: 8,888 regions on three chromosomes, 6,000 loops with 5 kb anchors, a 5 kb matrix and `r=2500`. The join listed the same 295,544 pairs of regions as the graph, each once with `cc.collect(once=True)`, with the same distances and the same degree per region. The contacts agreed for every pair except the pairs whose two regions lie in one bin: 3.0 gives them 0, where 2.0.1 gave them a share of the diagonal pixel. 3.0 also places a region in the bin of its midpoint, where 2.0.1 used the bin of its start, so a region that crosses a bin edge reads another pixel. The comparison file held no such region.
 
 | `Architecture` | 3.0 | Checked |
 |---|---|---|
-| `make(loci, bedpe)` | `cre @ loops @ cre` | no |
-| `make(loci, bedpe, r=)` | the same join on loops whose anchors are windows of `r` bases around their midpoints, built with `Pairs.from_frame` from `loops.to_pandas()` | same numbers |
+| `make(loci, bedpe, r=)` | `cre @ loops.resize(r) @ cre`, with `r=2500` for the default | same numbers |
 | `make(..., dmax=, trans=)` | a filter on the joined pairs such as `cc.where("d <= 1e6")` or `cc.where("d < inf")`. `d` is the distance between the two regions, where `dmax` was the distance between the two loop ends | no |
 | `ep.d` | the column `d` of the joined pairs | same numbers |
-| `add_mcool(path, resolution=)` | `cc.measure(gb.Contacts.read(path, resolution=, share=True))` | same numbers |
+| `add_mcool(path, resolution=)` | `cc.measure(gb.Contacts.read(path, resolution=, share=True))` | same numbers, except for two regions in one bin |
 | `add_mcool(..., balance=)` | `balance=` of `gb.Contacts.read` | no |
 | `add_mcool(..., weights=)`, `diagonal=True` | none | |
-| `normalize()` | `observed_over_expected(e["contact"], e["d"])` on `e = cc.collect()`, kept with `cc["oe"] = ...` | same numbers |
-| `prune()` | the filter `cc.where("d > 0")` | same numbers |
-| `strength(key)` | `cc.sum("contact")` | same numbers |
+| `normalize()` | `observed_over_expected(e["contact"], e["d"])` on `e = cc.collect()`, kept with `cc["oe"] = ...` | no. It follows the contacts |
+| `prune()` | the filter `cc.where("d > 0")` | no. The comparison file held no pair at distance 0 |
+| `strength(key)` | `cc.sum("contact")` | same numbers, except for two regions in one bin |
 | `degree` | `cc.count()` | same numbers |
-| `elbow(key)`, `prime_hubs()` | `rank_cutoff(values, ties="split")` on the strength. The default, `ties="keep"`, also keeps the values equal to the one at the cut, so it differs where values tie there | same numbers with `ties="split"` |
-| `neighbors(x)`, `A[uid]` | `cre.where(...) @ loops @ cre` | same numbers |
-| `near(region)` | `(cre & "chr1:1,000,000-1,200,000") & cre @ loops` | same numbers |
+| `elbow(key)`, `prime_hubs()` | `rank_cutoff(values, ties="split")` on the strength. The default, `ties="keep"`, also keeps the values equal to the one at the cut, so it differs where values tie there | no |
+| `neighbors(x)`, `A[uid]` | `cre.where(...) @ loops.resize(r) @ cre` | same numbers |
+| `near(region)` | `(cre & "chr1:1,000,000-1,200,000") & cre @ loops.resize(r)` | same numbers |
 | `chrom(c)`, `cis()`, `trans()` | `where("chrom == ...")` on the rows, and `cc.where("d < inf")` or `cc.where("d == inf")` on the pairs | no |
 | `subgraph(...)`, `region(...)` | a join of filtered rows, such as `cre.where(...) @ loops @ cre.where(...)` | no |
-| `edges_frame()`, `to_scipy(weight)` | `cc.collect()`, `cc.array("contact")` | no |
+| `edges_frame()`, `to_scipy(weight)` | `cc.collect(once=True)`, `cc.array("contact")` | no |
 | `vertices_frame()` | `cre & cre @ loops` | no |
 | `components()`, `pagerank()`, `graph()` | none in the package. `cc.array()` feeds `scipy.sparse.csgraph` or networkx | no |
-| `gene_anchors(genes, r=, mode="overlap")` | `(genes @ cre).collect()`. A gene meets at a window of 1 kb on each side of its start site, and `genes.promoters(r=)` gives other windows | no |
-| `gene_anchors(..., mode="center")` | none as one question. It needs a `Loci` of region midpoints | |
+| `gene_anchors(genes, r=, mode="overlap")` | `(genes.promoters(r) @ cre).collect()` | no |
+| `gene_anchors(..., mode="center")` | `(genes.promoters(r) @ cre.resize(1)).collect()`, the regions whose midpoint lies in the window | no |
 | `gene_links(genes, r=, activity=)` | the pairs of `(genes @ cre @ loops @ cre).collect()` and a pandas group-by for `contact`, `share` and `abc` | no |
-| `group_contact(groups, split=)` | `cc.collect()` and a pandas group-by. A join reduces per row of an object and has no group-by on a column | |
+| `group_contact(groups, split=)` | `M.T @ cc.array("contact") @ M` with `M, groups = cre.indicator("group")`: the contact between every two groups | no |
 | `annotate(genes)` | `genes.labels(cre)` and `genes.nearest(cre)` give the label and the nearest gene. The gene of the strongest promoter neighbour is a pandas step on `(cre @ loops @ genes).collect()` | |
-| `A \| B`, `A & B` on two graphs | none | |
+| `A \| B`, `A & B` on two graphs | `&`, `-`, `\|` and `^` between two `Pairs` meet loop by loop. Two joins do not combine | |
 | `save`, `load` | none. A join is rebuilt from its files | |
 | `draw`, `draw_tables` | none | |
 | `Contacts.matrix`, `expected`, `virtual4c`, `decay` | none. The reader looks up pixels for pairs of rows and does not return dense matrices | |
@@ -232,7 +231,7 @@ Each line says what differs from 2.0.1 for the same input.
 |---|---|
 | `bedpe.read_bedpe(path)`, `bedpe.as_pairs(x)` | `Pairs.read(path)`, `Pairs.from_frame(df)`, `Pairs.load(parquet)` |
 | `P.a`, `P.b` as `Loci` | `P.anchors` with int64 rows `P.a` and `P.b`, as in `P.anchors.starts[P.a]`, or the frame `P.to_pandas()` |
-| `P.overlapping(loci, r=r, both=b)` | `m1, m2 = P.anchors_overlap(loci, r=r)`, then `P.take(np.flatnonzero(m1 & m2))` for both ends or `m1 | m2` for either. For one region use `P.overlaps(region)` |
+| `P.overlapping(loci, r=r, both=b)` | `m1, m2 = P.anchors_overlap(loci, r=r)`, then `P.take(np.flatnonzero(m1 & m2))` for both ends or `m1 \| m2` for either. For one region use `P.overlaps(region)` |
 
 ### Defects of 2.0.1 fixed
 

@@ -650,7 +650,7 @@ The operators never clip intervals: `a & b` returns whole rows of `a`, with
 their columns. The right-hand side of `&` and `-` is a `Loci`, a region string,
 a `Locus`, a [`Genes`]({{ '/api/genes/' | relative_url }}) (the promoter of
 each gene, where `Genes.measure` reads it: 1,000 bases on each side of the
-start of its canonical, else longest, transcript), a
+start of its canonical, else longest, transcript; one gene is `genes["KLK3"]`), a
 [`Pairs`]({{ '/api/bedpe/' | relative_url }}) (either anchor of a loop), a
 join (the rows it reaches: `a & p @ loops` is the rows of `a` at the other end
 of the loops of `p`, since `@` binds tighter than `&`) or a `gb.Block` (the
@@ -704,7 +704,7 @@ its `Assembly`, and every operation between two objects checks it.
 | `shuffle` | `shuffle(seed=None, *, chroms=None) -> Loci` | The same intervals (lengths, strands, columns, row order) at uniformly random places of the assembly, inside chromosome bounds and each interval once. Needs the chromosome sizes of the `Assembly`; `chroms` keeps to some chromosomes. |
 | `attach` | `attach(table, on) -> Loci` | A new table with the columns of a DataFrame, a `gb.Table` or a dict of arrays, matched on the key column `on`. A row whose key the table lacks gets NaN; a key the table holds twice, or a column the table already has, raises `ValueError`. |
 | `top` | `top(n, by) -> Loci` | The `n` rows with the highest `by`, highest first, with their columns: `by` is a number column (`length` included) or an array of one number per row. NaN is never on top; ties keep table order. |
-| `indicator` | `indicator(column) -> (csr_array, ndarray)` | The rows grouped by the values of `column`: a scipy `csr_array` of one row per row and one column per distinct value (sorted), 1 where the row holds it, and the values in column order. A missing value is in no column. `(cre @ calls).array() @ M` sums per group. |
+| `indicator` | `indicator(column, levels=None) -> (csr_array, ndarray)` | The rows grouped by the values of `column`: a scipy `csr_array` of one row per row and one column per distinct value (sorted), 1 where the row holds it, and the values in column order. With `levels` (a list) the columns are exactly those values in that order: a level no row holds is a column of zeros, and a value the list lacks raises `ValueError`. A missing value is in no column. `(cre @ calls).array() @ M` sums per group. |
 
 A join is a [`gb.Chain`]({{ '/api/chain/' | relative_url }}). It has `len`
 (its joined pairs of rows), and `count()`, `sum(col)`, `max(col)`, `min(col)`
@@ -752,11 +752,12 @@ j.where("d < 5000").collect()[["loci.name", "loci_2.name", "d"]]
 cre.top(3, "score")["name"].tolist()
 # -> ['p7', 'p6', 'p5']
 
-cre["signal"] = cre.measure("signal.bw")           # signal.bw: data on chr1 only
-# -> UserWarning: 2 rows of 'loci' lie on chromosomes signal.bw lacks (chr2): they get NaN
-cre["signal"].round(2)
+m = cre.copy()                                     # a copy, so cre keeps its columns below
+m["signal"] = m.measure("signal.bw")               # signal.bw: data on chr1 only
+# -> UserWarning: 2 rows lie on chromosomes signal.bw lacks (chr2): they get NaN
+m["signal"].round(2)
 # -> array([8.88, 3.03, 8.29, 5.32, 7.06,  nan,  nan])
-cre.where('signal > 4 and chrom == "chr1"', strand=["+", "-"])["name"].tolist()
+m.where('signal > 4 and chrom == "chr1"', strand=["+", "-"])["name"].tolist()
 # -> ['p1', 'p3', 'p5']
 cre.where(cre["score"] > 30)["name"].tolist()
 # -> ['p4', 'p5', 'p6', 'p7']
