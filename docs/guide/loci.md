@@ -54,8 +54,8 @@ Three rules hold for every `Loci`:
 - **Read-only arrays.** Coordinates and columns are never edited in place.
   You add or replace a column (`L["x"] = values`) or build a new table
   (`slop`, `resize`, a new `Loci` from new arrays).
-- **The row number is the join key.** An annotation vector, a column a
-  [`Genome`]({{ '/guide/genome/' | relative_url }}) measures, or any other array
+- **The row number is the join key.** An annotation vector, the values
+  `L.measure` returns, or any other array
   computed from a `Loci` has one row per interval, in this order. Selecting
   rows (`L[mask]`, `L.take(rows)`) gives a new table whose rows line up with
   `mask` / `rows`, so you subset the other arrays the same way.
@@ -63,7 +63,7 @@ Three rules hold for every `Loci`:
 <figure class="gb-fig"><div class="gb-fig-body">
 {% include diagrams/columnar-rows.svg %}
 </div><figcaption>
-<strong>The row number is the join key.</strong> Every array you build from a <code>Loci</code> has one entry per row, in this order. That holds for the labels of <code>genes.labels</code>, the genes of <code>genes.nearest</code> and the signal <code>genome.measure</code> adds. A relation of a <code>Genome</code> stores pairs of row numbers, not uids. Subset the arrays together, so <code>L[mask]</code> and <code>values[mask]</code> keep lining up and <code>values[i]</code> is always locus <code>L[i]</code>. A <code>Genes</code> works the same way. Its record tables (<code>genes</code>, <code>transcripts</code>, <code>links</code>) hold row numbers into its interval tables (<code>spans</code>, <code>tss</code>, <code>features</code>).
+<strong>The row number is the join key.</strong> Every array you build from a <code>Loci</code> has one entry per row, in this order. That holds for the labels of <code>genes.labels</code>, the genes of <code>genes.nearest</code> and the values of <code>L.measure</code>. A join (<code>a @ b</code>) holds pairs of row numbers, not uids. Subset the arrays together, so <code>L[mask]</code> and <code>values[mask]</code> keep lining up and <code>values[i]</code> is always locus <code>L[i]</code>. A <code>Genes</code> works the same way. Its record tables (<code>genes</code>, <code>transcripts</code>, <code>links</code>) hold row numbers into its interval tables (<code>spans</code>, <code>tss</code>, <code>features</code>).
 </figcaption></figure>
 
 Each `Loci` has an [`Assembly`]({{ '/concepts/' | relative_url }}) mapping
@@ -111,7 +111,7 @@ atac.columns
 # -> ['chrom', 'start', 'end', 'strand', 'signal', 'summit']
 ```
 
-A mapping given as `keep=` keeps its keys and names each column by its value, so a column is renamed as the file is read. A string keeps the one column of that name, so `keep="name"` reads like `keep=["name"]`.
+A mapping given as `keep=` keeps its keys and names each column by its value, so a column gets a new name as the file is read. A string keeps the one column of that name, so `keep="name"` reads like `keep=["name"]`.
 
 A name the file does not have raises `ValueError` and lists the columns the file can keep. Nothing is dropped silently, in a list, a string or a mapping. A mapping also raises when two columns get the same new name, or when a new name is `chrom`, `start`, `end` or `strand`.
 
@@ -311,9 +311,7 @@ peaks[["chr2:500-600(+)", "chr1:900-1100(+)"]].to_records()
 ```
 
 `L['name'] = values` adds or replaces a column: one value per row, or a scalar
-broadcast to every row. A table that is a block of a `Genome` only adds: replace
-one of its columns with `genome.column(block, name, values, overwrite=True)`, or
-on `L.copy()`. The arrays a table holds are read-only, so compute a
+broadcast to every row. The arrays a table holds are read-only, so compute a
 new array and assign it; writing into a column (`L['score'][0] = 1`) raises
 `ValueError: assignment destination is read-only`. Coordinates cannot be
 assigned — build a new `Loci` (with `slop`, `resize`, or from the arrays)
@@ -375,17 +373,20 @@ b = gb.Loci.from_records([("chr1", 200, 300), ("chr1", 350, 360), ("chr2", 50, 6
 # -> [('chr1', 300, 400, '.'), ('chr2', 0, 100, '.')]
 (a - b).to_records()        # rows of a that overlap nothing in b (bedtools intersect -v)
 # -> [('chr1', 100, 200, '.'), ('chr1', 500, 600, '.')]
-(a | b).to_records()        # set union: every row of a, then the rows of b not already in a
-# -> [('chr1', 100, 200, '.'), ('chr1', 300, 400, '.'), ('chr1', 500, 600, '.'), ('chr2', 0, 100, '.'), ('chr1', 200, 300, '.'), ('chr1', 350, 360, '.'), ('chr2', 50, 60, '.')]
-(a ^ b).to_records()        # (a - b) | (b - a)
+(a | b).to_records()        # union: every row of a, then the rows of b that overlap no row of a
+# -> [('chr1', 100, 200, '.'), ('chr1', 300, 400, '.'), ('chr1', 500, 600, '.'), ('chr2', 0, 100, '.'), ('chr1', 200, 300, '.')]
+(a ^ b).to_records()        # (a - b), then (b - a)
 # -> [('chr1', 100, 200, '.'), ('chr1', 500, 600, '.'), ('chr1', 200, 300, '.')]
+(a + b).to_records()        # every row of both
+# -> [('chr1', 100, 200, '.'), ('chr1', 300, 400, '.'), ('chr1', 500, 600, '.'), ('chr2', 0, 100, '.'), ('chr1', 200, 300, '.'), ('chr1', 350, 360, '.'), ('chr2', 50, 60, '.')]
 ```
 
 | Operator | Method | Meaning |
 |---|---|---|
 | `a & b` | `a.overlaps(b)` | rows of `a` overlapping any row of `b` |
 | `a - b` | `a.difference(b)` | rows of `a` overlapping no row of `b` |
-| `a + b`, `a | b` | `a.union(b)` | set union by uid: an interval on both sides appears once (with `a`'s columns); only the columns both sides have are kept; `merge()` fuses overlapping rows |
+| `a | b` | `a.union(b)` | union of sites: the rows of `a`, then the rows of `b` that overlap no row of `a`, so each site appears once; the columns of both are kept, NaN where a side lacks one |
+| `a + b` | | every row of `a`, then every row of `b`: an interval on both sides appears once (with `a`'s values); the columns of both are kept, NaN where a side lacks one; `merge()` fuses overlapping rows |
 | `a ^ b` | | rows of either set that do not overlap the other |
 
 Two calls return arrays instead of a table:
@@ -708,7 +709,7 @@ and what copies):
 | polars | `Loci.from_frame(df)` (lazy frames too) | `L.to_polars()` |
 | pyarrow | `Loci.from_frame(table)` | `L.to_arrow()` — dictionary-encoded `chrom` / `strand` |
 | bioframe | `Loci.from_frame(df)` | `L.to_pandas()`, which bioframe reads as it is |
-| pyranges | `Loci.from_pyranges(gr)` | `pr.PyRanges(df)` on `L.to_pandas()` renamed to `Chromosome / Start / End / Strand` |
+| pyranges | `Loci.from_pyranges(gr)` | `pr.PyRanges(df)` on `L.to_pandas()` with its columns named `Chromosome / Start / End / Strand` |
 | pybedtools | `Loci.from_bedtool(bt)` | `pybedtools.BedTool(L.to_bed(path))` |
 | AnnData | `Loci.from_anndata(adata)` | `AnnData(X, var=L.to_pandas().set_index(L.names))` — loci as `var` |
 | numpy | `Loci(codes, starts, ends, strands, assembly=assembly)` | `L.to_numpy()` — a structured array; `np.asarray(L)` |
@@ -770,11 +771,12 @@ cre.to_bed("cre.bed", name="tier")
 cre.save("cre.parquet")
 ```
 
-The label column lines up with the rows. A
-[`Genome`]({{ '/guide/genome/' | relative_url }}) takes `cre` as a loci block
-with `tier` among its columns. A question can then filter on it
-(`genome.cre.where("tier == 'active'")`), and `genome.measure` adds the
-signal of a bigWig to the same rows.
+The label column lines up with the rows, so the catalogue answers questions
+on it directly: `cre.where("tier == 'active'")` keeps the active elements,
+`cre & snps` the elements that carry a variant, and
+`cre["ac"] = cre.measure(gb.Signal.read("h3k27ac.bw"))` adds the signal of a
+bigWig to the same rows. See
+[Combining tables]({{ '/guide/combine/' | relative_url }}).
 
 ---
 
@@ -785,5 +787,5 @@ signal of a bigWig to the same rows.
 - [Locus API]({{ '/api/locus/' | relative_url }}) — the one-interval class and region parsing.
 - [Design: Loci]({{ '/design/loci/' | relative_url }}) — how the kernels and the kept layers work.
 - [Concepts]({{ '/concepts/' | relative_url }}) — tables, the `Assembly`, rows as the join key, coordinates.
-- [Genome]({{ '/guide/genome/' | relative_url }}) — a `Loci` as a loci block, meeting other blocks by overlap.
+- [Combining tables]({{ '/guide/combine/' | relative_url }}) — a `Loci` against other datasets: `&`, `-`, joins with `@`, `measure`.
 - [Interoperability]({{ '/interoperability/' | relative_url }}).

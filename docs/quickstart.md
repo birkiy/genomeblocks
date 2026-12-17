@@ -7,7 +7,7 @@ nav_order: 3
 # Quickstart
 {: .no_toc }
 
-One short path through `genomeblocks`. Read each dataset as a block, put the blocks in a `Genome`, and ask questions with three operators.
+One short path through `genomeblocks`. Read each dataset as an object, combine objects with operators, measure signal and contacts onto their rows, and reduce a join to one value per row.
 {: .fs-5 .fw-300 }
 
 The outputs after `# ->` come from the small files that the first block writes. Swap in your own files and nothing else changes.
@@ -187,218 +187,184 @@ See the [Pairs guide]({{ '/guide/bedpe/' | relative_url }}).
 
 ---
 
-## 4. Blocks go into a genome
+## 4. Objects combine with operators
 {: .sec-purple }
 
-A `Genome` gives each block a name, and printing it shows how each block sits on the genome.
+`a & b` keeps the rows of `a` that meet a row of `b`, and `a - b` keeps the rows of `a` that meet none. The answer is always rows of the object on the left, with its columns. The right-hand side may be a `Loci`, a `Genes` (it meets at the promoter of each gene, 1 kb on each side of the start site), a `Pairs` (it meets at either anchor), a region string or a `Locus`.
 
 ```python
-genome = gb.Genome("LNCaP", assembly="hg38")
-
-genome.add("cre", cre)                                        # loci
-genome.add("genes", genes)                                    # gene records, and their promoters
-genome.add("snps", sites, key="id")                           # loci of one base each
-genome.add("cpgs", cpgs)                                      # loci
-genome.add("loops", loops)                                    # pairs
-genome.add("expression", "expression.tsv", key="gene_name")   # a table, read from the file
-genome.add("h3k27ac", "h3k27ac.bw")                           # a handle on a bigWig
-genome.add("hic", "hic.cool")                                 # a handle on a contact matrix
-
-genome
-# -> Genome 'LNCaP' (hg38): 9 blocks, 1 declared relation
-# ->   cre            loci       6 rows
-# ->   genes          table      3 rows  key=gene_name
-# ->   promoters      loci       3 rows
-# ->   snps           loci       4 rows  key=id
-# ->   cpgs           loci       3 rows
-# ->   loops          pairs      4 rows
-# ->   expression     table      3 rows  key=gene_name
-# ->   h3k27ac        handle     signal, 1 file(s)
-# ->   hic            handle     contacts (matrix), hic.cool
-# ->   genes -- promoters  by promoter
+(cre & sites.where("P < 5e-8"))["name"]       # -> array(['e1', 'e2'], dtype=object)
+(cre - genes)["name"]                          # -> array(['e1', 'e2', 'e3', 'e4'], dtype=object)
+(cre & "chr19:30,000-60,000")["name"]          # -> array(['e2', 'p_klk3'], dtype=object)
 ```
 
-A `Genes` gives two blocks. `genes` holds the gene records with `gene_name` as the key, and `promoters` holds one window per gene, 1 kb on each side of its start. Expression has no position of its own, so it is a table. It reaches the genome through its key, `gene_name`, which the gene records hold. Its path is read by the extension. The `key` names the column that `genome.genes["KLK3"]` looks a value up in, and the column that other tables meet this one by. A bigWig and a contact matrix are handles. They have no rows, and `genome.measure` reads them onto the rows of other blocks.
-
----
-
-## 5. Blocks meet by themselves
-{: .sec-purple }
-
-Nothing has to be declared. Two blocks with positions meet by overlap. A table with a key meets a table that holds that column, so `expression` meets `genes` on `gene_name`. A gene record stands at its promoter. A pairs block joins the rows at its two ends, and it is named where it is used, as in `genome.cre @ genome.loops @ genome.promoters`.
-
-`genome.measure` reads a handle onto the rows of a block or onto the pairs of rows of a join, and `name=` keeps what it reads in the genome under that name. `genome.hic(resolution=5000)` is the contact matrix read at 5 kb.
-
-```python
-genome.measure(genome.cre, genome.h3k27ac, stat="mean", name="ac")                                     # a column of cre
-genome.measure(genome.cre @ genome.loops @ genome.cre, genome.hic(resolution=5000), name="contact")    # of the pairs of cre that loops join
-genome.measure(genome.cre @ genome.loops @ genome.promoters, genome.hic(resolution=5000), name="contact_p")
-```
-
-A pair of rows that loops join carries values. `score` is summed over the loops that join the two rows, `n` counts those loops and `d` is the distance between the midpoints of the two rows. `contact` is the pixel of the contact matrix at those two midpoints.
-
-```python
-genome.edges("cre", "cre", "loops")
-# ->    cre  cre_2  score  n        d  contact
-# -> 0    0      2    8.0  1  40750.0     30.0
-# -> 1    1      2    5.0  1  20750.0     20.0
-# -> 2    1      3    3.0  1  40750.0      5.0
-# -> 3    4      5    2.0  1  30050.0      8.0
-```
-
-`genome.relate` declares how two blocks meet when the blocks do not say it, such as a column named differently in each. The [Genome guide]({{ '/guide/genome/' | relative_url }}#declaring-with-relate) shows it.
-
----
-
-## 6. A question is an expression
-{: .sec-navy }
-
-Three operators ask the questions. `a & b` keeps the rows of `a` that meet a row of `b`, `a - b` keeps the rows of `a` that meet none, and `a @ b` joins the two into pairs of rows. Each step computes its rows as it is written. Printing shows the question, then the rows.
-
-**Filter** with `where`.
-
-```python
-genome.cre.where("ac > 15")
-# -> Chain(LNCaP: cre [ac > 15])
-# -> 3 rows of cre
-# ->  row chrom  start   end strand   name  signalValue   ac
-# ->    1 chr19  31000 31600      .     e2         25.0 22.0
-# ->    2 chr19  51700 52400      . p_klk3         40.0 35.0
-# ->    3 chr19  71800 72300      . p_klk2         18.0 16.0
-```
-
-**Keep rows** with `&` and **drop rows** with `-`. The answer is always rows of the block on the left.
-
-```python
-genome.cre & genome.snps.where("P < 5e-8")
-# -> Chain(LNCaP: cre [& (snps [P < 5e-8])])
-# -> 2 rows of cre
-# ->  row chrom  start   end strand name  signalValue   ac
-# ->    0 chr19  11000 11600      .   e1         12.0 14.0
-# ->    1 chr19  31000 31600      .   e2         25.0 22.0
-
-(genome.cre - genome.promoters).to_pandas()["name"].tolist()
-# -> ['e1', 'e2', 'e3', 'e4']
-```
-
-A pairs block on the right tests through it. `@` binds tighter than `&` and `-`, so no brackets are needed around it.
+`genes @ loops` is the genes seen through the loops at their promoters: the rows at the other ends of those loops. On the right of `&` it keeps the rows those loops reach. `@` binds tighter than `&` and `-`, so no brackets are needed around it.
 
 ```python
 # distal regions that loop to a promoter
-(genome.cre - genome.promoters) & genome.promoters @ genome.loops
-# -> Chain(LNCaP: cre [- promoters] [& promoters @ loops])
-# -> 2 rows of cre
-# ->  row chrom  start   end strand name  signalValue   ac
-# ->    0 chr19  11000 11600      .   e1         12.0 14.0
-# ->    1 chr19  31000 31600      .   e2         25.0 22.0
-
-# expressed genes with a methylated CpG in a promoter
-expressed = genome.genes & genome.expression.where("tpm > 1")
-(expressed & genome.cpgs.where("value > 0.8")).to_pandas()["gene_name"].tolist()
-# -> ['KLK2']
+((cre - genes) & genes @ loops)["name"]       # -> array(['e1', 'e2'], dtype=object)
 ```
 
-**Join** with `@`. A join is a table of its pairs, one row of the block it starts from and one row of the block it ends on. A gene is joined through its promoter.
+`a | b` is the rows of `a`, then the rows of `b` that meet no row of `a`, so each site appears once. `a ^ b` is the rows of either that meet none of the other, and `a + b` is every row of both.
 
 ```python
-per_gene = genome.genes @ genome.loops @ genome.cre
-per_gene
-# -> Chain(LNCaP: genes @ promoters @ loops @ cre)
-# -> 3 pairs of genes and cre
-# ->  genes genes.gene_name  cre cre.chrom  cre.start  cre.end
-# ->      0            KLK3    0     chr19      11000    11600
-# ->      0            KLK3    1     chr19      31000    31600
-# ->      1            KLK2    1     chr19      31000    31600
+strong = cre.where("signalValue > 15")
+((cre & sites) | strong)["name"]       # -> array(['e1', 'e2', 'e3', 'p_klk3', 'p_klk2'], dtype=object)
+((cre & sites) ^ strong)["name"]       # -> array(['e1', 'e3', 'p_klk3', 'p_klk2'], dtype=object)
+len(cre | sites), len(cre + sites)     # -> (7, 10)
 ```
 
-**Aggregate** with `count` and `sum`. They reduce a join to one value per row of the block it starts from.
-
-```python
-per_gene.count().to_pandas()[["gene_name", "count"]]
-# ->   gene_name  count
-# -> 0      KLK3      2
-# -> 1      KLK2      1
-# -> 2      KLK4      0
-
-per_gene.sum("loops.score").top(2).to_pandas()[["gene_name", "loops_score"]]
-# ->   gene_name  loops_score
-# -> 0      KLK3         13.0
-# -> 1      KLK2          3.0
-```
-
-`where` on a join filters the joined pairs when it names their columns.
-
-```python
-(genome.cre.where(name="p_klk3") @ genome.loops @ genome.cre).where("loops.contact >= 10")      # regions in strong contact with the KLK3 promoter
-# -> Chain(LNCaP: cre [name='p_klk3'] @ loops[contact >= 10] @ cre)
-# -> 2 pairs of cre and cre
-# ->  cre cre.chrom  cre.start  cre.end  loops.score  loops.n  loops.d  loops.contact  cre_2 cre_2.chrom  cre_2.start  cre_2.end
-# ->    2     chr19      51700    52400          8.0        1  40750.0           30.0      0       chr19        11000      11600
-# ->    2     chr19      51700    52400          5.0        1  20750.0           20.0      1       chr19        31000      31600
-
-genome.contact.top(1)                  # the kept measurement by its name: the join weighted by it
-# -> Chain(LNCaP: cre + loops_contact (cre @ loops.contact @ cre) [top 1])
-# -> 1 row of cre
-# ->  row chrom  start   end strand   name  signalValue   ac  loops_contact
-# ->    2 chr19  51700 52400      . p_klk3         40.0 35.0           50.0
-```
-
-**Combine** with `|` and `^`. `a | b` is the rows of either, and `a ^ b` the rows of either that the other does not match.
-
-```python
-((genome.cre & genome.snps) | genome.cre.where("ac > 15")).to_pandas()["name"].tolist()
-# -> ['e1', 'e2', 'p_klk3', 'p_klk2', 'e3']
-((genome.cre & genome.snps) ^ genome.cre.where("ac > 15")).to_pandas()["name"].tolist()
-# -> ['e1', 'p_klk3', 'p_klk2', 'e3']
-```
-
-A long question is one join. `collect` gives every block of the route, one row per route, and keywords choose the columns of a block.
-
-```python
-q = genome.snps.where("P < 5e-8") @ genome.cre @ genome.loops @ expressed
-
-q.collect("promoters", "genes", snps="id", cre="name")
-# ->    snps snps.id  cre cre.name  loops.score  loops.n  loops.d  loops.contact_p  promoters  genes genes.gene_name
-# -> 0     0     rs1    0       e1          8.0        1  40700.0             30.0          0      0            KLK3
-# -> 1     1     rs2    1       e2          5.0        1  20700.0             20.0          0      0            KLK3
-# -> 2     1     rs2    1       e2          3.0        1  40700.0              5.0          1      1            KLK2
-```
-
-The variants that reach one gene are rows of `snps`. Each operator has a method of the same meaning, `having` for `&`, `lacking` for `-` and `join` for `@`.
-
-```python
-genome.snps & (genome.cre & genome.genes["KLK3"] @ genome.loops)
-# -> Chain(LNCaP: snps [& (cre [& ((genes [gene_name='KLK3'] @ promoters)) @ loops])])
-# -> 2 rows of snps
-# ->  row chrom  start   end strand  id            P
-# ->    0 chr19  11300 11301      . rs1 3.000000e-12
-# ->    1 chr19  31200 31201      . rs2 4.000000e-09
-
-genome.snps.having(genome.cre.having(genome.genes["KLK3"].join(genome.loops))).rows()
-# -> array([0, 1])
-```
-
-See the [Genome guide]({{ '/guide/genome/' | relative_url }}).
+Each object carries its assembly, and two objects on differently labelled assemblies do not combine. See [Concepts]({{ '/concepts/' | relative_url }}#one-assembly-per-table-checked-on-contact).
 
 ---
 
-## 7. Results leave as frames
+## 5. A table without positions joins by a key
+{: .sec-purple }
+
+Expression has no position of its own. It is a `Table`, and `attach` matches its columns to the rows of an object on a key column that both hold. The gene model then carries `tpm`, and every operator can filter on it.
+
+```python
+expression = gb.Table.read("expression.tsv")
+genes = genes.attach(expression, on="gene_name")
+genes.to_pandas()[["gene_name", "tpm"]]
+# ->   gene_name    tpm
+# -> 0      KLK3  850.0
+# -> 1      KLK2  310.0
+# -> 2      KLK4    0.4
+
+# expressed genes with a methylated CpG in a promoter
+expressed = genes.where("tpm > 1")
+(expressed & cpgs.where("value > 0.8")).to_pandas()["gene_name"].tolist()
+# -> ['KLK2']
+```
+
+---
+
+## 6. A join is the pairs of rows that meet
 {: .sec-navy }
 
-A question is a table. `len`, `shape` and `columns` describe it, `to_pandas`, `to_polars` and `to_arrow` convert it, and polars and pyarrow take it as it is. A join is the table of its pairs. `rows` gives the row numbers and `collect` the routes. Every other table converts itself too.
+`a @ b` joins two objects into pairs of rows that overlap, and `a @ loops @ b` into pairs of rows with a loop between them, one end on each. A gene is joined through its promoter. `collect` returns the pairs as a DataFrame with the columns of every step.
+
+```python
+per_gene = genes @ loops @ cre
+len(per_gene)                                                   # -> 3
+per_gene.collect()[["gene_name", "name", "score", "n", "d"]]
+# ->   gene_name name  score  n        d
+# -> 0      KLK3   e1    8.0  1  40700.0
+# -> 1      KLK3   e2    5.0  1  20700.0
+# -> 2      KLK2   e2    3.0  1  40700.0
+```
+
+A pair of rows that loops join carries the sum of each numeric loop column, here `score`, the number of loops `n` between the two rows and the distance `d` between their midpoints. A column that only one step has is written bare. A name that two steps share is written `label.column`, with labels by kind: `genes`, `promoters`, `pairs`, `loci`, and `loci_2` for a second `Loci`.
+
+**Reduce** with `count`, `sum`, `max`, `min` and `mean`. Each returns a numpy array with one value per row of the object the join starts from, and `by=` reduces per row of the object it ends on. Assign the array to keep it as a column.
+
+```python
+per_gene.count()                 # -> array([2, 1, 0])               regions per gene: KLK3, KLK2, KLK4
+per_gene.sum("score")            # -> array([13.,  3.,  0.])
+per_gene.count(by="loci")        # -> array([1, 2, 0, 0, 0, 0])      genes per region
+
+genes["loop_score"] = per_gene.sum("score")
+genes.top(2, "loop_score").to_pandas()[["gene_name", "loop_score"]]
+# ->   gene_name  loop_score
+# -> 0      KLK3        13.0
+# -> 1      KLK2         3.0
+```
+
+`where` on a join keeps the pairs a condition holds for, and `array` gives the join as a scipy sparse array, rows of the left object by rows of the right one, weighted by a column when one is named.
+
+```python
+per_gene.where("signalValue > 20").collect()[["gene_name", "name", "signalValue"]]
+# ->   gene_name name  signalValue
+# -> 0      KLK3   e2         25.0
+# -> 1      KLK2   e2         25.0
+
+per_gene.array("score").toarray()
+# -> array([[8., 5., 0., 0., 0., 0.],
+# ->        [0., 3., 0., 0., 0., 0.],
+# ->        [0., 0., 0., 0., 0., 0.]])
+```
+
+A long question is one join, and `collect` gives one row per route.
+
+```python
+q = sites.where("P < 5e-8") @ cre @ loops @ expressed
+q.collect()[["id", "name", "score", "gene_name", "tpm"]]
+# ->     id name  score gene_name    tpm
+# -> 0  rs1   e1    8.0      KLK3  850.0
+# -> 1  rs2   e2    5.0      KLK3  850.0
+# -> 2  rs2   e2    3.0      KLK2  310.0
+```
+
+The variants that reach one gene are rows of `sites`.
+
+```python
+klk3 = genes.where(gene_name="KLK3")
+(sites & (cre & klk3 @ loops))["id"]           # -> array(['rs1', 'rs2'], dtype=object)
+```
+
+See [Combining tables]({{ '/guide/combine/' | relative_url }}).
+
+---
+
+## 7. Signal and contacts are measured
+{: .sec-navy }
+
+A bigWig is a `Signal` and a contact matrix or a file of read pairs is a `Contacts`. Both are handles: the file is read when it is measured. `measure` returns a numpy array and stores nothing. An assignment keeps the values as a column.
+
+```python
+h3k27ac = gb.Signal.read("h3k27ac.bw")
+cre.measure(h3k27ac, stat="mean")       # -> array([14. , 22. , 35. , 16. ,  1.5,  3. ])
+
+cre["ac"] = cre.measure(h3k27ac, stat="mean")
+cre.where("ac > 15")["name"]            # -> array(['e2', 'p_klk3', 'p_klk2'], dtype=object)
+
+cre.profile(h3k27ac, bins=4, r=500)     # 500 bases on each side of each midpoint, in 4 bins
+# -> array([[14. , 14. , 14. , 14. ],
+# ->        [22. , 22. , 22. , 22. ],
+# ->        [35. , 35. , 35. , 35. ],
+# ->        [ nan, 16. , 16. ,  nan],
+# ->        [ nan,  1.5,  1.5,  nan],
+# ->        [ 3. ,  3. ,  3. ,  3. ]])
+```
+
+A contact matrix is measured on a `Pairs`, between the two anchors of each loop, or on a join, between the two rows of each pair. `gb.Contacts.read("hic.cool", resolution=5000)` is the matrix read at 5 kb. Read pairs are counted at base-pair resolution: an end of a read pair belongs to the row that holds it, else to the nearest row within `flank` bases.
+
+```python
+hic = gb.Contacts.read("hic.cool", resolution=5000)
+loops["contact"] = loops.measure(hic)
+loops["contact"]                        # -> array([30., 20.,  5.,  8.])
+
+links = cre @ loops @ genes.promoters(1000)
+links["pixel"] = links.measure(hic)
+links["reads"] = links.measure(gb.Contacts.read("hichip.allValidPairs", flank=500))
+links.collect()[["name", "score", "pixel", "reads"]]
+# ->   name  score  pixel  reads
+# -> 0   e1    8.0   30.0    6.0
+# -> 1   e2    5.0   20.0    4.0
+# -> 2   e2    3.0    5.0    2.0
+
+links.where("reads >= 4").collect()["name"].tolist()      # regions in strong contact with a promoter
+# -> ['e1', 'e2']
+```
+
+---
+
+## 8. Results leave as frames
+{: .sec-navy }
+
+Every object is a table. `len`, `shape` and `columns` describe it, `to_pandas`, `to_polars` and `to_arrow` convert it, and polars and pyarrow take it as it is. A join is the table of its pairs, and `collect` returns them.
 
 ```python
 import polars as pl
 
-strong = genome.cre.where("ac > 15")
+strong = cre.where("ac > 15")
 len(strong), strong.shape
-# -> (3, (3, 8))
-strong.to_pandas()["name"].tolist()
-# -> ['e2', 'p_klk3', 'p_klk2']
+# -> (3, (3, 7))
 pl.DataFrame(strong).columns
-# -> ['row', 'chrom', 'start', 'end', 'strand', 'name', 'signalValue', 'ac']
-len(per_gene), per_gene.columns
-# -> (3, ['genes', 'genes.gene_name', 'cre', 'cre.chrom', 'cre.start', 'cre.end'])
+# -> ['chrom', 'start', 'end', 'strand', 'name', 'signalValue', 'ac']
+len(per_gene), per_gene.collect().shape
+# -> (3, (3, 26))
 
 cre.to_pandas()
 cre.to_polars()
@@ -417,8 +383,8 @@ See [Interoperability]({{ '/interoperability/' | relative_url }}).
 
 | Page | What it covers |
 |---|---|
-| [Concepts]({{ '/concepts/' | relative_url }}) | Genomic blocks, how they are stored, and the three operators |
-| [Genome guide]({{ '/guide/genome/' | relative_url }}) | Every operator with its rules |
+| [Concepts]({{ '/concepts/' | relative_url }}) | The objects, how they are stored, and the rules every call follows |
+| [Combining tables]({{ '/guide/combine/' | relative_url }}) | Every operator, join, reduction and measurement with its rules |
 | [Loci guide]({{ '/guide/loci/' | relative_url }}) | Positions on the genome and their algebra |
 | [Genes guide]({{ '/guide/genes/' | relative_url }}) | Gene records, promoters and isoform selection |
 | [Pairs guide]({{ '/guide/bedpe/' | relative_url }}) | Links between two sets of loci, such as loops |

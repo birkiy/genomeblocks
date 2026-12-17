@@ -46,23 +46,23 @@ L.shape, L.columns
 # -> ((7, 6), ['chrom', 'start', 'end', 'strand', 'name', 'score'])
 ```
 
-**The row number is the join key.** A label vector, a column a `Genome` adds
-and a `Genome` relation all name an interval of a `Loci` by its row. Joining a
+**The row number is the join key.** A label vector, a measured column and a
+join all name an interval of a `Loci` by its row. Joining a
 result back to its intervals is array indexing, with no dictionary in
 between.
 
 <figure class="gb-fig"><div class="gb-fig-body">
 {% include diagrams/columnar-rows.svg %}
 </div><figcaption>
-<strong>Row <em>i</em> everywhere.</strong> Row <em>i</em> of the CREs is row <em>i</em> of every label, nearest-gene and signal column, and a <code>Genome</code> relation stores row numbers, not uids. The highlighted pair <code>(1, 4)</code> joins CRE rows 1 and 4 through loop l2. A <code>Genes</code> is linked the same way. Its record tables <code>genes</code>, <code>transcripts</code> and <code>links</code> point by row into the interval tables <code>spans</code>, <code>tss</code> and <code>features</code>.
+<strong>Row <em>i</em> everywhere.</strong> Row <em>i</em> of the CREs is row <em>i</em> of every label, nearest-gene and signal column, and a join stores row numbers, not uids. The highlighted pair <code>(1, 4)</code> joins CRE rows 1 and 4 through loop l2. A <code>Genes</code> is linked the same way. Its record tables <code>genes</code>, <code>transcripts</code> and <code>links</code> point by row into the interval tables <code>spans</code>, <code>tss</code> and <code>features</code>.
 </figcaption></figure>
 
 **Chromosomes are codes.** Each table holds an `Assembly`, a `names ↔ codes`
 map (plus sizes when known). Codes are append-only, so a code never changes
 once given, and sorting uses a separate natural order (chr1, chr2, ...,
 chr10, ..., chrX) that does not depend on the order names were seen in.
-Tables derived from one another hold the same `Assembly` object. There is no
-session-wide genome: two tables read separately have two `Assembly` objects (see
+Tables derived from one another hold the same `Assembly` object. Nothing is
+set up for a session: two tables read separately have two `Assembly` objects (see
 [One Assembly, re-coded on contact](#one-assembly-re-coded-on-contact)).
 
 ## One interval, one row
@@ -192,7 +192,7 @@ import pandas as pd
 
 df = pd.DataFrame({"Chromosome": ["chr1", "chr2"], "Start": [1000, 0], "End": [1050, 10_000]})
 L & df
-# -> TypeError: expected a Loci, a region string ('chr1:1,000-2,000') or a Locus, not DataFrame: build Locus(chrom, start, end) for one region, or a table with Loci.read / Loci.from_frame / Loci.from_records
+# -> TypeError: &, -, | and ^ take a Loci, a Pairs, a Genes, a join (a @ b), a gb.Block, a Locus or a region string, not DataFrame; build a table with Loci.read / Loci.from_frame / Loci.from_records
 hits = L & gb.Loci.from_frame(df)
 hits.to_records(), hits["name"]       # rows of L come back whole, with their columns
 # -> ([('chr1', 900, 1100, '+'), ('chr2', 500, 600, '+'), ('chr2', 5000, 5100, '+')], array(['p1', 'p6', 'p7'], dtype=object))

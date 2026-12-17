@@ -1,18 +1,18 @@
-<svg class="gbd" viewBox="0 0 960 602" role="img" aria-label="Package map. A Genome holds datasets as named blocks, reads how they meet and asks questions of them with three operators. Genes and Pairs are built on Assembly, Loci and Locus. Whole-set work runs on one library per family. Readers turn each kind of input into a table once, and tables leave through to_* methods and the Arrow and dataframe protocols." xmlns="http://www.w3.org/2000/svg">
-<text class="cap" x="98" y="52" text-anchor="end">GENOME</text>
+<svg class="gbd" viewBox="0 0 960 602" role="img" aria-label="Package map. Each dataset is one object that carries its assembly. Operators combine two objects row by row, joins reduce to one value per row, and handles are measured onto rows. Genes and Pairs are built on Assembly, Loci and Locus. Whole-set work runs on one library per family. Readers turn each kind of input into a table once, and tables leave through to_* methods and the Arrow and dataframe protocols." xmlns="http://www.w3.org/2000/svg">
+<text class="cap" x="98" y="52" text-anchor="end">ALGEBRA</text>
 <text class="s" x="98" y="66" text-anchor="end">questions</text>
 <rect class="bx navy" x="110" y="14" width="830" height="96" rx="8"></rect>
-<text class="t" x="126" y="36">Genome</text>
-<text class="s" x="186" y="36">named blocks on one assembly · how they meet · questions over them</text>
-<text class="cap" x="126" y="58">BLOCKS</text>
-<text class="ms" x="206" y="58">loci (a Loci) · pairs (a Pairs) · table (columns and a key) · handle (bigWig or .cool, measured onto the others)</text>
+<text class="t" x="126" y="36">Operators</text>
+<text class="s" x="206" y="36">each dataset one object · each carries its assembly · two objects meet row by row</text>
+<text class="cap" x="126" y="58">OBJECTS</text>
+<text class="ms" x="206" y="58">Loci · Pairs · Genes · records (Block, Variants, hits) · Table · Signal, Contacts (measured onto rows)</text>
 <text class="cap" x="126" y="76">MEET</text>
-<text class="ms" x="206" y="76">by overlap · through a Pairs block · on a key column · by a column of row numbers</text>
+<text class="ms" x="206" y="76">overlap · through a Pairs · genes at promoters · records at their sites · Table by attach(on=)</text>
 <text class="cap" x="126" y="94">QUESTIONS</text>
-<text class="ms" x="206" y="94">a &amp; b · a - b · a @ b · where · count · sum · top · a | b · a ^ b  →  a table · rows · collect</text>
+<text class="ms" x="206" y="94">a &amp; b · a - b · a | b · a ^ b · a @ b · where · top · count · sum · measure  →  a table · an array</text>
 <polyline class="ln" points="525,112 525,134"/>
 <polygon class="hd" points="525.0,138.0 521.7,131.8 528.3,131.8"/>
-<text class="lbl" x="533" y="130">holds them as blocks</text>
+<text class="lbl" x="533" y="130">act on the tables below</text>
 <text class="cap" x="98" y="172" text-anchor="end">OBJECTS</text>
 <text class="s" x="98" y="186" text-anchor="end">built on the core</text>
 <rect class="bx navy" x="110" y="140" width="410" height="62" rx="8"></rect>

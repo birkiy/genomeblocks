@@ -118,7 +118,7 @@ enrich(query, collection, *, genome_size=None, count="rows")
 |---|---|---|
 | `query` | | A `Loci`, or a path `Loci.read` takes |
 | `collection` | | A `Collection` |
-| `genome_size` | `None` | Genome size of the background; `None` is GIGGLE's default, 3,095,677,412 |
+| `genome_size` | `None` | Size of the genome, the background; `None` is GIGGLE's default, 3,095,677,412 |
 | `count` | `"rows"` | `"rows"`: query rows that overlap at least one interval of the set, intervals half-open as everywhere in genomeblocks. `"giggle"`: what GIGGLE counts, every overlapping (query row, interval) pair, both ends of an interval inside it (a query row that touches a peak counts, and so does each repeat of a peak) |
 
 Returns a pandas DataFrame with one row per set, best score first: `name`, `overlaps`, `n_set`,

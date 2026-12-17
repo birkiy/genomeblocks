@@ -26,7 +26,7 @@ permalink: /credits/
 ### pybigtools — bigWig reading
 {: #pybigtools }
 
-Every bigWig read goes through pybigtools' Rust core. That is `Genome.measure`, `Genes.select_isoforms(bw=...)`, `Genes.promoter_signal` and the handle of `genomeblocks.backends.bigwig`. genomeblocks requires `pybigtools>=0.3.0`.
+Every bigWig read goes through pybigtools' Rust core. That is `measure` and `profile` with a `gb.Signal`, `Genes.select_isoforms(bw=...)`, `Genes.promoter_signal` and the handle of `genomeblocks.backends.bigwig`. genomeblocks requires `pybigtools>=0.3.0`.
 
 - **Author:** Jack Huey (the bigtools project)
 - **Repository:** [github.com/jackh726/bigtools](https://github.com/jackh726/bigtools)
@@ -270,9 +270,19 @@ The `interop` extra. `Loci.liftover(chain_file)` reads UCSC chain files through 
 | Library | Where | Citation |
 |---|---|---|
 | [NumPy](https://numpy.org/) (BSD-3) | every table | Harris, C. R. et al. (2020). Array programming with NumPy. *Nature* 585: 357–362. doi: [10.1038/s41586-020-2649-2](https://doi.org/10.1038/s41586-020-2649-2) |
-| [SciPy](https://scipy.org/) (BSD-3) | the sparse arrays of `Genome` relations, and the CSR → CSC regrouping of the interval kernels | Virtanen, P. et al. (2020). SciPy 1.0: fundamental algorithms for scientific computing in Python. *Nature Methods* 17: 261–272. doi: [10.1038/s41592-019-0686-2](https://doi.org/10.1038/s41592-019-0686-2) |
+| [SciPy](https://scipy.org/) (BSD-3) | the sparse arrays of joins, and the CSR → CSC regrouping of the interval kernels | Virtanen, P. et al. (2020). SciPy 1.0: fundamental algorithms for scientific computing in Python. *Nature Methods* 17: 261–272. doi: [10.1038/s41592-019-0686-2](https://doi.org/10.1038/s41592-019-0686-2) |
 | [pandas](https://pandas.pydata.org/) (BSD-3) | `to_pandas()` and the frames calls return | McKinney, W. (2010). Data structures for statistical computing in Python. *Proceedings of the 9th Python in Science Conference*, 56–61. doi: [10.25080/Majora-92bf1922-00a](https://doi.org/10.25080/Majora-92bf1922-00a) |
-| [h5py](https://www.h5py.org/) (BSD-3) | reading `.cool` and `.mcool` files, the contact matrix handles of a `Genome` (`genomeblocks.backends.cooler`). The files follow the cooler format | Collette, A. (2013). *Python and HDF5*. O'Reilly Media. The format is Abdennur, N. & Mirny, L. A. (2020). Cooler: scalable storage for Hi-C data and other genomically labeled arrays. *Bioinformatics* 36(1): 311–316. doi: [10.1093/bioinformatics/btz540](https://doi.org/10.1093/bioinformatics/btz540) |
+| [h5py](https://www.h5py.org/) (BSD-3) | reading `.cool` and `.mcool` files, the contact matrices of `gb.Contacts` (`genomeblocks.backends.cooler`). The files follow the cooler format | Collette, A. (2013). *Python and HDF5*. O'Reilly Media. The format is Abdennur, N. & Mirny, L. A. (2020). Cooler: scalable storage for Hi-C data and other genomically labeled arrays. *Bioinformatics* 36(1): 311–316. doi: [10.1093/bioinformatics/btz540](https://doi.org/10.1093/bioinformatics/btz540) |
+
+## Methods of the optional modules
+
+The optional modules follow published methods. Cite the method when you report its results.
+
+| Module | Method | Citation |
+|---|---|---|
+| `genomeblocks.motifs` | motif scanning with [MOODS](https://github.com/jhkorhonen/MOODS) (`pip install MOODS-python`): log-odds scores and p-value thresholds | Korhonen, J., Martinmäki, P., Pizzi, C., Rastas, P. & Ukkonen, E. (2009). MOODS: fast search for position weight matrix matches in DNA sequences. *Bioinformatics* 25(23): 3181–3182. doi: [10.1093/bioinformatics/btp554](https://doi.org/10.1093/bioinformatics/btp554) |
+| `genomeblocks.enrich` | GIGGLE's contingency table and score, computed with the interval kernels of genomeblocks | Layer, R. M. et al. (2018). GIGGLE: a search engine for large-scale integrated genome analysis. *Nature Methods* 15: 123–126. doi: [10.1038/nmeth.4556](https://doi.org/10.1038/nmeth.4556) |
+| `genomeblocks.norm` | edgeR's trimmed mean of M-values (TMM) factors, in numpy | Robinson, M. D. & Oshlack, A. (2010). A scaling normalization method for differential expression analysis of RNA-seq data. *Genome Biology* 11: R25. doi: [10.1186/gb-2010-11-3-r25](https://doi.org/10.1186/gb-2010-11-3-r25) |
 
 ---
 
@@ -283,7 +293,8 @@ The `interop` extra. `Loci.liftover(chain_file)` reads UCSC chain files through 
 | [Loci]({{ '/guide/loci/' | relative_url }}) — intervals | genomeblocks' numpy kernels | polars (reading); frames from pandas, polars, Arrow, bioframe, PyRanges, pybedtools, AnnData; pyliftover |
 | [Genes]({{ '/guide/genes/' | relative_url }}) — annotation tables | polars (reading), the interval kernels | pybigtools for `bw=` |
 | [Pairs]({{ '/guide/bedpe/' | relative_url }}) — loops | polars (reading), the interval kernels | frames through pandas in `from_frame`; Arrow for `save` / `load` |
-| [Genome]({{ '/guide/genome/' | relative_url }}) — blocks, relations, chains | the interval kernels, scipy's sparse arrays | pybigtools and h5py for `measure` |
+| [Combining tables]({{ '/guide/combine/' | relative_url }}) — operators, joins, measuring | the interval kernels, scipy's sparse arrays | pybigtools and h5py for `measure` |
+| `motifs`, `enrich`, `norm` — optional modules | MOODS, the interval kernels, numpy | |
 
 ---
 

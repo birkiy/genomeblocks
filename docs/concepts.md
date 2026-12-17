@@ -23,26 +23,27 @@ The examples run on the small files that the [Quickstart]({{ '/quickstart/' | re
 
 ---
 
-## Genomic blocks
+## Objects
 {: .sec-green }
 
-A genomic block is any dataset that sits on the genome, together with whatever else it holds. The first half is fixed and the second is free. A block of peaks sits on positions and holds a score. A block of variants sits on positions and holds a p-value. A block of loops sits on two positions and holds a contact count. What they hold differs. How they sit on the genome is all the library needs to know to let them work together.
+Each dataset is one object: where it sits on the genome, together with whatever else it holds. The first half is fixed and the second is free. Peaks sit on positions and hold a score. Variants sit on positions and hold a p-value. Loops sit on two positions and hold a contact count. What they hold differs. How they sit on the genome is all the library needs to know to let them work together.
 
 | Object | Sits on the genome as | Carries |
 |---|---|---|
-| `Loci` | positions, one base or many | any column |
+| `Loci` | positions, one base or many, each interval once | any column |
 | `Pairs` | two positions, a mapping between two sets of loci | any column. Loops are one case. A link from a variant to a gene is another |
-| `Genes` | start sites, gene bodies and exons | gene and transcript records |
-| a table | nothing of its own. It reaches the genome through a key into another block | any column |
-| a handle | every position. It is a bigWig, a contact matrix or a file of read pairs on disk | a value that `genome.measure` reads onto the rows of other blocks |
+| `Genes` | start sites, gene bodies and exons. It meets other objects at the promoter of each gene | gene and transcript records |
+| records (`gb.Block`, `gb.Variants`, motif hits) | several records at one position. `block.at` is the `Loci` of their distinct positions | any column, such as a sample, a copy number or an allele |
+| `Table` | nothing of its own. Its columns reach an object with positions through a key column, with `attach` | any column |
+| `Signal`, `Contacts` | every position. A handle on a bigWig, a contact matrix or a file of read pairs on disk | a value that `measure` reads onto rows |
 
-The list is open. `gb.Block(records, at=positions)` makes a block of any records that stand somewhere on the genome, and a class of your own becomes one through a `__genomeblock__` method. A `Genes` is added to a genome by that same route. [A block of your own]({{ '/guide/genome/' | relative_url }}#a-block-of-your-own) shows both.
+The list is open. `gb.Block(table, at=("chrom", "start", "end"))` makes records of any table that stands somewhere on the genome, and a kind of records of your own is a subclass of `gb.Block`. It keeps every verb of a `Loci`. [Combining tables]({{ '/guide/combine/' | relative_url }}) shows both.
 
-An `Assembly` and a `Locus` support them. An `Assembly` holds the chromosome names and sizes that positions are written in, and a `Locus` is one position.
+An `Assembly` and a `Locus` support them. An `Assembly` holds the chromosome names and sizes that positions are written in, and a `Locus` is one position. Every object carries its own `Assembly`.
 
-Blocks that are put in one `Genome` work together. The algebra acts on where blocks sit, and the columns they carry come along. So a question can cross peaks, variants, loops, genes and an expression table, and filter or sum on any column of any of them.
+There is no object that holds the others. A set of datasets is a plain dict, such as `{"lncap": gb.Loci.read(...), "pc3": gb.Loci.read(...)}`. The algebra acts on where objects sit, and the columns they carry come along. So a question can cross peaks, variants, loops, genes and an expression table, and filter or sum on any column of any of them.
 
-The rest of this page shows how a block is stored, how blocks meet in a genome, and the rules every call follows.
+The rest of this page shows how an object is stored, how two objects meet, and the rules every call follows.
 
 ---
 
@@ -52,23 +53,24 @@ The rest of this page shows how a block is stored, how blocks meet in a genome, 
 <figure class="gb-fig"><div class="gb-fig-body">
 {% include diagrams/overview.svg %}
 </div><figcaption>
-<strong>Genome, blocks, core, engines, and the way in and out.</strong> A <code>Genome</code> holds datasets as named blocks and answers questions over them with three operators. A block sits on positions (<code>loci</code>), on two positions (<code>pairs</code>) or on none of its own (<code>table</code>). A bigWig and a contact matrix are handles, measured onto the rows of the other blocks. Two blocks meet by overlap, through a <code>Pairs</code> block, on a key column or by a column of row numbers. The <em>core</em> is three classes. <code>Assembly</code> maps chromosome names to integer codes, <code>Loci</code> holds each position once as read-only numpy columns, and a <code>Locus</code> is one row read from them. Two more objects are built on these three. <code>Genes</code> is a gene model, three record tables pointing by row into three tables of positions. <code>Pairs</code> holds two positions per row as two pointers into one anchor table. Whole-set work runs on one library per family, with no engine argument. The libraries are the numpy interval kernels, pybigtools, the <code>.fai</code> + mmap FASTA reader, polars, scipy's sparse arrays and h5py. One reader per kind of input builds a table once. Tables leave through <code>to_*</code> methods, writers and the Arrow and dataframe protocols.
+<strong>Objects, operators, core, engines, and the way in and out.</strong> Each dataset is one object. A <code>Loci</code> sits on positions, a <code>Pairs</code> on two positions, a <code>Genes</code> at its promoters, records at their distinct positions, and a <code>Table</code> on none of its own. A bigWig and a contact matrix are handles, <code>gb.Signal</code> and <code>gb.Contacts</code>, measured onto rows. Operators combine two objects: <code>&amp;</code> and <code>-</code> keep or drop rows of the left one, <code>@</code> joins them by overlap or through a <code>Pairs</code>, and a join reduces to one value per row. The <em>core</em> is three classes. <code>Assembly</code> maps chromosome names to integer codes, <code>Loci</code> holds each position once as read-only numpy columns, and a <code>Locus</code> is one row read from them. Two more objects are built on these three. <code>Genes</code> is a gene model, three record tables pointing by row into three tables of positions. <code>Pairs</code> holds two positions per row as two pointers into one anchor table. Whole-set work runs on one library per family, with no engine argument. The libraries are the numpy interval kernels, pybigtools, the <code>.fai</code> + mmap FASTA reader, polars, scipy's sparse arrays and h5py. One reader per kind of input builds a table once. Tables leave through <code>to_*</code> methods, writers and the Arrow and dataframe protocols.
 </figcaption></figure>
 
 ---
 
-## Inside a block
+## Inside an object
 {: .sec-green }
 
-A block is stored as a table, and a row number is its key. This is what makes a join between two blocks a matter of array indexing.
+An object is stored as a table, and a row number is its key. This is what makes a join between two objects a matter of array indexing.
 
 | A dataset that | Is stored as | In the library |
 |---|---|---|
 | sits on positions | rows of a table, each distinct position once | `Loci` |
-| measures those positions | a column, with one value per row | a column of a `Loci` or of a block |
+| measures those positions | a column, with one value per row | a column of a `Loci` or of records |
 | sits on two positions | two row numbers of one table of positions | `Pairs` |
-| is a contact map | a value on each pair of rows that a pairs block joins | a column of those pairs, measured from a handle |
-| has no position | a table with a key, or with a column of row numbers | the tables of a `Genes`, a table block |
+| is a contact map | a value on each loop, or on each pair of rows that a join holds | a column of the `Pairs` or of the join, measured from a handle |
+| has several records at one position | a table of records and the row of its position in a `Loci` | `gb.Block`, `gb.Variants` |
+| has no position | a table with a key, or with a column of row numbers | the tables of a `Genes`, a `Table` |
 
 ### A position is a row
 
@@ -139,7 +141,7 @@ genes.tss.starts[genes.genes["tss"]]
 genes.transcripts["gene"]    # -> array([0, 1, 2])   rows of genes.genes
 ```
 
-Two transcripts that start at the same base share one row of `genes.tss`. Expression has no position either. It is a table keyed by `gene_name`, and it reaches the genome through the gene records and their `tss` pointer.
+Two transcripts that start at the same base share one row of `genes.tss`. Expression has no position either. It is a `Table`, and `attach` matches its columns to the gene records on `gene_name`, so they reach the genome through the `tss` pointer.
 
 ### A loop is a pair of rows
 
@@ -153,32 +155,57 @@ loops.anchors.starts[loops.a]             # -> array([ 10000,  30000,  30000, 12
 loops.anchors.starts[loops.b]             # -> array([ 50000,  50000,  70000, 150000])
 ```
 
----
+### Records stand at a row
 
-## The genome and its algebra
-{: .sec-purple }
-
-Every block is stored the same way. A `Genome` then makes every question look the same.
+Several records can stand at one position, such as copy-number segments of several patients. `gb.Block` holds them as a table of records, and each record points to a row of `block.at`, the `Loci` of their distinct positions. A sample is one more column.
 
 ```python
-genome = gb.Genome("LNCaP", assembly="hg38")
-genome.add("cre", cre)                                # a block under a name
-genome.add("genes", genes)                            # gene records, and one promoter each
-genome.add("snps", sites, key="id")
-genome.add("loops", loops)
+import pandas as pd
 
-klk3 = genome.snps & (genome.cre & genome.genes["KLK3"] @ genome.loops)    # a question is an expression over blocks
-klk3.to_pandas()["id"].tolist()
-# -> ['rs1', 'rs2']
+segments = pd.DataFrame({"chrom": ["chr19", "chr19", "chr19"], "start": [10_000, 10_000, 100_000],
+                         "end": [40_000, 40_000, 160_000], "sample": ["p1", "p2", "p1"], "cn": [4, 3, 1]})
+calls = gb.Block(segments, at=("chrom", "start", "end"))
+calls
+# -> Block(3 records, at=Loci[2], columns=[chrom, start, end, sample, cn])
+calls.at
+# -> Loci(n=2, chroms=1)
 ```
 
-- A **block** is anything that can say how it reaches the genome. `genome.blocks` gives that as `loci`, `pairs`, `table` or `handle`. A `Genes` gives two blocks, the gene table and one promoter per gene.
-- Two blocks **meet** row by row, and nothing has to be declared for it. Two blocks with positions meet by overlap. A pairs block named between two blocks joins the rows at its two ends. A table with a key meets a table that holds that column, and a gene record stands at its promoter. `genome.relate` declares the rest, such as a column of row numbers.
-- A **question** is an expression of three operators. `a & b` keeps the rows of `a` that meet a row of `b`, `a - b` keeps the rows of `a` that meet none, and `a @ b` is the pairs of rows that meet. `count` and `sum` reduce a join to one value per row, and `|` and `^` combine rows. A question is a table, and each step computes its rows as it is written.
+Records take every verb of a `Loci`, and they meet other objects where they stand. A kind of records of your own is a subclass of `gb.Block`, and its verbs return that subclass.
 
-The question above reads from the inside out. `genome.genes["KLK3"] @ genome.loops` is the gene seen through the loops at its promoter, `genome.cre & ...` keeps the regions those loops reach, and `genome.snps & ...` keeps the variants in those regions. The operators see rows only. The question does not know that `cre` came from ATAC-seq or that `loops` came from HiChIP. The [Genome guide]({{ '/guide/genome/' | relative_url }}) covers every operator.
+---
 
-Every step returns a table, a numpy array or a frame, and the next step takes it unchanged. A question is the table of its rows, or of its pairs for a join. Each operator returns a new question and computes its rows as it is written, and `collect` gives the routes.
+## Operators and joins
+{: .sec-purple }
+
+Every object is stored the same way, so every question looks the same.
+
+```python
+klk3 = genes.where(gene_name="KLK3")
+(sites & (cre & klk3 @ loops))["id"]      # -> array(['rs1', 'rs2'], dtype=object)
+```
+
+- Two objects **meet** row by row, and nothing has to be declared for it. Two objects with positions meet by overlap. A `Pairs` written between two objects joins the rows at its two ends. A gene record stands at its promoter, and a record at its position. A table without positions reaches an object through `attach` on a key column.
+- `a & b` keeps the rows of `a` that meet a row of `b`, `a - b` keeps the rows of `a` that meet none, and `|`, `^` and `+` combine rows. The answer is rows of `a`, with its columns.
+- `a @ b` is the **join**: the pairs of rows that meet. `count`, `sum`, `max`, `min` and `mean` reduce it to a numpy array with one value per row of `a`, and `collect` returns its pairs as a DataFrame.
+
+The question above reads from the inside out. `klk3 @ loops` is the gene seen through the loops at its promoter, `cre & ...` keeps the regions those loops reach, and `sites & ...` keeps the variants in those regions. The operators see rows only. The question does not know that `cre` came from ATAC-seq or that `loops` came from HiChIP. [Combining tables]({{ '/guide/combine/' | relative_url }}) covers every operator.
+
+A join is a sparse matrix, rows of the left object by rows of the right one, so products of joins are matrix products. With the records above, the copy number each region sees in each patient is one product with the indicator matrix of the samples.
+
+```python
+M, samples = calls.indicator("sample")        # records x samples
+samples                                       # -> array(['p1', 'p2'], dtype=object)
+((cre @ calls).array("cn") @ M).toarray()   # regions x samples
+# -> array([[4., 3.],
+# ->        [4., 3.],
+# ->        [0., 0.],
+# ->        [0., 0.],
+# ->        [1., 0.],
+# ->        [1., 0.]])
+```
+
+Every step returns a table, a numpy array, a sparse array or a frame, and the next step takes it unchanged. Measuring follows the same rule: `cre.measure(signal)` returns one value per row, and nothing is stored until the array is assigned as a column.
 
 ---
 
@@ -187,15 +214,28 @@ Every step returns a table, a numpy array or a frame, and the next step takes it
 
 ### One `Assembly` per table, checked on contact
 
-Each table carries an `Assembly` that maps chromosome names to integer codes. Two tables read from two files have two `Assembly` objects. When they meet, one is re-coded onto the other, so there is no session-wide genome to set up.
+Each table carries an `Assembly` that maps chromosome names to integer codes. Two tables read from two files have two `Assembly` objects. When they meet, one is re-coded onto the other, so there is nothing to set up for a session.
 
 ```python
 cre.assembly                      # -> Assembly(1 chroms: chr19)
-cre.assembly is sites.assembly      # -> False
-len(cre & sites)                # -> 3
+cre.assembly is sites.assembly    # -> False
+len(cre & sites)                  # -> 3
 ```
 
-Where two sets of chromosome names meet, they are checked. Another naming style raises and names the fix. Rows on chromosomes the other side lacks give one warning with their count. The same check runs between two tables, a table and a region, a table and a FASTA, the start windows of a `Genes` and a bigWig, and a block and a contact matrix. A mismatch never turns silently into an empty result.
+An assembly may carry a name. Two objects whose assemblies are named differently do not combine, since coordinates of one genome build do not compare with those of another. An object without a name combines with either.
+
+```python
+hg19 = gb.Loci.from_records([("chr19", 11_100, 11_200)], assembly=gb.Assembly(name="hg19"))
+hg38 = gb.Loci.read("atac.narrowPeak", assembly=gb.Assembly(name="hg38"))
+try:
+    hg38 & hg19
+except ValueError as error:
+    print(error)
+# -> the two objects are on different assemblies, 'hg38' and 'hg19': coordinates of one genome build
+# -> do not compare with those of another (lift one over first, Loci.liftover)
+```
+
+Where two sets of chromosome names meet, they are checked. Another naming style raises and names the fix. Rows on chromosomes the other side lacks give one warning with their count. The same check runs between two tables, a table and a region, a table and a FASTA, the start windows of a `Genes` and a bigWig, and a table and a contact matrix. A mismatch never turns silently into an empty result.
 
 ```python
 ensembl = gb.Loci.from_records([("19", 11_100, 11_200)])
@@ -273,8 +313,6 @@ peaks["signalValue"]                                 # -> array([24., 50., 80., 
 cre["signalValue"]                                   # -> array([12., 25., 40., 18.,  6.,  9.])
 ```
 
-A table that is a block of a genome keeps the columns it has, because chains were chosen on them. A new column can still be added to it. An existing column is replaced through the genome, with `genome.column("cre", "signalValue", values, overwrite=True)`, or on a copy as above.
-
 ### Tables leave as frames
 
 Every table has explicit converters, and other libraries take a table as it is through the Arrow and dataframe protocols. Each table implements `__arrow_c_stream__`, `__dataframe__` and `__narwhals_dataframe__`, and `Loci` also `__array__`, so polars, DuckDB, seaborn, plotly and altair read it directly. `shape`, `columns`, `head()`, `describe()` and `_repr_html_` make it behave like a frame in a notebook.
@@ -303,23 +341,24 @@ Operators on two `Loci` are set operations by overlap, and each returns a table.
 |---|---|
 | `a & b` | rows of `a` that overlap `b` |
 | `a - b` | rows of `a` that overlap nothing in `b` |
-| `a | b` | the union, each interval once |
+| `a | b` | the rows of `a`, then the rows of `b` that overlap no row of `a`: each site once |
 | `a ^ b` | rows of either that overlap nothing in the other |
+| `a + b` | every row of both, an identical interval once |
 
 ```python
 (cre & sites)["name"]                           # -> array(['e1', 'e2', 'e3'], dtype=object)
 (cre - genes.promoters(1000))["name"]           # -> array(['e1', 'e2', 'e3', 'e4'], dtype=object)
 ```
 
-The blocks of a `Genome` take the same four operators, with the methods `having`, `lacking` and `either` for `&`, `-` and `|`. Two loci blocks compare by overlap there too, and the answer is rows of the block on the left.
+Every other object takes the same operators. A `Genes` meets at its promoters, a `Pairs` at either anchor, records where they stand, and a join at the rows it reaches. Between two `Pairs`, `&`, `-`, `|` and `^` meet loop by loop, on both anchors.
 
 ```python
-(genome.cre - genome.promoters).to_pandas()["name"].tolist()      # -> ['e1', 'e2', 'e3', 'e4']
+((cre - genes) & genes @ loops)["name"]       # -> array(['e1', 'e2'], dtype=object)
 ```
 
 ### One engine per family, and no global state
 
-Intervals run on the numpy kernels of genomeblocks, text files on polars, bigWig on pybigtools, contact matrices on h5py and read pairs on pyarrow's CSV reader. No call takes an engine argument, and no result depends on what else is installed. Nothing has to be configured before the first call. See [Backends]({{ '/backends/' | relative_url }}). FASTA is read through an indexed reader (`.fai` and mmap), and the relations of a `Genome` are scipy sparse arrays.
+Intervals run on the numpy kernels of genomeblocks, text files on polars, bigWig on pybigtools, contact matrices on h5py and read pairs on pyarrow's CSV reader. No call takes an engine argument, and no result depends on what else is installed. Nothing has to be configured before the first call. See [Backends]({{ '/backends/' | relative_url }}). FASTA is read through an indexed reader (`.fai` and mmap), and a join is held as scipy sparse arrays.
 
 `import genomeblocks` is light. Public names load on first use, and pandas, polars and scipy are imported inside the calls that need them.
 
@@ -337,4 +376,4 @@ The pages under Concepts draw the mechanism of one table each. They show what it
 | [Genes]({{ '/design/genes/' | relative_url }}) | GTF and GFF3 into linked interval and record tables, 0-based coordinates, region labels, supported isoforms |
 | [BEDPE & pairs]({{ '/design/bedpe/' | relative_url }}) | the `Pairs` table, with each anchor once, loops by row and selections on the anchors |
 
-The `Genome` that relates the tables is covered in the [User Guide]({{ '/guide/genome/' | relative_url }}) and the [API Reference]({{ '/api/genome/' | relative_url }}). The engines and the conversions are under Advanced, in [Backends]({{ '/backends/' | relative_url }}) and [Interoperability]({{ '/interoperability/' | relative_url }}). The [Benchmarks]({{ '/benchmarks/' | relative_url }}) page measures them.
+The operators, joins and measurements over these tables are covered in [Combining tables]({{ '/guide/combine/' | relative_url }}), and the join object in the [API Reference]({{ '/api/chain/' | relative_url }}). The engines and the conversions are under Advanced, in [Backends]({{ '/backends/' | relative_url }}) and [Interoperability]({{ '/interoperability/' | relative_url }}). The [Benchmarks]({{ '/benchmarks/' | relative_url }}) page measures them.

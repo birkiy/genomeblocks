@@ -361,48 +361,60 @@ n_peaks[genes.genes.tss]                                 # one count per gene
 # -> array([2, 2, 0])
 ```
 
-### Genes in a `Genome`
+### Genes in a join
 
-A [`Genome`]({{ '/guide/genome/' | relative_url }}) takes a `Genes` as it is and
-makes two blocks of it. `genes` is a table of the gene records, with
-`gene_name` as the key, and `promoters` is a loci block with one window per
-gene. A gene record stands at
-its promoter, so a question joins a gene to the peaks around its start with
-nothing declared. The same count per gene comes back by name.
+A `Genes` takes part in set algebra and joins as it is. A gene stands at its
+promoter, so `genes @ cre` joins each gene to the peaks around its start, and
+the same count per gene comes back as a numpy array, one value per gene.
 
 ```python
-genome = gb.Genome("demo")
-genome.add("cre", "peaks.bed")
-genome.add("genes", genes)
-(genome.genes @ genome.cre).count().to_pandas()[["gene_name", "count"]]
-# ->   gene_name  count
-#    0    GENE_A      2
-#    1    GENE_B      2
-#    2    GENE_C      0
+cre = gb.Loci.read("peaks.bed")
+(genes @ cre).count()
+# -> array([2, 2, 0])
+(genes @ cre).collect()[["gene_name", "promoters.start", "promoters.end", "loci"]]
+# ->   gene_name  promoters.start  promoters.end  loci
+# -> 0    GENE_A                0           2001     0
+# -> 1    GENE_A                0           2001     1
+# -> 2    GENE_B             9999          12000     3
+# -> 3    GENE_B             9999          12000     4
 ```
 
-The window is 1,000 bases on each side of the start by default.
-`promoters=(2000, 500)` takes 2,000 bases upstream and 500 downstream on the
-strand of the gene, and `promoters=None` adds the records alone. The start is
-that of the canonical transcript when isoforms were selected, and else that
-of the transcript with the longest body. `GENE_A` has two isoforms. After
+The window is 1,000 bases on each side of the start. The start is that of
+the canonical transcript when isoforms were selected, and else that of the
+transcript with the longest body. `GENE_A` has two isoforms. After
 `select_isoforms` picks `T1b`, its window moves to the start of `T1b`.
 
 ```python
 picked = genes.select_isoforms(gb.Loci.from_records([("chr1", 2500, 2600)]), verbose=False)
 picked.genes["canonical"]                 # -> array([1, 2, 3])   transcript rows
-genome = gb.Genome("demo")
-genome.add("genes", picked)
-genome.promoters.to_pandas()
-# ->    row chrom  start    end strand
-#    0    0  chr1   9999  12000      -
-#    1    1  chr2  19000  21001      +
-#    2    2  chr1   1000   3001      +
+(picked @ cre).collect()[["gene_name", "promoters.start", "promoters.end", "loci"]]
+# ->   gene_name  promoters.start  promoters.end  loci
+# -> 0    GENE_A             1000           3001     0
+# -> 1    GENE_A             1000           3001     1
+# -> 2    GENE_B             9999          12000     3
+# -> 3    GENE_B             9999          12000     4
 ```
 
 A gene record without a transcript uses its own start, and two genes that
-start at the same base share one window. The [Genome guide]({{ '/guide/genome/' | relative_url }}#genes-and-promoters)
-has the rest.
+start at the same base share one window.
+
+`promoters(r=, by=)` chooses the start by a value of the transcripts: `by`
+names a transcript column, such as expression attached by `transcript_id`, and
+the transcript with the highest value gives the start. It returns a `Loci` of
+one window per gene, with the gene columns.
+
+```python
+import pandas as pd
+tpm = pd.DataFrame({"transcript_id": ["T1", "T1b", "T2", "T3"], "tpm": [1.0, 5.0, 3.0, 2.0]})
+windows = genes.attach(tpm, on="transcript_id").promoters(r=1000, by="tpm")
+windows.to_pandas()[["chrom", "start", "end", "strand", "gene_name", "transcript_id", "tpm"]]
+# ->   chrom  start    end strand gene_name transcript_id  tpm
+# -> 0  chr1   1000   3001      +    GENE_A           T1b  5.0
+# -> 1  chr1   9999  12000      -    GENE_B            T2  3.0
+# -> 2  chr2  19000  21001      +    GENE_C            T3  2.0
+```
+
+[Combining tables]({{ '/guide/combine/' | relative_url }}) has the rest.
 
 ### Signal at promoters: `promoter_signal`
 
@@ -693,7 +705,7 @@ cre.save("cre_annotated.parquet")                     # columns included
 ```
 
 Three columns, one per row of the catalogue. Filter or group the rows by
-region class or by gene, here or as columns of a `Genome` block.
+region class or by gene with `cre.where(...)`, or carry them into joins.
 
 ---
 
@@ -703,4 +715,4 @@ region class or by gene, here or as columns of a `Genome` block.
 - [Genes API]({{ '/api/genes/' | relative_url }}) — every method and argument.
 - [Design: Genes]({{ '/design/genes/' | relative_url }}) — the six-table model and the parsers.
 - [Loci]({{ '/guide/loci/' | relative_url }}) — the tables underneath.
-- [Genome]({{ '/guide/genome/' | relative_url }}) — gene records and promoter windows as blocks, related by row.
+- [Combining tables]({{ '/guide/combine/' | relative_url }}) — genes against peaks, loops and variant calls, through their promoters.
