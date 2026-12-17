@@ -11,6 +11,7 @@ stated for it, opened only when measured onto rows.
 from __future__ import annotations
 
 import os
+import sys
 import warnings
 from typing import Optional
 
@@ -20,7 +21,15 @@ from .assembly import _check_names
 from .backends.cooler import is_cooler
 from .backends.readpairs import is_read_pairs
 
-_HERE = (os.path.dirname(__file__) + os.sep,)    # warnings point at the first frame outside the package
+_HERE = os.path.dirname(__file__) + os.sep
+
+
+def _warn(message: str) -> None:
+    """Warn from the first frame outside the package, so the warning names the line of the caller."""
+    frame, level = sys._getframe(1), 2
+    while frame is not None and frame.f_code.co_filename.startswith(_HERE):
+        frame, level = frame.f_back, level + 1
+    warnings.warn(message, UserWarning, stacklevel=level)
 
 
 def _names(values) -> str:
@@ -303,9 +312,9 @@ def _read_bins(loci, paths, n_bins: int, r, stat, missing, workers, verbose, str
                                  f"(Loci.rename_chroms)")
             if lack and verbose:
                 rows = int(sum(on[loci.assembly.code[c]] for c in lack))
-                warnings.warn(f"{rows:,} {what} lie on chromosomes {path} lacks "
-                              f"({', '.join(lack[:3])}{', ...' if len(lack) > 3 else ''}): they get "
-                              f"{'NaN' if np.isnan(missing) else missing}", UserWarning, skip_file_prefixes=_HERE)
+                _warn(f"{rows:,} {what} lie on chromosomes {path} lacks "
+                      f"({', '.join(lack[:3])}{', ...' if len(lack) > 3 else ''}): they get "
+                      f"{'NaN' if np.isnan(missing) else missing}")
             out = per_file[f]
             if len(split):
                 out[rest] = h.stats_windows(chroms[rest], starts[rest], ends[rest], n_bins=n_bins, stat=stat,
@@ -378,9 +387,8 @@ def read_contacts(la, i, lb, j, handle, *, resolution: Optional[int] = None, bal
             gone = np.isin(la.chroms[i], lacking) | np.isin(lb.chroms[j], lacking)
         if gone.any():                                      # rows in no pair may lie there too: nothing to say
             on = [n for n in lacking if n in set(la.chroms[i][gone]) | set(lb.chroms[j][gone])]
-            warnings.warn(f"{int(gone.sum()):,} {what} have an end on chromosomes no read of {rp.path} lies on "
-                          f"({', '.join(on[:3])}{', ...' if len(on) > 3 else ''}): they get 0",
-                          UserWarning, skip_file_prefixes=_HERE)
+            _warn(f"{int(gone.sum()):,} {what} have an end on chromosomes no read of {rp.path} lies on "
+                  f"({', '.join(on[:3])}{', ...' if len(on) > 3 else ''}): they get 0")
         return values
     resolution = rule.get("resolution") if resolution is None else resolution
     balance = rule.get("balance", False) if balance is None else balance
@@ -394,9 +402,8 @@ def read_contacts(la, i, lb, j, handle, *, resolution: Optional[int] = None, bal
         b1, b2 = ba[i], bb[j]
         off = (b1 < 0) | (b2 < 0)
         if off.any() and verbose:
-            warnings.warn(f"{int(off.sum()):,} {what} have an end on chromosomes {c.path} lacks "
-                          f"({', '.join(lacking[:3])}{', ...' if len(lacking) > 3 else ''}): they get NaN",
-                          UserWarning, skip_file_prefixes=_HERE)
+            _warn(f"{int(off.sum()):,} {what} have an end on chromosomes {c.path} lacks "
+                  f"({', '.join(lacking[:3])}{', ...' if len(lacking) > 3 else ''}): they get NaN")
         values = c.pixels(b1, b2, balance=balance)
         n_bins = c.n_bins
     if share:
