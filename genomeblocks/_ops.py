@@ -23,6 +23,12 @@ def _is_genes(x) -> bool:
     return type(x).__name__ == "Genes"
 
 
+def operand(x):
+    """``x`` as an operator takes it: one gene looked up in a Genes (``genes["KLK3"]``) is the Genes
+    of that one gene, as ``genes.where(gene_name="KLK3")`` gives it; anything else is ``x``."""
+    return x._genes() if type(x).__name__ == "GeneView" else x
+
+
 def _names(values) -> str:
     return ", ".join(repr(v) for v in values) or "none"
 
@@ -137,6 +143,7 @@ def positions(x):
     from .bedpe import Pairs
     from .chain import Chain
     from .records import Block
+    x = operand(x)
     if isinstance(x, (Loci, str, Locus)):
         return x
     if isinstance(x, Pairs):
@@ -297,13 +304,30 @@ def top_rows(n: int, values, rows: int) -> np.ndarray:
     return keep[np.argsort(-v[keep], kind="stable")][:n]
 
 
-def indicator(values):
-    """``(M, levels)``: a ``csr_array`` of one row per value and one column per distinct value
-    (sorted), 1 where the row holds it, and the distinct values in column order. A missing value
-    (None, NaN) is in no column."""
+def indicator(values, column: str, levels=None):
+    """``(M, levels)``: a ``csr_array`` of one row per value and one column per level, 1 where the
+    row holds it, and the levels in column order. Without ``levels`` the levels are the distinct
+    values, sorted; with ``levels`` they are exactly those values in that order, a level no row
+    holds giving a column of zeros, and a value the levels do not list raises ``ValueError``. A
+    missing value (None, NaN) is in no column."""
     import pandas as pd
     import scipy.sparse as sp
-    codes, levels = pd.factorize(np.asarray(values), sort=True)
+    values = np.asarray(values)
+    if levels is None:
+        codes, levels = pd.factorize(values, sort=True)
+    else:
+        if isinstance(levels, (str, bytes)) or np.ndim(levels) != 1:
+            raise TypeError(f"indicator({column!r}, levels=...): levels is a list of values, got {levels!r}")
+        levels = pd.Index(levels)
+        if levels.has_duplicates:
+            raise ValueError(f"indicator({column!r}, levels=...): {levels[levels.duplicated()].tolist()[0]!r} is "
+                             f"listed twice")
+        codes = levels.get_indexer(values)
+        bad = (codes < 0) & ~pd.isna(values)
+        if bad.any():
+            unknown = pd.unique(values[bad]).tolist()
+            raise ValueError(f"indicator({column!r}, levels=...): the column holds {_names(unknown[:3])}"
+                             f"{', ...' if len(unknown) > 3 else ''}, which levels does not list")
     rows = np.flatnonzero(codes >= 0)
     m = sp.csr_array((np.ones(len(rows), np.int8), (rows, codes[rows])), shape=(len(codes), len(levels)))
     return m, np.asarray(levels)

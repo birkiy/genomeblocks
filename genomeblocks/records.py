@@ -211,11 +211,12 @@ class Block(TableMixin):
         new = attach_columns(self._column_of(on), table, on, self.columns)
         return self._with(Table({**self.data, **new}), self.rows)
 
-    def indicator(self, column: str):
+    def indicator(self, column: str, levels=None):
         """``(M, levels)``: the records grouped by the values of ``column`` (``"sample"``), as
-        :meth:`Loci.indicator`: ``(cre @ calls).array() @ M`` is elements x samples."""
+        :meth:`Loci.indicator`: ``(cre @ calls).array() @ M`` is elements x samples, and
+        ``levels=`` fixes the samples and their order."""
         from ._ops import indicator
-        return indicator(self._column_of(column))
+        return indicator(self._column_of(column), column, levels)
 
     def to_pandas(self):
         import pandas as pd

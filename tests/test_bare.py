@@ -684,6 +684,44 @@ def test_indicator_groups_rows_as_a_matrix(toy, genes):
     np.testing.assert_array_equal(Mg.toarray(), pd.get_dummies(genes.genes["gene_type"]).to_numpy(int))
 
 
+def test_indicator_with_levels_has_exactly_those_columns_in_that_order(toy, genes):
+    a, b, ar, P = toy
+    calls = _calls(b)
+    levels = ["P3", "P9", "P1", "P2"]                                     # P9 has no record
+    M, got = calls.indicator("sample", levels=levels)
+    assert got.tolist() == levels and M.shape == (len(calls), 4)
+    want = np.array([[s == x for x in levels] for s in calls["sample"]], int)
+    np.testing.assert_array_equal(M.toarray(), want)
+    assert M[:, [1]].nnz == 0
+    sub = calls.where(sample="P1")                                         # two subsets, one column order
+    Ms, ls = sub.indicator("sample", levels=levels)
+    assert ls.tolist() == levels and Ms.shape == (len(sub), 4) and Ms.toarray()[:, 2].all()
+    with pytest.raises(ValueError, match=r"the column holds 'P2', which levels does not list"):
+        calls.indicator("sample", levels=["P1", "P3"])
+    with pytest.raises(ValueError, match="'P1' is listed twice"):
+        calls.indicator("sample", levels=["P1", "P1", "P2", "P3"])
+    with pytest.raises(TypeError, match="levels is a list of values"):
+        calls.indicator("sample", levels="P1")
+    Mb, lb = b.indicator("kind", levels=["y", "x", "z"])
+    np.testing.assert_array_equal(Mb.toarray(), np.c_[b["kind"] == "y", b["kind"] == "x", np.zeros(len(b))])
+    assert lb.tolist() == ["y", "x", "z"]
+    chroms = sorted(set(P._column_of("chrom2")))
+    Mp, lp = P.indicator("chrom2", levels=chroms[::-1] + ["chrX"])
+    np.testing.assert_array_equal(Mp.toarray(), np.column_stack([P._column_of("chrom2") == c for c in lp]))
+    assert lp.tolist() == chroms[::-1] + ["chrX"] and Mp.toarray()[:, -1].sum() == 0
+    Mg, lg = genes.indicator("gene_type", levels=["protein_coding", "miRNA", "lncRNA"])
+    t = genes.genes["gene_type"]
+    np.testing.assert_array_equal(Mg.toarray(), np.column_stack([t == "protein_coding", t == "miRNA", t == "lncRNA"]))
+    a2 = a.take(np.arange(6))
+    a2["n"] = np.array([2, 1, 2, 7, 1, 2])
+    Ma, la = a2.indicator("n", levels=[1, 2, 3, 7])
+    np.testing.assert_array_equal(Ma.toarray(), np.column_stack([a2["n"] == v for v in (1, 2, 3, 7)]))
+    with pytest.raises(ValueError, match="the column holds 7, which levels"):
+        a2.indicator("n", levels=[1, 2])
+    M0, l0 = calls.indicator("sample")                                     # without levels: sorted, as before
+    assert l0.tolist() == ["P1", "P2", "P3"]
+
+
 def test_link_turns_a_table_of_keys_into_pairs(genes):
     snps = gb.Loci.from_records([("chr1", 3000, 3001), ("chr1", 8000, 8001), ("chr2", 100, 101)])
     snps["id"] = np.array(["rs1", "rs2", "rs3"], object)

@@ -40,7 +40,7 @@ def test_one_question_three_spellings(cell):
     test = snps & (cre & genes.where(gene_name="GENE_A") @ loops)
     assert test["id"].tolist() == ["rs3", "rs4"]
     assert path.rows("loci").tolist() == back.rows().tolist() == [2, 3]
-    assert np.unique(path.collect()["gene_name"]).tolist() == ["GENE_A"]
+    assert np.unique(path.collect()["records.gene_name"]).tolist() == ["GENE_A"]   # the windows carry it too
     assert cre["name"][back.rows("loci")].tolist() == ["p3", "p6"]
 
 
