@@ -84,8 +84,8 @@ A block of your own, as [A block of your own]({{ '/guide/genome/' | relative_url
 
 | Argument | Meaning |
 |---|---|
-| `data` | the records, as a DataFrame, a dict of equal-length columns or a `Props` |
-| `at` | where the records stand. A `Loci`, the name of a loci block of the genome or the block itself, or the names of the `chrom`, `start` and `end` columns of `data` (and a strand column). Without `at` the block is `data` as it is |
+| `data` | the records, as a DataFrame, a dict of equal-length columns or a `Props`; kept as a `gb.Table` (`block.data`) |
+| `at` | where the records stand. A `Loci`, the name of a loci block of the genome or the block itself, or the names of the `chrom`, `start` and `end` columns of `data` (and a strand column). Position columns are read when the block is made: `block.at` becomes the `Loci` of the distinct positions, in the order met, and `block.rows` the row of each record's position. Without `at` the block is `data` as it is |
 | `rows` | the row of `at` each record stands at, as a column of `data` or an integer array, with `-1` for none. Without it each record stands at the row with its own number |
 | `key` | the column that `genome[name][value]` looks up. `genome.add(..., key=)` takes its place |
 | `place` | the name of the loci block the positions are added as. The default is `<name>_loci`. A `Loci` that is a block of the genome already keeps its name |
@@ -93,6 +93,39 @@ A block of your own, as [A block of your own]({{ '/guide/genome/' | relative_url
 The relation between the records and their positions is named `position`. `TypeError` is raised for `at` that is a `Pairs`, for `rows` or `place` without `at`, and for `data` that already sits on the genome. `ValueError` is raised for row numbers out of range, for lengths that differ without `rows`, and for a name in `at` that is not a loci block.
 
 An object whose class has a `__genomeblock__()` method is added as what the method returns, a `gb.Block`, a `Loci`, a `Pairs` or a table. `Genes.__genomeblock__()` returns the gene records standing at one promoter each.
+
+A block is a table of its records, and meets the other objects without a genome where its records stand:
+
+| Name | Signature | One line |
+|---|---|---|
+| `len(b)`, `b.columns`, `b.shape` | | The records and the columns of `data`. |
+| `b["col"]`, `b["col"] = values` | | A column (numpy), or a column added or replaced with one value per record. The columns that place the records (`rows=` and the position columns of `at=`) raise `KeyError`. |
+| `take`, `head`, `tail`, `b[mask]` | `take(idx) -> Block` | The records chosen (int array, bool mask, slice or list), as a block of the same class (`Variants`, `Hits`) at the same positions. |
+| `where` | `where(expr=None, **equals) -> Block` | The records for which an expression over the columns holds, or a boolean mask; `column=value` keywords test equality, a list or array value means "is in". |
+| `sample`, `top`, `attach`, `indicator` | | As on a [`Loci`]({{ '/api/loci/' | relative_url }}#without-a-genome): `n` records at random, the `n` with the highest of a number column, the columns of another table matched on a key column, and the records grouped by a column as a `csr_array`: `(cre @ calls).array() @ M` is elements x samples. |
+| `to_pandas`, `to_polars`, `to_arrow` | | The table of records. |
+| `&`, `-` | `b & x`, `b - x` | The records whose position meets `x` (`&`), or meets nothing of it (`-`); `x` takes the kinds [`Loci & x`]({{ '/api/loci/' | relative_url }}#set-operators) takes. A record that stands nowhere meets nothing. |
+| `@` | `b @ x`, `x @ b` | A join of the records, at their positions, as `Loci @ x`. |
+| `b.dosage` | | A number column as an attribute: the records with that column as the weight of the join they stand in, `cre @ calls.dosage`, whose `array()`, `sum()` and `@ values` read it. |
+| `measure`, `profile` | `measure(handle, **options)`, `profile(handle, *, bins, **options) -> ndarray` | The signal at the position of every record, each distinct position read once and its value given to every record there; NaN for a record that stands nowhere. Options as `Loci.measure` and `Loci.profile`. |
+
+```python
+import pandas as pd
+cre, genes = gb.Loci.read("peaks.bed", keep=True), gb.Genes.read("genes.gtf")      # the files of the Loci and Genes pages
+calls = gb.Block(pd.DataFrame({"sample": ["P1", "P2", "P1", "P3"], "chrom": ["chr1", "chr1", "chr1", "chr2"],
+                               "start": [950, 950, 4999, 550], "end": [951, 951, 5000, 551], "dosage": [1, 2, 1, 1]}),
+                 at=("chrom", "start", "end"), key="sample")
+calls, calls.at.to_records(), calls.rows
+# -> (Block(4 records, at=Loci[3], key='sample', columns=[sample, chrom, start, end, dosage]), [('chr1', 950, 951, '.'), ('chr1', 4999, 5000, '.'), ('chr2', 550, 551, '.')], array([0, 0, 1, 2]))
+
+(calls & genes)["sample"].tolist(), (cre & calls)["name"].tolist(), calls.where("dosage > 1")["sample"].tolist()
+# -> (['P1', 'P2'], ['p1', 'p3', 'p6'], ['P2'])
+M, samples = calls.indicator("sample")
+((cre @ calls.dosage).array() @ M).toarray()[:3], samples          # dosage per element and sample
+# -> (array([[1., 2., 0.],
+#           [0., 0., 0.],
+#           [1., 0., 0.]]), array(['P1', 'P2', 'P3'], dtype=object))
+```
 
 #### `gb.Table(data)` and `gb.Table.read(path, **options)`
 
@@ -106,7 +139,7 @@ genome.add("segments", gb.Block(gb.Table.read("segments.tsv"), at=("chrom", "sta
 #### `gb.Variants.read(source, *, samples=None, keep=False, fields=None, within=None, genotypes="alt")`
 {: #gbvariantsreadsource--samplesnone-keepfalse-fieldsnone-withinnone }
 
-The alleles of a VCF (`.vcf`, `.vcf.gz`, `.vcf.bgz`) as a `gb.Variants`, a `gb.Block` of records, `Variants(records, at=("chrom", "start", "end"), key="sample")`. There is one record per alternate allele that a sample carries. `Loci.read` reads the sites of a VCF, one row per line at POS, and `Variants.read` reads the alleles. Another file raises `ValueError` and names the reader that takes it. `genome.add("calls", gb.Variants.read(path))` adds the records and their positions as `calls_loci`, as for any `gb.Block`.
+The alleles of a VCF (`.vcf`, `.vcf.gz`, `.vcf.bgz`) as a `gb.Variants`, a `gb.Block` of records, `Variants(records, at=("chrom", "start", "end"), key="sample")`: `at` is the `Loci` of the distinct positions and `rows` the position of each record. There is one record per alternate allele that a sample carries. `Loci.read` reads the sites of a VCF, one row per line at POS, and `Variants.read` reads the alleles. Another file raises `ValueError` and names the reader that takes it. `genome.add("calls", gb.Variants.read(path))` adds the records and their positions as `calls_loci`, as for any `gb.Block`, and the block is a table of its records as above.
 
 `source` is one path, whose sample columns name the records, or a mapping `{sample: path}` of one file per sample, read in its order. Each file of a mapping gives at most one sample column after `samples=`, or none. A file without sample columns (sites only) gives every alternate allele of every line to the sample of its key, and one path without sample columns raises. The files of one mapping all have sample columns or all have none.
 

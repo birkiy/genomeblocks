@@ -20,10 +20,22 @@ _STRAND_RANK = {".": 0, "+": 1, "-": 2}
 
 @dataclass
 class Locus:
+    """One interval: ``Locus("chr1", 1000, 2000, "+")``, or a region string,
+    ``Locus("chr19:50,840,000-50,880,000")``, read as :meth:`parse` reads it."""
     chrom: str
-    start: int
-    end: int
+    start: Optional[int] = None
+    end: Optional[int] = None
     strand: str = "."
+
+    def __post_init__(s):
+        if s.start is None and s.end is None and isinstance(s.chrom, str) and ":" in s.chrom:
+            s.chrom, s.start, s.end = parse_region(s.chrom)
+            if s.start < 0 or s.end < s.start:
+                raise ValueError(f"region {s.chrom}:{s.start}-{s.end} has "
+                                 f"{'a negative start' if s.start < 0 else 'end < start'}")
+        elif s.start is None or s.end is None:
+            raise TypeError(f"Locus(chrom, start, end[, strand]) or Locus('chr1:1,000-2,000'); got "
+                            f"Locus({s.chrom!r}, {s.start!r}, {s.end!r})")
 
     @property
     def uid(s) -> str:
@@ -112,6 +124,13 @@ class Locus:
         finally:
             if src is not fasta:
                 src.close()
+
+    def profile(s, handle, *, bins: int, **options):
+        """The signal of this locus in ``bins`` bins, as a 1-D numpy array (a ``-`` locus read 5'
+        to 3'): ``gb.Locus("chr19:50,840,000-50,880,000").profile(signal, bins=1000)``. ``handle``
+        is a ``gb.Signal`` or a bigWig path, and the options are those of :meth:`Loci.profile`."""
+        from .loci import Loci
+        return Loci.from_records([s]).profile(handle, bins=bins, **options)[0]
 
     def copy(s) -> "Locus":
         return Locus(s.chrom, s.start, s.end, s.strand)

@@ -57,7 +57,7 @@ from typing import Optional
 import numpy as np
 import scipy.sparse as sp
 
-from ._props import Props, freeze
+from ._props import Props, freeze, own
 from ._table import FrameTable, TableMixin
 from .backends.cooler import is_cooler
 from .backends.readpairs import is_read_pairs
@@ -720,7 +720,8 @@ def _cross(x: sp.csr_array, ax, y: sp.csr_array, ay):
     return np.repeat(rx, rep), ry, np.repeat(k, rep)
 
 
-def _by_pairs(la: Loci, lb: Loci, p: Pairs, same: bool, r: Optional[int] = None, extra: Optional[dict] = None):
+def _by_pairs(la: Loci, lb: Loci, p: Pairs, same: bool, r: Optional[int] = None, extra: Optional[dict] = None,
+              ends: bool = False):
     """Rows joined by a loop: one end of the loop meets the row of ``a``, the other the row of ``b``.
 
     A row meets an end when it overlaps the end's interval, or with ``r`` when it overlaps the
@@ -728,7 +729,10 @@ def _by_pairs(la: Loci, lb: Loci, p: Pairs, same: bool, r: Optional[int] = None,
     of the loops that join its two rows, each loop once (the columns of the file, and ``extra``,
     the columns added to the pairs block through the genome), counts them in ``n`` and holds in
     ``d`` the distance between the midpoints of its two rows (inf on two chromosomes). The fifth
-    value is (edge, loop) of every loop that joins two rows, for a column added later."""
+    value is (edge, loop) of every loop that joins two rows, for a column added later.
+
+    ``ends=True`` takes ``lb`` to be the anchors of ``p`` themselves: the row of ``b`` is the
+    other end of the loop, not a row that overlaps it (``loci @ loops`` read to the other ends)."""
     anchors = p.anchors
     a, b = np.asarray(p.a), np.asarray(p.b)
     if r is not None:                                       # one window per distinct (chromosome, midpoint)
@@ -742,7 +746,11 @@ def _by_pairs(la: Loci, lb: Loci, p: Pairs, same: bool, r: Optional[int] = None,
         return _csr(np.ones(len(rows), np.int8), end, rows, (len(anchors), len(loci)))
 
     x = meets(la)
-    y = x if same else meets(lb)
+    if ends:
+        n = len(anchors)
+        y = _csr(np.ones(n, np.int8), np.arange(n), np.arange(n), (n, n))
+    else:
+        y = x if same else meets(lb)
     parts = [_cross(x, a, y, b), _cross(x, b, y, a)]
     i, j, k = (np.concatenate([t[c] for t in parts]) for c in range(3))
     if same:
@@ -782,16 +790,16 @@ def _by_columns(A: "_Block", ca: str, B: "_Block", cb: str):
     return _by_column(A.column(ca), B.column(cb))
 
 
-def _positions(block: "_Block", columns):
+def _positions(table, columns):
     """``(loci, row of each record)`` from the position columns of a table: each distinct position
     once, in the order met, and for every record the row of its position."""
     import pandas as pd
     columns = [columns] if isinstance(columns, str) else list(columns)
-    missing = [c for c in columns if c not in block.columns()]
+    missing = [c for c in columns if c not in table]
     if len(columns) not in (3, 4) or missing:
         raise ValueError(f"Block(at={tuple(columns)!r}): at names the chrom, start and end columns of the table, "
                          f"and a strand column if it has one" + (f"; it has no column {_names(missing)}" if missing else ""))
-    frame = pd.DataFrame({k: block.column(c) for k, c in zip(("chrom", "start", "end", "strand"), columns)})
+    frame = pd.DataFrame({k: table[c] for k, c in zip(("chrom", "start", "end", "strand"), columns)})
     row = frame.groupby(list(frame.columns), sort=False, dropna=False).ngroup().to_numpy(np.int64)
     return Loci.from_frame(frame.drop_duplicates(ignore_index=True)), row
 
@@ -835,24 +843,34 @@ class _Through:
         return genome[name]._on(genome, (self.name, self.filter))._joined(other._on(genome, other._via))
 
 
-class Block:
-    """A block of your own: what a dataset holds, and where it sits on the genome.
+class Block(TableMixin):
+    """Records of your own: a table of records, and where they stand on the genome.
 
     A ``Loci`` and a ``Pairs`` are already both. ``Block`` is for data that is not: records with
     no position of their own, or several records at one position. ``data`` is the table of
-    records (a DataFrame, a dict of columns or a Props) and ``at`` says where they stand::
+    records (a DataFrame, a dict of columns or a Props; it is kept as a :class:`Table`) and ``at``
+    says where they stand::
 
         gb.Block(hits, at=peaks, rows="peak")                # a column of row numbers of ``peaks`` (-1: none)
-        gb.Block(hits, at="cre", rows="peak")                # the same, at a block the genome already has
+        gb.Block(hits, at="cre", rows="peak")                # the same, at a block a genome already has
         gb.Block(calls, at=("chrom", "start", "end"))        # position columns of the table itself
         gb.Block(scores, at=peaks)                           # one record per row of ``peaks``, in order
 
-    ``genome.add("hits", block)`` then gives the genome the records as a table block and, unless
-    ``at`` named a block it has, their positions as a block of loci called ``place``
-    (``<name>_loci`` by default). In a question the records stand at their positions, as gene
-    records stand at their promoter: ``genome.hits & genome.snps``, ``genome.cre & genome.hits @ genome.loops``.
-    ``key`` names the column that ``genome.hits[value]`` looks up and that other tables meet.
-    :class:`Variants` is the block of the alleles of a VCF, ``gb.Variants.read("cohort.vcf.gz")``.
+    Position columns are read once: ``at`` becomes the ``Loci`` of the distinct positions, in the
+    order met, and ``rows`` the row of each record's position.
+
+    A block is a table of its records: ``len``, ``columns``, ``b["col"]``, ``b["col"] = values``,
+    ``where``, ``take``, ``head``, ``sample``, ``top``, ``attach``, ``indicator``, ``to_pandas``,
+    ``to_polars`` and ``to_arrow``; a subset of a block is a block of the same class. With
+    positions it meets the other objects where its records stand: ``calls & cre`` keeps the
+    records on an element, ``cre & calls`` the elements with a record, ``cre @ calls`` joins them,
+    and ``calls.measure(signal)`` reads the signal once per position, one value per record.
+    ``calls.dosage`` chooses a number column as the weight of a join: ``(cre @ calls.dosage).array()``.
+
+    ``genome.add("hits", block)`` gives a genome the records as a table block and, unless ``at``
+    named a block it has, their positions as a block of loci called ``place`` (``<name>_loci``
+    by default). ``key`` names the column that ``genome.hits[value]`` looks up and that other
+    tables meet. :class:`Variants` is the block of the alleles of a VCF, ``gb.Variants.read("cohort.vcf.gz")``.
 
     A class of your own becomes a block by returning one from ``__genomeblock__``::
 
@@ -863,7 +881,8 @@ class Block:
         genome.add("hits", Hits(...))
     """
 
-    __slots__ = ("data", "at", "rows", "key", "place", "_label", "_suffix")
+    __slots__ = ("data", "at", "rows", "key", "place", "_label", "_suffix", "_coords")
+    __iter__ = None                                         # a table of records, not a sequence of them
 
     def __init__(self, data, at=None, *, rows=None, key: Optional[str] = None, place: Optional[str] = None):
         if isinstance(at, Pairs):
@@ -872,15 +891,218 @@ class Block:
                             "(pairs[name] = values) and add the Pairs")
         if at is None and (rows is not None or place is not None):
             raise TypeError("Block(data, rows=..., place=...): rows and place describe at=, which is missing")
+        if not isinstance(data, (TableMixin, Block)) and (
+                isinstance(data, Mapping) or (hasattr(data, "columns") and hasattr(data, "to_numpy"))):
+            data = Table(data)
+        coords = None
+        if isinstance(at, (tuple, list)):                   # position columns of the table itself
+            if rows is not None:
+                raise TypeError("Block(at=columns) finds the position of each record itself; rows= goes with a "
+                                "Loci or the name of a block")
+            if not isinstance(data, Table):
+                raise TypeError(f"Block(data, at=...) takes a table of columns as data; {type(data).__name__} "
+                                f"already sits on the genome, so add it as it is")
+            coords = tuple(at)
+            at, rows = _positions(data, at)
         self.data, self.at, self.rows, self.key, self.place = data, at, rows, key, place
         self._label = "position"                            # the name of the relation to the positions
         self._suffix = "loci"                               # their block is <name>_loci unless place= names it
+        self._coords = coords                               # the position columns at= named
+
+    def _with(self, data: "Table", rows) -> "Block":
+        """A block of the same class standing as this one does, with other records."""
+        out = object.__new__(type(self))
+        out.data, out.at, out.rows, out.key, out.place = data, self.at, rows, self.key, self.place
+        out._label, out._suffix, out._coords = self._label, self._suffix, self._coords
+        return out
+
+    # ── the table of records ─────────────────────────────────────────────
+    def _table(self) -> "Table":
+        if not isinstance(self.data, Table):
+            raise TypeError(f"{type(self).__name__}(data) holds a {type(self.data).__name__}, not a table of records: "
+                            f"use the {type(self.data).__name__} itself")
+        return self.data
+
+    def __len__(self) -> int:
+        if not isinstance(self.data, Table):
+            return len(self.data)
+        return len(next(iter(self.data.values()), ()))
+
+    @property
+    def columns(self) -> list:
+        return list(self._table())
+
+    def _column_of(self, name: str) -> np.ndarray:
+        t = self._table()
+        if name not in t:
+            raise KeyError(f"{type(self).__name__} has no column {name!r}; it has {_names(t)}")
+        return t[name]
+
+    def __getitem__(self, key):
+        """``b["col"]`` a column (numpy); ``b[mask]``, ``b[rows]``, ``b[a:b]`` the records chosen (``take``)."""
+        if isinstance(key, str):
+            return self._column_of(key)
+        return self.take(key)
+
+    def __setitem__(self, key: str, values):
+        """``b["vaf"] = values`` adds or replaces a column, one value per record. The columns that
+        place the records (``rows=`` and the position columns of ``at=``) are not replaced."""
+        if not isinstance(key, str):
+            raise TypeError("only columns can be set: block['name'] = values")
+        if (isinstance(self.rows, str) and key == self.rows) or key in (self._coords or ()):
+            raise KeyError(f"{key!r} places the records; build a new block to move them")
+        t = self._table()
+        v = values if isinstance(values, np.ndarray) else np.asarray(values)
+        if v.ndim == 0:
+            v = np.full(len(self), v.item())
+        if len(v) != len(self):
+            raise ValueError(f"{len(v)} values for {len(self)} records")
+        t[key] = v
+
+    def take(self, idx) -> "Block":
+        """The records ``idx`` (int array, bool mask, slice or list), as a block of the same class
+        standing at the same positions."""
+        if isinstance(idx, (int, np.integer, str, tuple)):
+            raise TypeError("take: records are an int array, a bool mask, a slice or a list")
+        t = self._table()
+        if isinstance(idx, list):
+            idx = np.asarray(idx, dtype=bool if idx and isinstance(idx[0], (bool, np.bool_)) else np.int64)
+        elif not isinstance(idx, slice):
+            idx = np.asarray(idx)
+        rows = self.rows
+        if rows is None and self.at is not None:            # record i stood at position i: say so now
+            rows = np.arange(len(self))
+        if rows is not None and not isinstance(rows, str):
+            rows = np.asarray(rows)[idx]
+        return self._with(Table({k: v[idx] for k, v in t.items()}), rows)
+
+    def head(self, n: int = 5) -> "Block":
+        return self.take(slice(0, n))
+
+    def tail(self, n: int = 5) -> "Block":
+        return self.take(slice(max(len(self) - n, 0), len(self)))
+
+    def where(self, expr=None, **equals) -> "Block":
+        """The records for which ``expr`` holds: an expression over the columns, a boolean mask of
+        one value per record, and ``column=value`` keywords (a list or array value: "is in")."""
+        from ._ops import where_mask
+        return self.take(where_mask("the records", len(self), self.columns, self._column_of, expr, equals))
+
+    def sample(self, n: int, seed=None) -> "Block":
+        """``n`` records drawn at random without replacement, in table order (``seed``: repeatable)."""
+        n = operator.index(n)
+        if not 0 <= n <= len(self):
+            raise ValueError(f"sample(n): n is between 0 and the {len(self):,} records, got {n}")
+        return self.take(np.sort(np.random.default_rng(seed).choice(len(self), n, replace=False)))
+
+    def top(self, n: int, by) -> "Block":
+        """The ``n`` records with the highest ``by`` (a number column or an array of one number per
+        record), highest first; NaN is never on top, ties keep record order."""
+        from ._ops import top_rows
+        return self.take(top_rows(n, self._column_of(by) if isinstance(by, str) else by, len(self)))
+
+    def attach(self, table, on: str) -> "Block":
+        """A new block with the columns of ``table`` (a DataFrame, a ``gb.Table`` or a dict of
+        arrays) matched to the records on the key column ``on``, as :meth:`Loci.attach`."""
+        from ._ops import attach_columns
+        new = attach_columns(self._column_of(on), table, on, self.columns)
+        return self._with(Table({**self._table(), **new}), self.rows)
+
+    def indicator(self, column: str):
+        """``(M, levels)``: the records grouped by the values of ``column`` (``"sample"``), as
+        :meth:`Loci.indicator`: ``(cre @ calls).array() @ M`` is elements x samples."""
+        from ._ops import indicator
+        return indicator(self._column_of(column))
+
+    def to_pandas(self):
+        import pandas as pd
+        return pd.DataFrame(dict(self._table()))
+
+    def to_arrow(self):
+        import pyarrow as pa
+        return pa.Table.from_pandas(self.to_pandas(), preserve_index=False)
+
+    def __getattr__(self, name: str):
+        """``calls.dosage``: the records with their number column ``dosage`` chosen as the weight of
+        a join, ``cre @ calls.dosage``, whose ``array()``, ``sum()`` and ``@ values`` read it."""
+        if name.startswith("_") or name in Block.__slots__ or not isinstance(self.data, Table) \
+                or name not in self.data:
+            raise AttributeError(f"{type(self).__name__!r} object has no attribute {name!r}")
+        from ._ops import Weighted, number_column
+        number_column(self, name, self.data[name])
+        return Weighted(self, name)
+
+    # ── where the records stand ──────────────────────────────────────────
+    def _placed(self):
+        """``(the Loci the records stand at, the row of each record's position, -1 for none)``;
+        None for the rows when record ``i`` stands at row ``i``."""
+        at, rows, n = self.at, self.rows, len(self)
+        if not isinstance(at, Loci):
+            raise TypeError(f"{type(self).__name__}(at={at!r}) stands at a block of a Genome; outside one, at= is a "
+                            f"Loci or the position columns of the table" if at is not None else
+                            f"{type(self).__name__}(data) stands nowhere: give it positions with at=")
+        if rows is None:
+            if n != len(at):
+                raise ValueError(f"{n:,} records and {len(at):,} positions; without rows= each record stands at the "
+                                 f"position of the same row. Pass rows= (a column of row numbers of the positions, "
+                                 f"-1 for none)")
+            return at, None
+        p = np.asarray(self._column_of(rows) if isinstance(rows, str) else rows)
+        if p.dtype.kind not in "iu" or p.shape != (n,) or (n and (p.min() < -1 or p.max() >= len(at))):
+            raise ValueError(f"Block(rows=...) holds one row number of the positions per record ({n:,} records, "
+                             f"rows 0 to {len(at) - 1:,}, -1 for none)")
+        return at, p.astype(np.int64, copy=False)
+
+    def __and__(self, x) -> "Block":
+        """``b & x``: the records whose position meets ``x`` (the kinds ``Loci & x`` takes)."""
+        return self.take(self._meets(x))
+
+    def __sub__(self, x) -> "Block":
+        """``b - x``: the records whose position meets nothing of ``x``; a record that stands
+        nowhere meets nothing."""
+        return self.take(~self._meets(x))
+
+    def _meets(self, x) -> np.ndarray:
+        from ._ops import meets
+        at, p = self._placed()
+        m = meets(at, x)
+        return m if p is None else (p >= 0) & m[np.maximum(p, 0)]
+
+    def __matmul__(self, other):
+        """``b @ x``: the join of the records, at their positions, with ``x``, as ``Loci @ x``."""
+        from ._ops import join
+        return join(self, other)
+
+    def measure(self, handle, **options) -> np.ndarray:
+        """The signal at the position of every record, one value per record (NaN for one that
+        stands nowhere): each distinct position is read once. Options as :meth:`Loci.measure`."""
+        return self._at_positions(handle, options, None)
+
+    def profile(self, handle, *, bins: int, **options) -> np.ndarray:
+        """The signal at the position of every record in ``bins`` bins, (records, bins), each
+        distinct position read once, as :meth:`Loci.profile`."""
+        return self._at_positions(handle, options, bins)
+
+    def _at_positions(self, handle, options: dict, bins):
+        at, p = self._placed()
+        if p is None:
+            return at.measure(handle, **options) if bins is None else at.profile(handle, bins=bins, **options)
+        on = p >= 0
+        used, back = np.unique(p[on], return_inverse=True)
+        at = at.take(used)
+        v = at.measure(handle, **options) if bins is None else at.profile(handle, bins=bins, **options)
+        out = np.full((len(p),) + v.shape[1:], np.nan)
+        out[on] = v[back]
+        return out
 
     def __repr__(self) -> str:
-        at = ("" if self.at is None else f", at={self.at!r}" if isinstance(self.at, (str, tuple, list))
+        at = ("" if self.at is None else f", at={self.at!r}" if isinstance(self.at, str)
               else f", at={type(self.at).__name__}[{len(self.at):,}]")
-        return (f"{type(self).__name__}({type(self.data).__name__}{at}"
-                + (f", key={self.key!r}" if self.key else "") + ")")
+        key = f", key={self.key!r}" if self.key else ""
+        if not isinstance(self.data, Table):
+            return f"{type(self).__name__}({type(self.data).__name__}{at}{key})"
+        n = len(self)
+        return f"{type(self).__name__}({n:,} record{'' if n == 1 else 's'}{at}{key}, columns=[{', '.join(self.columns)}])"
 
 
 class Variants(Block):
@@ -934,6 +1156,7 @@ class Variants(Block):
             parts.append(part)
             prev = path
         records = parts[0] if len(parts) == 1 else {k: np.concatenate([p[k] for p in parts]) for k in parts[0]}
+        own(*records.values())                              # built here: the table takes them without a copy
         return cls(records, at=("chrom", "start", "end"), key="sample")
 
 
@@ -1063,6 +1286,8 @@ class Genome:
     ``assembly`` is a label (``"hg19"``): a block whose :class:`~genomeblocks.Assembly` carries
     another name is refused, and two genomes with different labels are not combined."""
 
+    _bare = False                       # a genome of one's own; _Scratch is the private one of an expression
+
     def __init__(self, name: str, assembly: Optional[str] = None):
         self.name, self.assembly = str(name), assembly
         self._blocks: dict = {}
@@ -1130,11 +1355,6 @@ class Genome:
         n, at, rows, place = len(block), B.at, B.rows, B.place
         if isinstance(at, Chain):
             at = at.block
-        if isinstance(at, (tuple, list)):                   # position columns of the table itself
-            if rows is not None:
-                raise TypeError(f"add({name!r}, ...): Block(at=columns) finds the position of each record itself; "
-                                f"rows= goes with a Loci or the name of a block")
-            at, rows = _positions(block, at)
         if isinstance(at, str):
             if at not in self._blocks or self._blocks[at].kind not in _INTERVALS:
                 what = f"is {self._blocks[at].says}" if at in self._blocks else "is not a block of the genome"
@@ -1239,17 +1459,23 @@ class Genome:
         named = getattr(loci.assembly, "name", None)
         if self.assembly is not None and named is not None and str(named) != str(self.assembly):
             raise ValueError(f"the table given is on assembly {named!r}; genome {self.name!r} is on {self.assembly!r}")
-        view = object.__new__(Genome)
-        view.name, view.assembly = self.name, self.assembly
-        view._blocks = dict(self._blocks)
-        view._relations = {k: dict(slot) for k, slot in self._relations.items()}
-        view._measured = dict(self._measured)
+        view = self._view()
         name, k = "loci", 1
         while name in view._blocks:
             k += 1
             name = f"loci_{k}"
         view._blocks[name] = _Block(name, loci, None)
         return view, name
+
+    def _view(self) -> "Genome":
+        """A copy of the genome that shares its blocks and the relations built so far; what is
+        added to the copy stays in it."""
+        view = object.__new__(type(self))
+        view.__dict__.update(self.__dict__)
+        view._blocks = dict(self._blocks)
+        view._relations = {k: dict(slot) for k, slot in self._relations.items()}
+        view._measured = dict(self._measured)
+        return view
 
     def __getitem__(self, name: str):
         """The rows of a block as a :class:`Chain`; for a handle its ``gb.Signal`` / ``gb.Contacts``,
@@ -2091,6 +2317,105 @@ class Genome:
                 f"join under a name of its own: {call}")
 
 
+# ── the private genome of an expression between objects ───────────────────
+
+def _one_region(x) -> Loci:
+    """A region string or a Locus as a table of one row."""
+    from .locus import Locus
+    return Loci.from_records([Locus.parse(x)])
+
+
+def _is_genes(x) -> bool:
+    return type(x).__name__ == "Genes"
+
+
+class _Scratch(Genome):
+    """The private genome of one expression between objects that are in no genome
+    (``cre @ loops @ cre``, ``cre.measure(signal)``). Its blocks are the objects themselves, held
+    by reference and left free to change. A block is named by its kind, ``loci``, ``pairs``,
+    ``genes`` (with its ``promoters``) or ``records`` (a :class:`Block`, with its ``positions``),
+    and ``_2``, ``_3`` for the next object of that kind. Each expression makes its own; nobody
+    else sees it, and it goes with its result."""
+
+    _bare = True
+
+    def __init__(self):
+        super().__init__("join")
+        self._objects, self._base = {}, {}               # block -> the object it is; block -> its kind
+
+    def _put(self, block: _Block) -> None:
+        self._blocks[block.name] = block                 # the objects stay the user's: nothing is held
+
+    def _view(self) -> "_Scratch":
+        view = super()._view()
+        view._objects, view._base = dict(self._objects), dict(self._base)
+        return view
+
+    def _held(self, obj) -> Optional[str]:
+        """The block that is this very object, or None."""
+        name = next((n for n, o in self._objects.items() if o is obj), None)
+        return self._name_of(obj) if name is None and isinstance(obj, Loci) else name
+
+    def _fresh(self, base: str) -> str:
+        name, k = base, 1
+        while name in self._blocks:
+            k += 1
+            name = f"{base}_{k}"
+        return name
+
+    def _add_object(self, obj) -> str:
+        """Add an object as a block of its kind and return the block's name."""
+        if isinstance(obj, Loci):
+            kind = "loci"
+        elif isinstance(obj, Pairs):
+            kind = "pairs"
+        elif _is_genes(obj):
+            kind = "genes"
+        elif isinstance(obj, Block):
+            kind = "records"
+        else:
+            raise TypeError(f"a Loci, a Pairs, a Genes, a gb.Block, a Locus or a region string, not "
+                            f"{type(obj).__name__}")
+        name = self._fresh(kind)
+        if kind == "genes":                                  # gene records stand at one promoter each
+            self._add_genes(name, obj, "gene_name", 1000)
+            self._base[self._blocks[name].place] = "promoters"
+        elif kind == "records":                              # records stand at their positions
+            self._add_block(name, obj, None)
+            place = self._blocks[name].place
+            if place is not None and place not in self._base:
+                self._base[place] = "positions"
+                if isinstance(obj.at, Loci):
+                    self._objects[place] = obj.at
+        else:
+            self._put(_Block(name, obj, None))
+        self._objects[name], self._base[name] = obj, kind
+        return name
+
+    def _adding(self, obj):
+        """``(genome, block name)`` in which ``obj`` is a block: this genome when it already holds
+        that very object, else a copy with it added. A Locus or a region string is a table of one row."""
+        if isinstance(obj, str) or (not isinstance(obj, (Loci, Pairs, Block)) and not _is_genes(obj)
+                                    and hasattr(obj, "chrom") and hasattr(obj, "start")):
+            obj = _one_region(obj)
+        name = self._held(obj)
+        if name is not None:
+            return self, name
+        view = self._view()
+        return view, view._add_object(obj)
+
+    def _with(self, loci: Loci):
+        return self._adding(loci)
+
+    def _as_object(self, chain: "Chain"):
+        """The rows a chain holds as the object they are rows of (a Loci, a Pairs, a Genes or a
+        ``gb.Block``), with its columns; a chain whose rows are of no such object comes back as it is."""
+        obj = self._objects.get(chain.block)
+        if obj is None:
+            return chain
+        return obj.take(chain.mask())
+
+
 # ── chains ───────────────────────────────────────────────────────────────
 
 class _Pos:
@@ -2150,14 +2475,16 @@ class Chain(FrameTable):
     # the hop was written.
     # _fwd, _extra, _order: per block the rows selected walking forward, the computed columns and
     # the order of the last top(). _label: what the rows of the first block are, when not a block.
-    __slots__ = ("_genome", "_pos", "_hops", "_fwd", "_extra", "_order", "_label", "_via", "_weight", "_res")
+    # _shut: a join of objects left open on a pairs block (cre @ loops), closed on the other ends of the pairs.
+    __slots__ = ("_genome", "_pos", "_hops", "_fwd", "_extra", "_order", "_label", "_via", "_weight", "_res",
+                 "_shut")
     __iter__ = None                                         # a chain is a table, not a sequence of rows
 
     def __init__(self, genome: Genome, pos: tuple, hops: tuple, fwd: tuple, extra: tuple, order: tuple,
                  label: Optional[str] = None, via: tuple = (None, None), weight: Optional[str] = None):
         self._genome, self._pos, self._hops, self._via, self._weight = genome, pos, hops, via, weight
         self._fwd, self._extra, self._order, self._label = fwd, extra, order, label
-        self._res = None
+        self._res = self._shut = None
 
     @classmethod
     def _start(cls, genome: Genome, block: str, mask: np.ndarray, extra: Optional[dict] = None,
@@ -2168,6 +2495,131 @@ class Chain(FrameTable):
         """This chain on another genome that holds the same blocks, or with another relation mark."""
         return Chain(genome, self._pos, self._hops, self._fwd, self._extra, self._order, self._label, via,
                      self._weight)
+
+    # ── a join of objects (no Genome) ────────────────────────────────────
+    def _open(self) -> bool:
+        """Whether the chain is a join of objects left open on a pairs block, ``cre @ loops``."""
+        return self._genome._bare and self._via[0] is not None
+
+    def _closed(self) -> "Chain":
+        """``cre @ loops`` read to the other ends of the pairs: a join of the rows of ``cre`` and the
+        anchors of ``loops``, an anchor being the end opposite the one a row meets. Made once."""
+        if self._shut is None:
+            via, edge = self._via
+            view = self._genome._view()
+            P = view._block(via)
+            anchors = P.data.anchors
+            name = view._name_of(anchors)
+            if name is None:
+                name = view._fresh("anchors")
+                view._put(_Block(name, anchors, None))
+                view._objects[name], view._base[name] = anchors, "anchors"
+            here = self._on(view)
+            A = view._block(here.block)
+            r = _Relation(A.name, name, via, "pairs",
+                          partial(_by_pairs, A.data, anchors, P.data, False, None, P.extra, True),
+                          (len(A), len(anchors)))
+            r.auto = True
+            view._relations.setdefault(tuple(sorted((A.name, name))), {})[via] = r
+            self._shut = here._step(name, r, r.a != A.name, edge)
+        return self._shut
+
+    def _pair_edges(self):
+        """``(row of the first step, row of the second, edge)`` of every joined pair of a join of two
+        steps, in the order of :meth:`collect`."""
+        if len(self._pos) != 2:
+            raise ValueError(f"a value per joined pair is read on a join of two steps; this join walks "
+                             f"{len(self._pos)} ({', '.join(self._labels())})")
+        m = (self._mat(0) @ _diag(self._run().alive[1])).tocsr()
+        m.eliminate_zeros()
+        m.sort_indices()
+        at = self._ordered(0)
+        n = np.diff(m.indptr)[at]
+        pick = _ranges(m.indptr[at], n)
+        return np.repeat(at, n), m.indices[pick].astype(np.int64), (m.data[pick] - 1).astype(np.int64)
+
+    def __setitem__(self, name: str, values) -> None:
+        """``join[name] = values``: a column of a join of objects, one value per joined pair in the
+        order of :meth:`collect`. ``sum(name)``, ``where`` and ``collect`` read it, as a join made
+        from this one does. A pair of a table with itself is one pair, so its two orientations
+        take one value."""
+        if not self._genome._bare:
+            raise TypeError("a chain of a genome takes a column through the genome: "
+                            "genome.column((a, b, via), name, values)")
+        c = self._closed() if self._open() else self
+        why = _bad_column(name)
+        if why:
+            raise ValueError(f"column name {name!r}: {why}")
+        _, _, edge = c._pair_edges()
+        v = np.asarray(values)
+        if v.shape != (len(edge),):
+            raise ValueError(f"join[{name!r}] = values: one value per joined pair ({len(edge):,}), got shape {v.shape}")
+        r = c._hops[0][0]
+        full = np.full(r.n_edges, np.nan) if v.dtype.kind in "biuf" else np.full(r.n_edges, None, object)
+        full[edge] = v
+        if r.a == r.b:
+            same = full[edge] == v
+            if v.dtype.kind == "f":
+                same |= np.isnan(v) & np.isnan(full[edge])
+            if not np.all(same):
+                raise ValueError(f"join[{name!r}] = values: a pair of a table with itself is one pair, and "
+                                 f"its two orientations are given two values (the first at row "
+                                 f"{int(np.flatnonzero(~same)[0])} of collect())")
+        r.set(name, full, overwrite=True)
+
+    def measure(self, handle, **options) -> np.ndarray:
+        """The contacts between the two rows of each joined pair of a join of objects, in the order
+        of :meth:`collect`: ``(pro @ loops @ cre).measure(gb.Contacts.read("hic.mcool"))``.
+        ``handle`` is a ``gb.Contacts`` or a path, and the options are those of
+        :meth:`Genome.measure` for contacts. Nothing is kept: ``join[name] = join.measure(...)``
+        keeps it."""
+        if not self._genome._bare:
+            raise TypeError("a chain of a genome is measured with genome.measure(chain, handle)")
+        from ._ops import as_handle, no_keeping
+        no_keeping(options)
+        c = self._closed() if self._open() else self
+        _, _, edge = c._pair_edges()
+        r = c._hops[0][0]
+        spec = (r.a, r.b, r.name) if r.how == "pairs" else (r.a, r.b)
+        return c._genome.measure(spec, as_handle(handle), **options)[edge]
+
+    def _bare_expr(self, expr: str) -> str:
+        """An expression over a join of objects, its bare names written as the chain reads them: a
+        column of the pairs of the last join as ``pairs.column``, ``label.column`` of the last step
+        as the bare column. A name of both needs its step."""
+        labels = self._labels()
+        if self._via[0] is not None:
+            rel = self._via[0]
+            pair = set(self._genome._block(rel).columns()) | {"n", "d"}
+        elif self._hops:
+            rel = self._hops[-1][0].name
+            pair = set(self._hops[-1][0]._edges().cols)
+        else:
+            return expr
+        own = set(self._genome._block(self.block).columns()) | set(self._extra[-1])
+        text, held = _unquote(expr)
+
+        class Bare(ast.NodeTransformer):
+            def visit_Attribute(self, node):
+                if isinstance(node.value, ast.Name) and held.get(node.value.id, node.value.id) == labels[-1]:
+                    return ast.copy_location(ast.Name(id=node.attr, ctx=ast.Load()), node)
+                return self.generic_visit(node)
+
+            def visit_Name(self, node):
+                name = held.get(node.id, node.id)
+                if name in pair and name in own:
+                    raise ValueError(f"where({expr!r}): {name!r} is a column of {labels[-1]!r} and of the pairs "
+                                     f"{rel!r}; write {labels[-1]}.{name} or {rel}.{name}")
+                if name in pair:
+                    return ast.copy_location(ast.Attribute(value=ast.Name(id=rel, ctx=ast.Load()), attr=node.id,
+                                                           ctx=ast.Load()), node)
+                return node
+
+        return _requote(ast.unparse(Bare().visit(ast.parse(text, mode="eval"))), held)
+
+    def _rows_of(self, chain: "Chain"):
+        """What ``&`` and ``-`` give: on a join of objects the rows as the object they are rows of."""
+        return chain._genome._as_object(chain) if chain._genome._bare else chain
 
     # ── building ─────────────────────────────────────────────────────────
     def _filtered(self, f: tuple) -> "Chain":
@@ -2195,6 +2647,8 @@ class Chain(FrameTable):
         if expr is not None:
             if not isinstance(expr, str):
                 raise TypeError(f"where() takes an expression string, not {type(expr).__name__}")
+            if self._genome._bare:                          # a join of objects: bare names of its pairs
+                expr = self._bare_expr(expr)
             via, old = self._via
             if via is not None and _pair_filter(expr, via) is not None:     # an open join: its pairs, when it closes
                 new = _pair_filter(expr, via)
@@ -2277,10 +2731,18 @@ class Chain(FrameTable):
 
         A ``Loci``, or ``loci @ genome.loops``, moves the chain to a copy of the genome that holds it
         as the block ``loci``. A ``Loci`` that is a block of the genome already is used as that
-        block. Anything else is returned as it came."""
+        block. On a join of objects a ``Pairs``, a ``Genes``, a :class:`Block`, a ``Locus`` and a
+        region string become blocks the same way. Anything else is returned as it came."""
+        from ._ops import Weighted
+        if isinstance(other, Weighted):                     # loops.score, calls.dosage: the object, weighted
+            here, chain = self._adopt(other.obj)
+            return (here, Chain.__getattr__(chain, other.column)) if isinstance(chain, Chain) else (self, other)
         if isinstance(other, _Through):
             loci, tag = other.loci, (other.name, other.filter)
         elif isinstance(other, Loci):
+            loci, tag = other, (None, None)
+        elif self._genome._bare and (isinstance(other, (Pairs, Block, str)) or _is_genes(other) or (
+                not isinstance(other, (Chain, _Handle)) and hasattr(other, "chrom") and hasattr(other, "start"))):
             loci, tag = other, (None, None)
         else:
             return self, other
@@ -2370,6 +2832,8 @@ class Chain(FrameTable):
         """``join @ values`` (``values @ join`` when ``left``): the product of :meth:`array` with a
         numeric array, as a numpy array. It is the plain product, so a NaN value stays NaN in every
         value it is part of."""
+        if self._open():
+            return self._closed()._times(values, left)
         shown = "values @ chain" if left else "chain @ values"
         if not self._hops and self._via[0] is None:
             raise ValueError(f"{shown} is the product of a join with an array; {self.block!r} is the rows of one "
@@ -2390,7 +2854,7 @@ class Chain(FrameTable):
     def _joined(self, other) -> "Chain":
         if isinstance(other, _Handle):
             raise other._rowless()
-        if isinstance(other, str):
+        if isinstance(other, str) and not self._genome._bare:
             raise TypeError(f"@ and join() take a block, not its name: genome.{other}" if other.isidentifier()
                             else f"@ and join() take a block of the genome, not the string {other!r}")
         if isinstance(other, _Through):
@@ -2495,11 +2959,11 @@ class Chain(FrameTable):
         loop joins to a row of ``b``. A join on the right is tested on the rows it ends on, and a
         join on the left answers with the rows it starts from: ``(a @ b) & c`` is the rows of
         ``a`` that meet a row of ``b`` that meets ``c``."""
-        return self._test(other, False)
+        return self._rows_of(self._test(other, False))
 
     def lacking(self, other) -> "Chain":
         """``a.lacking(b)`` is ``a - b``: the rows of ``a`` that meet no row of ``b``."""
-        return self._test(other, True)
+        return self._rows_of(self._test(other, True))
 
     def _set(self, other: "Chain", negate: bool) -> "Chain":
         """Keep (or drop) the rows ``other`` selects too: the same rows, overlapping rows, or equal keys."""
@@ -2523,10 +2987,19 @@ class Chain(FrameTable):
         """``&`` and ``-``: the rows on the left that meet (or do not meet) the rows on the right."""
         if isinstance(other, _Handle):
             raise other._rowless()
-        if isinstance(other, str):
+        genome = self._genome
+        if genome._bare:                                    # a join of objects: every kind of object tests
+            if isinstance(other, Block) or _is_genes(other):
+                here, other = self._adopt(other)
+                return here._test(other, negate)
+            if isinstance(other, Pairs):
+                other = other._used_anchors().anchors       # a pair meets by either anchor
+            elif isinstance(other, str) or (not isinstance(other, (Chain, Loci, _Through)) and hasattr(other, "chrom")
+                                            and hasattr(other, "start")):
+                other = _one_region(other)
+        elif isinstance(other, str):
             raise TypeError(f"& and - take a block, not its name: genome.{other}" if other.isidentifier()
                             else f"& and - take a block of the genome, not the string {other!r}")
-        genome = self._genome
         if self._hops:                                      # a join answers with the rows it starts from
             hit = self._tail()._test(other, False)
             reach = _reach(self._compose(0, len(self._pos) - 1), hit._fwd[-1])
@@ -2590,7 +3063,10 @@ class Chain(FrameTable):
             return Chain._start(genome, name, self._fwd[-1] | other._fwd[-1],
                                 label=f"({self._steps()} | {other._steps()})")
         mine, theirs = self._data(), other._set(self, True)._data()
-        if isinstance(mine, Loci):
+        if isinstance(mine, Loci):                          # the columns both tables have
+            shared = [c for c in mine.cols if c in theirs.cols]
+            mine, theirs = mine.copy(), theirs.copy()
+            mine.cols, theirs.cols = ({c: x.cols[c] for c in shared} for x in (mine, theirs))
             union = mine + theirs
         else:
             union = Props({c: np.concatenate([mine[c], theirs[c]]) for c in mine if c in theirs})
@@ -2602,13 +3078,13 @@ class Chain(FrameTable):
         return out[name]
 
     def __and__(self, other) -> "Chain":
-        return self._test(other, False)
+        return self._rows_of(self._test(other, False))
 
     def __or__(self, other) -> "Chain":
         return self.either(other)
 
     def __sub__(self, other) -> "Chain":
-        return self._test(other, True)
+        return self._rows_of(self._test(other, True))
 
     def __xor__(self, other) -> "Chain":
         other = self._untagged(other, "^")
@@ -2625,10 +3101,14 @@ class Chain(FrameTable):
     def count(self, by: Optional[str] = None, name: str = "count") -> "Chain":
         """Of a join: per row of the block it starts from, the number of distinct rows it is joined
         to. The result is the rows of that block with the column ``name``. ``by`` names another
-        block of the route to count for."""
-        p = self._by(by)
-
-        return self._aggregated(p, name, self._compose(p, len(self._pos) - 1).sum(axis=1))
+        block of the route to count for. A join of objects gives the counts as a numpy array, one
+        per row of the object it starts from; there ``by`` may name the step it ends on, which
+        counts per row of that object the distinct rows of the one it starts from, and reduces
+        ``sum``, ``max``, ``min`` and ``mean`` per row of it: ``(cre @ loops @ genes).count(by="genes")``."""
+        if self._open():
+            return self._closed().count(by, name)
+        p, last = self._by(by), len(self._pos) - 1
+        return self._aggregated(p, name, self._compose(p, 0 if p == last else last).sum(axis=1))
 
     def array(self, weight: Optional[str] = None) -> sp.csr_array:
         """The join as a scipy sparse array (``csr_array``): one row per row of the block it starts
@@ -2653,6 +3133,8 @@ class Chain(FrameTable):
         A name that is both a column of the pairs and a column of a block is the column of the
         pairs. A join written with a weight, ``a @ genome.loops.score @ b`` or
         ``a @ genome.calls.dosage @ b``, uses that weight when none is given."""
+        if self._open():
+            return self._closed().array(weight)
         if self._via[0] is not None:
             raise ValueError(f"the pairs block {self._via[0]!r} has no block after it: array() is of a join that "
                              f"names both ends, as (a @ genome.{self._via[0]} @ b).array()")
@@ -2663,7 +3145,7 @@ class Chain(FrameTable):
         last = len(self._pos) - 1
         if weight is None:
             return self._compose(0, last).astype(np.int8)
-        if "." in weight:
+        if "." in weight or (self._genome._bare and weight not in self._labels()):
             hop, q, column = self._column(weight)
         else:
             labels = self._labels()
@@ -2712,7 +3194,11 @@ class Chain(FrameTable):
         as plain arrays, one value per row of the block the join starts from (``1``) or ends on (``0``).
 
         ``join @ values`` is the plain product with :meth:`array`, where a NaN value stays NaN;
-        ``sum`` leaves NaN out."""
+        ``sum`` leaves NaN out.
+
+        A join of objects (``pro @ loops @ cre``, no Genome) gives a numpy array, one value per row
+        of the object it starts from, and a bare name, ``sum("cf_16h")``, is the column of the one
+        step that has it (the pairs, here); a name two steps have is written ``label.column``."""
         return self._reduce("sum", col, by, name)
 
     def max(self, col=None, by: Optional[str] = None, name: Optional[str] = None):
@@ -2737,6 +3223,8 @@ class Chain(FrameTable):
     def _reduce(self, op: str, col, by: Optional[str], name: Optional[str]):
         """``sum``, ``max``, ``min`` or ``mean`` of a join: one value per row of the block ``by``
         (default: the one it starts from), over the things :meth:`sum` adds."""
+        if self._open():
+            return self._closed()._reduce(op, col, by, name)
         if isinstance(col, (int, np.integer)) and not isinstance(col, bool):
             if col not in (0, 1):
                 raise ValueError(f"{op}(axis) of a join is {op}(1), per row of the block it starts from, or {op}(0), "
@@ -2786,10 +3274,11 @@ class Chain(FrameTable):
     def _reduce_of(self, op: str, expr: str, p: int, name: Optional[str]) -> "Chain":
         """``sum`` (``max``, ``min``, ``mean``) of an expression: one value per distinct route
         through the blocks it names."""
-        if name is None:
+        if name is None and not self._genome._bare:
             raise ValueError(f"{op}({expr!r}): the {op} of an expression needs name=, the column it becomes")
+        name = name or op
         labels, via = self._labels(), [hop[0].name for hop in self._hops]
-        want = {}
+        want, chain = {}, self
 
         text, held = _unquote(expr)                          # `my loops`.w and `H3K27ac ChIP`
 
@@ -2804,7 +3293,13 @@ class Chain(FrameTable):
             def visit_Name(self, node):
                 if node.id in ("inf", "nan"):
                     return node
-                alias = want.setdefault((labels[-1], held.get(node.id, node.id)), f"_{len(want)}")
+                column = held.get(node.id, node.id)
+                if chain._genome._bare:                      # a bare name: the column of the one step that has it
+                    hop, q, column = chain._column(column)
+                    head = chain._hops[hop][0].name if hop is not None else labels[q]
+                else:
+                    head = labels[-1]
+                alias = want.setdefault((head, column), f"_{len(want)}")
                 return ast.copy_location(ast.Name(id=alias, ctx=ast.Load()), node)
 
         text = ast.unparse(Names().visit(ast.parse(text, mode="eval")))
@@ -2828,7 +3323,7 @@ class Chain(FrameTable):
                 raise ValueError(f"{op}({expr!r}): {head!r} is neither a block of the route ({_names(labels)}) nor "
                                  f"a relation of it ({_names(sorted(set(via)))})")
         import pandas as pd
-        routes = self.collect(**chosen)
+        routes = self._collect(**chosen)
         frame = pd.DataFrame({alias: routes[f"{head}.{column}"].to_numpy() for (head, column), alias in want.items()},
                              index=range(len(routes)))
         values = np.asarray(frame.eval(text, engine="python", local_dict={"inf": np.inf, "nan": np.nan}), float)
@@ -2879,13 +3374,18 @@ class Chain(FrameTable):
         columns computed by ``count`` / ``sum``. A join gives its pairs: the row of the block it
         starts from and the row of the block it ends on, each with its key and its coordinates,
         and the columns of the pair when the two blocks are joined directly. ``at`` names a
-        block of the route and gives its selected rows instead."""
+        block of the route and gives its selected rows instead. A join of objects gives its
+        :meth:`collect`."""
+        if self._open():
+            return self._closed().to_pandas(at)
         if at is None and self._paired():
             return self._pairs()
         p = self._at(at)
         return self._genome._block(self._pos[p].block).frame(self._ordered(p), self._extra[p])
 
     def __len__(self) -> int:
+        if self._open():
+            return len(self._closed())
         if self._paired():
             return int(self._compose(0, len(self._pos) - 1).nnz)
         return int(self._fwd[-1].sum())
@@ -2901,7 +3401,7 @@ class Chain(FrameTable):
             b = self._genome._block(self._pos[p].block)
             ends[labels[p]] = (([b.key] if b.key else []) + (["chrom", "start", "end"] if b.kind in _INTERVALS else [])
                                + [c for c in self._extra[p] if c != b.key])
-        return self.collect(**ends)
+        return self.collect() if self._genome._bare else self._collect(**ends)
 
     def __array__(self, dtype=None, copy=None):
         return self.to_pandas().to_numpy(dtype=dtype)
@@ -2909,12 +3409,16 @@ class Chain(FrameTable):
     @property
     def columns(self) -> list:
         """The columns of the chain's table, in the order of :meth:`to_pandas`."""
+        if self._open():
+            return self._closed().columns
         if self._paired():
             return list(self._pairs().columns)
         return list(self._genome._block(self.block).frame(np.empty(0, np.int64), self._extra[-1]).columns)
 
     def _preview(self, n: int = 10):
         """(number of rows, the first rows and the last rows as one DataFrame, rows in the first part)."""
+        if self._open():
+            return self._closed()._preview(n)
         if self._paired():
             import pandas as pd
             frame = self._pairs()
@@ -2926,7 +3430,7 @@ class Chain(FrameTable):
         shown = rows if len(rows) <= n else np.concatenate([rows[:first], rows[first - n:]])
         return len(rows), self._genome._block(self.block).frame(shown, self._extra[-1]), first
 
-    def collect(self, *blocks, **columns):
+    def collect(self, *blocks, once: bool = False, **columns):
         """The routes of the chain as a DataFrame, the one table that holds more than one block.
 
         ``collect()`` gives one row per complete route, with every block walked.
@@ -2941,7 +3445,54 @@ class Chain(FrameTable):
         The columns of the pairs a join made come as ``relation.column`` (``loops.score``), after
         the first of its two blocks, when both blocks are in the table. Blocks that are not next
         to each other on the route are joined through the rows between them, and the pair columns
-        of the joins between them are left out."""
+        of the joins between them are left out.
+
+        ``once=True`` lists a pair of rows of one table once: where the route starts and ends on
+        the same block (``pro @ loops @ pro``), it keeps the routes whose first row is not above
+        the last. :meth:`count`, :meth:`sum` and the other reductions keep both orientations,
+        since each row has its own.
+
+        A join of objects (no Genome) labels each step by its kind, ``loci``, ``genes``,
+        ``promoters``, ``anchors`` or ``records``, with ``_2``, ``_3`` for the next step of that
+        kind, left to right; the pairs a join went through are labelled ``pairs`` (``pairs_2`` for
+        another Pairs). A step named without columns, or every step when none is named, gives all
+        its columns. A column whose name one step alone has is written bare (``cf_16h``,
+        ``gene_name``), and a name several steps have is written ``label.column``
+        (``loci.start``, ``loci_2.start``)."""
+        if self._open():
+            return self._closed().collect(*blocks, once=once, **columns)
+        labels = self._labels()
+        if self._genome._bare:                               # every column of each step named
+            named = list(blocks) + list(columns)
+            columns = dict(columns)
+            for x in (blocks if named else labels):
+                if isinstance(x, str) and x in labels:
+                    columns.setdefault(x, self._own_columns(labels.index(x)))
+            blocks = tuple(x for x in blocks if not (isinstance(x, str) and x in labels))
+        frame = self._collect(*blocks, **columns)
+        if once and len(labels) > 1 and self._pos[0].block == self._pos[-1].block and labels[0] in frame \
+                and labels[-1] in frame:
+            frame = frame[frame[labels[0]].to_numpy() <= frame[labels[-1]].to_numpy()].reset_index(drop=True)
+        return self._bare_names(frame) if self._genome._bare else frame
+
+    def _own_columns(self, p: int) -> list:
+        """Every column of the block at position ``p`` a table holds (no kept profile, no ``length``)."""
+        b = self._genome._block(self._pos[p].block)
+        skip = set(b.profiles()) | ({"length"} if b.kind in _INTERVALS else set())
+        own = [c for c in b.columns() if c not in skip]
+        return own + [c for c in self._extra[p] if c not in own]
+
+    def _bare_names(self, frame):
+        """The columns of a collected join of objects named by the rule of :meth:`collect`."""
+        labels = set(self._labels())
+        heads = {}
+        for c in frame.columns:
+            if c not in labels and "." in c:
+                heads.setdefault(c.split(".", 1)[1], []).append(c)
+        return frame.rename(columns={cs[0]: bare for bare, cs in heads.items() if len(cs) == 1 and bare not in labels})
+
+    def _collect(self, *blocks, **columns):
+        """:meth:`collect` as a chain of a genome names its columns."""
         import pandas as pd
         res, labels = self._run(), self._labels()
         chosen = {k: [v] if isinstance(v, str) else list(v) for k, v in columns.items()}
@@ -2991,10 +3542,12 @@ class Chain(FrameTable):
         return pd.DataFrame(out)
 
     def _labels(self) -> list:
+        bare = self._genome._base if self._genome._bare else None
         seen, out = {}, []
         for pos in self._pos:
-            seen[pos.block] = seen.get(pos.block, 0) + 1
-            out.append(pos.block if seen[pos.block] == 1 else f"{pos.block}_{seen[pos.block]}")
+            base = pos.block if bare is None else bare.get(pos.block, pos.block)
+            seen[base] = seen.get(base, 0) + 1
+            out.append(base if seen[base] == 1 else f"{base}_{seen[base]}")
         return out
 
     def _at(self, at: Optional[str]) -> int:
@@ -3010,7 +3563,7 @@ class Chain(FrameTable):
         if self._via[0] is not None:
             raise ValueError(f"the pairs block {self._via[0]!r} has no block after it: count(), sum(), max(), min() and "
                              f"mean() reduce a join that names both ends, as (a @ genome.{self._via[0]} @ b).count()")
-        if p == len(self._pos) - 1:
+        if p == len(self._pos) - 1 and not (self._genome._bare and by is not None and p):
             raise ValueError("count(), sum(), max(), min() and mean() reduce a join to one value per row of the block it "
                              "starts from: "
                              "(genome.genes @ genome.cre).count(). Rows of one block have nothing to count" if by is None
@@ -3020,6 +3573,20 @@ class Chain(FrameTable):
     def _column(self, col: str):
         """(hop, position, column): where the column summed by :meth:`sum` lives."""
         labels, last = self._labels(), len(self._pos) - 1
+        if "." not in col and self._genome._bare:           # a join of objects: the one step that has it
+            hits = [(None, q, col) for q in range(len(self._pos))
+                    if col in self._extra[q] or col in self._genome._block(self._pos[q].block).columns()]
+            hits += [(h, None, col) for h, hop in enumerate(self._hops) if col in hop[0]._edges().cols]
+            where = [labels[q] if h is None else self._hops[h][0].name for h, q, _ in hits]
+            if not hits:
+                raise ValueError(f"{col!r} is not a column of any step of the join ({_names(labels)}) nor of the "
+                                 f"pairs it went through ({_names(sorted({h[0].name for h in self._hops}))})")
+            if len(hits) > 1:
+                raise ValueError(f"{col!r} is a column of {len(hits)} steps of the join ({_names(where)}); name the "
+                                 f"step before it, as {where[0]}.{col}")
+            if hits[0][1] is not None and col not in self._extra[hits[0][1]]:
+                self._genome._block(self._pos[hits[0][1]].block).flat(col)     # a kept profile raises
+            return hits[0]
         if "." not in col:
             self._genome._block(self._pos[last].block).flat(col)
             return None, last, col
@@ -3050,6 +3617,8 @@ class Chain(FrameTable):
         return True
 
     def _aggregated(self, p: int, name: str, values) -> "Chain":
+        if self._genome._bare:                               # a join of objects: the values themselves
+            return np.asarray(values)
         why = _bad_column(name)
         if why:
             raise ValueError(f"column name {name!r}: {why}")

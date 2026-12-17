@@ -326,7 +326,7 @@ G.overlaps(gb.Loci.read("peaks.bed")).genes.gene_name
 
 | Method | Signature | Returns |
 |---|---|---|
-| `promoters` | `promoters(r=1000) -> Loci` | `G.tss.slop(r)`: one window `[t - r, t + r + 1)` per `tss` row, in `tss` row order, strand kept, end clipped at the chromosome size when the `Assembly` has sizes. |
+| `promoters` | `promoters(r=1000, by=None) -> Loci` | `G.tss.slop(r)`: one window `[t - r, t + r + 1)` per `tss` row, in `tss` row order, strand kept, end clipped at the chromosome size when the `Assembly` has sizes. With `by`, one window per gene, at the start of the transcript with the highest `by`. |
 | `promoter_signal` | `promoter_signal(bigwigs, *, r=1000, agg="mean", pick="max", workers=None) -> (values, transcript)` | Per gene and track the value of one start window, and the transcript row that window belongs to. |
 
 No promoter window is stored on a `Genes`: every call that uses one takes `r`
@@ -387,6 +387,71 @@ G.promoter_signal({"ATAC": "signal.bw"}, r=200, pick="gene")[0].round(3)
 # -> array([[6.182],
 #           [4.184],
 #           [0.   ]])
+```
+
+`promoters(r, by="tpm")` picks one transcript per gene by a number column of
+the transcripts (one added with [`attach`](#without-a-genome)): the one with
+the highest value, ties to the longer transcript, then the lower row. The
+window keeps the meaning of `r` and lies at the start of that transcript on
+its strand, and the rows carry the gene columns, `transcript_id` and the
+`by` value, in genome order. A gene with no value on any transcript stands
+at the start of its canonical, else its longest, transcript (the start a
+`Genome` places it at), with NaN; a gene without a transcript at its own
+start. Two genes whose windows fall on one interval and strand give one row,
+that of the higher value.
+
+```python
+import pandas as pd
+G2 = G.attach(pd.DataFrame({"transcript_id": ["T1", "T1b", "T3"], "tpm": [1.0, 5.0, 2.0]}), on="transcript_id")
+G2.promoters(r=100, by="tpm").to_pandas()[["chrom", "start", "end", "strand", "gene_name", "transcript_id", "tpm"]]
+# ->   chrom  start    end strand gene_name transcript_id  tpm
+#    0  chr1   1900   2101      +    GENE_A           T1b  5.0
+#    1  chr1  10899  11100      -    GENE_B            T2  NaN
+#    2  chr2  19900  20101      +    GENE_C            T3  2.0
+G2.promoters(r=100, by="gene_type")
+# -> ValueError: promoters(by='gene_type'): the transcripts have no column 'gene_type'; they have 'transcript_id', 'gene', 'span', 'tss', 'tpm'; it is a gene column, and by= picks a transcript per gene
+```
+
+### Without a genome
+
+A `Genes` combines with the other objects directly. Where it meets positions
+it stands, as in a [`Genome`]({{ '/api/genome/' | relative_url }}), at one
+promoter per gene: 1,000 bases on each side of the start of its canonical,
+else longest, transcript.
+
+| Name | Signature | One line |
+|---|---|---|
+| `G[name] = values` | | Add or replace a gene column, one value per gene, read as `G.genes[name]`. `G["KLK3"]` still reads a gene. The columns the annotation is built on raise `KeyError`. |
+| `&`, `-` | `G & x`, `G - x` | The genes whose promoter meets `x` (`&`), or meets nothing of it (`-`), as `take` builds them. `x` takes the kinds [`Loci & x`]({{ '/api/loci/' | relative_url }}#set-operators) takes. |
+| `@` | `G @ x` | A join starting from the genes, through their promoters: `(G @ loops @ cre).count()` is the elements each promoter loops to. Its steps are `genes`, `promoters`, then the rest ([Without a genome]({{ '/api/loci/' | relative_url }}#without-a-genome)). |
+| `where` | `where(expr=None, **equals) -> Genes` | The genes for which an expression over the gene columns (`gene_id`, `gene_name`, `gene_type`, `strand` as `+` / `-`, the `chrom`, `start` and `end` of the body, any column added) holds, or a boolean mask; `column=value` keywords test equality, a list or array value means "is in". |
+| `measure` | `measure(handle, **options) -> ndarray` | The signal at the promoter of every gene, as `Genome.measure` reads gene records; options as [`Loci.measure`]({{ '/api/loci/' | relative_url }}#without-a-genome). For other windows, measure `promoters(...)`. |
+| `attach` | `attach(table, on) -> Genes` | A new `Genes` with the columns of a DataFrame, a `gb.Table` or a dict of arrays: matched on a transcript column (`transcript_id`) they are transcript columns, on a gene column (`gene_name`, `gene_id`) gene columns. A record whose key the table lacks gets NaN; a key the table holds twice raises `ValueError`. |
+| `top` | `top(n, by) -> Genes` | The `n` genes with the highest `by` (a number column of the genes, such as one added with `G[name] = values`, or an array of one number per gene), highest first, as `take` builds them; NaN is never on top. |
+| `indicator` | `indicator(column) -> (csr_array, ndarray)` | The genes grouped by the values of a gene column (`G.indicator("gene_type")`), as [`Loci.indicator`]({{ '/api/loci/' | relative_url }}#without-a-genome). |
+
+```python
+cre = gb.Loci.read("peaks.bed", keep=True)
+(G & cre).genes["gene_name"], (G - cre).genes["gene_name"]
+# -> (array(['GENE_A', 'GENE_B'], dtype=object), array(['GENE_C'], dtype=object))
+G.where(gene_type="protein_coding", strand="+").genes["gene_name"]
+# -> array(['GENE_A', 'GENE_C'], dtype=object)
+G2["rank"] = np.array([3, 1, 2])
+G2.where("rank < 3").genes["gene_name"]
+# -> array(['GENE_B', 'GENE_C'], dtype=object)
+G.measure("signal.bw").round(2)
+# -> array([5.61, 5.47,  nan])
+loops = gb.Pairs.read("loops.bedpe")
+(G @ loops @ cre).count()
+# -> array([3, 1, 0])
+(G @ loops @ cre).collect()[["genes", "gene_name", "promoters", "loci", "name"]]
+# ->    genes gene_name  promoters  loci name
+#    0      0    GENE_A          0     2   p3
+#    1      0    GENE_A          0     4   p5
+#    2      0    GENE_A          0     5   p6
+#    3      1    GENE_B          1     1   p2
+G.attach(pd.DataFrame({"gene_name": ["GENE_C"], "x": [4.0]}), on="gene_name").genes["x"]
+# -> array([nan, nan,  4.])
 ```
 
 ### Annotation: `annot`, `labels`, `annotations`, `nearest`

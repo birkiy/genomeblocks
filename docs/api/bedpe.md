@@ -56,7 +56,7 @@ which build `anchors` for you.
 |---|---|---|
 | `P.anchors` | `Loci` | The distinct anchor intervals `(chrom, start, end, strand)`, in genome order. An anchor shared by several loops is one row. Two anchors with the same coordinates and different strands are two rows. |
 | `P.a`, `P.b` | read-only `int64` arrays | Row in `P.anchors` of each loop's first / second anchor. |
-| `P.cols` | `Props` of read-only arrays | Loop columns: `name`, `score`, `col11`, ... Add or replace a column with `P.cols[name] = arr`; writing into an array raises. A `Pairs` that is a block of a `Genome` adds a column and refuses to replace one (`ValueError`). Replace it with `genome.column(block, name, values, overwrite=True)`. |
+| `P.cols` | `Props` of read-only arrays | Loop columns: `name`, `score`, `col9`, `col11`, ... (or the names of the file's header). Add or replace a column with `P[name] = arr` (or `P.cols[name] = arr`); writing into an array raises. A `Pairs` that is a block of a `Genome` adds a column and refuses to replace one (`ValueError`). Replace it with `genome.column(block, name, values, overwrite=True)`. |
 | `P.filename`, `P.meta` | `str` or `None`, `dict` | The source path from `read`; read notes (`meta["truncated"]`). |
 
 `anchors`, `a` and `b` cannot be reassigned and the arrays are read-only, so
@@ -89,7 +89,7 @@ anchor of loop 3; it is stored once.
 
 | Method | Signature | One line |
 |---|---|---|
-| `Pairs.read` | `read(filename, *, assembly=None, min_score=None, max_distance=None, on_duplicate="raise", verbose=True)` | Read a BEDPE (`.gz` too): the six anchor columns, then `name`, `score`, `strand1`, `strand2` when present; further columns are kept as `col11`, `col12`, ... (strings). |
+| `Pairs.read` | `read(filename, *, assembly=None, min_score=None, max_distance=None, on_duplicate="raise", verbose=True)` | Read a BEDPE (`.gz` too): the six anchor columns, then every other column. Columns 9 and 10 are `strand1` and `strand2` when every value is a strand symbol (`+`, `-`, `.`; `*` and `?` read as `.`), and data columns otherwise. A data column is named by the file's header line when it has one, else `name` (column 7), `score` (column 8) or `col<k>` for column `k`, 1-based (`col9`, `col11`). `score` is float when every value is a number or `.`; the other data columns are strings, as written. |
 | `Pairs.from_frame` | `from_frame(df, *, assembly=None, on_duplicate="raise")` | From a pandas / polars / pyarrow frame with BEDPE columns (`chrom1 ... end2` by name, case-insensitive, else the first six); `strand1` / `strand2` are read by name and every other column is kept, in frame order. |
 | `Pairs.load` | `load(path, *, assembly=None, on_duplicate="raise")` | Read back a Parquet file written by `save`. |
 
@@ -233,6 +233,50 @@ P.anchors_overlap(P.to_pandas())
 # -> TypeError: anchors_overlap takes a Loci, not DataFrame; build one with Loci.read(path) or Loci.from_frame(df)
 P.overlaps(("chr1", 0, 1000))
 # -> TypeError: overlaps takes one region, a string 'chr1:1,000-2,000' or a Locus, not tuple; for a Loci use anchors_overlap
+```
+
+### Without a genome
+
+| Name | Signature | One line |
+|---|---|---|
+| `P[name] = values` | | Add or replace a loop column, one value per loop; an anchor coordinate (`chrom1` ... `strand2`) raises `KeyError`. |
+| `&`, `-` | `P & x`, `P - x` | The loops that meet `x` (`&`), or do not (`-`), with their columns. Another `Pairs` meets loop by loop: a loop meets it when its two anchors overlap the two anchors of one of its loops, first with first and second with second or crosswise. Any other `x` meets either anchor, and takes the kinds [`Loci & x`]({{ '/api/loci/' | relative_url }}#set-operators) takes: a `Loci`, a `Genes` (its promoters), a join, a `gb.Block`, a `Locus` or a region string. |
+| `|`, `^`, `+` | `P | Q`, `P ^ Q`, `P + Q` | Between two `Pairs`, with the loop-by-loop meeting of `&`: `P | Q` is the loops of `P`, then those of `Q` that meet none of `P` (`P + (Q - P)`); `P ^ Q` the loops of either that meet none of the other; `P + Q` every loop of both, a loop both hold (the same two anchors, in either order) kept once, as `P`'s. The columns of both are kept, NaN where one side lacks one. |
+| `Pairs.link` | `link(table, a, b, *, on) -> Pairs` | The loops a table of keys names: for each row of `table` (a DataFrame, a `gb.Table` or a dict of arrays), a loop from every row of `a` whose column `on[0]` holds the row's `on[0]` to every row of `b` whose column `on[1]` holds its `on[1]`. `a` and `b` are a `Loci`, a `Genes` (at its promoters) or a `gb.Block` (at its positions). Every column of the table, the keys included, becomes a loop column, in table order. A row with no match on either side, and a link that repeats an earlier loop, give no loop; one `UserWarning` counts both. |
+| `P.score` | | A number column as an attribute: the loops with that column as the weight of a join through them, `a @ P.score @ b`, whose `array()`, `sum()` and `@ values` read it. A column that is not a number is not an attribute. |
+| `top` | `top(n, by) -> Pairs` | The `n` loops with the highest `by` (a number column, `distance` included, or an array of one number per loop), highest first; NaN is never on top. |
+| `indicator` | `indicator(column) -> (csr_array, ndarray)` | The loops grouped by the values of a column, as [`Loci.indicator`]({{ '/api/loci/' | relative_url }}#without-a-genome). |
+| `where` | `where(expr=None, **equals) -> Pairs` | The loops for which an expression over the loop columns, `chrom1` ... `end2`, `strand1`, `strand2` and `distance` holds, or a boolean mask; `column=value` keywords test equality, a list or array value means "is in". |
+| `measure` | `measure(handle, **options) -> ndarray` | The contacts between the two anchors of each loop: `handle` is a `gb.Contacts` or a `.cool` / `.mcool` / read-pairs path, and the options (`resolution`, `balance`, `share`; `flank`, `min_distance` for read pairs) are those of `Genome.measure`. Nothing is kept: `P["cf"] = P.measure(...)` keeps it. |
+| `attach` | `attach(table, on) -> Pairs` | A new `Pairs` with the columns of a DataFrame, a `gb.Table` or a dict of arrays matched on the loop column `on`; as `Loci.attach`. |
+
+A `Pairs` joins two tables in `a @ P @ b`; its numeric columns are summed over
+the loops that join two rows, and a join reads them by name
+([Without a genome]({{ '/api/loci/' | relative_url }}#without-a-genome)).
+
+```python
+P["cf"] = [10.0, 3.0, 1.0, 6.0]
+P.where("cf > 2 and distance < 5000")["name"].tolist(), P.where(name=["l2", "l3"])["cf"]
+# -> (['l1', 'l4'], array([3., 1.]))
+genes = gb.Genes.read("genes.gtf")
+(P & cre.take([1]))["name"].tolist(), (P - genes)["name"].tolist()
+# -> (['l2'], ['l4'])
+P.attach({"name": ["l1", "l4"], "q": [0.1, 0.4]}, on="name")["q"]
+# -> array([0.1, nan, nan, 0.4])
+(cre @ P @ cre).sum("cf"), (cre @ P.cf @ cre).sum()
+# -> (array([11.,  3., 10.,  0.,  3.,  7.,  6.]), array([11.,  3., 10.,  0.,  3.,  7.,  6.]))
+x, y = P.take([0, 1]), P.take([1, 2, 3])
+len(x & y), len(x | y), len(x ^ y), len(x + y), P.top(2, "cf")["name"].tolist()
+# -> (1, 4, 3, 4, ['l1', 'l4'])
+import pandas as pd
+peaks = gb.Loci.read("peaks.bed", keep=True)                  # with the name column
+eqtl = pd.DataFrame({"name": ["p1", "p3", "p9"], "gene_name": ["GENE_B", "GENE_A", "GENE_A"], "beta": [0.4, -0.2, 0.1]})
+L = gb.Pairs.link(eqtl, peaks, genes, on=("name", "gene_name"))
+# -> UserWarning: Pairs.link: 1 of 3 rows of the table match no row of a by 'name' or of b by 'gene_name', and 0 link(s) repeat an earlier loop; neither gives a loop
+L.to_pandas()[["chrom1", "start1", "end1", "start2", "end2", "name", "gene_name", "beta"]]
+# ->   chrom1  start1  end1  start2   end2 name gene_name  beta
+#    0   chr1     900  1100    9999  12000   p1    GENE_B   0.4
+#    1   chr1    4900  5100       0   2001   p3    GENE_A  -0.2
 ```
 
 ### Export and persistence

@@ -42,7 +42,10 @@ class Locus:
 ```
 
 A plain dataclass: four fields, no index, no genome. The constructor checks
-nothing; `Locus.parse` checks the coordinates. Two loci are equal when their
+nothing when given the fields; `Locus.parse` checks the coordinates. Given one
+region string, `Locus("chr19:50,840,000-50,880,000")`, it reads it as `parse`
+does (and raises as `parse` raises); given a chromosome without `start` and
+`end`, it raises `TypeError`. Two loci are equal when their
 `uid` is equal (so strand counts), and a `Locus` works as a dict key or set
 member. Changing a field changes the hash, so do not change a `Locus` that
 sits in a set or a dict.
@@ -110,6 +113,7 @@ Locus.overlaps(other) -> bool       # same chromosome and intersecting half-open
 Locus.distance_to(other) -> int     # |center - other.center|; NotImplemented across chromosomes
 Locus.sequence(fasta, r=None) -> str
 Locus.copy() -> Locus               # a plain Locus (also from a LocusView)
+Locus.profile(handle, *, bins, **options) -> ndarray
 ```
 
 `overlaps` is the one overlap definition of the library: the loci share a
@@ -147,6 +151,18 @@ Locus("chr1", 1000, 1012).sequence({"chr1": "A" * 2000})
 # -> 'AAAAAAAAAAAA'
 Locus("1", 1000, 1012).sequence("genome.fa")
 # -> ValueError: chromosome names in another naming style: Ensembl style (1) against UCSC style (chr1); rename them first with Loci.rename_chroms({'1': 'chr1'})
+```
+
+`profile` reads the signal of the locus in `bins` bins as a 1-D numpy array,
+a `-` locus 5' to 3'. `handle` is a `gb.Signal` or a bigWig path, and the
+options (`stat`, `r`, `missing`, `workers`) are those of
+[`Loci.profile`]({{ '/api/loci/' | relative_url }}#without-a-genome).
+
+```python
+Locus("chr1:1,000-2,000")
+# -> Locus(chrom='chr1', start=1000, end=2000, strand='.')
+Locus("chr1:1,000-2,000").profile("signal.bw", bins=4).round(2)
+# -> array([6.03, 4.43, 5.74, 4.25])
 ```
 
 ### Ordering and hashing

@@ -58,6 +58,8 @@ _EXPORTS: Dict[str, tuple] = {
     "read_fasta": (".backends.fasta", "read_fasta"),
 }
 
+_MODULES = ("enrich", "motifs", "norm")                    # optional modules, imported on first use: gb.norm.tmm(...)
+
 __all__ = sorted(_EXPORTS)
 
 
@@ -67,6 +69,8 @@ def __getattr__(name: str):
         value = getattr(import_module(module, __name__), attr)
         globals()[name] = value
         return value
+    if name in _MODULES:
+        return import_module(f".{name}", __name__)
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 

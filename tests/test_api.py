@@ -19,7 +19,7 @@ def test_removed_names_stay_gone():
                  "Architecture", "Atlas", "Expression", "View", "browser", "igv_html", "load_motifs",
                  "fithichip", "maps", "mustache", "hiccups"):
         assert not hasattr(gb, name), name
-    for module in ("signal", "motifs", "stats", "se", "hichip", "bam", "loops", "architecture", "atlas"):
+    for module in ("signal", "stats", "se", "hichip", "bam", "loops", "architecture", "atlas"):
         with pytest.raises(ImportError):
             __import__(f"genomeblocks.{module}")
     import genomeblocks.contacts as contacts                 # functions on contact columns, no Contacts class

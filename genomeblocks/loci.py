@@ -660,6 +660,7 @@ class Loci(TableMixin):
         if not isinstance(o, Loci):
             raise TypeError(f"expected a Loci, not {type(o).__name__}; build one with {_BUILD}")
         a = self._assembly
+        _same_assembly(a, o._assembly)
         if o._assembly is a:
             return o
         o_names = o._assembly.names
@@ -767,10 +768,21 @@ class Loci(TableMixin):
         return self._take_rows(~self.overlap_any(x, mode=mode, min_fraction=min_fraction), self._sorted)
 
     def __and__(self, x) -> "Loci":
-        return self.overlaps(x)
+        """``A & x``: the rows that meet ``x``, kept whole with their columns. ``x`` is a Loci, a
+        region string or a Locus (overlap), a Genes (the promoter of each gene, as a Genome places
+        gene records), a Pairs (either anchor), a join (the rows it reaches: ``a & (p @ loops)`` is
+        the rows of ``a`` at the other end of the loops of ``p``) or a ``gb.Block`` (its positions)."""
+        return self._take_rows(self._meets(x), self._sorted)
 
     def __sub__(self, x) -> "Loci":
-        return self.difference(x)
+        """``A - x``: the rows that meet nothing of ``x``, with the right-hand kinds of ``A & x``."""
+        return self._take_rows(~self._meets(x), self._sorted)
+
+    def _meets(self, x) -> np.ndarray:
+        if isinstance(x, (Loci, str, Locus)):
+            return self.overlap_any(x)
+        from ._ops import meets
+        return meets(self, x)
 
     def overlap_pairs(self, other: "Loci"):
         """(rows of self, rows of other) for every overlapping pair, sorted."""
@@ -836,14 +848,16 @@ class Loci(TableMixin):
                          own(np.zeros(len(o), np.int8)), is_sorted=True)
 
     def __add__(self, other: "Loci") -> "Loci":
-        """Set union: the rows of ``self``, then the rows of ``other`` whose interval is not already
-        in ``self`` (columns both sides have are kept)."""
+        """``A + B``, concatenation: every row of ``A``, then every row of ``B``. An interval both
+        hold (the same chromosome, start, end and strand) is kept once, as the row of ``A``, since a
+        Loci never repeats an interval. The columns of both are kept: a column one side lacks is
+        NaN there (integers and booleans become float, text object)."""
+        from ._ops import stacked
         o = self._check(other)
-        keys = [k for k in self._cols if k in o._cols]
+        cols = stacked(self._cols, len(self), o._cols, len(o))
         codes = np.concatenate([self._codes, o._codes])
         starts, ends = np.concatenate([self._starts, o._starts]), np.concatenate([self._ends, o._ends])
         strands = np.concatenate([self._strands, o._strands])
-        cols = {k: np.concatenate([self._cols[k], o._cols[k]]) for k in keys}
         a = self._assembly
         form = K.IntervalForm.build(a.rank[codes], starts, ends)
         rep = _repeats(form, strands)
@@ -858,13 +872,158 @@ class Loci(TableMixin):
             out._indexes["form"] = (a.rank, form)
         return out
 
-    __or__ = __add__
-    union = __add__
+    def __or__(self, other) -> "Loci":
+        """``A | x``, union: the rows of ``A``, then the rows of ``x`` that overlap no row of ``A``
+        (``A + (x - A)``), each site once. The columns of both are kept as :meth:`__add__` keeps
+        them. ``x`` takes the right-hand kinds of ``A & x``, as the intervals they stand at."""
+        from ._ops import as_loci
+        o = self._check(as_loci(other))
+        return self + o._take_rows(~o._form().any(self._form()), o._sorted)
 
-    def __xor__(self, other: "Loci") -> "Loci":
-        """Rows of either set that do not overlap the other."""
-        o = self._check(other)
-        return (self - o) | (o - self)
+    union = __or__
+
+    def __xor__(self, other) -> "Loci":
+        """``A ^ x``: the rows of ``A`` that overlap no row of ``x``, then the rows of ``x`` that
+        overlap no row of ``A``, with the columns of both."""
+        from ._ops import as_loci
+        o = self._check(as_loci(other))
+        return self._take_rows(~self._form().any(o._form()), self._sorted) + \
+            o._take_rows(~o._form().any(self._form()), o._sorted)
+
+    def __matmul__(self, other):
+        """``A @ x``: the join of the rows of ``A`` with ``x``, as a :class:`~genomeblocks.Chain`.
+        ``A @ B`` pairs overlapping rows, ``A @ loops`` reads to the other ends of the loops, and
+        ``A @ loops @ B`` pairs the rows of ``A`` and ``B`` that a loop joins (both orientations of a
+        loop). A Genes stands at its promoters and a ``gb.Block`` at its positions. Its steps
+        are labelled ``loci``, ``loci_2``, ... (see :meth:`Chain.collect`)."""
+        from ._ops import join
+        return join(self, other)
+
+    # ── without a genome ──────────────────────────────────────────────────
+    def where(self, expr=None, **equals) -> "Loci":
+        """The rows for which ``expr`` holds, with their columns: an expression over the columns
+        (``"signalValue > 10 and chrom == 'chr8'"``, ``length`` included), or a boolean mask of one
+        value per row. ``column=value`` keywords test equality, and a list or array value means
+        "is in": ``where(gene_name=["KLK3", "KLK2"])``."""
+        from ._ops import where_mask
+        names = ["chrom", "start", "end", "strand", "length"] + list(self._cols)
+        keep = where_mask("the table", len(self), names, self._column_of, expr, equals)
+        return self._take_rows(keep, self._sorted)
+
+    def _column_of(self, name: str) -> np.ndarray:
+        return self.lengths if name == "length" else self[name]
+
+    def measure(self, handle, **options) -> np.ndarray:
+        """The signal of every row, as a new numpy array: ``L["h3k27ac"] = L.measure(signal)``.
+        ``handle`` is a ``gb.Signal`` or a bigWig path (a list of them is averaged). The options
+        are those of :meth:`Genome.measure` (``stat``, ``r``, ``missing``, ``workers``, ``verbose``),
+        and each one is the value given here, else the one the handle states, else the default.
+        The bigWig is read in parallel as ``Genome.measure`` reads it. Nothing is kept."""
+        from ._ops import measured
+        return measured(self, handle, options)
+
+    def profile(self, handle, *, bins: int, **options) -> np.ndarray:
+        """The signal of every row in ``bins`` bins, as a new array of (rows, bins), a ``-`` row
+        read 5' to 3': ``L.profile(signal, r=2000, bins=100)``. The options and their order of
+        precedence are those of :meth:`Genome.profile`. Nothing is kept."""
+        from ._ops import measured
+        return measured(self, handle, options, bins=bins)
+
+    def scan(self, motifs, *, fasta, **options):
+        """The motif hits inside every row (or with ``r`` inside the window of ``r`` bases on each
+        side of its midpoint), as records standing at their sites: ``L.scan("hocomoco.meme", fasta="hg38.fa")``.
+        ``motifs`` is a MEME or JASPAR file or a motif library. See :func:`genomeblocks.motifs.scan`
+        for the options and what comes back. Needs the optional package MOODS."""
+        from .motifs import scan
+        return scan(self, motifs, fasta=fasta, **options)
+
+    def enrich(self, collection, **options):
+        """Which sets of a collection of interval sets (thousands of public peak sets, say) overlap
+        these rows more than expected: one row per set with its overlap, odds ratio, p and score,
+        best first. ``L.enrich(gb.enrich.Collection.load(path))``. See :func:`genomeblocks.enrich.enrich`."""
+        from .enrich import enrich
+        return enrich(self, collection, **options)
+
+    def sample(self, n: int, seed=None) -> "Loci":
+        """``n`` rows drawn at random without replacement, in table order, with their columns.
+        ``seed`` makes the draw repeatable (``numpy.random.default_rng(seed)``)."""
+        n = operator.index(n)
+        if not 0 <= n <= len(self):
+            raise ValueError(f"sample(n): n is between 0 and the {len(self):,} rows of the table, got {n}")
+        rows = np.sort(np.random.default_rng(seed).choice(len(self), n, replace=False))
+        return self._take_rows(rows, self._sorted)
+
+    def top(self, n: int, by) -> "Loci":
+        """The ``n`` rows with the highest ``by``, highest first, with their columns: ``by`` is a
+        number column (``"signalValue"``, ``"length"``) or an array of one number per row. NaN is
+        never on top; ties keep table order."""
+        from ._ops import top_rows
+        return self._take_rows(top_rows(n, self._column_of(by) if isinstance(by, str) else by, len(self)))
+
+    def indicator(self, column: str):
+        """``(M, levels)``: the rows grouped by the values of ``column`` as a scipy ``csr_array`` of
+        one row per row and one column per distinct value (sorted), 1 where the row holds it, and
+        the values in column order. A missing value is in no column. ``(cre @ L).array() @ M`` sums
+        per group."""
+        from ._ops import indicator
+        return indicator(self._column_of(column))
+
+    def shuffle(self, seed=None, *, chroms=None) -> "Loci":
+        """The same number of intervals, with the same lengths, strands and columns (row ``i`` is
+        the shuffled row ``i``), at uniformly random positions of the assembly: every place an
+        interval fits inside a chromosome is equally likely. It needs the chromosome sizes of the
+        Assembly (``Assembly.from_sizes``, ``Assembly.from_fasta``); ``chroms`` keeps to those
+        chromosomes. ``seed`` makes it repeatable. No two rows land on one interval."""
+        a = self._assembly
+        sizes = dict(a._sizes)
+        if chroms is not None:
+            chroms = [chroms] if isinstance(chroms, str) else list(chroms)
+            lack = [c for c in chroms if c not in sizes]
+            if lack:
+                raise ValueError(f"shuffle(chroms=...): {_some(lack)} has no size in the Assembly")
+            sizes = {c: sizes[c] for c in chroms}
+        if not sizes:
+            raise ValueError("shuffle places the intervals at random positions of the assembly and needs its "
+                             "chromosome sizes; this table's Assembly holds none. Read the table with "
+                             "assembly=gb.Assembly.from_sizes(...) (or Assembly.from_fasta)")
+        size = np.fromiter(sizes.values(), np.int64, len(sizes))
+        code = np.fromiter((a.code[c] for c in sizes), np.int32, len(sizes))
+        offset = np.concatenate([[0], np.cumsum(size)])
+        lengths = self.lengths
+        n = len(self)
+        if n and int(lengths.max()) > int(size.max()):
+            raise ValueError(f"shuffle: an interval of {int(lengths.max()):,} bases fits on no chromosome "
+                             f"(the largest has {int(size.max()):,})")
+        rng = np.random.default_rng(seed)
+        on, starts = np.zeros(n, np.int64), np.zeros(n, np.int64)
+        todo = np.arange(n)
+        for _ in range(1000):
+            while len(todo):                             # a start anywhere, kept when the interval fits there
+                g = rng.integers(0, int(offset[-1]), len(todo))
+                c = np.searchsorted(offset, g, side="right") - 1
+                s = g - offset[c]
+                fits = s + lengths[todo] <= size[c]
+                on[todo[fits]], starts[todo[fits]] = c[fits], s[fits]
+                todo = todo[~fits]
+            codes = code[on]
+            todo = _repeats(K.IntervalForm.build(a.rank[codes], starts, starts + lengths), self._strands)
+            if todo is None:                             # one interval, one row
+                ends = starts + lengths
+                return Loci._new(a, own(codes), own(starts), own(ends), self._strands, Props(self._cols))
+        raise ValueError("shuffle: the intervals do not find distinct places on the chromosomes given")
+
+    def attach(self, table, on: str) -> "Loci":
+        """A new table with the columns of ``table`` (a pandas DataFrame, a ``gb.Table`` or a dict
+        of arrays) matched to the rows on the key column ``on``, which both hold. A row whose key
+        the table lacks gets NaN; a key the table holds twice raises. A column the table already
+        has raises: drop or rename it in ``table``."""
+        from ._ops import attach_columns
+        if on not in self.columns:
+            raise ValueError(f"attach(on={on!r}): the table has no column {on!r}; it has {_some(self.columns, 99)}")
+        out = self.copy()
+        for k, v in attach_columns(self[on], table, on, self.columns).items():
+            out._cols[k] = v
+        return out
 
     # ── new coordinates ───────────────────────────────────────────────────
     def _sizes_per_row(self):
@@ -956,14 +1115,19 @@ class Loci(TableMixin):
         o = self._check(other)
         return self._form().nearest(o._form())
 
-    def liftover(self, chain_file: str, *, min_match: float = 0.95, verbose: bool = True) -> "Loci":
-        """Lift to another assembly with a UCSC chain file (pyliftover).
+    def liftover(self, chain_file: str, *, assembly=None, min_match: float = 0.95, verbose: bool = True) -> "Loci":
+        """Lift to another assembly with a UCSC chain file (pyliftover): the rows that lift, with
+        all their columns, on the target assembly.
 
         Each end that falls in a chain gap walks inward by up to ``1 - min_match`` of the length
         before giving up (UCSC's base-fraction rule). Rows that do not lift are dropped;
-        ``cols['source_row']`` says where each came from."""
+        ``cols['source_row']`` says which row each came from (it replaces a ``source_row`` the
+        table had). The result is on a new Assembly holding the target chromosome sizes of the
+        chain file, labelled ``assembly`` (a name such as ``"hg38"``), else the target of a file
+        named ``<from>To<To>.over.chain[.gz]`` (``hg19ToHg38.over.chain.gz``: ``"hg38"``), else
+        unlabelled. ``assembly`` may also be an Assembly, which the rows are then put on."""
         from .interop import liftover
-        return liftover(self, chain_file, min_match=min_match, verbose=verbose)
+        return liftover(self, chain_file, assembly=assembly, min_match=min_match, verbose=verbose)
 
     def rename_chroms(self, mapping) -> "Loci":
         """The same rows on a new Assembly whose names are this Assembly's with ``mapping`` applied
@@ -1201,6 +1365,16 @@ def _covers(overlap, length, fraction) -> np.ndarray:
 
 def _some(names, k: int = 3) -> str:
     return ", ".join(map(str, names[:k])) + (", …" if len(names) > k else "")
+
+
+def _same_assembly(a, b) -> None:
+    """Refuse to combine two assemblies whose labels differ (``Assembly(name="hg19")`` and
+    ``"hg38"``); an assembly without a label combines with any."""
+    x, y = getattr(a, "name", None), getattr(b, "name", None)
+    if a is not b and x is not None and y is not None and str(x) != str(y):
+        raise ValueError(f"the two objects are on different assemblies, {x!r} and {y!r}: coordinates of one "
+                         f"genome build do not compare with those of another (lift one over first, "
+                         f"Loci.liftover)")
 
 
 def _need_loci(x, what: str = "loci") -> Loci:

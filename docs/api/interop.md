@@ -37,6 +37,7 @@ from genomeblocks import interop
 | AnnData (scATAC) | `Loci.from_anndata(adata)` | `AnnData(var=L.to_pandas())` |
 | FASTA | `Assembly.from_fasta`, `L.sequences(fasta)` | `L.to_fasta(path, fasta)` |
 | UCSC chain files | — | `L.liftover(chain)` |
+| seaborn, matplotlib | — | `sns.*plot(data=t, x=..., ...)`, `plt.scatter(L["a"], L["b"])`, `t.melt(columns, id=...)` ([Plotting](#plotting)) |
 
 The examples use the seven-row `peaks.bed` (`cre`, columns `name` and
 `score`) and a synthetic `genome.fa`.
@@ -234,7 +235,7 @@ Path("out.fa").read_text().splitlines()[:2]
 {: .sec-purple }
 
 ```python
-liftover(L, chain_file, *, min_match=0.95, verbose=True) -> Loci
+liftover(L, chain_file, *, assembly=None, min_match=0.95, verbose=True) -> Loci
 ```
 
 UCSC-style liftover through `pyliftover` (`pip install pyliftover`; the
@@ -242,12 +243,15 @@ UCSC-style liftover through `pyliftover` (`pip install pyliftover`; the
 chain gap walks inward by up to `1 - min_match` of the interval length before
 giving up (UCSC's base-fraction rule); a row is kept when both ends land on
 one chromosome and strand. A stranded row is looked up on its own strand and
-an unstranded row on `+`. Rows that do not lift are dropped;
-`cols['source_row']` says where each output row came from, so columns can be
-carried over with `L[k][out['source_row']]`. All other columns are dropped.
-The result lives on `L`'s `Assembly` (the target names are added to it). Two
-rows that lift to the same interval raise `ValueError` (`merge()` first).
-This is `Loci.liftover`.
+an unstranded row on `+`. Rows that do not lift are dropped; the rows that
+lift keep all their columns, and `cols['source_row']` says which row of `L`
+each came from (it replaces a `source_row` that `L` had). The result is on a
+new `Assembly` holding the target chromosome sizes the chain file states,
+labelled `assembly=` (a name), else the target of a file named
+`<from>To<To>.over.chain[.gz]` (`hg19ToHg38.over.chain.gz` gives `"hg38"`), else
+unlabelled; `assembly=` may also be an `Assembly`, which the rows are then put
+on. Two rows that lift to the same interval raise `ValueError` (`merge()`
+first). This is `Loci.liftover`.
 
 ```python
 # a chain that maps chr1 onto chrA shifted by +10,000 and says nothing about chr2
@@ -255,7 +259,77 @@ Path("t.chain").write_text("chain 1000 chr1 20000 + 0 20000 chrA 30000 + 10000 3
 out = interop.liftover(cre, "t.chain")
 # -> [INFO] liftover: 7 → 5 (2 dropped, min_match=0.95)
 out, out.to_records()[:2], out["source_row"]
-# -> (Loci(n=5, chroms=1, cols=[source_row]), [('chrA', 10900, 11100, '+'), ('chrA', 11900, 12100, '-')], array([0, 1, 2, 3, 4]))
-out.assembly is cre.assembly, cre["name"][out["source_row"]]
-# -> (True, array(['p1', 'p2', 'p3', 'p4', 'p5'], dtype=object))
+# -> (Loci(n=5, chroms=1, cols=[name, score, source_row]), [('chrA', 10900, 11100, '+'), ('chrA', 11900, 12100, '-')], array([0, 1, 2, 3, 4]))
+out.assembly is cre.assembly, out.assembly.sizes, out["name"]
+# -> (False, {'chrA': 30000}, array(['p1', 'p2', 'p3', 'p4', 'p5'], dtype=object))
+```
+
+---
+
+## Plotting
+{: .sec-purple }
+
+seaborn and matplotlib take every table (`Loci`, `Pairs`, `Genes`, a `Chain`)
+as it is, with no conversion by hand. seaborn reads a table given as `data=`
+through the dataframe interchange protocol (`__dataframe__`), so `x=`, `y=`,
+`hue=` and the other variables name its columns. A column of a `Loci` or a
+`Pairs` (`L["score"]`) is a numpy array, which matplotlib takes directly.
+
+| Call | Takes |
+|---|---|
+| `sns.scatterplot(data=t, x="a", y="b", hue="klass")`, `sns.histplot(data=t, x="a")`, `sns.boxplot(data=t, x="klass", y="a")`, `sns.kdeplot(data=t, x="a")`, `sns.lineplot(data=t, ...)` | Any table. |
+| `plt.scatter(t["a"], t["b"])`, `plt.plot(t["a"])`, `plt.scatter("a", "b", data=t)` | `Loci` and `Pairs`, where `t["a"]` is a column. On a `Genes`, `t["KLK3"]` is a gene; on a `Chain`, `t[value]` filters by its key. |
+| `sns.kdeplot(values)` | A 1-D array, such as a column or the counts of a join. |
+| `sns.lineplot(data=t.melt(["0m", "30m", "4h"], id="klass"), x="variable", y="value", hue="klass")` | Any table: several columns drawn as one series. |
+
+Called with a table alone, without `x=` or `y=`, seaborn builds
+`pandas.DataFrame(table)`. pandas has no protocol for building a frame from
+another table, so that call fails. Name the column instead: write
+`sns.kdeplot(data=t, x="a")` or `sns.kdeplot(t["a"])`.
+
+```python
+import matplotlib.pyplot as plt, seaborn as sns
+pro = gb.Loci.from_records([("chr1", 1000 * i, 1000 * i + 500) for i in range(6)])
+pro["klass"] = np.array(["high", "low"] * 3, object)
+pro["0m"] = np.array([5.0, 1.0, 6.0, 2.0, 7.0, 1.5])
+pro["30m"] = np.array([8.0, 1.0, 9.0, 2.5, 9.5, 1.0])
+pro["4h"] = np.array([12.0, 1.5, 14.0, 2.0, 13.0, 2.0])
+ax = sns.scatterplot(data=pro, x="0m", y="4h", hue="klass")
+np.asarray(ax.collections[0].get_offsets())[:2]
+# -> array([[ 5. , 12. ],
+#           [ 1. ,  1.5]])
+np.asarray(plt.scatter(pro["0m"], pro["4h"]).get_offsets())[:2]
+# -> array([[ 5. , 12. ],
+#           [ 1. ,  1.5]])
+```
+
+### `melt`
+
+```python
+t.melt(columns, id=None, variable="variable", value="value") -> pandas.DataFrame
+```
+
+A time series or any other set of measurements is often held as one column
+per point (`0m`, `30m`, `4h`). `melt` turns those columns into one long table.
+Each row of the table and each column named gives one row of the result. The
+column's name goes in `variable` and its value in `value`, and the `id`
+columns (one name or a list) are repeated alongside. Every table has `melt`.
+It returns a pandas DataFrame, equal to `t.to_pandas().melt(id_vars=id,
+value_vars=columns, var_name=variable, value_name=value)`, because its rows
+are no longer rows of the table. Only the columns named are converted. A name
+that is not a column raises `KeyError`.
+
+```python
+long = pro.melt(["0m", "30m", "4h"], id="klass")
+long.shape, long.head(3)
+# -> ((18, 3),
+#       klass variable  value
+#     0  high       0m    5.0
+#     1   low       0m    1.0
+#     2  high       0m    6.0)
+ax = sns.lineplot(data=long, x="variable", y="value", hue="klass", errorbar=None, ax=plt.figure().gca())
+[line.get_ydata().tolist() for line in ax.lines[:2]]          # the mean of each class at each time
+# -> [[6.0, 8.833333333333334, 13.0], [1.5, 1.5, 1.8333333333333333]]
+pro.melt(["0m", "1h"])
+# -> KeyError: "melt: no column '1h' (columns: ['chrom', 'start', 'end', 'strand', 'klass', '0m', '30m', '4h'])"
 ```
