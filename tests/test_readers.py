@@ -111,11 +111,10 @@ def test_vcf_repeated_position_and_short_files(tmp_path):
         gb.Loci.read(str(bad))
 
 
-def test_vcf_is_a_points_block_with_typed_columns(vcf):
-    genome = gb.Genome("t")
-    genome["snps"] = gb.Loci.read(vcf, keep=["id", "P"])
-    assert genome.blocks == {"snps": "loci"}
-    assert genome.snps.where("P < 1e-7").to_pandas()["id"].tolist() == ["rs1", "rs9"]
+def test_vcf_sites_are_points_with_typed_columns(vcf):
+    snps = gb.Loci.read(vcf, keep=["id", "P"])
+    assert snps["P"].dtype == np.float64
+    assert snps.where("P < 1e-7")["id"].tolist() == ["rs1", "rs9"]
 
 
 # ── bedGraph ─────────────────────────────────────────────────────────────────
@@ -144,12 +143,10 @@ def test_bedgraph_extra_columns_are_text_and_never_a_strand(tmp_path):
     assert list(L.cols) == ["value", "col5", "col6"] and L.cols["col6"].tolist() == ["b"] and L.strand.tolist() == ["."]
 
 
-def test_bedgraph_values_filter_a_chain(tmp_path):
+def test_bedgraph_values_filter_the_rows(tmp_path):
     p = tmp_path / "cpgs.bedGraph"
     p.write_text("chr1\t100\t101\t0.9\nchr1\t300\t301\t0.2\n")
-    genome = gb.Genome("t")
-    genome["cpgs"] = gb.Loci.read(str(p), keep=True)
-    assert genome.cpgs.where("value > 0.8").to_pandas()["start"].tolist() == [100]
+    assert gb.Loci.read(str(p), keep=True).where("value > 0.8").starts.tolist() == [100]
 
 
 # ── gzip by any of its names ─────────────────────────────────────────────────

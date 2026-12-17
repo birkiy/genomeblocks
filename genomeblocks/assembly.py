@@ -96,8 +96,8 @@ class Assembly:
     @classmethod
     def from_bigwig(cls, bigwig, name: Optional[str] = None) -> "Assembly":
         """Chromosome names and sizes of a bigWig header: a path, an open pybigtools reader, a
-        ``PyBigToolsHandle``, or several of them (a signal handle of a ``Genome``,
-        ``genome.data("h3k27ac")``), whose chromosomes are joined. A chromosome two files give
+        ``PyBigToolsHandle``, or several of them (the files of a ``gb.Signal``, ``signal.path``),
+        whose chromosomes are joined. A chromosome two files give
         different sizes raises. No data block is read."""
         import os
         from .backends.bigwig import open_bigwig

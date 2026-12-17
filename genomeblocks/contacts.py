@@ -1,13 +1,14 @@
 """Functions on contact columns: observed over expected by distance, and the cut-off of a ranked curve.
 
-Both take plain arrays, so they work on a column of joined pairs and on a column of a block:
+Both take plain arrays, so they work on a column of joined pairs and on a column of a table:
 
-    e = genome.edges("cre", "cre", "loops")                        # one row per pair: cre, cre_2, d, hic, ...
-    genome.column(("cre", "cre", "loops"), "oe", observed_over_expected(e["hic"], e["d"]))
+    j = cre @ loops @ cre
+    j["hic"] = j.measure(gb.Contacts.read("hic.mcool"))            # one value per joined pair
+    j["oe"] = observed_over_expected(j.collect()["hic"], j.collect()["d"])
 
-    strength = (genome.cre @ genome.loops @ genome.cre).sum("loops.hic").to_pandas()  # per row, the contact of its pairs
-    cutoff, order = rank_cutoff(strength["loops_hic"])
-    hubs = strength["row"].to_numpy()[order[:cutoff]]
+    strength = j.sum("hic")                                        # per row of cre, the contact of its pairs
+    cutoff, order = rank_cutoff(strength)
+    hubs = cre.take(order[:cutoff])
 """
 from __future__ import annotations
 

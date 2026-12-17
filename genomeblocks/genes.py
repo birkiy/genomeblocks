@@ -621,7 +621,7 @@ class Genes(FrameTable):
         ``collapse``, ``genes.span``) to the winner's rows and adds
         ``genes['canonical']``, ``transcripts['tss_score']`` / ``['tss_support']``;
         ``self`` is unchanged. ``workers`` reads the bigWigs in that many processes, chosen as in
-        ``genome.measure`` by default; the result does not depend on it."""
+        ``Loci.measure`` by default; the result does not depend on it."""
         if rank not in ("longest", "signal"):
             raise ValueError(f"rank must be 'longest' or 'signal', got {rank!r}")
         peaks = self._peaks(cre)
@@ -957,7 +957,7 @@ class Genes(FrameTable):
                       on_duplicate="first")
         return starts.slop(r).sort()
 
-    # ── without a genome ──────────────────────────────────────────────────
+    # ── columns, set algebra, joins ───────────────────────────────────────
     def __setitem__(self, key: str, values):
         """``G["tpm"] = values`` adds or replaces a column of the gene records (one value per gene).
         Reading a gene, ``G["KLK3"]``, is unchanged; the column is ``G.genes["tpm"]``."""
@@ -1009,12 +1009,14 @@ class Genes(FrameTable):
         return indicator(self._named(column))
 
     def measure(self, handle, **options) -> np.ndarray:
-        """The signal at the promoter of every gene, one value per gene, as a Genome reads gene
+        """The signal at the promoter of every gene, one value per gene, where a join places gene
         records: 1,000 bases on each side of the start of the canonical (else the longest)
         transcript. Options as :meth:`Loci.measure`; nothing is kept. For other windows, measure
         :meth:`promoters`."""
-        from ._ops import measured
-        return measured(self, handle, options)
+        from ._ops import gene_windows
+        from .handles import read_signal
+        windows, row = gene_windows(self)
+        return read_signal(windows, handle, what="genes", **options)[row]
 
     def attach(self, table, on: str) -> "Genes":
         """A new Genes with the columns of ``table`` (a DataFrame, a ``gb.Table`` or a dict of
@@ -1058,7 +1060,7 @@ class Genes(FrameTable):
         belongs to (``-1`` = the gene record's own start): ``(values, transcript)``,
         both ``(len(G), n_tracks)``. ``pick='max'`` takes the gene's transcript whose
         window is highest (ties: lowest row); ``'gene'`` reads ``G.genes.tss``. ``workers``
-        reads the bigWigs in that many processes, chosen as in ``genome.measure`` by default; the
+        reads the bigWigs in that many processes, chosen as in ``Loci.measure`` by default; the
         result does not depend on it."""
         if pick not in ("max", "gene"):
             raise ValueError(f"pick must be 'max' or 'gene', got {pick!r}")
@@ -1274,13 +1276,6 @@ class Genes(FrameTable):
         with open(path, "w") as f:
             f.write(text + "\n")
         return path
-
-    def __genomeblock__(self):
-        """The block a gene model is: its gene records, standing at one promoter each (1,000 bases
-        on each side of the start). ``genome.add("genes", genes)`` adds this, and its ``promoters=``
-        sets the window."""
-        from .genome import _gene_block
-        return _gene_block(self, "gene_name", 1000, None)
 
     def representative(self, *, canonical: bool = True) -> np.ndarray:
         """One transcript row per gene record (-1 = no transcript): the canonical one

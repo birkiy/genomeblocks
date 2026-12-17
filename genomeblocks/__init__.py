@@ -1,37 +1,33 @@
 """genomeblocks: a relational model for regulatory genomic data
 
-genomeblocks puts the datasets of regulatory genomics into one algebra. A
-genomic block is any dataset that sits on the genome, together with whatever
-else it holds. A Loci is a set of positions, a Pairs maps two sets of positions
-onto each other, and a Genes is a gene model. A table without positions is a
-block too, and it reaches the genome through a key. Blocks that are put in one
-Genome work together. Three operators keep the rows that meet another block, drop
-them, or join the two, and every column a block carries can filter the answer
-or be summed over it.
+genomeblocks puts the datasets of regulatory genomics into one algebra. Each
+dataset is one object that carries its assembly and every column it came with.
+A Loci is a set of positions, a Pairs maps two sets of positions onto each
+other, and a Genes is a gene model. Operators keep the rows of one object that
+meet another, drop them, or join the two, directly or through pairs. Signal
+tracks and contact maps are measured onto rows, and a join reduces to one value
+per row, so every column can filter an answer or be summed over it.
 
     import genomeblocks as gb
 
     cre   = gb.Loci.read("atac.narrowPeak")                # positions, with any columns
     genes = gb.Genes.read("genes.gtf")                     # a gene model
-    sites = gb.Loci.read("gwas.vcf", keep=["id", "P"])     # positions again, one base each
+    snps  = gb.Loci.read("gwas.vcf", keep=["id", "P"])     # positions again, one base each
     loops = gb.Pairs.read("loops.bedpe")                   # two positions per loop
 
-    genome = gb.Genome("LNCaP", assembly="hg38")
-    genome.add("cre", cre)
-    genome.add("genes", genes)                             # gene records, and one promoter each
-    genome.add("snps", sites, key="id")
-    genome.add("loops", loops)
-    genome.add("h3k27ac", "h3k27ac.bw")
-    genome.measure(genome.cre, genome.h3k27ac, stat="mean", name="lncap_ac")  # kept: genome.lncap_ac
+    cre["ac"] = cre.measure(gb.Signal.read("h3k27ac.bw"))  # one value per row
+    snps & (cre & genes["KLK3"] @ loops)                   # SNPs in a region that loops to KLK3
+    (genes @ loops @ cre).count()                          # regions per gene, one value per gene
+    (genes @ loops @ cre) @ cre["ac"]                      # summed activity of the looped regions
 
-    genome.snps & (genome.cre & genome.genes["KLK3"] @ genome.loops)  # SNPs in a region that loops to KLK3
-    (genome.genes @ genome.loops @ genome.cre).count()                # regions per gene
+Several datasets of one kind sit in a plain dict, ``{"lncap": cre, "pc3": ...}``.
 
-The objects are :class:`Loci` (positions on the genome, each once), :class:`Pairs`
-(two positions per row, a mapping between two sets of loci), :class:`Genes` (a
-gene model), :class:`Genome` (named blocks and how they meet) and :class:`Chain`
-(a question over them), on a shared :class:`Assembly`. Every block keeps the
-columns it came with.
+The objects are :class:`Loci` (positions, each once), :class:`Pairs` (two
+positions per row), :class:`Genes` (a gene model), :class:`Block` (records that
+stand at positions, :class:`Variants` for the alleles of a VCF) and
+:class:`Table` (records without positions), on an :class:`Assembly`. A join of
+them is a :class:`Chain`. :class:`Signal` and :class:`Contacts` are handles on
+a bigWig and on a contact matrix or read pairs, read when measured.
 
 Names are imported on first use, so ``import genomeblocks`` stays light.
 """
@@ -47,13 +43,12 @@ _EXPORTS: Dict[str, tuple] = {
     "Loci": (".loci", "Loci"),
     "Genes": (".genes", "Genes"),
     "Pairs": (".bedpe", "Pairs"),
-    "Genome": (".genome", "Genome"),
-    "Block": (".genome", "Block"),
-    "Variants": (".genome", "Variants"),
-    "Table": (".genome", "Table"),
-    "Chain": (".genome", "Chain"),
-    "Signal": (".genome", "Signal"),
-    "Contacts": (".genome", "Contacts"),
+    "Block": (".records", "Block"),
+    "Variants": (".records", "Variants"),
+    "Table": (".records", "Table"),
+    "Chain": (".chain", "Chain"),
+    "Signal": (".handles", "Signal"),
+    "Contacts": (".handles", "Contacts"),
     # readers
     "read_fasta": (".backends.fasta", "read_fasta"),
 }

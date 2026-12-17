@@ -1,4 +1,4 @@
-"""Read pairs in a Genome: the .pairs / .allValidPairs reader and the count of read pairs between rows.
+"""Read pairs: the .pairs / .allValidPairs reader and the count of read pairs between rows.
 
 Every expected count is worked out by hand from the reads below; positions in a file are 1-based."""
 import gzip
@@ -185,93 +185,76 @@ def test_is_read_pairs():
     assert not is_read_pairs("a.mcool") and not is_read_pairs("a.pairs.bz2") and not is_read_pairs(3)
 
 
-# ── a genome with read pairs ───────────────────────────────────────────────
+# ── measuring read pairs on loops and joins ──────────────────────────────────
 
 @pytest.fixture
-def genome(rows, pairs_file):
-    c = gb.Genome("toy")
-    c["cre"] = rows
+def loops(rows):
     i, j = np.array(PAIRS).T
-    c["loops"] = gb.Pairs(rows, i, j)
-    c.add("hichip", pairs_file)
-    return c
+    return gb.Pairs(rows, i, j)
 
 
-def test_a_read_pairs_path_is_a_contacts_block(genome, tmp_path):
-    assert genome.blocks["hichip"] == "handle"
-    assert "handle     contacts (read pairs), t.allValidPairs" in repr(genome)
-    with pytest.raises(TypeError, match="'hichip' is a contacts handle: it has no rows"):
-        len(genome["hichip"])
+def test_a_read_pairs_path_is_a_contacts_handle(pairs_file):
+    h = gb.Contacts.read(pairs_file)
+    assert h.kind == "contacts (read pairs)" and repr(h) == f"Contacts.read({pairs_file!r})"
+    with pytest.raises(TypeError, match="'t.allValidPairs' is a contacts handle: it has no rows"):
+        len(h)
 
 
-def test_measure_on_a_pairs_block_and_on_a_relation(genome):
-    with pytest.warns(UserWarning, match=r"1 rows of 'loops' have an end on chromosomes no read of .*t\.allValidPairs "
-                                         r"lies on \(chrX\): they get 0"):
-        values = genome.measure("loops", "hichip", flank=100, name="reads")
-    assert genome.loops.to_pandas()["reads"].tolist() == values.tolist() == [3, 1, 1, 0, 1, 1, 0]
-    row = genome.measured.iloc[0]
-    assert (row.on, row.kind, row.flank, row.min_distance) == ("loops", "contacts (read pairs)", 100, 1000)
-    assert row.says == "read pairs of hichip between the two ends of each pair, flank 100, cis pairs under 1,000 bases " \
-                       "left out, raw"
+def test_measure_on_loops_and_on_a_join(rows, loops, pairs_file):
+    with pytest.warns(UserWarning, match=r"1 loops have an end on chromosomes no read of .*t\.allValidPairs "
+                                         r"lies on \(chrX\): they get 0") as got:
+        values = loops.measure(pairs_file, flank=100)
+    assert values.tolist() == [3, 1, 1, 0, 1, 1, 0]
+    assert [w.filename for w in got] == [__file__]                      # the warning points at the call
     with warnings.catch_warnings():
         warnings.simplefilter("error")
-        genome.measure("loops", "hichip", flank=0, min_distance=0, name="inside", verbose=False)
-    assert genome.loops.to_pandas()["inside"].tolist() == [2, 0, 0, 1, 1, 1, 0]
-    genome.relate("cre", "cre", by="loops")
-    with pytest.raises(ValueError, match="'loops' has a column 'reads'.* A name means one thing per pairs block"):
-        genome.measure(("cre", "cre", "loops"), "hichip", flank=100, verbose=False, name="reads", overwrite=True)
-    genome.measure(("cre", "cre", "loops"), "hichip", flank=100, verbose=False, name="between")
-    e = genome.edges("cre", "cre", "loops")
-    got = dict(zip(zip(e["cre"], e["cre_2"]), e["between"]))
-    assert got == dict(zip(PAIRS, [3.0, 1, 1, 0, 1, 1, 0]))
-    assert e["reads"].tolist() == e["between"].tolist()       # one pair per pair of rows: the sum of the pairs
+        inside = loops.measure(gb.Contacts.read(pairs_file, flank=0, min_distance=0), verbose=False)
+    assert inside.tolist() == [2, 0, 0, 1, 1, 1, 0]
+    j = rows @ loops @ rows
+    between = j.measure(pairs_file, flank=100, verbose=False)
+    t = j.collect()
+    assert dict(zip(zip(t["loci"], t["loci_2"]), between)) == {**dict(zip(PAIRS, [3.0, 1, 1, 0, 1, 1, 0])),
+                                                               **{(b, a): v for (a, b), v in
+                                                                  zip(PAIRS, [3.0, 1, 1, 0, 1, 1, 0])}}
+    loops["reads"] = values
+    assert (rows @ loops @ rows).collect()["reads"].tolist() == between.tolist()   # one loop per pair of rows
 
 
 def test_rows_in_no_pair_on_a_chromosome_without_reads_give_no_warning(rows, pairs_file):
     """chrX holds a row, no read, and no pair once (5, 7) is left out: nothing is measured there."""
-    c = gb.Genome("toy")
-    c["cre"] = rows
     i, j = np.array(PAIRS[:-1]).T
-    c["loops"] = gb.Pairs(rows, i, j)
-    c.add("H3K27ac HiChIP read pairs", pairs_file)
     with warnings.catch_warnings():
         warnings.simplefilter("error")
-        c.measure("loops", "H3K27ac HiChIP read pairs", flank=100, name="n")
-    assert c.loops.to_pandas()["n"].tolist() == [3, 1, 1, 0, 1, 1]
-    lines = [line for line in repr(c).splitlines()[1:] if not line.startswith("    ")]   # blocks, not their columns
-    assert len({line.index(word) for line, word in zip(lines, ("loci", "pairs", "handle"))}) == 1   # one column
+        n = gb.Pairs(rows, i, j).measure(pairs_file, flank=100)
+    assert n.tolist() == [3, 1, 1, 0, 1, 1]
 
 
-def test_measure_on_a_relation_of_two_blocks(tmp_path):
-    c = gb.Genome("two")
-    c["a"] = gb.Loci.from_records([("chr1", 1000, 3000), ("chr1", 10000, 10100)])
-    c["b"] = gb.Loci.from_records([("chr1", 1000, 3000), ("chr1", 30000, 30100)])
-    c["links"] = gb.Pairs.from_frame({"chrom1": ["chr1"] * 3, "start1": [1000, 10000, 1000], "end1": [2000, 10100, 2000],
-                                      "chrom2": ["chr1"] * 3, "start2": [2000, 30000, 30000],
-                                      "end2": [3000, 30100, 30100]})
-    c["hichip"] = _write(tmp_path / "t.allValidPairs.gz", [("chr1", 1001, "chr1", 2501), ("chr1", 30050, "chr1", 10050),
-                                                           ("chr1", 10050, "chr1", 30050), ("chr1", 1500, "chr1", 30001)],
-                         "HiC-Pro")
-    c.measure(("a", "b", "links"), "hichip", flank=0, name="reads")
-    e = c.edges("a", "b", "links")
-    assert dict(zip(zip(e["a"], e["b"]), e["reads"])) == {(0, 0): 1, (1, 1): 2, (0, 1): 1}
+def test_measure_on_a_join_of_two_tables(tmp_path):
+    a = gb.Loci.from_records([("chr1", 1000, 3000), ("chr1", 10000, 10100)])
+    b = gb.Loci.from_records([("chr1", 1000, 3000), ("chr1", 30000, 30100)])
+    links = gb.Pairs.from_frame({"chrom1": ["chr1"] * 3, "start1": [1000, 10000, 1000], "end1": [2000, 10100, 2000],
+                                 "chrom2": ["chr1"] * 3, "start2": [2000, 30000, 30000], "end2": [3000, 30100, 30100]})
+    hichip = _write(tmp_path / "t.allValidPairs.gz", [("chr1", 1001, "chr1", 2501), ("chr1", 30050, "chr1", 10050),
+                                                      ("chr1", 10050, "chr1", 30050), ("chr1", 1500, "chr1", 30001)],
+                    "HiC-Pro")
+    j = a @ links @ b
+    t = j.collect()
+    assert dict(zip(zip(t["loci"], t["loci_2"]), j.measure(hichip, flank=0))) == {(0, 0): 1, (1, 1): 2, (0, 1): 1}
 
 
-def test_measure_names_the_options_of_each_kind_of_file(genome, tmp_path):
+def test_measure_names_the_options_of_each_kind_of_file(loops, pairs_file, tmp_path):
     with pytest.raises(TypeError, match=r"read pairs need flank=, since an end of a read pair belongs to the row that "
                                         r"holds it, else to the nearest row within flank bases, else to no row; "
                                         r"flank=0 counts inside the rows only"):
-        genome.measure("loops", "hichip")
-    with pytest.raises(TypeError, match=r"resolution=, share= are options of a contact matrix; 'hichip' is a contacts "
-                                        r"handle on read pairs \(its options are flank= and min_distance=\)"):
-        genome.measure("loops", "hichip", flank=0, resolution=5000, share=True)
+        loops.measure(pairs_file)
+    with pytest.raises(TypeError, match=r"resolution=, share= are options of a contact matrix; 't.allValidPairs' is "
+                                        r"read pairs \(its options are flank= and min_distance=\)"):
+        loops.measure(pairs_file, flank=0, resolution=5000, share=True)
     with pytest.raises(TypeError, match="balance= is an option of a contact matrix"):
-        genome.measure("loops", "hichip", flank=0, balance=True)
-    with pytest.raises(TypeError, match="stat= is an option of a signal handle; 'hichip' is a contacts handle on read"):
-        genome.measure("loops", "hichip", flank=0, stat="mean")
+        loops.measure(pairs_file, flank=0, balance=True)
+    with pytest.raises(TypeError, match="unexpected keyword argument 'stat'"):
+        loops.measure(pairs_file, flank=0, stat="mean")
     write_cool(tmp_path / "m.cool", {"chr1": 300_000, "chr2": 60_000, "chrX": 1000}, 5000, [0], [1], [4])
-    genome["hic"] = str(tmp_path / "m.cool")
-    assert "handle     contacts (matrix), m.cool" in repr(genome)
-    with pytest.raises(TypeError, match=r"flank=, min_distance= are options of read pairs; 'hic' is a contacts handle "
-                                        r"on a contact matrix \(its options are resolution=, balance= and share=\)"):
-        genome.measure("loops", "hic", flank=100, min_distance=0)
+    with pytest.raises(TypeError, match=r"flank=, min_distance= are options of read pairs; 'm.cool' is a contact "
+                                        r"matrix \(its options are resolution=, balance= and share=\)"):
+        loops.measure(str(tmp_path / "m.cool"), flank=100, min_distance=0)

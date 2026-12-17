@@ -22,7 +22,7 @@ STMTS = [
     ("+ Loci", "from genomeblocks import Loci"),
     ("+ Genes", "from genomeblocks import Genes"),
     ("+ Pairs", "from genomeblocks import Pairs"),
-    ("+ Genome", "from genomeblocks import Genome"),
+    ("+ Chain", "from genomeblocks import Chain"),
     ("+ every public name", "from genomeblocks import " + ", ".join(genomeblocks.__all__)),
 ]
 

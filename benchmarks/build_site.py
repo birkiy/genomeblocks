@@ -260,7 +260,7 @@ def sec_genes(md, tl):
 
 # The statements of bench_import.STMTS that time a current public name. Older files label a statement
 # with what it pulled in, as in "+ Loci (...)": the part in brackets is dropped.
-IMPORT_ROWS = ("import genomeblocks", "+ Locus", "+ Loci", "+ Genes", "+ Pairs", "+ Genome", "+ every public name")
+IMPORT_ROWS = ("import genomeblocks", "+ Locus", "+ Loci", "+ Genes", "+ Pairs", "+ Chain", "+ every public name")
 
 
 def sec_import(md, tl):
@@ -275,7 +275,7 @@ def sec_import(md, tl):
     if loci:
         md.append(f"`import genomeblocks` is lazy. `from genomeblocks import Loci` costs **{ftime(loci)}** on top "
                   f"of starting Python ({ftime(base)})."
-                  + (f" In {version(d)} that import also loaded modules that version 3 no longer has."
+                  + (f" In {version(d)} that import also loaded the analysis modules of 2.x, which version 3 does not ship."
                      if _vkey(version(d)) < (3,) else "") + "\n")
     md.append(figure(dotplot(rows, kind="navy", label="Import cost"),
                      "<strong>Import cost</strong> above <code>python -c pass</code>, fresh process each "
@@ -333,7 +333,7 @@ def sec_v3(md, tl):
     md.append("These numbers were measured on the version 3 code with the scripts named in the last column, "
               "on the machine above, in one process. The interval tables are the benchmark peaks, MboI "
               "fragments of hg38 and a GENCODE annotation; the times are medians of 3–5 runs after a warm-up.\n")
-    md.append("| block | operation | data | time | script |")
+    md.append("| part | operation | data | time | script |")
     md.append("|---|---|---|---|---|")
     md.extend(f"| {b} | {escape(op)} | {escape(data)} | {t} | `{s}` |" for b, op, data, t, s in rows)
     md.append("")
