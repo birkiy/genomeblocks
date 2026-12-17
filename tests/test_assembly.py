@@ -477,9 +477,7 @@ def test_from_bigwig_reads_the_header_sizes_and_joins_several_files(bw_path, bw2
     import pybigtools
     import genomeblocks as gb
     assert Assembly.from_bigwig(bw_path, name="toy").sizes == {"chr1": 20_000}    # signal.bw holds chr1 only
-    c = gb.Genome("t")
-    c.add("signal", [bw_path, bw2_path])
-    a = Assembly.from_bigwig(c.data("signal"))                    # a signal handle of a genome
+    a = Assembly.from_bigwig(gb.Signal.read([bw_path, bw2_path]).path)     # the files of a signal handle
     assert a.sizes == {"chr1": 20_000, "chr2": 8_000}
     assert len(gb.Loci.tile_genome(a, 5_000)) == 4 + 2
     reader = pybigtools.open(bw_path, "r")

@@ -22,16 +22,16 @@ holds this class only, and it is the one BEDPE reader of the package.
 <figure class="gb-fig"><div class="gb-fig-body">
 {% include diagrams/bedpe-reader.svg %}
 </div><figcaption>
-<strong>Every loop file goes through <code>Pairs.read</code>.</strong> The anchor columns are parsed with polars; the <code>2n</code> anchor ends of <code>n</code> loops are reduced to the distinct intervals with one lexsort, stored once in <code>P.anchors</code>, and each loop keeps the rows of its two anchors in <code>P.a</code> and <code>P.b</code>. Name, score and any further columns sit in <code>P.cols</code>. A <code>Genome</code> relation takes that table and never parses BEDPE itself, and <code>P.anchors_overlap</code> and <code>P.overlaps</code> select loops through its anchors.
+<strong>Every loop file goes through <code>Pairs.read</code>.</strong> The anchor columns are parsed with polars; the <code>2n</code> anchor ends of <code>n</code> loops are reduced to the distinct intervals with one lexsort, stored once in <code>P.anchors</code>, and each loop keeps the rows of its two anchors in <code>P.a</code> and <code>P.b</code>. Name, score and any further columns sit in <code>P.cols</code>. A join through the loops takes that table and never parses BEDPE itself, and <code>P.anchors_overlap</code> and <code>P.overlaps</code> select loops through its anchors.
 </figcaption></figure>
 
 | Attribute | What it holds |
 |---|---|
 | `P.anchors` | the distinct anchor intervals as one `Loci` (codes / starts / ends / strands), genome order |
 | `P.a`, `P.b` | `int64` rows of `P.anchors`, one per loop, read-only |
-| `P.cols` | `name`, `score` when the file has them, then `col11`, `col12`, ... (read-only arrays) |
+| `P.cols` | `name`, `score` when the file has them, then `col11`, `col12`, ... (read-only arrays; a column whose values are all numbers is read as a number) |
 | `P.is_cis` | `anchors.codes[a] == anchors.codes[b]` |
-| `P.distance` | `|mid2 − mid1|` for cis loops, `inf` for trans |
+| `P.distance` | `\|mid2 − mid1\|` for cis loops, `inf` for trans |
 | `P.mids1`, `P.mids2` | anchor centres, computed per anchor and indexed by `a` / `b` |
 | `P.assembly` | the anchors' `Assembly` |
 
@@ -100,8 +100,12 @@ and indexed by `a` and `b`:
 |---|---|
 | `P.filter(min_score=, max_distance=)` | `score >= min_score`, `distance <= max_distance` (trans loops are `inf`, so a distance cap drops them) |
 | `P.anchors_overlap(loci, r=0)` | `m = anchors.overlap_any(loci)` with the anchors widened by `r`, returned as `(m[a], m[b])` |
-| `P.overlaps(region)` | `m = anchors.overlap_any(region)`, then `m[a] | m[b]` |
+| `P.overlaps(region)` | `m = anchors.overlap_any(region)`, then `m[a] \| m[b]` |
 | `P.take(idx)`, `P[mask]`, `P.head(n)` | row selections, columns follow, `anchors` shared |
+
+`P.resize(r)` is not a selection: it gives the same loops with anchors of
+`r` bases on each side of each anchor's midpoint, so a join through it meets
+rows near the centre of each anchor.
 
 ```python
 cre = gb.Loci.read("peaks.bed")
@@ -117,29 +121,25 @@ P.take([0, 3]).anchors is P.anchors
 ## Who consumes a Pairs
 {: .sec-purple }
 
-- **A `Genome` join.** `a @ genome.loops @ b` joins a row of `a` to a row of
-  `b` when one end of a loop overlaps each. The overlaps run once
-  against `P.anchors`, and the loops are crossed through `P.a` and `P.b` in
-  both orientations. A loop joins two rows once, and each pair of rows
-  carries the sum of every numeric loop column, the loop count `n` and the
-  distance `d` between the midpoints of the two rows. With `r=`, each
-  distinct anchor midpoint becomes a window of `r` bases on each side before
-  the overlaps run, as `genome.relate(a, b, by="loops", r=)` declares. See the [Genome guide]({{ '/guide/genome/' | relative_url }}).
-- **A contact matrix handle of a `Genome`.** `genome.measure(genome.loops, genome.hic, name="pixel")` reads, for
-  each loop, the pixel of a contact matrix at the midpoints of its two anchors
-  and keeps it as a column of the pairs block.
+- **A join.** `a @ P @ b` joins a row of `a` to a row of `b` when one end
+  of a loop overlaps each. The overlaps run once against `P.anchors`, and
+  the loops are crossed through `P.a` and `P.b` in both orientations. A loop
+  joins two rows once, and each pair of rows carries the sum of every
+  numeric loop column, the loop count `n` and the distance `d` between the
+  midpoints of the two rows. See [Combining tables]({{ '/guide/combine/' | relative_url }}).
+- **A contact matrix.** `P.measure(gb.Contacts.read("hic.cool", resolution=5000))`
+  reads, for each loop, the pixel of a contact matrix at the midpoints of its
+  two anchors and returns one value per loop. `P["pixel"] = ...` keeps it as
+  a column, and a join through `P` then sums it per pair of rows.
 - **`P.bin_size()`** reads the bin size of the matrix the loops were called
   on from the anchors. It is the most common anchor width, or, for anchors of
   1 or 2 bp, the most common gap between anchor centres.
 
 ```python
-genome = gb.Genome("demo")
-genome.add("cre", cre)
-genome.add("loops", P)
-cc = genome.cre @ genome.loops @ genome.cre
-(genome.cre & cc).rows(), (genome.cre - cc).rows()
-# -> (array([0, 1, 2, 4, 5, 6]), array([3]))
-cc.count().to_pandas()["count"].tolist()
+cc = cre @ P @ cre
+len(cre & cc), (cre - cc).to_records()          # the one peak no loop reaches
+# -> (6, [('chr1', 9950, 10050, '.')])
+cc.count().tolist()
 # -> [2, 1, 1, 0, 1, 2, 1]
 P.bin_size()
 # -> 200

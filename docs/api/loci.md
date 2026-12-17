@@ -13,8 +13,8 @@ Genomic intervals as a table of numpy columns on a shared
 0-based), `ends` (int64, exclusive), `strands` (int8: 0 `.`, 1 `+`, 2 `-`) and
 `cols`, the extra columns aligned to the rows. A `Loci` holds each interval
 `(chrom, start, end, strand)` once, and every array it holds is read-only. The
-row number is the join key. An annotation vector, a column a
-[`Genome`]({{ '/api/genome/' | relative_url }}) measures, or any other array
+row number is the join key. An annotation vector, a column `measure` gives,
+or any other array
 computed from a `Loci` has one row per interval, in this order. See the
 [Loci guide]({{ '/guide/loci/' | relative_url }}) for the workflow and
 [Design: loci]({{ '/design/loci/' | relative_url }}) for the kernels behind
@@ -28,13 +28,17 @@ from genomeblocks import Loci, Assembly, Locus
 ```
 
 Arguments that take a set of intervals (`overlap_pairs`, `nearest`,
-`count_overlaps`, `&`, `|`, ...) take a `Loci`. Any other type raises
+`count_overlaps`, `+`, ...) take a `Loci`. Any other type raises
 `TypeError` naming `Loci.read`, `Loci.from_frame` and `Loci.from_records`.
 `overlaps`, `overlap_any`, `overlap_rows` and `difference` also take one
 region: a region string such as `"chr1:1,000-2,000"` or a
-[`Locus`]({{ '/api/locus/' | relative_url }}). When the other table holds
+[`Locus`]({{ '/api/locus/' | relative_url }}). The operators `&`, `-`, `|`,
+`^` and `@` take more kinds of object: see [Set operators](#set-operators) and
+[Joins, columns and measurements](#joins-columns-and-measurements). When the other table holds
 another `Assembly`, the call re-codes it onto this table's `Assembly` after the
-[naming check](#the-naming-check).
+[naming check](#the-naming-check). Two assemblies whose labels differ
+(`Assembly(name="hg19")` and `"hg38"`) do not combine: every operation between
+them raises `ValueError` naming both.
 
 The examples use a seven-row BED6 (`peaks.bed`, chr1 and chr2, columns
 `name` and `score`), a `genome.chrom.sizes` of 20 kb (chr1) and 8 kb (chr2),
@@ -189,7 +193,7 @@ raise `ValueError` unless `on_duplicate="first"` keeps the first, and the
 message points to `gb.Variants.read`, which reads every record. FORMAT and
 the sample columns are not read: `Loci.read` reads the sites of a VCF, one
 row per line at POS, and
-[`gb.Variants.read`]({{ '/api/genome/' | relative_url }}#gbvariantsreadsource--samplesnone-keepfalse-fieldsnone-withinnone)
+[`gb.Variants.read`]({{ '/api/records/' | relative_url }}#variants)
 reads its alleles, one record per alternate allele a sample carries.
 [`read_vcf`]({{ '/api/backends/' | relative_url }}#read_vcf) is the reader
 underneath.
@@ -301,7 +305,7 @@ cre.take([0, 0])
 | `L.head(n)`, `L.tail(n)` | `Loci` | First / last `n` rows. |
 | `L.describe()`, `L.summary()` | `DataFrame` | Rows, chromosomes, bases covered (merged), length quartiles, strand counts, genome-sorted flag. |
 | `L['start']`, `L['score']` | `ndarray` | A core column (`chrom` decoded, `strand` as symbols) or an extra column. `start`, `end` and the extra columns are the table's own read-only arrays. |
-| `L['score'] = values` | | Add or replace a column (one value per row, or a scalar broadcast). A core column name raises `KeyError`. A table that is a block of a `Genome` adds a column and refuses to replace one (`ValueError`). Replace it with `genome.column(block, name, values, overwrite=True)`, or on `L.copy()`. |
+| `L['score'] = values` | | Add or replace a column (one value per row, or a scalar broadcast). A core column name raises `KeyError`. |
 | `L[i]` | `LocusView` | Row `i` (negative counts from the end) as a read-only [`Locus`]({{ '/api/locus/' | relative_url }}) reading the columns. |
 | `L['chr1:900-1100(+)']` | `LocusView` | The row with that uid. |
 | `L[mask]`, `L[rows]`, `L[a:b]`, `L[[uid, ...]]` | `Loci` | A selection (`take`). |
@@ -443,7 +447,7 @@ cre.take(cre.codes == cre.assembly["chr2"]).uid.tolist()
 Assembly(names=(), sizes=None, name=None)
 Assembly.from_sizes(sizes, name=None)      # {chrom: length}, a .chrom.sizes path, a Series, an Assembly
 Assembly.from_fasta(fasta, name=None)      # names and lengths from a FASTA path or a {chrom: str} dict
-Assembly.from_bigwig(bigwig, name=None)    # names and lengths from a bigWig header, or several (genome.data("h3k27ac"))
+Assembly.from_bigwig(bigwig, name=None)    # names and lengths from a bigWig header, or several (a list, or the paths of a gb.Signal)
 ```
 
 Chromosome names ↔ integer codes, plus sizes when known. Codes are
@@ -637,24 +641,141 @@ Loci.from_records([("chr1", 0, 10), ("chr1", 2, 8)]).resize(4)
 |---|---|---|
 | `a & b` | `a.overlaps(b)` | Rows of `a` overlapping any row of `b`, kept whole. |
 | `a - b` | `a.difference(b)` | Rows of `a` overlapping no row of `b`. |
-| `a + b`, `a | b` | `a.union(b)` | Set union by uid: every row of `a`, then the rows of `b` whose interval is not in `a`. Only the extra columns both sides have are kept; for a row on both sides `a`'s values win. |
-| `a ^ b` | | `(a - b) | (b - a)`: rows of either side that overlap nothing on the other. |
-| `a @ genome.loops` | | Used inside a [`Chain`]({{ '/api/genome/' | relative_url }}) expression: this table seen through the pairs block `loops` of the genome, as in `genome.cre & a @ genome.loops`. The pairs block on the right handles it, and on its own it computes nothing. |
+| `a | b` | `a.union(b)` | Union, each site once: the rows of `a`, then the rows of `b` that overlap no row of `a` (`a + (b - a)`, so `len(a | b) == len(a) + len(b - a)`). |
+| `a ^ b` | | The rows of `a` that overlap no row of `b`, then the rows of `b` that overlap no row of `a`. |
+| `a + b` | | Concatenation: every row of `a`, then every row of `b`; an interval both hold (chromosome, start, end and strand) is kept once, as the row of `a`. |
+| `a @ b` | | A [join]({{ '/api/chain/' | relative_url }}), see [Joins, columns and measurements](#joins-columns-and-measurements). |
 
-The operators never clip intervals: `a & b` returns whole rows of `a`. The
-right-hand side is a `Loci`. Half-open rule: `[10, 20)` and `[20, 30)` share
-no base, so `&` is empty, while `merge` fuses them.
+The operators never clip intervals: `a & b` returns whole rows of `a`, with
+their columns. The right-hand side of `&` and `-` is a `Loci`, a region string,
+a `Locus`, a [`Genes`]({{ '/api/genes/' | relative_url }}) (the promoter of
+each gene, where `Genes.measure` reads it: 1,000 bases on each side of the
+start of its canonical, else longest, transcript; one gene is `genes["KLK3"]`), a
+[`Pairs`]({{ '/api/bedpe/' | relative_url }}) (either anchor of a loop), a
+join (the rows it reaches: `a & p @ loops` is the rows of `a` at the other end
+of the loops of `p`, since `@` binds tighter than `&`) or a `gb.Block` (the
+positions its records stand at). `|` and `^` take the same kinds, as the
+intervals they stand at; `a + b` takes a `Loci` only. `|`, `^` and `+` keep the
+columns of both sides: a column one side lacks is NaN on its rows (integers and
+booleans become float, text becomes object). Half-open rule: `[10, 20)`
+and `[20, 30)` share no base, so `&` is empty, while `merge` fuses them.
 
 ```python
-len(cre & other), len(cre - other), len(cre | other), len(cre ^ other)
-# -> (3, 4, 9, 4)
-(cre | other).columns                    # `other` has no name / score: nothing shared is kept
-# -> ['chrom', 'start', 'end', 'strand']
+len(cre & other), len(cre - other), len(cre | other), len(cre ^ other), len(cre + other)
+# -> (3, 4, 7, 4, 9)
+(cre + other)["name"].tolist()           # `other` has no name: NaN on its rows
+# -> ['p1', 'p2', 'p3', 'p4', 'p5', 'p6', 'p7', nan, nan]
 len(cre | cre.head(3)), (cre | cre.head(3)).equals(cre)     # an interval on both sides appears once
 # -> (7, True)
 a = Loci.from_records([("chr1", 10, 20)]); b = Loci.from_records([("chr1", 20, 30)])
 len(a & b), (a | b).merge().to_records()
 # -> (0, [('chr1', 10, 30, '.')])
+```
+
+```python
+loops, genes = gb.Pairs.read("loops.bedpe"), gb.Genes.read("genes.gtf")
+(cre & loops).uid.tolist()                         # either anchor of a loop
+# -> ['chr1:900-1100(+)', 'chr1:1900-2100(-)', 'chr1:4900-5100(+)', 'chr1:10900-11100(-)', 'chr2:500-600(+)', 'chr2:5000-5100(+)']
+(cre - genes)["name"].tolist()                     # no gene promoter
+# -> ['p3', 'p6', 'p7']
+(cre & cre.take([0]) @ loops)["name"].tolist()     # at the other end of the loops of p1
+# -> ['p3', 'p6']
+(cre & "chr1:1,000-6,000")["name"].tolist(), (cre | Locus("chr2", 7000, 7100)).uid.tolist()[-1]
+# -> (['p1', 'p2', 'p3'], 'chr2:7000-7100(.)')
+Loci.from_records([("chr1", 1, 2)], assembly=Assembly(name="hg19")) & Loci.from_records([("chr1", 1, 2)], assembly=Assembly(name="hg38"))
+# -> ValueError: the two objects are on different assemblies, 'hg19' and 'hg38': coordinates of one genome build do not compare with those of another (lift one over first, Loci.liftover)
+```
+
+---
+
+## Joins, columns and measurements
+{: .sec-green }
+
+A `Loci` answers questions with the other objects directly. Each object knows
+its `Assembly`, and every operation between two objects checks it.
+
+| Name | Signature | One line |
+|---|---|---|
+| `@` | `a @ b`, `a @ loops`, `a @ loops @ b` | A [join]({{ '/api/chain/' | relative_url }}): `a @ b` pairs overlapping rows; `a @ loops @ b` pairs the rows of `a` and `b` that a loop joins, in both orientations of the loop; `a @ loops` reads to the other ends of the loops (their anchors). A `Genes` stands at its promoters, a `gb.Block` at its positions; longer routes walk on. |
+| `where` | `where(expr=None, **equals) -> Loci` | The rows for which an expression over the columns holds (`length` included), or a boolean mask; `column=value` keywords test equality, and a list or array value means "is in". |
+| `measure` | `measure(handle, **options) -> ndarray` | The signal of every row. `handle` is a `gb.Signal` or a bigWig path; the options are `stat`, `r`, `missing`, `workers` and `verbose`, each taken from the call, else from the handle, else the default, and the files are read in parallel ([Handles]({{ '/api/handles/' | relative_url }})). Nothing is kept: `L[name] = L.measure(...)` keeps it. |
+| `profile` | `profile(handle, *, bins, **options) -> ndarray` | `(rows, bins)`, a `-` row read 5' to 3', with the options of `measure`. |
+| `sample` | `sample(n, seed=None) -> Loci` | `n` rows drawn without replacement, in table order. |
+| `shuffle` | `shuffle(seed=None, *, chroms=None) -> Loci` | The same intervals (lengths, strands, columns, row order) at uniformly random places of the assembly, inside chromosome bounds and each interval once. Needs the chromosome sizes of the `Assembly`; `chroms` keeps to some chromosomes. |
+| `attach` | `attach(table, on) -> Loci` | A new table with the columns of a DataFrame, a `gb.Table` or a dict of arrays, matched on the key column `on`. A row whose key the table lacks gets NaN; a key the table holds twice, or a column the table already has, raises `ValueError`. |
+| `top` | `top(n, by) -> Loci` | The `n` rows with the highest `by`, highest first, with their columns: `by` is a number column (`length` included) or an array of one number per row. NaN is never on top; ties keep table order. |
+| `indicator` | `indicator(column, levels=None) -> (csr_array, ndarray)` | The rows grouped by the values of `column`: a scipy `csr_array` of one row per row and one column per distinct value (sorted), 1 where the row holds it, and the values in column order. With `levels` (a list) the columns are exactly those values in that order: a level no row holds is a column of zeros, and a value the list lacks raises `ValueError`. A missing value is in no column. `(cre @ calls).array() @ M` sums per group. |
+
+A join is a [`gb.Chain`]({{ '/api/chain/' | relative_url }}). It has `len`
+(its joined pairs of rows), and `count()`, `sum(col)`, `max(col)`, `min(col)`
+and `mean(col)` give a numpy array with one value per row of the object it
+starts from (0 for a row joined to nothing; NaN from `max`, `min` and `mean`);
+`by=` names another step to reduce for, as in
+`(cre @ loops @ genes).count(by="genes")`. `collect()` is its table, `array()`
+its scipy sparse array, `join @ values` the product of that array with a numpy
+array, and `where` keeps some of its pairs. `join[name] = values` adds a column
+with one value per joined pair, and `join.measure(contacts)` gives the contacts
+between the two rows of each joined pair. A number column of a `Pairs` or a
+`gb.Block` written as an attribute weighs the join: `cre @ loops.score @ cre`
+is `cre @ loops @ cre` whose `array()`, `sum()` and `@ values` read the score.
+Steps are labelled by kind (`loci`, `loci_2`, `pairs`, `genes`, `promoters`,
+`anchors`, `records`, `positions`); a column one step alone has is written
+bare, and a name several steps have `label.column`, as
+[Steps and column names]({{ '/api/chain/' | relative_url }}#steps-and-column-names)
+says. A pair of rows of one table (`a @ loops @ a`) is listed in both
+orientations, since each row has its own value in a reduction;
+`collect(once=True)` lists it once. `&` and `-` with a join on the left give
+the rows of the object it starts from.
+
+```python
+j = cre @ loops @ cre
+len(j), j.count(), j.sum("pairs.score"), j.max("pairs.score")
+# -> (8, array([2, 1, 1, 0, 1, 2, 1]), array([6., 3., 5., 0., 3., 3., 2.]), array([ 5.,  3.,  5., nan,  3.,  2.,  2.]))
+j.sum("score")
+# -> ValueError: 'score' is a column of 3 steps of the join ('loci', 'loci_2', 'pairs'); name the step before it, as loci.score
+j.collect(once=True)[["loci", "loci_2", "loci.name", "loci_2.name", "pairs.score", "n", "d"]]
+# ->    loci  loci_2 loci.name loci_2.name  pairs.score  n       d
+#    0     0       2        p1          p3          5.0  1  4000.0
+#    1     0       5        p1          p6          1.0  1     inf
+#    2     1       4        p2          p5          3.0  1  9000.0
+#    3     5       6        p6          p7          2.0  1  4500.0
+j.where("d < 5000").collect()[["loci.name", "loci_2.name", "d"]]
+# ->   loci.name loci_2.name       d
+#    0        p1          p3  4000.0
+#    1        p3          p1  4000.0
+#    2        p6          p7  4500.0
+#    3        p7          p6  4500.0
+(cre @ loops).count(), len(cre @ loops)            # the other ends of the loops
+# -> (array([2, 1, 1, 0, 1, 2, 1]), 8)
+(cre @ loops @ genes).count(by="genes"), (cre @ loops.score @ cre).sum()    # per gene; weighted by loops.score
+# -> (array([3, 1, 0]), array([6., 3., 5., 0., 3., 3., 2.]))
+cre.top(3, "score")["name"].tolist()
+# -> ['p7', 'p6', 'p5']
+
+m = cre.copy()                                     # a copy, so cre keeps its columns below
+m["signal"] = m.measure("signal.bw")               # signal.bw: data on chr1 only
+# -> UserWarning: 2 rows lie on chromosomes signal.bw lacks (chr2): they get NaN
+m["signal"].round(2)
+# -> array([8.88, 3.03, 8.29, 5.32, 7.06,  nan,  nan])
+m.where('signal > 4 and chrom == "chr1"', strand=["+", "-"])["name"].tolist()
+# -> ['p1', 'p3', 'p5']
+cre.where(cre["score"] > 30)["name"].tolist()
+# -> ['p4', 'p5', 'p6', 'p7']
+cre.profile(gb.Signal.read("signal.bw"), r=500, bins=4, verbose=False).round(2)[:2]
+# -> array([[7.75, 7.65, 6.03, 4.43],
+#           [6.68, 3.47, 4.25, 5.74]])
+cre.sample(3, seed=1)["name"].tolist()
+# -> ['p3', 'p4', 'p6']
+sized = Loci.read("peaks.bed", assembly=Assembly.from_sizes("genome.chrom.sizes"))
+sized.shuffle(seed=0).to_records()[:3]
+# -> [('chr2', 3817, 4017, '+'), ('chr1', 17834, 18034, '-'), ('chr1', 14311, 14511, '+')]
+cre.shuffle(seed=0)
+# -> ValueError: shuffle places the intervals at random positions of the assembly and needs its chromosome sizes; this table's Assembly holds none. Read the table with assembly=gb.Assembly.from_sizes(...) (or Assembly.from_fasta)
+import pandas as pd
+cre.attach(pd.DataFrame({"name": ["p1", "p3", "p9"], "tpm": [5.0, 0.5, 1.0]}), on="name")["tpm"]
+# -> array([5. , nan, 0.5, nan, nan, nan, nan])
+cre.attach(pd.DataFrame({"name": ["p1", "p1"], "x": [1, 2]}), on="name")
+# -> ValueError: attach(on='name'): the key 'p1' is in the table 2 times; a key names one row
 ```
 
 ---
@@ -756,7 +877,7 @@ Rows on a chromosome in another naming style than the FASTA raise
 | `sequences` | `sequences(fasta, r=None, *, strand=False, upper=False) -> list[str]` | The bases of every row, or of `[center - r, center + r)`, clipped to the chromosome. `strand=True` reverse-complements `-` rows (IUPAC codes complemented, case kept); `upper=True` upper-cases. |
 | `gc` | `gc(fasta, r=None) -> ndarray` | `float64` per row: (G + C) / (A + C + G + T) over the same window, soft-masked bases included; NaN when no base is called. |
 | `to_fasta` | `to_fasta(path, fasta, r=None, *, strand=False, width=60, upper=False) -> path` | Write the sequences as FASTA, one `>uid` record per row. |
-| `liftover` | `liftover(chain_file, *, min_match=0.95, verbose=True) -> Loci` | Lift to another assembly with a UCSC chain file (needs `pyliftover`). Rows that do not lift are dropped; `cols['source_row']` says where each row came from; all other columns are dropped. |
+| `liftover` | `liftover(chain_file, *, assembly=None, min_match=0.95, verbose=True) -> Loci` | Lift to another assembly with a UCSC chain file (needs `pyliftover`): the rows that lift, with all their columns, on the target assembly. Rows that do not lift are dropped; `cols['source_row']` says which row each came from (it replaces a `source_row` the table had). |
 
 ```python
 cre.sequences("genome.fa", r=5)[:3]
@@ -774,14 +895,22 @@ Loci.from_records([("chr1", 0, 10), ("chr3", 0, 10)]).sequences("genome.fa")
 
 `liftover` walks each end inward by up to `1 - min_match` of the length when
 it falls in a chain gap (UCSC's base-fraction rule) and keeps a row only when
-both ends land on one chromosome and strand. The result shares `self.assembly`,
-so the target chromosome names are added to it. Two rows that lift to one
+both ends land on one chromosome and strand. The result is on a new `Assembly`
+holding the target chromosome sizes the chain file states, labelled `assembly=`
+(`"hg38"`), else the target of a file named `<from>To<To>.over.chain[.gz]`
+(`hg19ToHg38.over.chain.gz` gives `"hg38"`), else unlabelled; `assembly=` may
+also be an `Assembly`, which the rows are then put on. Two rows that lift to one
 interval raise `ValueError` (`merge()` first).
 
 ```python
 # t.chain maps chr1 onto chrA shifted by +10,000 and says nothing about chr2
 out = cre.liftover("t.chain")
 # -> [INFO] liftover: 7 → 5 (2 dropped, min_match=0.95)
-out, out.to_records()[:2], out["source_row"]
-# -> (Loci(n=5, chroms=1, cols=[source_row]), [('chrA', 10900, 11100, '+'), ('chrA', 11900, 12100, '-')], array([0, 1, 2, 3, 4]))
+out, out.assembly.name, out.assembly.sizes, out.to_records()[:2], out["source_row"]
+# -> (Loci(n=5, chroms=1, cols=[name, score, source_row]), None, {'chrA': 30000}, [('chrA', 10900, 11100, '+'), ('chrA', 11900, 12100, '-')], array([0, 1, 2, 3, 4]))
+hg38 = cre.liftover("t.chain", assembly="hg38", verbose=False)
+hg38.assembly.name, hg38.columns
+# -> ('hg38', ['chrom', 'start', 'end', 'strand', 'name', 'score', 'source_row'])
+hg38 & Loci.from_records([("chrA", 10_000, 12_000)], assembly=gb.Assembly(name="hg19"))
+# -> ValueError: the two objects are on different assemblies, 'hg38' and 'hg19': coordinates of one genome build do not compare with those of another (lift one over first, Loci.liftover)
 ```

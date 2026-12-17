@@ -39,26 +39,27 @@ test:
     - pip
   imports:
     - genomeblocks
-    - genomeblocks.genome
+    - genomeblocks.chain
+    - genomeblocks.handles
+    - genomeblocks.records
     - genomeblocks.loci
     - genomeblocks.bedpe
     - genomeblocks.genes
   commands:
     - pip check
-  # run_test.py: a small end-to-end run (blocks, relations, chains)
+  # run_test.py: a small end-to-end run (set algebra, a join through pairs)
 
 about:
   home: https://github.com/birkiy/genomeblocks
   summary: A relational model for regulatory genomic data.
   description: |
-    genomeblocks puts the datasets of regulatory genomics into one algebra. A
-    genomic block is any dataset that sits on the genome, together with whatever
-    else it holds. A Loci is a set of positions, a Pairs maps two sets of
-    positions onto each other, and a Genes is a gene model. A table without
-    positions is a block too, and it reaches the genome through a key. Blocks that
-    are put in one Genome work together. Three operators keep the rows that meet
-    another block, drop them, or join the two, and every column a block carries
-    can filter the answer or be summed over it.
+    genomeblocks puts the datasets of regulatory genomics into one algebra. Each
+    dataset is one object that carries its assembly and every column it came with.
+    A Loci is a set of positions, a Pairs maps two sets of positions onto each
+    other, and a Genes is a gene model. Operators keep the rows of one object that
+    meet another, drop them, or join the two, directly or through pairs. Signal
+    tracks and contact maps are measured onto rows, and a join reduces to one value
+    per row, so every column can filter an answer or be summed over it.
   license: MIT
   license_family: MIT
   license_file: LICENSE

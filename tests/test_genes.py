@@ -12,7 +12,7 @@ import pandas as pd
 import pytest
 
 import genomeblocks.genes as gm
-from genomeblocks import Genes, Assembly, Loci, Locus
+from genomeblocks import Genes, Assembly, Block, Loci, Locus, Pairs
 
 SIZES = {"chr1": 20_000, "chr2": 8_000}
 STRAND = ".+-"
@@ -757,7 +757,8 @@ def test_promoters_aligned_to_tss_and_clipped(G):
         P = G.promoters(r)
         t = G.tss.starts
         size = np.array([SIZES[c] for c in G.tss.chroms])
-        assert len(P) == len(G.tss) and P.assembly is G.tss.assembly and len(P.cols) == 0
+        assert len(P) == len(G.tss) and P.assembly is G.tss.assembly
+        assert list(P.cols) == ["gene_id", "gene_name", "gene_type", "transcript_id"]
         assert P.starts.tolist() == np.maximum(0, t - r).tolist()
         assert P.ends.tolist() == np.minimum(t + r + 1, size).tolist()
         assert P.strands.tolist() == G.tss.strands.tolist() and list(P.chroms) == list(G.tss.chroms)
@@ -774,6 +775,115 @@ def test_promoters_unclipped_without_sizes_and_collision(G, main_gtf):
     assert "chr2:6899-8900(-)" in uids(P)
     with pytest.raises(ValueError):                                        # chr2 starts 100 and 300 both
         G.promoters(9000)                                                  # become [0, 8000)
+
+
+# per start (a row of G.tss): (gene_id, gene_name, transcript_id) of the gene and transcript there
+START_OF = {
+    "chr1:1000-1001(+)": ("ENSG01.3", "ALPHA", "ENST11.1"),     # the gene record and TA1, its longest
+    "chr1:1500-1501(+)": ("ENSG01.3", "ALPHA", "ENST10.2"),
+    "chr1:2000-2001(+)": ("ENSG01.3", "ALPHA", "ENST12.1"),
+    "chr1:10799-10800(-)": ("ENSG02.1", "BETA", "ENST22.1"),
+    "chr1:10999-11000(-)": ("ENSG02.1", "BETA", "ENST21.1"),
+    "chr1:15000-15001(+)": ("ENSG05.1", "BETA", None),          # genes 4 and 5, no transcript: the lower row
+    "chr2:100-101(+)": ("ENSG03.2", "GAMMA", None),             # the gene record's own start
+    "chr2:300-301(+)": ("ENSG03.2", "GAMMA", "ENST31.1"),
+    "chr2:7899-7900(-)": ("ENSG04.1", "DELTA", "ENST41.1"),
+}
+
+
+def test_promoters_carry_the_gene_and_the_transcript_that_start_there(G):
+    P = G.promoters(R)
+    starts = uids(G.tss)
+    assert [(a, b, c) for a, b, c in zip(P["gene_id"], P["gene_name"], P["transcript_id"])] == \
+        [START_OF[u] for u in starts]
+    gtype = dict(zip(G.genes["gene_id"], G.genes["gene_type"]))
+    assert P["gene_type"].tolist() == [gtype[START_OF[u][0]] for u in starts]
+    G["tpm"] = np.arange(6.0)
+    assert G.promoters(R)["tpm"].tolist() == [float(G.rows(START_OF[u][0])[0]) for u in starts]
+    near = G.promoters(R) & loci(("chr1", 1450, 1460), ("chr1", 10950, 10960), ("chr2", 7000, 7001))
+    assert sorted(zip(near["gene_name"], near["transcript_id"])) == [("ALPHA", "ENST10.2"), ("BETA", "ENST21.1")]
+
+
+def test_gene_columns_read_back_as_cols(G):
+    assert list(G.cols) == ["gene_id", "gene_name", "gene_type"]
+    assert G.cols["gene_name"].tolist() == [x[1] for x in EXP_GENES]
+    G["tpm"] = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0]
+    assert list(G.cols) == ["gene_id", "gene_name", "gene_type", "tpm"]
+    assert G.cols.tpm.tolist() == [1.0, 2.0, 3.0, 4.0, 5.0, 6.0] and not G.cols["tpm"].flags.writeable
+    with pytest.raises(ValueError):
+        G.cols.tpm[0] = 9.0
+    with pytest.raises(ValueError):
+        G.cols["tpm"] = np.zeros(6)                                        # set a column with G["tpm"] = ...
+    assert G["ZETA"].gene_id == "ENSG06.1"                                 # [] stays a gene lookup
+    with pytest.raises(KeyError, match="no gene named 'tpm'"):
+        G["tpm"]
+    S = G.where("tpm > 4")
+    assert S.cols["tpm"].tolist() == [5.0, 6.0] and S.cols["gene_name"].tolist() == ["BETA", "ZETA"]
+
+
+# the promoter a gene stands at in an operator: 1,000 bases each side of the start of its canonical,
+# else longest, transcript (else its own start), clipped at the chromosome ends
+WINDOW = {"ENSG01.3": ("chr1", 0, 2001), "ENSG02.1": ("chr1", 9999, 12000), "ENSG03.2": ("chr2", 0, 1301),
+          "ENSG04.1": ("chr2", 6899, 8000), "ENSG05.1": ("chr1", 14000, 16001), "ENSG06.1": ("chr1", 14000, 16001)}
+
+
+def _hits(L, window):
+    c, s, e = window
+    return (L.chroms == c) & (L.starts < e) & (L.ends > s)
+
+
+@pytest.mark.parametrize("key", ["ALPHA", "ENSG02.1", "GAMMA", "DELTA", "ENSG05.1", "ZETA"])
+def test_one_gene_in_an_operator_is_the_one_gene_genes(G, key):
+    cre = loci(("chr1", 1500, 1600), ("chr1", 4000, 4100), ("chr1", 10500, 10600), ("chr1", 11500, 11600),
+               ("chr1", 12500, 12600), ("chr2", 200, 250), ("chr2", 7000, 7100), ("chr1", 15200, 15300))
+    loops = Pairs.from_frame(pd.DataFrame({"chrom1": ["chr1", "chr1", "chr2", "chr1"],
+                                           "start1": [1500, 11500, 200, 15200], "end1": [1600, 11600, 250, 15300],
+                                           "chrom2": ["chr1", "chr2", "chr1", "chr1"],
+                                           "start2": [12500, 7000, 4000, 1500], "end2": [12600, 7100, 4100, 1600]}))
+    calls = Block(pd.DataFrame({"sample": ["P1", "P2", "P3"], "chrom": ["chr1", "chr2", "chr1"],
+                                "start": [1550, 7050, 15250], "end": [1551, 7051, 15251]}),
+                  at=("chrom", "start", "end"))
+    one = G[key]
+    ref = G.where(gene_id=one.gene_id)
+    if key in ("ALPHA", "GAMMA", "DELTA", "ZETA"):
+        assert G.where(gene_name=key).genes["gene_id"].tolist() == [one.gene_id]
+    w = _hits(cre, WINDOW[one.gene_id])                                    # the rows of cre in its promoter
+    assert uids(cre & one) == uids(cre & ref) == uids(cre, np.flatnonzero(w))
+    assert uids(cre - one) == uids(cre - ref) == uids(cre, np.flatnonzero(~w))
+    for out, want in ((one & cre, ref & cre), (one - cre, ref - cre)):
+        assert isinstance(out, Genes) and out.genes["gene_id"].tolist() == want.genes["gene_id"].tolist()
+    assert (one & cre).genes["gene_id"].tolist() == ([one.gene_id] if w.any() else [])
+    assert np.array_equal((one @ cre).array().toarray(), w[None, :].astype(int))
+    assert np.array_equal((cre @ one).array().toarray(), w[:, None].astype(int))
+    A = loops.anchors
+    on = _hits(A, WINDOW[one.gene_id])
+    far = np.zeros(len(cre), int)                                          # loops from the promoter to cre
+    for i, j in zip(loops.a, loops.b):
+        for x, y in ((i, j), (j, i)):
+            if on[x]:
+                far += cre.overlap_any(A.take([y])).astype(int)
+    assert np.array_equal((one @ loops @ cre).array().toarray(), far[None, :])
+    assert np.array_equal((cre @ loops @ one).array().toarray(), far[:, None])
+    assert np.array_equal((one @ loops @ cre).array().toarray(), (ref @ loops @ cre).array().toarray())
+    assert uids(cre & one @ loops) == uids(cre & ref @ loops) == uids(cre, np.flatnonzero(far > 0))
+    assert uids((cre @ loops) & one) == uids((cre @ loops) & ref)
+    hit = loops & one
+    assert isinstance(hit, Pairs) and len(hit) == len(loops & ref) == (on[loops.a] | on[loops.b]).sum()
+    assert len(loops - one) == len(loops) - len(hit)
+    assert (calls & one)["sample"].tolist() == (calls & ref)["sample"].tolist() == \
+        calls["sample"][_hits(Loci.from_frame(calls.to_pandas()), WINDOW[one.gene_id])].tolist()
+    assert len(calls - one) == len(calls) - len(calls & one)
+
+
+def test_one_gene_meets_at_its_promoter_not_its_body(G):
+    cre = loci(("chr1", 4000, 4100), ("chr1", 11500, 11600))              # ALPHA's body; BETA's promoter only
+    assert uids(cre & G["ALPHA"]) == [] and uids(cre & G["ENSG02.1"]) == ["chr1:11500-11600(.)"]
+    with pytest.raises(KeyError, match="'BETA' names 2 genes"):            # a name two gene records share
+        G["BETA"]
+    both = G.where(gene_name="BETA")
+    each = cre.overlap_any(Loci.from_records([WINDOW["ENSG02.1"], WINDOW["ENSG05.1"]]))
+    assert uids(cre & both) == uids(cre, np.flatnonzero(each))
+    assert uids(cre & both) == uids((cre & G["ENSG02.1"]) | (cre & G["ENSG05.1"]))
 
 
 # ── Genes.annot ──────────────────────────────────────────────────────────────

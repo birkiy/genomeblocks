@@ -27,8 +27,8 @@ conda-recipe/build-local.sh /path/to/output     # needs conda-build on PATH
 
 builds the recipe from this checkout (the release recipe with its source
 pointed here) using only `conda-forge` and `bioconda`, the way Bioconda's CI
-will. The package test imports genomeblocks, runs interval set algebra, builds
-a small `Genome` and runs three chains over it.
+will. The package test imports genomeblocks, runs interval set algebra and
+joins promoters to regions through loops.
 
 ## From a release to Bioconda
 

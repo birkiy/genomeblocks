@@ -70,7 +70,7 @@ open_bigwig(src) -> PyBigToolsHandle
 the same. Only a handle built from a path owns its file, and `close()`
 closes owned files only, so a reader you wrapped stays open. Chromosome
 names are taken as stored in the file, and the methods run no naming check.
-The calls that read through a handle run it (`Genome.measure`,
+The calls that read through a handle run it (`Loci.measure` and the other `measure` and `profile` calls,
 `Genes.promoter_signal`, `Genes.select_isoforms`).
 
 ### `PyBigToolsHandle`
@@ -106,7 +106,7 @@ arguments of `stats_array`. It reads the windows grouped by chromosome and in
 order, reads a run of adjacent windows of one width with one binned call, and
 with `workers > 1` reads in that many processes, each opening the file by its
 path. `workers=None` (the default) chooses the number as
-[`genome.measure`]({{ '/api/genome/' | relative_url }}#measure) describes, and one process for a handle
+[Parallel reading]({{ '/api/handles/' | relative_url }}#parallel-reading) describes, and one process for a handle
 of an open pybigtools reader. Every bin is computed by pybigtools from the records under it alone, so
 the result does not depend on the runs or on `workers`. Calls from several threads that read in
 processes take turns, one pool of processes at a time. A window on a
@@ -142,10 +142,10 @@ open_bigwig(object())
 ## `backends.cooler`
 {: .sec-green }
 
-The reader behind a contact matrix handle of a `Genome`. It reads `.cool` and `.mcool`
+The reader behind a contact matrix handle, `gb.Contacts.read("x.mcool")`. It reads `.cool` and `.mcool`
 files with h5py. A cooler stores one matrix as its non-zero pixels
 `(bin1, bin2, count)` sorted by bin, the bins numbering the genome
-chromosome by chromosome. `genome.measure` opens the file, finds the bin of
+chromosome by chromosome. `measure` opens the file, finds the bin of
 each row's midpoint and reads the pixels it needs.
 
 ### `open_cooler(path, resolution=None)`
@@ -211,7 +211,7 @@ returns `path`.
 ### `is_cooler(x)`
 
 `True` for a path (`str` or `os.PathLike`) that ends in `.cool` or `.mcool`,
-any case, with or without a `::group` suffix. This is how a `Genome` tells a
+any case, with or without a `::group` suffix. This is how `gb.Contacts.read` and `measure` tell a
 contact matrix handle from other paths. The file is not opened.
 
 ```python
@@ -251,9 +251,9 @@ is_cooler("toy.mcool::resolutions/4000"), is_cooler("TOY.COOL"), is_cooler("sign
 ## `backends.readpairs`
 {: .sec-green }
 
-The reader behind a read-pairs handle of a `Genome`: the valid pairs of a Hi-C
+The reader behind a read-pairs handle, `gb.Contacts.read("x.allValidPairs")`: the valid pairs of a Hi-C
 or HiChIP run, as `.pairs` and `.allValidPairs` files, gzipped or not.
-`genome.measure` counts the read pairs between two rows straight from the
+`measure` counts the read pairs between two rows straight from the
 file, at base-pair resolution, with no bins. The text is streamed once, in
 blocks, with pyarrow's CSV reader, reading only the chromosome and position
 columns, and every end is placed with one bisect on one flat genome axis.
@@ -297,12 +297,12 @@ layout raises and does not miscount. A missing file raises
 - **Every row competes.** Rows in no pair take ends too, so rows that
   overlap have no single owner for an end and raise `ValueError` naming the
   first two. Book-ended rows are fine.
-- **One block.** The count of rows `i` and `j` is the number of read pairs
+- **One table.** The count of rows `i` and `j` is the number of read pairs
   with one end belonging to `i` and the other to `j`. A read pair counts for
   at most one pair of rows, nothing is shared or split, and a row paired
   with itself gets 0. A pair listed twice, or turned round, gets the count
   each time.
-- **Two blocks.** With `b`, an end is placed among the rows of `a` and,
+- **Two tables.** With `b`, an end is placed among the rows of `a` and,
   apart from that, among the rows of `b`. A read pair counts for `(i, j)`
   when one end belongs to row `i` of `a` and the other to row `j` of `b`, in
   either order, and once when both orders hold.
@@ -322,7 +322,7 @@ layout raises and does not miscount. A missing file raises
 ### `is_read_pairs(x)`
 
 `True` for a path (`str` or `os.PathLike`) that ends in `.pairs` or
-`.allValidPairs`, any case, with `.gz` or not. This is how a `Genome` tells a
+`.allValidPairs`, any case, with `.gz` or not. This is how `gb.Contacts.read` and `measure` tell a
 read-pairs handle from other paths. The file is not opened.
 
 ```python
@@ -495,7 +495,7 @@ read_vcf_records(path, *, name=None, samples=None, genotypes="alt", keep=False, 
 The alleles of a VCF (`.gz` and `.bgz` too) as records, a dict of numpy
 columns with one record per alternate allele that a sample carries.
 `gb.Variants.read` calls it once per file, and its
-[table]({{ '/api/genome/' | relative_url }}#gbvariantsreadsource--samplesnone-keepfalse-fieldsnone-withinnone)
+[table]({{ '/api/records/' | relative_url }}#variants)
 gives the columns, where each record stands, and the options. `name` is the
 sample of every record, which `Variants.read` sets to the key of a mapping. With
 `name` the file gives at most one sample column after `samples=`, or none, and

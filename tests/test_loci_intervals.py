@@ -154,13 +154,21 @@ def bf_complement(A, sizes):
     return out
 
 
-def bf_union(A, B):
-    """Rows and their origin: ('a', i) or ('b', j)."""
+def bf_concat(A, B):
+    """`A + B`: rows and their origin, ('a', i) or ('b', j); an interval of A is not repeated."""
     A, B = full(A), full(B)
     seen = set(A)
     rows = list(A) + [b for b in B if b not in seen]
     origin = [("a", i) for i in range(len(A))] + [("b", j) for j, b in enumerate(B) if b not in seen]
     return rows, origin
+
+
+def bf_union(A, B):
+    """`A | B`: the rows of A, then the rows of B that overlap no row of A (and do not repeat one)."""
+    A, B = full(A), full(B)
+    seen = set(A)
+    right = [j for j, b in enumerate(B) if not any(ov(b, a) for a in A) and b not in seen]
+    return list(A) + [B[j] for j in right], [("a", i) for i in range(len(A))] + [("b", j) for j in right]
 
 
 def bf_xor(A, B):
@@ -766,7 +774,7 @@ def test_merge_hand_case_with_zero_length_rows_inside_and_at_edges():
     assert recs(M) == [("chr1", 0, 20, "+"), ("chr1", 25, 40, "-"), ("chr1", 50, 51, "-"), ("chr2", 3, 9, ".")]
 
 
-# ── union (+, |) and ^ ───────────────────────────────────────────────────────
+# ── concatenation (+), union (|) and ^ ─────────────────────────────────────────
 
 def _cols_pair(L, O, A, B):
     na, nb = len(A), len(B)
@@ -775,31 +783,57 @@ def _cols_pair(L, O, A, B):
     return L, O
 
 
+def _check_cols(U, L, O, origin):
+    """Columns of both sides: `a` from L only, `c` from O only (NaN on the other side), `b` from each."""
+    assert list(U.cols) == ["a", "b", "c"]
+    pick = {"a": lambda side, i: float(L.cols["a"][i]) if side == "a" else np.nan,
+            "b": lambda side, i: (L if side == "a" else O).cols["b"][i],
+            "c": lambda side, i: float(O.cols["c"][i]) if side == "b" else np.nan}
+    for c, f in pick.items():
+        np.testing.assert_array_equal(U.cols[c], np.array([f(side, i) for side, i in origin], float))
+
+
 @pytest.mark.parametrize("case", PAIR_CASES, ids=PAIR_IDS)
-def test_union_is_a_set_union_by_interval(case):
-    # bug: rows merged, a shared interval repeated, other's values kept for a shared row,
-    # a one-sided column kept, other's rows not re-coded onto self.assembly
+def test_plus_concatenates_each_interval_once(case):
+    # bug: a shared interval repeated, other's values kept for a shared row, a one-sided column
+    # dropped, other's rows not re-coded onto self.assembly
+    L, O, A, B = pair_tables(case)
+    L, O = _cols_pair(L, O, A, B)
+    rows, origin = bf_concat(A, B)
+    U = L + O
+    assert recs(U) == rows
+    _check_cols(U, L, O, origin)
+    assert U.assembly is L.assembly
+    assert U.is_sorted == bf_is_sorted(rows)
+
+
+@pytest.mark.parametrize("case", PAIR_CASES, ids=PAIR_IDS)
+def test_or_is_a_union_of_sites(case):
+    # bug: rows of other that overlap self kept (concatenation), a shared interval repeated,
+    # a one-sided column dropped
     L, O, A, B = pair_tables(case)
     L, O = _cols_pair(L, O, A, B)
     rows, origin = bf_union(A, B)
-    lb, ob = L.cols["b"], O.cols["b"]
-    exp_b = [lb[i] if side == "a" else ob[i] for side, i in origin]
-    for U in (L + O, L | O, L.union(O)):
+    for U in (L | O, L.union(O)):
         assert recs(U) == rows
-        assert list(U.cols) == ["b"]
-        assert U.cols["b"].tolist() == exp_b
+        _check_cols(U, L, O, origin)
         assert U.assembly is L.assembly
-        assert U.is_sorted == bf_is_sorted(rows)
+    assert len(L | O) == len(L) + len(O - L) - len(set(full(A)) & {r for r in recs(O - L)})
 
 
-def test_union_hand_case():
+def test_plus_and_or_hand_case():
     a = Assembly(INSERT)
     L = build([("chr1", 0, 10), ("chr1", 20, 30, "+")], a, cols={"v": np.array([1, 2])})
-    O = build([("chr1", 5, 15), ("chr1", 20, 30, "+"), ("chr1", 20, 30, "-")], Assembly(OTHER_INSERT),
-              cols={"v": np.array([7, 8, 9])})
+    O = build([("chr1", 5, 15), ("chr1", 20, 30, "+"), ("chr1", 20, 30, "-"), ("chr1", 40, 50)],
+              Assembly(OTHER_INSERT), cols={"v": np.array([7, 8, 9, 10])})
+    P = L + O
+    assert recs(P) == [("chr1", 0, 10, "."), ("chr1", 20, 30, "+"), ("chr1", 5, 15, "."), ("chr1", 20, 30, "-"),
+                       ("chr1", 40, 50, ".")]
+    assert P.cols["v"].tolist() == [1, 2, 7, 9, 10]
     U = L | O
-    assert recs(U) == [("chr1", 0, 10, "."), ("chr1", 20, 30, "+"), ("chr1", 5, 15, "."), ("chr1", 20, 30, "-")]
-    assert U.cols["v"].tolist() == [1, 2, 7, 9]
+    assert recs(U) == [("chr1", 0, 10, "."), ("chr1", 20, 30, "+"), ("chr1", 40, 50, ".")]
+    assert U.cols["v"].tolist() == [1, 2, 10]
+    assert len(L | O) == len(L) + len(O - L)
 
 
 @pytest.mark.parametrize("case", PAIR_CASES, ids=PAIR_IDS)
@@ -810,9 +844,7 @@ def test_xor_matches_brute_force(case):
     rows, origin = bf_xor(A, B)
     X = L ^ O
     assert recs(X) == rows
-    assert list(X.cols) == ["b"]
-    lb, ob = L.cols["b"], O.cols["b"]
-    assert X.cols["b"].tolist() == [lb[i] if side == "a" else ob[i] for side, i in origin]
+    _check_cols(X, L, O, origin)
     assert X.assembly is L.assembly
 
 
@@ -1142,18 +1174,45 @@ def _chain(tmp_path, name="map.chain", q0=500):
 
 def test_liftover_maps_drops_and_keeps_source_rows(tmp_path):
     # bug: rows that fail kept, a row in a gap not walked inward, ends on two chromosomes joined,
-    # other cols kept, the strand of a minus chain lost, target names added to a copied assembly
+    # columns dropped, the strand of a minus chain lost, the rows left on the source assembly
     pytest.importorskip("pyliftover")
     a = Assembly(["chr1", "chr2", "chr9"])
-    L = build(LIFT_ROWS, a, cols={"score": np.arange(len(LIFT_ROWS), dtype=np.float64)})
+    L = build(LIFT_ROWS, a, cols={"score": np.arange(len(LIFT_ROWS), dtype=np.float64),
+                                  "name": np.array([f"r{i}" for i in range(len(LIFT_ROWS))], object)})
     R = L.liftover(_chain(tmp_path), verbose=False)
     assert recs(R) == [("chrT", 600, 700, "+"), ("chrT", 1500, 1695, "."),
                        ("chrV", 4800, 4900, "-"), ("chrV", 4600, 4700, ".")]
-    assert list(R.cols) == ["source_row"]
+    assert list(R.cols) == ["score", "name", "source_row"]
     assert R.cols["source_row"].dtype == np.int64
     assert R.cols["source_row"].tolist() == [0, 1, 5, 6]
-    assert R.assembly is a
-    assert {"chrT", "chrV"} <= set(a.names)
+    assert R.cols["score"].tolist() == [0.0, 1.0, 5.0, 6.0] and R.cols["name"].tolist() == ["r0", "r1", "r5", "r6"]
+    assert R.assembly is not a and R.assembly.name is None             # map.chain names no assembly
+    assert R.assembly.sizes == {"chrT": 10000, "chrU": 5000, "chrV": 5000}   # the target sizes of the chain
+    assert "chrT" not in a.names
+
+
+def test_liftover_round_trip_keeps_columns_and_reports_the_target_assembly(tmp_path):
+    # bug: columns dropped on the way, the label of the source kept, a second lift stacking source_row
+    pytest.importorskip("pyliftover")
+    there, back = tmp_path / "hg19ToHg38.over.chain", tmp_path / "hg38ToHg19.over.chain.gz"
+    there.write_text("chain 1000 chr1 10000 + 0 10000 chrT 20000 + 500 10500 1\n10000\n\n")
+    import gzip
+    with gzip.open(back, "wt") as f:
+        f.write("chain 1000 chrT 20000 + 500 10500 chr1 10000 + 0 10000 1\n10000\n\n")
+    rows = [("chr1", 100, 200, "+"), ("chr1", 300, 400, "-"), ("chr1", 9000, 9500, ".")]
+    L = build(rows, Assembly(["chr1"], name="hg19"),
+              cols={"score": np.array([1.5, 2.5, 3.5]), "n": np.array([1, 2, 3]),
+                    "name": np.array(["a", "b", "c"], object)})
+    R = L.liftover(str(there), verbose=False)
+    assert R.assembly.name == "hg38" and recs(R)[0] == ("chrT", 600, 700, "+")
+    B = R.liftover(str(back), verbose=False)
+    assert B.assembly.name == "hg19" and recs(B) == rows
+    assert list(B.cols) == ["score", "n", "name", "source_row"] and B.cols["source_row"].tolist() == [0, 1, 2]
+    for c in ("score", "n", "name"):
+        assert B.cols[c].tolist() == L.cols[c].tolist() and B.cols[c].dtype == L.cols[c].dtype
+    assert L.liftover(str(there), assembly="GRCh38", verbose=False).assembly.name == "GRCh38"
+    mine = Assembly(["chrT"], name="hg38")
+    assert L.liftover(str(there), assembly=mine, verbose=False).assembly is mine
 
 
 def test_liftover_min_match_is_the_walking_budget(tmp_path):

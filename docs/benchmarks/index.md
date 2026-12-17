@@ -12,7 +12,7 @@ How fast the building blocks of genomeblocks are, next to the tools people
 would otherwise use. Each section says which genomeblocks version its numbers
 were measured with. The first section holds the measurements made on the
 version 3 code.
-The sections after it are older and were measured with genomeblocks 2.0.0.
+The sections after it were measured with genomeblocks 2.0.0 and 3.0.0.
 Every speed comparison first checks that the tools return the same answer.
 Timings are medians of 3–5 runs after a warm-up unless a section says otherwise.
 {: .fs-5 .fw-300 }
@@ -32,7 +32,7 @@ Python 3.12.12 · benchmarks ran one at a time</p>
 
 These numbers were measured on the version 3 code with the scripts named in the last column, on the machine above, in one process. The interval tables are the benchmark peaks, MboI fragments of hg38 and a GENCODE annotation; the times are medians of 3–5 runs after a warm-up.
 
-| block | operation | data | time | script |
+| part | operation | data | time | script |
 |---|---|---|---|---|
 | interval kernels | overlap pairs | 1M × 1M benchmark peaks: 1,557,455 pairs | 206 ms (forms kept: 184 ms) | `bench_intervals.py` |
 | interval kernels | overlap pairs | 1M × 1M rows of 1 kb - 2.4 Mb: 27,009,458 pairs | 674 ms (forms kept: 657 ms) | `bench_intervals.py` |
@@ -259,47 +259,68 @@ A GENCODE-shaped GTF with 20,000 genes, 70,028 transcripts and 876,947 lines.
 ## Import cost
 {: .sec-navy #import }
 
-Measured with genomeblocks 2.0.0.
+Measured with genomeblocks 3.0.0.
 
-`import genomeblocks` is lazy. `from genomeblocks import Loci` costs **201 ms** on top of starting Python (37 ms). In 2.0.0 that import also loaded modules that version 3 no longer has.
+`import genomeblocks` is lazy. `from genomeblocks import Loci` costs **114 ms** on top of starting Python (37 ms).
 
 <figure class="gb-fig gb-chart"><div class="gb-fig-body">
-<svg class="gbc" viewBox="0 0 880 154" role="img" aria-label="Import cost" xmlns="http://www.w3.org/2000/svg">
-<line class="grid" x1="300.0" y1="8" x2="300.0" y2="128"/>
-<text class="tick" x="300.0" y="144" text-anchor="middle">1 ms</text>
-<line class="grid" x1="461.3" y1="8" x2="461.3" y2="128"/>
-<text class="tick" x="461.3" y="144" text-anchor="middle">10 ms</text>
-<line class="grid" x1="622.7" y1="8" x2="622.7" y2="128"/>
-<text class="tick" x="622.7" y="144" text-anchor="middle">100 ms</text>
-<line class="grid" x1="784.0" y1="8" x2="784.0" y2="128"/>
-<text class="tick" x="784.0" y="144" text-anchor="middle">1 s</text>
-<g class="row gb navy"><title>import genomeblocks: 13 ms</title>
+<svg class="gbc" viewBox="0 0 880 238" role="img" aria-label="Import cost" xmlns="http://www.w3.org/2000/svg">
+<line class="grid" x1="300.0" y1="8" x2="300.0" y2="212"/>
+<text class="tick" x="300.0" y="228" text-anchor="middle">1 ms</text>
+<line class="grid" x1="461.3" y1="8" x2="461.3" y2="212"/>
+<text class="tick" x="461.3" y="228" text-anchor="middle">10 ms</text>
+<line class="grid" x1="622.7" y1="8" x2="622.7" y2="212"/>
+<text class="tick" x="622.7" y="228" text-anchor="middle">100 ms</text>
+<line class="grid" x1="784.0" y1="8" x2="784.0" y2="212"/>
+<text class="tick" x="784.0" y="228" text-anchor="middle">1 s</text>
+<g class="row gb navy"><title>import genomeblocks: 14 ms</title>
 <rect class="hit" x="0" y="8.0" width="880" height="28"/>
 <line class="rowline" x1="300" y1="22.0" x2="784" y2="22.0"/>
 <text class="lab" x="286" y="26.0" text-anchor="end">import genomeblocks</text>
-<circle class="dot" cx="481.7" cy="22.0" r="5.5"/>
-<text class="val" x="492.7" y="26.0">13 ms</text>
+<circle class="dot" cx="482.7" cy="22.0" r="5.5"/>
+<text class="val" x="493.7" y="26.0">14 ms</text>
 </g>
-<g class="row gb navy"><title>+ Locus: 28 ms</title>
+<g class="row gb navy"><title>+ Locus: 111 ms</title>
 <rect class="hit" x="0" y="36.0" width="880" height="28"/>
 <line class="rowline" x1="300" y1="50.0" x2="784" y2="50.0"/>
 <text class="lab" x="286" y="54.0" text-anchor="end">+ Locus</text>
-<circle class="dot" cx="533.0" cy="50.0" r="5.5"/>
-<text class="val" x="544.0" y="54.0">28 ms</text>
+<circle class="dot" cx="630.1" cy="50.0" r="5.5"/>
+<text class="val" x="641.1" y="54.0">111 ms</text>
 </g>
-<g class="row gb navy"><title>+ Genes: 178 ms</title>
+<g class="row gb navy"><title>+ Loci: 114 ms</title>
 <rect class="hit" x="0" y="64.0" width="880" height="28"/>
 <line class="rowline" x1="300" y1="78.0" x2="784" y2="78.0"/>
-<text class="lab" x="286" y="82.0" text-anchor="end">+ Genes</text>
-<circle class="dot" cx="663.1" cy="78.0" r="5.5"/>
-<text class="val" x="674.1" y="82.0">178 ms</text>
+<text class="lab" x="286" y="82.0" text-anchor="end">+ Loci</text>
+<circle class="dot" cx="631.6" cy="78.0" r="5.5"/>
+<text class="val" x="642.6" y="82.0">114 ms</text>
 </g>
-<g class="row gb navy"><title>+ Loci: 201 ms</title>
+<g class="row gb navy"><title>+ Genes: 115 ms</title>
 <rect class="hit" x="0" y="92.0" width="880" height="28"/>
 <line class="rowline" x1="300" y1="106.0" x2="784" y2="106.0"/>
-<text class="lab" x="286" y="110.0" text-anchor="end">+ Loci</text>
-<circle class="dot" cx="671.7" cy="106.0" r="5.5"/>
-<text class="val" x="682.7" y="110.0">201 ms</text>
+<text class="lab" x="286" y="110.0" text-anchor="end">+ Genes</text>
+<circle class="dot" cx="632.5" cy="106.0" r="5.5"/>
+<text class="val" x="643.5" y="110.0">115 ms</text>
+</g>
+<g class="row gb navy"><title>+ Pairs: 139 ms</title>
+<rect class="hit" x="0" y="120.0" width="880" height="28"/>
+<line class="rowline" x1="300" y1="134.0" x2="784" y2="134.0"/>
+<text class="lab" x="286" y="138.0" text-anchor="end">+ Pairs</text>
+<circle class="dot" cx="645.6" cy="134.0" r="5.5"/>
+<text class="val" x="656.6" y="138.0">139 ms</text>
+</g>
+<g class="row gb navy"><title>+ every public name: 301 ms</title>
+<rect class="hit" x="0" y="148.0" width="880" height="28"/>
+<line class="rowline" x1="300" y1="162.0" x2="784" y2="162.0"/>
+<text class="lab" x="286" y="166.0" text-anchor="end">+ every public name</text>
+<circle class="dot" cx="699.9" cy="162.0" r="5.5"/>
+<text class="val" x="710.9" y="166.0">301 ms</text>
+</g>
+<g class="row gb navy"><title>+ Chain: 335 ms</title>
+<rect class="hit" x="0" y="176.0" width="880" height="28"/>
+<line class="rowline" x1="300" y1="190.0" x2="784" y2="190.0"/>
+<text class="lab" x="286" y="194.0" text-anchor="end">+ Chain</text>
+<circle class="dot" cx="707.4" cy="190.0" r="5.5"/>
+<text class="val" x="718.4" y="194.0">335 ms</text>
 </g>
 </svg>
 </div><figcaption><strong>Import cost</strong> above <code>python -c pass</code>, fresh process each (cumulative statements; log scale).</figcaption></figure>
