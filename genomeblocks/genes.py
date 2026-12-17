@@ -471,6 +471,22 @@ class GeneView(Locus):
         m = (Lk["kind"] == 0) & np.isin(Lk["transcript"], self.transcripts)
         return self._G.features.take(np.unique(Lk["feature"][m]))
 
+    def _genes(self) -> "Genes":
+        """This gene as an operator takes it: the Genes of this one gene, as ``where`` gives it."""
+        return self._G.take([self._i])
+
+    def __and__(self, x) -> "Genes":
+        """``genes["KLK3"] & x``: as ``genes.where(gene_name="KLK3") & x``, a Genes."""
+        return self._genes() & x
+
+    def __sub__(self, x) -> "Genes":
+        """``genes["KLK3"] - x``: as ``genes.where(gene_name="KLK3") - x``, a Genes."""
+        return self._genes() - x
+
+    def __matmul__(self, other):
+        """``genes["KLK3"] @ x``: the join of this gene, at its promoter, as ``Genes @ x``."""
+        return self._genes() @ other
+
     def __repr__(self):
         return f"Gene({self.gene_name}, {self.chrom}:{self.start:,}-{self.end:,}({self.strand}), {self.gene_type})"
 
@@ -915,7 +931,11 @@ class Genes(FrameTable):
     # ── promoters and the annotation index ───────────────────────────────
     def promoters(self, r: int = 1000, by: Optional[str] = None) -> Loci:
         """Start windows ``tss ± r`` (``[t - r, t + r + 1)``, clipped at the chromosome
-        ends), aligned to ``G.tss`` rows: a gene's is row ``G.genes.tss[g]``.
+        ends), aligned to ``G.tss`` rows: a gene's is row ``G.genes.tss[g]``. Each window carries
+        the gene columns of the gene that starts there and the ``transcript_id`` it stands on
+        (the gene's canonical, else longest, transcript when that one starts there, else its
+        lowest transcript row that does; None for a gene record without a transcript there). Two
+        genes that start at one base and strand share a window, which carries the lower gene row.
 
         ``by`` names a number column of the transcripts (``"tpm"``, added with :meth:`attach`):
         then each gene gives one window, at the start of its transcript with the highest value
@@ -925,7 +945,7 @@ class Genes(FrameTable):
         transcript at its own start. Two genes whose windows fall on one interval and strand give
         one row, that of the higher value. The rows are in genome order."""
         if by is None:
-            return self.tss.slop(r)
+            return self._start_windows(r)
         G, T = self.genes, self.transcripts
         if by not in T:
             also = "; it is a gene column, and by= picks a transcript per gene" if by in G else ""
@@ -957,10 +977,42 @@ class Genes(FrameTable):
                       on_duplicate="first")
         return starts.slop(r).sort()
 
+    def _start_windows(self, r: int) -> Loci:
+        """``promoters(r)``: one window per row of ``tss``, with the columns of the gene and the
+        transcript that start there."""
+        G, T = self.genes, self.transcripts
+        n, nt = len(self.tss), len(T["gene"])
+        gene, tx = np.full(n, len(self), np.int64), np.full(n, -1, np.int64)
+        down = np.arange(len(self))[::-1]
+        gene[G["tss"][down]] = down                    # the lowest gene row whose record starts there
+        if nt:                                  # per start: the lowest gene row, its representative first
+            t = np.arange(nt)
+            order = np.lexsort((t, self.representative()[T["gene"]] != t, T["gene"], T["tss"]))
+            at = T["tss"][order]
+            first = order[np.r_[True, at[1:] != at[:-1]]]
+            k, g = T["tss"][first], T["gene"][first]
+            low = g <= gene[k]
+            tx[k[low]], gene[k[low]] = first[low], g[low]
+        used = gene < len(self)
+        windows = self.tss.slop(r)
+        for name, v in self.cols.items():
+            windows[name] = v[gene] if used.all() else np.where(used, v[np.minimum(gene, len(self) - 1)], None)
+        windows["transcript_id"] = np.where(tx >= 0, T["transcript_id"][np.maximum(tx, 0)] if nt else None, None)
+        return windows
+
     # ── columns, set algebra, joins ───────────────────────────────────────
+    @property
+    def cols(self) -> Props:
+        """The gene columns, one value per gene: a ``Props`` of read-only arrays in insertion order,
+        ``gene_id``, ``gene_name``, ``gene_type`` and every column set with ``G["tpm"] = values``
+        (``G.cols["tpm"]``, ``G.cols.tpm``). The strand and the rows the records point to are not
+        among them. Its columns are not rebound through it: set one with ``G["tpm"] = values``."""
+        cols = {k: v for k, v in self.genes.items() if k not in ("span", "tss", "canonical", "strand")}
+        return Props(cols, frozen=cols)
+
     def __setitem__(self, key: str, values):
         """``G["tpm"] = values`` adds or replaces a column of the gene records (one value per gene).
-        Reading a gene, ``G["KLK3"]``, is unchanged; the column is ``G.genes["tpm"]``."""
+        Reading a gene, ``G["KLK3"]``, is unchanged; the column is ``G.cols["tpm"]``."""
         if not isinstance(key, str):
             raise TypeError("only gene columns can be set: G['name'] = values")
         if key in _NEED["genes"] or key == "canonical":
@@ -1002,11 +1054,11 @@ class Genes(FrameTable):
         from ._ops import top_rows
         return self.take(top_rows(n, self._named(by) if isinstance(by, str) else by, len(self)))
 
-    def indicator(self, column: str):
+    def indicator(self, column: str, levels=None):
         """``(M, levels)``: the genes grouped by the values of a gene column, as
         :meth:`Loci.indicator` (``G.indicator("gene_type")``)."""
         from ._ops import indicator
-        return indicator(self._named(column))
+        return indicator(self._named(column), column, levels)
 
     def measure(self, handle, **options) -> np.ndarray:
         """The signal at the promoter of every gene, one value per gene, where a join places gene

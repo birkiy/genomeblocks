@@ -777,7 +777,7 @@ class Loci(TableMixin):
         return self._take_rows(~self._meets(x), self._sorted)
 
     def _meets(self, x) -> np.ndarray:
-        if isinstance(x, (Loci, str, Locus)):
+        if isinstance(x, (Loci, str)):
             return self.overlap_any(x)
         from ._ops import meets
         return meets(self, x)
@@ -960,13 +960,15 @@ class Loci(TableMixin):
         from ._ops import top_rows
         return self._take_rows(top_rows(n, self._column_of(by) if isinstance(by, str) else by, len(self)))
 
-    def indicator(self, column: str):
+    def indicator(self, column: str, levels=None):
         """``(M, levels)``: the rows grouped by the values of ``column`` as a scipy ``csr_array`` of
-        one row per row and one column per distinct value (sorted), 1 where the row holds it, and
-        the values in column order. A missing value is in no column. ``(cre @ L).array() @ M`` sums
-        per group."""
+        one row per row and one column per level, 1 where the row holds it, and the levels in column
+        order. The levels are the distinct values, sorted, or exactly ``levels`` in that order when
+        given: a level no row holds is a column of zeros, so two subsets share one column order, and
+        a value ``levels`` does not list raises ``ValueError``. A missing value is in no column.
+        ``(cre @ L).array() @ M`` sums per group."""
         from ._ops import indicator
-        return indicator(self._column_of(column))
+        return indicator(self._column_of(column), column, levels)
 
     def shuffle(self, seed=None, *, chroms=None) -> "Loci":
         """The same number of intervals, with the same lengths, strands and columns (row ``i`` is

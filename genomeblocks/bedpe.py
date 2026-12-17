@@ -485,10 +485,10 @@ class Pairs(TableMixin):
         from ._ops import top_rows
         return self.take(top_rows(n, self._named(by) if isinstance(by, str) else by, len(self)))
 
-    def indicator(self, column: str):
+    def indicator(self, column: str, levels=None):
         """``(M, levels)``: the loops grouped by the values of ``column``, as :meth:`Loci.indicator`."""
         from ._ops import indicator
-        return indicator(self._named(column))
+        return indicator(self._named(column), column, levels)
 
     def _named(self, name: str) -> np.ndarray:
         names = _BEDPE[:6] + ["strand1", "strand2", "distance"] + list(self.cols)

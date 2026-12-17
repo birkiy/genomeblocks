@@ -18,7 +18,7 @@ from typing import Optional
 import numpy as np
 import scipy.sparse as sp
 
-from ._ops import evaluate as _evaluate, requote as _requote, unquote as _unquote
+from ._ops import evaluate as _evaluate, operand as _operand, requote as _requote, unquote as _unquote
 from ._props import freeze
 from ._table import FrameTable, TableMixin
 from .bedpe import Pairs
@@ -679,6 +679,7 @@ class Chain(FrameTable):
         """``(this chain, other as a chain)`` once an object has become a step of a copy of the
         scope (or the step it already is). Anything else is returned as it came."""
         from ._ops import Weighted
+        other = _operand(other)
         if isinstance(other, Weighted):                     # loops.score, calls.dosage: the object, weighted
             here, chain = self._adopt(other.obj)
             return (here, chain._weighted_by(other.column)) if isinstance(chain, Chain) else (self, other)
@@ -850,6 +851,7 @@ class Chain(FrameTable):
         """``&`` and ``-``: the rows on the left that meet (or do not meet) the rows on the right."""
         if isinstance(other, _Handle):
             raise other._rowless()
+        other = _operand(other)
         scope = self._scope
         if isinstance(other, Block) or _is_genes(other):
             here, other = self._adopt(other)
