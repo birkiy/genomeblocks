@@ -1,5 +1,5 @@
 ---
-title: Columnar (moved)
+title: Columnar tables
 parent: Concepts
 layout: default
 nav_order: 99
@@ -7,7 +7,7 @@ nav_exclude: true
 search_exclude: true
 ---
 
-# This page has moved
+# Columnar tables
 {: .no_toc }
 
 The columnar tables are the package. `Loci`, `Genes` and `Pairs` are the

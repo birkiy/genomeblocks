@@ -112,7 +112,7 @@ background does not compute them again.
 fasta = {"chr1": "TTTTGATTACACGTTTTTTTTTTTTACGTGTAATCTTTTTTTTTTTTTTTTTTTTTTGATTACACGTTTTT"}
 peaks = gb.Loci.from_records([("chr1", 0, 40), ("chr1", 20, 72)])
 hits = motifs.scan(peaks, lib, fasta=fasta, p=1e-5)
-hits                    # -> Hits(4 records, at=Loci[3], key='motif', columns=[motif, score, row, site])
+len(hits), hits.columns  # -> (4, ['motif', 'score', 'row', 'site'])
 hits.at.to_records()    # -> [('chr1', 4, 14, '+'), ('chr1', 25, 35, '-'), ('chr1', 57, 67, '+')]
 hits.data.to_pandas()
 # ->      motif      score  row  site
@@ -128,35 +128,35 @@ one for each scanned row.
 ## `Hits`
 {: .sec-navy }
 
-A [`Block`]({{ '/api/genome/' | relative_url }}) of hit records placed at sites:
+A subclass of [`gb.Block`]({{ '/api/records/' | relative_url }}#block): hit records placed at sites.
 
 | Member | Gives |
 |---|---|
 | `hits.at` | A `Loci` of the distinct sites (each interval and strand once), sorted, on the Assembly of the scanned table. |
 | `hits.data` | The records, one per (site, motif, scanned row): `motif`, `score`, `row` (the scanned row) and `site` (the row of `hits.at`). |
-| `hits.key` | `"motif"`. |
 | `hits.summary(n_rows)` | `summary(hits, n_rows)`. |
 | `hits.compare(n_rows, other, n_other)` | `compare(hits, n_rows, other, n_other)`. |
 
 `Hits` is a table of its records, with the verbs of every
-[`Block`]({{ '/api/genome/' | relative_url }}): `len`, `columns`,
+[`gb.Block`]({{ '/api/records/' | relative_url }}#block): `len`, `columns`,
 `hits["score"]`, `where`, `take`, `top`, `indicator`, `to_pandas`, ...; a subset
-is a `Hits`. `hits & x` keeps the records whose site meets `x`, and
-`hits.measure(signal)` reads the signal once per site and gives each record the
-value of its site:
+is a `Hits`. A motif is a column: `hits.where(motif="GATTACA")` keeps its
+records. `hits & x` keeps the records whose site meets `x`, `x & hits` the rows
+of `x` that hold a site, `x @ hits` joins rows to records through their sites,
+and `hits.measure(signal)` reads the signal once per site and gives each record
+the value of its site, as `hits.at.measure(signal)[hits["site"]]`.
 
 ```python
-hits.where(motif="GATTACA").top(2, "score")      # Hits of the two best records
-hits.measure(signal)                             # one value per record, as hits.at.measure(signal)[hits["site"]]
-```
-
-A genome takes the block as it is. Its records then sit at their sites:
-
-```python
-g = gb.Genome("toy")
-g.add("cre", peaks)
-g.add("hits", hits)                  # the records, and their sites as hits_loci
-(g.cre & g.hits["GATTACA"]).rows()   # -> array([0, 1])
+type(hits).__name__, len(hits), hits.columns
+# -> ('Hits', 4, ['motif', 'score', 'row', 'site'])
+type(hits.where(motif="GATTACA").top(2, "score")).__name__
+# -> 'Hits'
+(peaks & hits.where(motif="GATTACA")).to_records()
+# -> [('chr1', 0, 40, '.'), ('chr1', 20, 72, '.')]
+(peaks @ hits).count()
+# -> array([3, 3])
+(hits & "chr1:50-72")["row"]
+# -> array([1])
 ```
 
 ## `summary`

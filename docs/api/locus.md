@@ -41,7 +41,7 @@ class Locus:
     strand: str = "."   # '.', '+' or '-'
 ```
 
-A plain dataclass: four fields, no index, no genome. The constructor checks
+A plain dataclass: four fields, no index, no assembly. The constructor checks
 nothing when given the fields; `Locus.parse` checks the coordinates. Given one
 region string, `Locus("chr19:50,840,000-50,880,000")`, it reads it as `parse`
 does (and raises as `parse` raises); given a chromosome without `start` and
@@ -156,7 +156,7 @@ Locus("1", 1000, 1012).sequence("genome.fa")
 `profile` reads the signal of the locus in `bins` bins as a 1-D numpy array,
 a `-` locus 5' to 3'. `handle` is a `gb.Signal` or a bigWig path, and the
 options (`stat`, `r`, `missing`, `workers`) are those of
-[`Loci.profile`]({{ '/api/loci/' | relative_url }}#without-a-genome).
+[`Loci.profile`]({{ '/api/loci/' | relative_url }}#joins-columns-and-measurements) ([Handles]({{ '/api/handles/' | relative_url }})).
 
 ```python
 Locus("chr1:1,000-2,000")

@@ -573,7 +573,7 @@ def test_the_cpus_are_the_affinity_capped_by_slurm(monkeypatch):
 
 def test_stats_windows_chooses_its_processes_from_the_windows_and_the_cpus(bw2_path, monkeypatch):
     """workers=None: one process below _MIN_WINDOWS windows, else one per _PER_WORKER windows up to
-    the cpus; the same bits as one process. Genome tiles count as windows, though a run of them is
+    the cpus; the same bits as one process. Tiles of the genome count as windows, though a run of them is
     one binned call (112 tiles are 2 calls here)."""
     from genomeblocks.backends import bigwig
     used = []

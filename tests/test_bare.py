@@ -1,6 +1,5 @@
-"""Objects combine without a Genome: set algebra, joins, columns, where, measure and profile,
-sample, shuffle, attach and promoters(by=), each checked against a computation by hand or against
-the same question asked through gb.Genome."""
+"""Objects combine: set algebra, joins, columns, where, measure and profile, sample, shuffle,
+attach and promoters(by=), each checked against a computation by hand or by brute force."""
 import warnings
 
 import numpy as np
@@ -48,11 +47,30 @@ def toy():
     return a, b, ar, _pairs(rng, 120)
 
 
-def _genome(**blocks):
-    g = gb.Genome("ref")
-    for k, v in blocks.items():
-        g.add(k, v)
-    return g
+# the promoter windows the genes of conftest stand at in a join: 1,000 bases on each side of the start
+# of GENE_A (+, 1000), GENE_B (-, 10999) and GENE_C (+, 20000)
+WINDOWS = [("chr1", 0, 2001, "+"), ("chr1", 9999, 12000, "-"), ("chr2", 19000, 21001, "+")]
+
+
+def _over(X, Y):
+    """(rows of X, rows of Y): True where the two rows overlap, pair by pair."""
+    return ((X.chroms[:, None] == Y.chroms[None, :]) & (X.starts[:, None] < Y.ends[None, :])
+            & (Y.starts[None, :] < X.ends[:, None]))
+
+
+def _looped(X, Y, P, values=None, same=False):
+    """(n, s): per row of X and row of Y the number of loops with one end on each, and the sum of
+    ``values`` over those loops, loop by loop; a table with itself has an empty diagonal."""
+    mx, my = _over(X, P.anchors), _over(Y, P.anchors)
+    n, s = np.zeros((len(X), len(Y)), int), np.zeros((len(X), len(Y)))
+    for k, (i, j) in enumerate(zip(P.a, P.b)):
+        joins = np.outer(mx[:, i], my[:, j]) | np.outer(mx[:, j], my[:, i])
+        if same:
+            np.fill_diagonal(joins, False)
+        n += joins
+        if values is not None:
+            s[joins] += values[k]
+    return n, s
 
 
 def _same_rows(x: gb.Loci, y: gb.Loci):
@@ -76,9 +94,9 @@ def test_and_minus_keep_the_left_rows_and_columns_for_every_right_hand_kind(toy,
     _same_rows(a & "chr1:0-20,000", a.take((a.chroms == "chr1") & (a.starts < 20_000)))
     _same_rows(a & gb.Locus("chr1", 0, 20_000), a & "chr1:0-20,000")
     cre = gb.Loci.from_records([("chr1", 0, 100), ("chr1", 900, 1100), ("chr1", 10_500, 10_600), ("chr2", 19_500, 19_600)])
-    g = _genome(cre=cre, genes=genes)                                    # genes stand at their promoter
-    _same_rows(cre & genes, g.data("cre").take(np.sort((g.cre & g.genes).rows())))
-    _same_rows(cre - genes, g.data("cre").take(np.sort((g.cre - g.genes).rows())))
+    near = _over(cre, gb.Loci.from_records(WINDOWS)).any(1)            # genes stand at their promoter
+    _same_rows(cre & genes, cre.take(near))
+    _same_rows(cre - genes, cre.take(~near))
 
 
 def test_union_and_xor_take_the_same_right_hand_kinds(toy):
@@ -93,8 +111,8 @@ def test_genes_and_pairs_take_and_and_minus(toy, genes):
     a, b, ar, P = toy
     G = genes
     cre = gb.Loci.from_records([("chr1", 0, 100), ("chr1", 9_000, 9_100), ("chr2", 19_500, 19_600)])
-    g = _genome(cre=cre, genes=G)
-    want = sorted(g.data("genes")["gene_name"][(g.genes & g.cre).rows()])
+    want = sorted(G.genes["gene_name"][_over(gb.Loci.from_records(WINDOWS), cre).any(1)])
+    assert want == ["GENE_A", "GENE_C"]
     assert isinstance(G & cre, gb.Genes) and sorted((G & cre).genes["gene_name"]) == want
     assert sorted((G - cre).genes["gene_name"]) == sorted(set(G.genes["gene_name"]) - set(want))
     ma, mb = P.anchors_overlap(b)
@@ -108,10 +126,9 @@ def test_a_join_on_the_right_is_the_rows_it_reaches_and_the_precedence_holds(toy
     a, b, ar, P = toy
     left = b & ar
     bare = (b & ar) & a @ P                                              # @ binds tighter than &
-    g = _genome(left=left, a=a, loops=P)
-    ref = g.data("left").take(np.sort((g.left & g.a @ g.loops).rows()))
-    _same_rows(bare, ref)
-    assert np.array_equal(bare["sig"], ref["sig"])
+    reached = _looped(left, a, P)[0].any(1)
+    _same_rows(bare, left.take(reached))
+    assert np.array_equal(bare["sig"], left["sig"][reached])
     # by hand: a row of `left` overlaps one anchor of a loop whose other anchor overlaps a row of a
     A = P.anchors
     on_a = A.overlap_any(a)
@@ -127,30 +144,34 @@ def test_a_join_on_the_right_is_the_rows_it_reaches_and_the_precedence_holds(toy
 def test_and_on_a_join_answers_with_the_left_object(toy):
     a, b, ar, P = toy
     out = (a @ P) & b
-    g = _genome(a=a, b=b, loops=P)
-    assert isinstance(out, gb.Loci)
-    _same_rows(out, a.take(np.sort(((g.a @ g.loops) & g.b).rows())))
-    assert np.array_equal(out["sig"], a["sig"][np.sort(((g.a @ g.loops) & g.b).rows())])
+    reached = _looped(a, b, P)[0].any(1)
+    assert isinstance(out, gb.Loci) and 0 < reached.sum() < len(a)
+    _same_rows(out, a.take(reached))
+    assert np.array_equal(out["sig"], a["sig"][reached])
 
 
 # ── 2. joins ───────────────────────────────────────────────────────────────
 
-def test_a_join_through_pairs_equals_the_join_of_a_genome(toy):
+def test_a_join_through_pairs_equals_the_join_by_hand(toy):
     a, b, ar, P = toy
     j = a @ P @ b
-    g = _genome(a=a, b=b, loops=P)
-    ref = g.a @ g.loops @ g.b
-    assert isinstance(j, gb.Chain) and len(j) == len(ref)
-    assert (j.array() != ref.array()).nnz == 0
-    assert np.array_equal(j.count(), ref.count().column("count"))
+    n, s = _looped(a, b, P, P["cf"])
+    joined = n > 0
+    assert isinstance(j, gb.Chain) and len(j) == joined.sum() and joined.any()
+    assert np.array_equal(j.array().toarray(), joined)
+    assert np.array_equal(j.count(), joined.sum(1))
+    v = np.where(joined, s, np.nan)                                       # per pair of rows, the sum of its loops
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", RuntimeWarning)                   # rows joined to nothing: NaN
+        want = {"sum": s.sum(1), "max": np.nanmax(v, 1), "min": np.nanmin(v, 1), "mean": np.nanmean(v, 1)}
     for op in ("sum", "max", "min", "mean"):
         mine = getattr(j, op)("cf")
-        theirs = getattr(ref, op)("loops.cf").column("loops_cf")
-        np.testing.assert_array_equal(mine, theirs)
+        np.testing.assert_allclose(mine, want[op], rtol=1e-12)
         assert mine.shape == (len(a),)
-    np.testing.assert_array_equal(j.sum("loci_2.sig"), ref.sum("b.sig").column("b_sig"))
-    np.testing.assert_array_equal(j @ b["sig"], ref @ b["sig"])
-    np.testing.assert_array_equal(j.array("cf").toarray(), ref.array("loops.cf").toarray())
+    np.testing.assert_allclose(j.sum("loci_2.sig"), joined @ b["sig"], rtol=1e-12)
+    np.testing.assert_allclose(j @ b["sig"], joined @ b["sig"], rtol=1e-12)
+    np.testing.assert_array_equal(j.array("cf").toarray(), s)
+    np.testing.assert_array_equal(j.array("n").toarray(), n)
 
 
 def test_reductions_equal_a_groupby_of_collect(toy):
@@ -187,11 +208,11 @@ def test_a_join_left_open_reads_to_the_other_ends(toy):
 
 def test_overlap_joins_and_longer_routes(toy):
     a, b, ar, P = toy
-    g = _genome(a=a, b=b, ar=ar, loops=P)
-    assert (( a @ b).array() != (g.a @ g.b).array()).nnz == 0
-    j, ref = a @ P @ b @ ar, g.a @ g.loops @ g.b @ g.ar
-    assert (j.array() != ref.array()).nnz == 0
-    np.testing.assert_array_equal(j.count(), ref.count().column("count"))
+    assert np.array_equal((a @ b).array().toarray(), _over(a, b))
+    route = (_looped(a, b, P)[0] > 0).astype(int) @ _over(b, ar).astype(int) > 0
+    j = a @ P @ b @ ar
+    assert np.array_equal(j.array().toarray(), route) and route.any()
+    np.testing.assert_array_equal(j.count(), route.sum(1))
 
 
 def test_where_and_top_on_a_join_read_bare_names(toy):
@@ -211,8 +232,7 @@ def test_a_pair_of_one_table_is_listed_once_on_request(toy):
     t, once = j.collect(), j.collect(once=True)
     assert len(t) == 2 * len(once) and (once["loci"] < once["loci_2"]).all()
     assert set(zip(once["loci"], once["loci_2"])) | set(zip(once["loci_2"], once["loci"])) == set(zip(t["loci"], t["loci_2"]))
-    g = _genome(a=a, loops=P)
-    np.testing.assert_array_equal(j.count(), (g.a @ g.loops @ g.a).count().column("count"))   # both directions
+    np.testing.assert_array_equal(j.count(), (_looped(a, a, P, same=True)[0] > 0).sum(1))   # both directions
 
 
 # ── 3. columns on a join ───────────────────────────────────────────────────
@@ -268,26 +288,40 @@ def test_where_takes_an_expression_a_mask_and_keywords(toy, genes):
 
 # ── 5. measure and profile ─────────────────────────────────────────────────
 
-def test_measure_and_profile_equal_those_of_a_genome(bw_path, bw2_path, genes):
+def _stats(path, chrom, start, end, bins=1, stat="mean"):
+    from genomeblocks.backends.bigwig import open_bigwig
+    h = open_bigwig(path)
+    try:
+        return h.stats_array(chrom, start, end, n_bins=bins, stat=stat, missing=np.nan) \
+            if chrom in h.chroms() else np.full(bins, np.nan)
+    finally:
+        h.close()
+
+
+def test_measure_and_profile_read_the_bigwig_as_by_hand(bw_path, bw2_path, genes):
     cre = gb.Loci.from_records([("chr1", 100, 900, "+"), ("chr1", 5000, 7000, "-"), ("chr1", 12_000, 12_501, "-"),
                                 ("chr2", 300, 700)])
-    g = _genome(cre=cre, genes=genes)
+    rows = list(zip(cre.chroms, cre.starts, cre.ends))
+    mids = cre.centers
     sig = gb.Signal.read(bw_path, r=250)
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", UserWarning)
-        np.testing.assert_array_equal(cre.measure(bw_path), g.measure("cre", gb.Signal.read(bw_path)))
-        np.testing.assert_array_equal(cre.measure(sig), g.measure("cre", sig))
-        np.testing.assert_array_equal(cre.measure(sig, r=100, stat="max"), g.measure("cre", sig, r=100, stat="max"))
-        np.testing.assert_array_equal(cre.measure([bw_path, bw2_path], missing=0),
-                                      g.measure("cre", gb.Signal.read([bw_path, bw2_path]), missing=0))
-        np.testing.assert_array_equal(cre.profile(bw_path, r=1000, bins=10),
-                                      g.profile("cre", gb.Signal.read(bw_path), r=1000, bins=10))
-        np.testing.assert_array_equal(genes.measure(bw2_path), g.measure("genes", gb.Signal.read(bw2_path)))
+        np.testing.assert_array_equal(cre.measure(bw_path), [_stats(bw_path, *x)[0] for x in rows])
+        np.testing.assert_array_equal(cre.measure(sig), [_stats(bw_path, c, m - 250, m + 250)[0]
+                                                         for c, m in zip(cre.chroms, mids)])
+        np.testing.assert_array_equal(cre.measure(sig, r=100, stat="max"),
+                                      [_stats(bw_path, c, m - 100, m + 100, stat="max")[0] for c, m in zip(cre.chroms, mids)])
+        both = np.array([[np.nan_to_num(_stats(p, *x)[0]) for p in (bw_path, bw2_path)] for x in rows])
+        np.testing.assert_array_equal(cre.measure([bw_path, bw2_path], missing=0), both.mean(1))
+        p = cre.profile(bw_path, r=1000, bins=10)
+        np.testing.assert_array_equal(p[0], _stats(bw_path, "chr1", int(mids[0]) - 1000, int(mids[0]) + 1000, 10))
+        assert p.shape == (4, 10) and np.isnan(p[3]).all()
+        windows = gb.Loci.from_records(WINDOWS)
+        np.testing.assert_array_equal(genes.measure(bw2_path), windows.measure(bw2_path))
     locus = gb.Locus("chr1:5,000-7,000")
-    one = _genome(one=gb.Loci.from_records([("chr1", 5000, 7000)]))
-    np.testing.assert_array_equal(locus.profile(bw_path, bins=20), one.profile("one", gb.Signal.read(bw_path), bins=20)[0])
+    np.testing.assert_array_equal(locus.profile(bw_path, bins=20), _stats(bw_path, "chr1", 5000, 7000, 20))
     assert locus.profile(bw_path, bins=20).shape == (20,)
-    with pytest.raises(TypeError, match="keeps a measurement"):
+    with pytest.raises(TypeError, match="unexpected keyword argument 'name'"):
         cre.measure(bw_path, name="x")
 
 
@@ -298,29 +332,37 @@ def cool(tmp_path_factory):
     b1, b2, c = rng.integers(0, n, 400), rng.integers(0, n, 400), rng.integers(1, 50, 400)
     d = tmp_path_factory.mktemp("cool")
     write_cool(d / "t.cool", SIZES, RES, b1, b2, c)
-    return str(d / "t.cool")
+    dense = np.zeros((n, n))
+    np.add.at(dense, (np.minimum(b1, b2), np.maximum(b1, b2)), c)
+    return str(d / "t.cool"), dense + np.triu(dense, 1).T
 
 
-def test_contacts_of_pairs_and_of_a_join_equal_those_of_a_genome(toy, cool):
+def _bin(L):
+    """The bin of each row's midpoint: chr1 holds bins 0-20, chr2 bins 21-31."""
+    return np.where(L.chroms == "chr1", 0, 21) + np.minimum(L.centers // RES, np.where(L.chroms == "chr1", 20, 10))
+
+
+def test_contacts_of_pairs_and_of_a_join_are_the_pixels_of_the_midpoints(toy, cool):
     a, b, ar, P = toy
-    h = gb.Contacts.read(cool)
-    g = _genome(a=a, b=b, loops=P)
-    np.testing.assert_array_equal(P.measure(h), g.measure("loops", h))
-    np.testing.assert_array_equal(P.measure(cool), g.measure("loops", h))
+    path, dense = cool
+    h = gb.Contacts.read(path)
+    pb = _bin(P.anchors)
+    np.testing.assert_array_equal(P.measure(h), dense[pb[P.a], pb[P.b]])
+    np.testing.assert_array_equal(P.measure(path), P.measure(h))
     j = a @ P @ b
-    per_edge = g.measure(("a", "b", "loops"), h)
-    e = g.edges("a", "b", "loops")
-    lookup = dict(zip(zip(e["a"], e["b"]), per_edge))
     t = j.collect()
-    np.testing.assert_array_equal(j.measure(h), [lookup[k] for k in zip(t["loci"], t["loci_2"])])
+    ba, bb = _bin(a), _bin(b)
+    np.testing.assert_array_equal(j.measure(h), dense[ba[t["loci"]], bb[t["loci_2"]]])
     j["hic"] = j.measure(h)
     np.testing.assert_array_equal(j.sum("hic"), t.assign(hic=j.measure(h)).groupby("loci")["hic"].sum()
                                   .reindex(range(len(a)), fill_value=0))
     s = a @ P @ a
-    e2, v2 = g.edges("a", "a", "loops"), g.measure(("a", "a", "loops"), h, share=True)
-    both = {**dict(zip(zip(e2["a"], e2["a_2"]), v2)), **dict(zip(zip(e2["a_2"], e2["a"]), v2))}
     ts = s.collect()
-    np.testing.assert_array_equal(s.measure(h, share=True), [both[k] for k in zip(ts["loci"], ts["loci_2"])])
+    k1, k2 = ba[ts["loci"]], ba[ts["loci_2"]]
+    key = np.minimum(k1, k2) * 32 + np.maximum(k1, k2)
+    once = (ts["loci"] < ts["loci_2"]).to_numpy()
+    n = np.bincount(key[once], minlength=32 * 32)[key]                  # the pairs of rows in each pixel
+    np.testing.assert_array_equal(s.measure(h, share=True), np.where(k1 == k2, 0.0, dense[k1, k2] / n))
     s["hic"] = s.measure(h)                                              # both orientations: one value
     np.testing.assert_array_equal(s.collect()["hic"], s.measure(h))
 
@@ -445,32 +487,29 @@ def test_records_of_a_block_stand_at_their_positions(toy):
     a, b, ar, P = toy
     sites = ar
     rec = gb.Block({"site": np.array([0, 0, 2, 5]), "motif": np.array(["M1", "M2", "M1", "M3"], dtype=object)},
-                   at=sites, rows="site", key="motif")
+                   at=sites, rows="site")
     _same_rows(b & rec, b & sites.take([0, 2, 5]))
-    g = gb.Genome("ref")
-    g.add("b", b)
-    g.add("hits", rec)
-    np.testing.assert_array_equal((b @ rec).count(), (g.b @ g.hits).count().column("count"))
+    np.testing.assert_array_equal((b @ rec).count(), _over(b, sites)[:, rec["site"]].sum(1))
     calls = gb.Block({"sample": np.array(["s1", "s2", "s1"], dtype=object), "chrom": np.array(["chr1"] * 3, dtype=object),
                       "start": b.starts[:3] + 1, "end": b.starts[:3] + 2, "dosage": np.array([1.0, 2.0, 1.0])},
-                     at=("chrom", "start", "end"), key="sample")
-    g.add("calls", calls)
-    np.testing.assert_array_equal((b @ calls).sum("dosage"), (g.b @ g.calls).sum("calls.dosage").column("calls_dosage"))
+                     at=("chrom", "start", "end"))
     spots = gb.Loci.from_records([("chr1", int(s) + 1, int(s) + 2) for s in b.starts[:3]])
+    np.testing.assert_array_equal((b @ calls).sum("dosage"), _over(b, spots) @ calls["dosage"])
     _same_rows(b & calls, b.take(b.overlap_any(spots)))
 
 
-def test_genes_join_through_their_promoters_as_in_a_genome(genes):
+def test_genes_join_through_their_promoters(genes):
     cre = gb.Loci.from_records([("chr1", 900, 1100), ("chr1", 1900, 2100), ("chr1", 4900, 5100), ("chr1", 10_900, 11_100),
                                 ("chr2", 500, 600)])
     P = gb.Pairs.from_frame(pd.DataFrame({"chrom1": ["chr1", "chr1", "chr1"], "start1": [900, 10_900, 1900],
                                           "end1": [1100, 11_100, 2100], "chrom2": ["chr1", "chr1", "chr2"],
                                           "start2": [4900, 1900, 500], "end2": [5100, 2100, 600]}))
-    g = _genome(genes=genes, cre=cre, loops=P)
-    j, ref = genes @ P @ cre, g.genes @ g.loops @ g.cre
-    assert (j.array() != ref.array()).nnz == 0
-    np.testing.assert_array_equal(j.count(), ref.count().column("count"))
-    _same_rows(cre & genes @ P, g.data("cre").take(np.sort((g.cre & g.genes @ g.loops).rows())))
+    windows = gb.Loci.from_records(WINDOWS)
+    joined = _looped(windows, cre, P)[0] > 0
+    j = genes @ P @ cre
+    assert np.array_equal(j.array().toarray(), joined) and joined.any()
+    np.testing.assert_array_equal(j.count(), joined.sum(1))
+    _same_rows(cre & genes @ P, cre.take(joined.any(0)))
 
 
 # ── 9. concatenation and union of Pairs ────────────────────────────────────
@@ -526,7 +565,7 @@ def _calls(b):
     return gb.Block({"sample": rng.choice(["P1", "P2", "P3"], n).astype(object),
                      "chrom": b.chroms[site], "start": b.starts[site] + 1, "end": b.starts[site] + 2,
                      "dosage": rng.integers(1, 3, n).astype(float), "vaf": rng.uniform(0, 1, n)},
-                    at=("chrom", "start", "end"), key="sample")
+                    at=("chrom", "start", "end"))
 
 
 def test_a_block_is_a_table_of_its_records(toy):
@@ -576,7 +615,7 @@ def test_a_block_is_measured_once_per_position(toy, bw_path):
     a, b, ar, P = toy
     near = gb.Loci.from_records([("chr1", 100, 900), ("chr1", 5000, 7000), ("chr1", 12_000, 12_500)])
     hits = gb.Block({"motif": np.array(["A", "B", "A", "C", "D"], object), "site": np.array([0, 0, 2, -1, 1])},
-                    at=near, rows="site", key="motif")
+                    at=near, rows="site")
     whole = near.measure(bw_path)
     got = hits.measure(bw_path)
     np.testing.assert_array_equal(got[[0, 1, 2, 4]], whole[[0, 0, 2, 1]])
@@ -586,7 +625,7 @@ def test_a_block_is_measured_once_per_position(toy, bw_path):
     assert np.isnan(prof[3]).all()
     from genomeblocks.motifs import Hits
     h = Hits({"motif": np.array(["A", "B"], object), "site": np.array([1, 2]), "score": np.array([1.0, 2.0])},
-             at=near, rows="site", key="motif")
+             at=near, rows="site")
     assert type(h.where("score > 1")) is Hits and h.where("score > 1")["motif"].tolist() == ["B"]
 
 

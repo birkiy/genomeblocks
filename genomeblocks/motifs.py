@@ -21,7 +21,7 @@ from typing import Optional
 
 import numpy as np
 
-from .genome import Block, Table
+from .records import Block, Table
 
 PSEUDOCOUNT = 0.01      # MOODS' default: added to the column total, spread by the background
 _NSITES = 100.0         # a MEME matrix without nsites= is scaled to this many sites
@@ -264,8 +264,7 @@ class Hits(Block):
     """What :func:`scan` gives: a :class:`~genomeblocks.Block` of hit records standing at distinct
     sites. ``hits.at`` is the ``Loci`` of the sites (each interval and strand once, sorted, on the
     scanned table's Assembly); ``hits.data`` is the table of records, one per (site, motif, scanned
-    row), with ``motif``, ``score``, ``row`` (the scanned row) and ``site`` (the row of ``hits.at``).
-    ``motif`` is the key. ``genome.add("hits", hits)`` adds both."""
+    row), with ``motif``, ``score``, ``row`` (the scanned row) and ``site`` (the row of ``hits.at``)."""
 
     __slots__ = ()
 
@@ -438,7 +437,7 @@ def _hits(loci, lib: Motifs, first, origin, mot, pos, score, minus) -> Hits:
     sites = Loci(code[new], start[new], end[new], strands[new], assembly=loci.assembly, is_sorted=True)
     names = np.array(lib.names) if len(lib) else np.zeros(0, "U1")
     records = Table({"motif": names[mot], "score": score, "row": row, "site": site})
-    return Hits(records, at=sites, rows="site", key="motif")
+    return Hits(records, at=sites, rows="site")
 
 
 # ── per-motif tables ───────────────────────────────────────────────────────

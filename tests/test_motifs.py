@@ -101,7 +101,7 @@ def test_planted_sites_are_found_at_their_coordinates_and_strand_and_nowhere_els
                (2, "B", "chr2", 250, 260, "+"), (2, "C", "chr2", 330, 336, "-"), (2, "C", "chr2", 370, 376, "+")}
     assert planted <= got
     assert not any(s in (695, 800, 1250) for _, _, _, s, _, _ in got)     # past a row's end, in no row
-    assert isinstance(hits, M.Hits) and isinstance(hits, gb.Block) and hits.key == "motif"
+    assert isinstance(hits, M.Hits) and isinstance(hits, gb.Block) and hits.rows == "site"
     assert hits.at.assembly is L.assembly and hits.at.is_sorted
     assert len(set(zip(hits.at.starts.tolist(), hits.at.ends.tolist(), hits.at.strand.tolist()))) == len(hits.at)
     d = hits.data
@@ -149,16 +149,16 @@ def test_workers_give_the_same_hits(fasta):
     assert found(one) == found(two)
 
 
-def test_hits_are_a_block_a_genome_takes(fasta):
+def test_hits_are_records_that_meet_the_scanned_rows(fasta):
     path, _ = fasta
     L = loci()
     hits = M.scan(L, LIB, fasta=path, p=1e-5, names=["A", "B"])     # exact matches only
-    g = gb.Genome("toy")
-    g.add("cre", L)
-    g.add("hits", hits)
-    assert g.blocks == {"cre": "loci", "hits": "table", "hits_loci": "loci"}
-    assert (g.cre & g.hits).rows().tolist() == [0, 1, 2]
-    assert (g.cre & g.hits["B"]).rows().tolist() == [2]
+    assert np.flatnonzero(L.overlap_any(hits.at)).tolist() == [0, 1, 2]
+    assert [r.uid for r in (L & hits)] == [L[i].uid for i in (0, 1, 2)]
+    assert [r.uid for r in (L & hits.where(motif="B"))] == [L[2].uid]
+    sub = hits.where(motif="A")
+    assert type(sub) is M.Hits and set(sub["motif"]) == {"A"}
+    assert np.array_equal((L @ hits).count(), np.bincount(hits["row"], minlength=len(L)))
 
 
 MEME = """MEME version 4

@@ -29,7 +29,7 @@ def test_a_multi_sample_file_gives_one_record_per_allele_a_sample_carries(tmp_pa
                                       "chr1 200 . G C . PASS . GT ./1 0|1 1|0 .",
                                       "chrX 300 . T G . PASS . GT 1 0 . 1/1/0"], ["S1", "S2", "S3", "S4"])
     b = gb.Variants.read(p)
-    assert b.key == "sample" and isinstance(b.at, gb.Loci)                     # the distinct positions, in order met
+    assert isinstance(b.at, gb.Loci)                                           # the distinct positions, in order met
     assert b.at.to_records() == [("chr1", 99, 100, "."), ("chr1", 199, 200, "."), ("chrX", 299, 300, ".")]
     assert b.rows.tolist() == [0, 0, 1, 1, 1, 2, 2]
     assert list(b.data) == COLUMNS
@@ -214,9 +214,10 @@ def test_a_file_with_a_header_and_no_record_gives_no_record(tmp_path):
     assert list(d) == COLUMNS + ["id", "qual"]
     assert all(len(v) == 0 for v in d.values())
     assert d["start"].dtype == np.int64 and d["dosage"].dtype == np.int8 and d["qual"].dtype == np.float64
-    c = gb.Genome("x")
-    c.add("calls", gb.Variants.read(p))
-    assert len(c.calls) == 0
+    calls = gb.Variants.read(p)
+    assert len(calls) == 0 and len(calls.at) == 0
+    cre = gb.Loci.from_records([("chr1", 0, 100)])
+    assert len(cre & calls) == 0 and (cre @ calls).count().tolist() == [0]
 
 
 def test_a_line_without_gt_and_a_file_that_is_not_vcf_raise(tmp_path):
@@ -230,44 +231,43 @@ def test_a_line_without_gt_and_a_file_that_is_not_vcf_raise(tmp_path):
         gb.Variants.read(bed)
 
 
-def test_the_calls_of_a_cohort_meet_the_other_blocks_of_a_genome(tmp_path):
+def test_the_calls_of_a_cohort_meet_the_other_objects(tmp_path):
     p = vcf(tmp_path / "cohort.vcf", ["chr1 100 . A T . PASS . GT 0/1 1/1 0/0",
                                       "chr1 120 . C G,A . PASS . GT 1/2 0/0 2/2",
                                       "chr1 200 . ACGT A . PASS . GT ./. 0/1 0|1",
                                       "chr1 300 . G C . PASS . GT 1/1 0/0 ./."], ["P1", "P2", "P3"])
-    genome = gb.Genome("c")
-    genome.add("cre", gb.Loci.from_frame(pd.DataFrame({"chrom": ["chr1"] * 3, "start": [50, 202, 400],
-                                                     "end": [150, 250, 500], "name": ["e1", "e2", "e3"]})))
-    genome.add("calls", gb.Variants.read(p))
-    genome.add("patients", pd.DataFrame({"sample": ["P1", "P2", "P3", "P4"], "group": ["a", "a", "b", "b"]}),
-             key="sample")
-    assert (genome.cre & genome.calls).rows().tolist() == [0, 1]   # the deletion 200-203 reaches e2
-    assert (genome.calls & genome.cre).rows().tolist() == [0, 1, 2, 3, 4, 5, 6]
-    assert (genome.cre @ genome.calls).count().column("count").tolist() == [5, 2, 0]
-    assert (genome.patients & genome.calls).rows().tolist() == [0, 1, 2]
-    assert (genome.patients & (genome.calls - genome.cre)).rows().tolist() == [0]
-    assert genome.calls["P3"].rows().tolist() == [4, 6]
-    routes = (genome.cre @ genome.calls).collect()
-    calls = genome.data("calls")
-    m = (pd.DataFrame({"cre": routes["cre"], "sample": calls["sample"][routes["calls"]],
-                       "dosage": calls["dosage"][routes["calls"]]})
+    cre = gb.Loci.from_frame(pd.DataFrame({"chrom": ["chr1"] * 3, "start": [50, 202, 400], "end": [150, 250, 500],
+                                           "name": ["e1", "e2", "e3"]}))
+    calls = gb.Variants.read(p)
+    assert (cre & calls)["name"].tolist() == ["e1", "e2"]                 # the deletion 200-203 reaches e2
+    assert (calls & cre)["pos"].tolist() == [100, 100, 120, 120, 120, 200, 200]
+    assert (cre @ calls).count().tolist() == [5, 2, 0]
+    assert sorted(set((calls - cre)["sample"])) == ["P1"]
+    assert calls.where(sample="P3")["pos"].tolist() == [120, 200]
+    routes = (cre @ calls).collect()
+    m = (pd.DataFrame({"cre": routes["loci"], "sample": routes["sample"], "dosage": routes["dosage"]})
          .pivot_table(index="cre", columns="sample", values="dosage", aggfunc="sum", fill_value=0)
          .reindex(index=range(3), columns=["P1", "P2", "P3"], fill_value=0))
     assert m.values.tolist() == [[3, 2, 2], [0, 1, 1], [0, 0, 0]]
+    M, samples = calls.indicator("sample")                              # records x patients
+    assert samples.tolist() == ["P1", "P2", "P3"]
+    np.testing.assert_array_equal(((cre @ calls.dosage).array() @ M).toarray(), m.values)
+    np.testing.assert_array_equal(((cre @ calls).array() @ M).toarray(), [[3, 1, 1], [0, 1, 1], [0, 0, 0]])
+    np.testing.assert_array_equal((cre @ calls.where(sample="P1")).sum("dosage"), [3, 0, 0])
 
 
 def test_the_alleles_are_a_kind_of_block_of_their_own(tmp_path):
     p = vcf(tmp_path / "v.vcf", ["chr1 100 . A T . PASS . GT 0/1 1/1"], ["P1", "P2"])
     v = gb.Variants.read(p)
     assert type(v) is gb.Variants and isinstance(v, gb.Block)
-    assert repr(v) == f"Variants(2 records, at=Loci[1], key='sample', columns=[{', '.join(COLUMNS)}])"
+    assert repr(v) == f"Variants(2 records, at=Loci[1], columns=[{', '.join(COLUMNS)}])"
     assert not hasattr(gb.Block, "read")
     sub = v.where(sample="P2")                                          # a subset of the alleles is alleles
     assert type(sub) is gb.Variants and sub["sample"].tolist() == ["P2"] and sub["dosage"].tolist() == [2]
-    genome = gb.Genome("v")
-    genome.add("calls", v)
-    assert genome.blocks == {"calls": "table", "calls_loci": "loci"}
-    assert genome.calls["P2"].rows().tolist() == [1]
+    both = v + gb.Variants.read(vcf(tmp_path / "w.vcf", ["chr1 100 . A T . PASS . GT 0/1",
+                                                       "chr2 5 . C G . PASS . GT 1/1"], ["P3"]))
+    assert type(both) is gb.Variants and both["sample"].tolist() == ["P1", "P2", "P3", "P3"]   # two cohorts
+    assert both.at.to_records() == [("chr1", 99, 100, "."), ("chr2", 4, 5, ".")] and both.rows.tolist() == [0, 0, 0, 1]
 
 
 # ── genotypes="missing" ──────────────────────────────────────────────────────

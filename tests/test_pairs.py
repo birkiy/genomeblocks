@@ -323,7 +323,7 @@ def test_make_extra_columns_and_unknown_strand_symbols(tmp_path):
     assert list(P.cols) == ["name", "score", "col11", "col12"]
     assert P.columns == FULL_COLUMNS + ["col11", "col12"]
     assert P.cols["col11"].dtype == object and P.cols["col11"].tolist() == ["alpha", "beta"]
-    assert P.cols["col12"].dtype == object and P.cols["col12"].tolist() == ["0.25", "0.75"]   # strings
+    assert P.cols["col12"].dtype == np.float64 and P.cols["col12"].tolist() == [0.25, 0.75]   # numbers
     # "*" and "?" are unknown symbols, read as "."; chr1:100-110 occurs as "-" and as "+"
     assert uids(P.anchors) == ["chr1:0-10(.)", "chr1:100-110(+)", "chr1:100-110(-)", "chr1:200-210(.)"]
     assert P.a.tolist() == [0, 1] and P.b.tolist() == [2, 3]
@@ -333,7 +333,7 @@ def test_make_keeps_columns_9_and_10_that_are_not_strands(tmp_path):
     # bug: a ninth column (a p-value) read as strand1 and lost
     P = Pairs.read(write(tmp_path, "p.bedpe", bedpe(("chr1", 0, 10, "chr1", 100, 110, "l1", 7, 0.01),
                                                     ("chr1", 100, 110, "chr1", 200, 210, "l2", 9, 2.5))))
-    assert list(P.cols) == ["name", "score", "col9"] and P.cols["col9"].tolist() == ["0.01", "2.5"]
+    assert list(P.cols) == ["name", "score", "col9"] and P.cols["col9"].tolist() == [0.01, 2.5]
     assert P.anchors.strands.tolist() == [0, 0, 0]
     Q = Pairs.read(write(tmp_path, "q.bedpe", bedpe(("chr1", 0, 10, "chr1", 100, 110, "l1", 7, "+", "x", "y"),
                                                     ("chr1", 100, 110, "chr1", 200, 210, "l2", 9, "-", "z", "w"))))
@@ -342,7 +342,11 @@ def test_make_keeps_columns_9_and_10_that_are_not_strands(tmp_path):
     text = "#chr1\tx1\ty1\tchr2\tx2\ty2\tlabel\tPET\tPADJ\n" + bedpe(("chr1", 0, 10, "chr1", 100, 110, "a", 3, 0.5))
     H = Pairs.read(write(tmp_path, "h.bedpe", text))                   # names from the header
     assert list(H.cols) == ["label", "PET", "PADJ"] and H.cols["PET"].tolist() == [3.0]
-    assert H.cols["PADJ"].tolist() == ["0.5"]
+    assert H.cols["PADJ"].dtype == np.float64 and H.cols["PADJ"].tolist() == [0.5]
+    D = Pairs.read(write(tmp_path, "d.bedpe", bedpe(("chr1", 0, 10, "chr1", 100, 110, "a", 3, 0.5, ".", "x"),
+                                                    ("chr1", 100, 110, "chr1", 200, 210, "b", 4, ".", 2, "y"))))
+    assert np.array_equal(D.cols["col9"], [0.5, np.nan], equal_nan=True)  # "." is a missing number
+    assert np.array_equal(D.cols["col10"], [np.nan, 2.0], equal_nan=True) and D.cols["col11"].tolist() == ["x", "y"]
     T = Pairs.read(write(tmp_path, "t.bedpe", bedpe(("chr1", 0, 10, "chr1", 100, 110, "a", "high"))))
     assert T.cols["score"].tolist() == ["high"]                         # not a number: kept as written
 
@@ -359,8 +363,8 @@ def test_make_keeps_the_ninth_column_of_a_real_loop_file(tmp_path):
     path = write(tmp_path, "loops.bedpe", "".join(head))
     P = Pairs.read(path, on_duplicate="first")
     raw = pd.read_csv(path, sep="\t", header=None, dtype=str)
-    assert raw.shape[1] == 9 and list(P.cols) == ["name", "score", "col9"]
-    by_name = dict(zip(raw[6], raw[8]))
+    assert raw.shape[1] == 9 and list(P.cols) == ["name", "score", "col9"] and P.cols["col9"].dtype == np.float64
+    by_name = dict(zip(raw[6], raw[8].astype(float)))
     assert len(P) == raw[6].nunique() and all(by_name[n] == v for n, v in zip(P.cols["name"], P.cols["col9"]))
     assert np.allclose(P.cols["score"], raw.set_index(6)[7].astype(float).loc[P.cols["name"]].to_numpy())
     assert (P.anchors.strands == 0).all()

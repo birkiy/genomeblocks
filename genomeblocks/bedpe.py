@@ -14,7 +14,7 @@ import numpy as np
 
 from .backends.tables import _first_data_line, read_text
 from .assembly import Assembly, _check_names
-from ._props import Props, freeze, held_error, own
+from ._props import Props, freeze, own
 from ._table import TableMixin
 from .loci import STRANDS, Loci, _need_loci, _same_assembly, _strand_codes
 from .locus import Locus
@@ -113,7 +113,7 @@ def _extra_columns(df, ncol: int, header):
         if not name or name in taken:
             name = f"col{i + 1}"
         taken.add(name)
-        if i == 7:
+        if i != 6:                                      # a column of numbers (or '.', empty) is read as numbers
             num = c.cast(pl.Float64, strict=False)
             if not bool((num.is_null() & c.is_not_null() & (c != ".")).any()):
                 cols[name] = num.to_numpy()
@@ -171,11 +171,6 @@ class Pairs(TableMixin):
             raise _repeat_error(anchors, a, b, rows, "drop the repeats, or read with on_duplicate='first'")
         self._set(anchors, a, b, cols, filename, {})
 
-    def __setattr__(self, name, value):
-        if name == "cols" and getattr(self.__dict__.get("cols"), "_held", None) is not None:
-            raise held_error(self.__dict__["cols"]._held)
-        object.__setattr__(self, name, value)
-
     def _set(self, anchors, a, b, cols, filename, meta):
         self._anchors, self._a, self._b = anchors, a, b
         self.cols = Props(cols or {})
@@ -225,8 +220,8 @@ class Pairs(TableMixin):
         every value is a strand symbol (``+``, ``-``, ``.``; ``*`` and ``?`` read as ``.``), and
         data columns otherwise. A data column is named by the header line when the file has one,
         else ``name`` (column 7), ``score`` (column 8) or ``col<k>`` for column ``k`` (1-based:
-        ``col9``, ``col11``). Column 8 is a float when every value is a number or ``.``; the other
-        data columns are text, as written.
+        ``col9``, ``col11``). A data column other than ``name`` is a float when every value is a
+        number, ``.`` or empty (``.`` and empty read as NaN), and text otherwise.
 
         Leading blank, ``#``, ``track``, ``browser`` and column-name lines are skipped; an empty file
         gives an empty Pairs. Non-integer coordinates are truncated (``meta["truncated"]`` holds the
@@ -358,7 +353,7 @@ class Pairs(TableMixin):
             raise ValueError(f"{len(v)} values for {len(self)} loops")
         self.cols[key] = v
 
-    # ── without a genome ──────────────────────────────────────────────────
+    # ── set algebra, joins, columns ───────────────────────────────────────
     def __and__(self, x) -> "Pairs":
         """``P & x``: the loops that meet ``x``, with their columns. A loop meets another Pairs when
         both its anchors overlap the two anchors of one of its loops (in either orientation), and
@@ -518,13 +513,35 @@ class Pairs(TableMixin):
         A, end = self._anchors, self._a if name.endswith("1") else self._b
         return {"chrom": A.chroms, "start": A.starts, "end": A.ends, "strand": STRANDS[A.strands]}[name[:-1]][end]
 
-    def measure(self, handle, **options) -> np.ndarray:
+    def measure(self, handle, *, resolution: Optional[int] = None, balance=None, share: Optional[bool] = None,
+                flank: Optional[int] = None, min_distance: Optional[int] = None, verbose: bool = True) -> np.ndarray:
         """The contacts between the two anchors of each loop, as a new numpy array:
         ``P["cf"] = P.measure(gb.Contacts.read("hic.mcool"))``. ``handle`` is a ``gb.Contacts`` or
-        a path, and the options are those of :meth:`Genome.measure` for contacts (``resolution``,
-        ``balance``, ``share``; ``flank``, ``min_distance`` for read pairs). Nothing is kept."""
-        from ._ops import measured
-        return measured(self, handle, options)
+        a path. Each option is the value given here, else the one the handle states, else the
+        default; :func:`~genomeblocks.handles.read_contacts` gives the rules. Nothing is kept."""
+        from .handles import read_contacts
+        A = self._anchors
+        return read_contacts(A, self._a, A, self._b, handle, resolution=resolution, balance=balance, share=share,
+                             flank=flank, min_distance=min_distance, verbose=verbose, what="loops")
+
+    def resize(self, r: int, *, on_duplicate: str = "raise") -> "Pairs":
+        """The same loops, each anchor replaced by the window of ``r`` bases on each side of its
+        midpoint (clipped at 0), with its strand and the loop columns: ``cre @ loops.resize(2500) @ pro``
+        joins the rows that lie within ``r`` bases of the midpoints of a loop's two ends. Two loops
+        that become one (both ends on the same windows) raise, or with ``on_duplicate="first"`` only
+        the first is kept."""
+        if isinstance(r, bool) or not isinstance(r, (int, np.integer)) or r < 1:
+            raise ValueError(f"resize(r): r is a positive number of bases, got {r!r}")
+        A = self._anchors
+        mid = A.centers
+        start, end = np.maximum(mid - int(r), 0), mid + int(r)
+
+        def ends(rows):
+            return A.codes[rows], start[rows], end[rows], A.strands[rows]
+        return Pairs._from_ends(A.assembly, ends(self._a), ends(self._b), dict(self.cols), filename=self.filename,
+                                on_duplicate=on_duplicate,
+                                fix=f"pass on_duplicate='first' to keep the first of two loops that resize({r}) "
+                                    f"makes one")
 
     def attach(self, table, on: str) -> "Pairs":
         """A new Pairs with the columns of ``table`` (a DataFrame, a ``gb.Table`` or a dict of

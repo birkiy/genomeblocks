@@ -6,7 +6,7 @@
     strands  int8    0 '.', 1 '+', 2 '-'
     cols     Props   any other columns (name, score, gene_name, ...), aligned to the rows
 
-The row number is the key: a column, a relation of a Genome or a pointer held
+The row number is the key: a column, a join or a pointer held
 by a record names an interval by its row. A table holds each interval ``(chrom, start, end,
 strand)`` once, so a ``uid`` names exactly one row, and every array it holds is
 read-only: coordinates and columns are replaced by building a new table or a
@@ -24,7 +24,7 @@ from typing import Dict, Optional
 import numpy as np
 
 from . import _intervals as K
-from ._props import Props, freeze, held_error, own
+from ._props import Props, freeze, own
 from ._table import TableMixin
 from .assembly import Assembly, _check_names, _factorize, read_sizes
 from .locus import Locus
@@ -179,8 +179,6 @@ class Loci(TableMixin):
 
     @cols.setter
     def cols(self, mapping):
-        if self._cols._held is not None:
-            raise held_error(self._cols._held)
         self._cols = _columns(mapping, len(self._starts))
 
     # ── construction ──────────────────────────────────────────────────────
@@ -769,7 +767,7 @@ class Loci(TableMixin):
 
     def __and__(self, x) -> "Loci":
         """``A & x``: the rows that meet ``x``, kept whole with their columns. ``x`` is a Loci, a
-        region string or a Locus (overlap), a Genes (the promoter of each gene, as a Genome places
+        region string or a Locus (overlap), a Genes (the promoter of each gene, where a join places
         gene records), a Pairs (either anchor), a join (the rows it reaches: ``a & (p @ loops)`` is
         the rows of ``a`` at the other end of the loops of ``p``) or a ``gb.Block`` (its positions)."""
         return self._take_rows(self._meets(x), self._sorted)
@@ -899,7 +897,7 @@ class Loci(TableMixin):
         from ._ops import join
         return join(self, other)
 
-    # ── without a genome ──────────────────────────────────────────────────
+    # ── columns and measures ──────────────────────────────────────────────
     def where(self, expr=None, **equals) -> "Loci":
         """The rows for which ``expr`` holds, with their columns: an expression over the columns
         (``"signalValue > 10 and chrom == 'chr8'"``, ``length`` included), or a boolean mask of one
@@ -913,21 +911,23 @@ class Loci(TableMixin):
     def _column_of(self, name: str) -> np.ndarray:
         return self.lengths if name == "length" else self[name]
 
-    def measure(self, handle, **options) -> np.ndarray:
+    def measure(self, handle, *, stat: Optional[str] = None, r: Optional[int] = None, missing: Optional[float] = None,
+                workers: Optional[int] = None, verbose: bool = True) -> np.ndarray:
         """The signal of every row, as a new numpy array: ``L["h3k27ac"] = L.measure(signal)``.
-        ``handle`` is a ``gb.Signal`` or a bigWig path (a list of them is averaged). The options
-        are those of :meth:`Genome.measure` (``stat``, ``r``, ``missing``, ``workers``, ``verbose``),
-        and each one is the value given here, else the one the handle states, else the default.
-        The bigWig is read in parallel as ``Genome.measure`` reads it. Nothing is kept."""
-        from ._ops import measured
-        return measured(self, handle, options)
+        ``handle`` is a ``gb.Signal`` or a bigWig path (a list of them is averaged). Each option
+        is the value given here, else the one the handle states, else the default; the bigWig is
+        read in parallel. :func:`~genomeblocks.handles.read_signal` gives the rules. Nothing is kept."""
+        from .handles import read_signal
+        return read_signal(self, handle, stat=stat, r=r, missing=missing, workers=workers, verbose=verbose)
 
-    def profile(self, handle, *, bins: int, **options) -> np.ndarray:
+    def profile(self, handle, *, bins: int, stat: Optional[str] = None, r: Optional[int] = None,
+                missing: Optional[float] = None, workers: Optional[int] = None, verbose: bool = True) -> np.ndarray:
         """The signal of every row in ``bins`` bins, as a new array of (rows, bins), a ``-`` row
-        read 5' to 3': ``L.profile(signal, r=2000, bins=100)``. The options and their order of
-        precedence are those of :meth:`Genome.profile`. Nothing is kept."""
-        from ._ops import measured
-        return measured(self, handle, options, bins=bins)
+        read 5' to 3': ``L.profile(signal, r=2000, bins=100)``. The options are those of
+        :meth:`measure`, and :func:`~genomeblocks.handles.read_signal` gives the rules. Nothing is kept."""
+        from .handles import read_signal
+        return read_signal(self, handle, bins=bins, stat=stat, r=r, missing=missing, workers=workers,
+                           verbose=verbose)
 
     def scan(self, motifs, *, fasta, **options):
         """The motif hits inside every row (or with ``r`` inside the window of ``r`` bases on each
@@ -1081,7 +1081,7 @@ class Loci(TableMixin):
         return self._moved("resize", s, e, True)
 
     def sort(self) -> "Loci":
-        """Genome order: natural chromosome order (chr1, chr2, ..., chr10), start, end, strand."""
+        """Order along the genome: natural chromosome order (chr1, chr2, ..., chr10), start, end, strand."""
         n = len(self._starts)
         f = self._form()
         order = np.arange(n) if f.order is None else f.order.copy()

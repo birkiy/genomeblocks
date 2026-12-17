@@ -37,7 +37,7 @@ cre.save("cre.parquet"); genes.save("genes/")           # parquet, readable from
 <figure class="gb-fig"><div class="gb-fig-body">
 {% include diagrams/columnar-rows.svg %}
 </div><figcaption>
-<strong>The row number is the join key.</strong> Row <em>i</em> of the CREs is row <em>i</em> of every label, nearest-gene and signal column, and a <code>Genome</code> join stores pairs of row numbers, not uids. Joining a result back to its CREs is array indexing, with no dictionary in between. A <code>Genes</code> is six tables linked the same way. The record tables <code>genes</code>, <code>transcripts</code> and <code>links</code> point by row to each other and into the interval tables <code>spans</code>, <code>tss</code> and <code>features</code>.
+<strong>The row number is the join key.</strong> Row <em>i</em> of the CREs is row <em>i</em> of every label, nearest-gene and signal column, and a join stores pairs of row numbers, not uids. Joining a result back to its CREs is array indexing, with no dictionary in between. A <code>Genes</code> is six tables linked the same way. The record tables <code>genes</code>, <code>transcripts</code> and <code>links</code> point by row to each other and into the interval tables <code>spans</code>, <code>tss</code> and <code>features</code>.
 </figcaption></figure>
 
 ### Columns and codes
@@ -211,20 +211,17 @@ P.a, P.b                       # -> (array([0, 2, 1, 5]), array([3, 4, 5, 6]))
 m = P.anchors.overlap_any(cre); m[P.a] & m[P.b]      # -> array([ True,  True,  True,  True])
 ```
 
-**A `Genome` join** meets the rows of two blocks the same way. It holds the
-distinct pairs `(row of a, row of b)`, and a join through a `Pairs` block also
-holds the loop columns summed per pair, the loop count `n` and the distance
-`d` between the two rows. It is built on first use and walked in either
+**A join** meets the rows of two tables the same way. It holds the distinct
+pairs `(row of a, row of b)`, and a join through a `Pairs` also holds the
+loop columns summed per pair, the loop count `n` and the distance `d`
+between the two rows. It is built when it is written and walked in either
 direction as a sparse array.
 
 ```python
-genome = gb.Genome("demo")
-genome.add("cre", cre)
-genome.add("loops", P)
-(genome.cre.where("name == 'p1'") @ genome.loops @ genome.cre).collect()
-# ->    cre  loops.score  loops.n  loops.d  cre_2
-# -> 0    0          5.0        1   4000.0      2
-# -> 1    0          1.0        1      inf      5
+(cre.where("name == 'p1'") @ P @ cre).collect()[["loci", "pairs.score", "n", "d", "loci_2"]]
+# ->    loci  pairs.score  n       d  loci_2
+# -> 0     0          5.0  1  4000.0       2
+# -> 1     0          1.0  1     inf       5
 ```
 
 See [Design: genes]({{ '/design/genes/' | relative_url }}) and

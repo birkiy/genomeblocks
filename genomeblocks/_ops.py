@@ -1,12 +1,12 @@
-"""What objects that are in no Genome share when they combine: the right-hand side of ``&`` and
-``-``, the join ``@``, ``measure`` and ``profile``, ``where`` and ``attach``.
-
-An expression between objects (``cre @ loops @ cre``, ``cre.measure(signal)``) runs on a private
-genome made for it alone (``genome._Scratch``): the objects are its blocks, held by reference,
-and it goes with the result. Nothing here is imported with ``import genomeblocks``.
+"""What the objects share when they combine: the right-hand side of ``&`` and ``-``, the join
+``@``, ``where`` (its expression grammar), ``attach``, ``top``, ``indicator`` and the weight of a
+join. Nothing here is imported with ``import genomeblocks``.
 """
 from __future__ import annotations
 
+import ast
+import keyword
+import re
 from collections.abc import Mapping
 
 import numpy as np
@@ -14,67 +14,91 @@ import numpy as np
 from .loci import Loci
 from .locus import Locus
 
+_STRING = r"""'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*\""""   # a string literal in an expression, kept as it is
+_QUOTED = re.compile(rf"({_STRING})|`([^`]*)`")             # a name with spaces in an expression: `H3K27ac ChIP`
+_HELD = re.compile(rf"({_STRING})|\b_gbq\d+_\b")           # the identifier a quoted name stands as while parsed
+
 
 def _is_genes(x) -> bool:
     return type(x).__name__ == "Genes"
 
 
-# ── handles ──────────────────────────────────────────────────────────────
-
-def as_handle(x):
-    """A ``gb.Signal`` / ``gb.Contacts`` as it is, or the handle of a bigWig, contact matrix or
-    read-pairs path."""
-    from .genome import Contacts, Signal, _Handle, _is_bigwig, _is_contacts
-    if isinstance(x, _Handle):
-        return x
-    if _is_bigwig(x) or (isinstance(x, (list, tuple)) and x and all(_is_bigwig(p) for p in x)):
-        return Signal.read(x)
-    if _is_contacts(x):
-        return Contacts.read(x)
-    raise TypeError(f"a handle is a gb.Signal, a gb.Contacts, or the path of a bigWig, a .cool / .mcool or read "
-                    f"pairs; got {x!r}")
+def _names(values) -> str:
+    return ", ".join(repr(v) for v in values) or "none"
 
 
-def no_keeping(options: dict) -> None:
-    """Refuse the options that keep a measurement: an object gives the values back."""
-    kept = [k for k in ("name", "overwrite") if k in options]
-    if kept:
-        raise TypeError(f"{', '.join(k + '=' for k in kept)} keeps a measurement in a gb.Genome; here the values "
-                        f"come back as an array: obj[column] = obj.measure(handle)")
+# ── expressions ──────────────────────────────────────────────────────────
+
+def unquote(expr: str):
+    """``(text, names)``: the expression with each `quoted name` replaced by an identifier, and
+    that identifier's name, so that ``ast`` and pandas read names with spaces. A backtick inside
+    a string literal is part of the string."""
+    names = {}
+
+    def hold(m):
+        if m.group(1) is not None:
+            return m.group(1)
+        key = f"_gbq{len(names)}_"
+        names[key] = m.group(2)
+        return key
+    return _QUOTED.sub(hold, expr), names
 
 
-def measured(obj, handle, options: dict, bins=None) -> np.ndarray:
-    """``Genome.measure`` (or ``Genome.profile`` with ``bins``) of one object, on a genome of its own."""
-    from .genome import _Scratch
-    no_keeping(options)
-    g = _Scratch()
-    name = g._add_object(obj)
-    h = as_handle(handle)
-    if bins is None:
-        return g.measure(name, h, **options)
-    return g.profile(name, h, bins=bins, **options)
+def requote(text: str, names: dict) -> str:
+    """The inverse of :func:`unquote` on an expression it produced: a name written back bare when
+    Python reads it as that name, else in backticks (a space, a keyword such as ``class``, or
+    ``inf`` / ``nan``, which read as numbers)."""
+    def back(m):
+        if m.group(1) is not None:
+            return m.group(1)
+        name = names[m.group(0)]
+        bare = name.isidentifier() and not keyword.iskeyword(name) and name not in ("inf", "nan")
+        return name if bare else f"`{name}`"
+    return _HELD.sub(back, text)
+
+
+def evaluate(owner: str, names: list, column, n: int, expr: str, unit: str = "row", verb: str = "where") -> np.ndarray:
+    """A boolean per row of a table (or per pair of a join) from an expression over its columns.
+    A name with spaces is written in backticks: ``"`H3K27ac ChIP` > 5"``."""
+    import pandas as pd
+    text, held = unquote(expr)
+    ids = {x.id for x in ast.walk(ast.parse(text, mode="eval")) if isinstance(x, ast.Name)}
+    used = {held.get(i, i) for i in ids}
+    unknown = sorted(used - set(names) - {"True", "False", "None", "inf", "nan"})
+    if unknown:
+        raise ValueError(f"{verb}({expr!r}): {owner} has no column {_names(unknown)}; it has {_names(names)}")
+    frame = pd.DataFrame({i: column(held.get(i, i)) for i in ids if held.get(i, i) in names}, index=range(n))
+    out = np.asarray(frame.eval(text, engine="python", local_dict={"inf": np.inf, "nan": np.nan}))
+    if out.shape != (n,) or out.dtype != bool:
+        raise ValueError(f"{verb}({expr!r}) must give one True / False per {unit} of {owner}; "
+                         f"it gave {out.dtype} of shape {out.shape}")
+    return out
 
 
 # ── joins and the right-hand side of & and - ─────────────────────────────
 
 def join(left, right):
-    """``left @ right`` as a :class:`~genomeblocks.Chain` on a genome of its own; NotImplemented
-    for a chain of a Genome, which takes the Loci on its own terms (``loci @ genome.loops``), and
-    for a string, which is not an object to join."""
-    from .genome import Chain, _Scratch
-    if isinstance(right, str) or (isinstance(right, Chain) and not right._genome._bare):
+    """``left @ right`` as a :class:`~genomeblocks.Chain` on a scope of its own; NotImplemented for
+    a string, which is not an object to join."""
+    from .chain import _Scope
+    if isinstance(right, str):
         return NotImplemented
-    g = _Scratch()
-    return g[g._add_object(left)] @ right
+    scope = _Scope()
+    return scope[scope._add(left)] @ right
 
 
 def gene_windows(G):
-    """``(windows, row of each gene)``: the promoter windows gene records stand at, as a Genome
-    places them (1,000 bases on each side of the start of the canonical, else the longest,
-    transcript). Kept on the annotation."""
+    """``(windows, row of each gene)``: the promoter windows gene records stand at in a join, 1,000
+    bases on each side of the start of one transcript per gene (the canonical one when isoforms were
+    selected, else the one with the longest body; a gene record without a transcript uses its own
+    start). Two genes that start at the same base share one window. Kept on the annotation."""
     if G._windows is None:
-        from .genome import _promoters
-        G._windows = _promoters(G, 1000)
+        rep, T = G.representative(), G.transcripts
+        start = np.asarray(G.genes["tss"], np.int64).copy()
+        has = rep >= 0
+        start[has] = np.asarray(T["tss"], np.int64)[rep[has]]
+        distinct, row = np.unique(start, return_inverse=True)
+        G._windows = G.tss.take(distinct).slop(1000), row
     return G._windows
 
 
@@ -89,7 +113,7 @@ def block_positions(B) -> Loci:
 def keyed(obj, key: str, side: str):
     """``(key of each row, positions, row of its position)`` of a Loci, a Genes (at its promoters)
     or a ``gb.Block`` (at its positions, -1 for a record that stands nowhere)."""
-    from .genome import Block
+    from .records import Block
     if isinstance(obj, Loci):
         cols = obj.columns
         at, row = obj, np.arange(len(obj))
@@ -111,7 +135,8 @@ def positions(x):
     """What ``x`` stands at when a table of intervals meets it: a Loci, a region string, a Locus,
     or None for a join (a Chain)."""
     from .bedpe import Pairs
-    from .genome import Block, Chain
+    from .chain import Chain
+    from .records import Block
     if isinstance(x, (Loci, str, Locus)):
         return x
     if isinstance(x, Pairs):
@@ -135,8 +160,7 @@ def meets(loci: Loci, x) -> np.ndarray:
     at = positions(x)
     if at is not None:
         return loci.overlap_any(at)
-    genome = x._genome
-    view, name = genome._with(loci)
+    view, name = x._scope._with(loci)
     return view[name]._test(x._on(view, x._via), False).mask()
 
 
@@ -153,7 +177,7 @@ def as_loci(x) -> Loci:
                             f"string ('chr1:1,000-2,000'), not {at!r}; read a file with Loci.read (or "
                             f"Loci.from_frame / Loci.from_records)") from None
     c = x._closed() if x._open() else x
-    data = c._genome._block(c.block).data
+    data = c._scope._step(c.block).data
     if not isinstance(data, Loci):
         raise TypeError(f"| and ^ combine intervals; the join ends on {c.block!r}, which has none")
     return data.take(np.sort(c.rows()))
@@ -168,8 +192,7 @@ def where_mask(owner: str, n: int, names: list, column, expr=None, equals=None) 
         raise ValueError("where() needs an expression, a boolean mask or column=value keywords")
     keep = np.ones(n, bool)
     if isinstance(expr, str):
-        from .genome import _evaluate
-        keep &= _evaluate(owner, names, column, n, expr)
+        keep &= evaluate(owner, names, column, n, expr)
     elif expr is not None:
         m = np.asarray(expr)
         if m.dtype != bool or m.shape != (n,):
@@ -308,8 +331,8 @@ class Weighted:
 
     def __matmul__(self, other):
         from .bedpe import Pairs
-        from .genome import Chain, _Scratch
+        from .chain import _Scope
         if isinstance(self.obj, Pairs):
             raise TypeError(f"the loops join two objects: a @ loops.{self.column} @ b")
-        g = _Scratch()
-        return Chain.__getattr__(g[g._add_object(self.obj)], self.column) @ other
+        scope = _Scope()
+        return scope[scope._add(self.obj)]._weighted_by(self.column) @ other

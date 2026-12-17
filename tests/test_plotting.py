@@ -39,18 +39,16 @@ def pairs():
 
 
 @pytest.fixture
-def genome(loci, pairs):
-    g = gb.Genome("toy", assembly="hg19")
-    g["cre"], g["loops"] = loci, pairs
-    g.relate("cre", "cre", by="loops")
-    return g
+def join(loci):
+    """A join of every row of ``loci`` with one window inside it: its table carries the columns of ``loci``."""
+    return loci @ gb.Loci.from_records([("chr1", 100 * i + 10, 100 * i + 20) for i in range(N)])
 
 
 @pytest.fixture
-def tables(loci, pairs, genes, genome):
+def tables(loci, pairs, genes, join):
     """(table, numeric column, numeric column, category column) for each kind of table."""
     return {"Loci": (loci, "a", "b", "klass"), "Pairs": (pairs, "a", "b", "klass"),
-            "Genes": (genes, "start", "end", "gene_type"), "Chain": (genome["cre"], "a", "b", "klass")}
+            "Genes": (genes, "start", "end", "gene_type"), "Chain": (join, "a", "b", "klass")}
 
 
 @pytest.fixture(autouse=True)
@@ -136,13 +134,6 @@ def test_kdeplot_of_a_bare_count(loci, pairs):
     np.testing.assert_array_equal(ours, sns.kdeplot(np.asarray(counted, float)).lines[0].get_xydata())
 
 
-def test_kdeplot_of_counts_per_row(genome):
-    counted = (genome.cre @ genome.loops @ genome.cre).count()
-    ours = sns.kdeplot(data=counted, x="count").lines[0].get_xydata()
-    plt.close("all")
-    np.testing.assert_array_equal(ours, sns.kdeplot(counted.to_pandas()["count"].to_numpy()).lines[0].get_xydata())
-
-
 @pytest.mark.parametrize("kind", ["Loci", "Pairs"])
 def test_matplotlib_takes_the_columns(tables, kind):
     t, a, b, _ = tables[kind]
@@ -155,8 +146,8 @@ def test_matplotlib_takes_the_columns(tables, kind):
 
 
 @pytest.mark.parametrize("kind", ["Loci", "Pairs", "Chain"])
-def test_melt_is_the_pandas_melt(loci, pairs, genome, kind):
-    t = {"Loci": loci, "Pairs": pairs, "Chain": genome["cre"]}[kind]
+def test_melt_is_the_pandas_melt(loci, pairs, join, kind):
+    t = {"Loci": loci, "Pairs": pairs, "Chain": join}[kind]
     long = t.melt(T, id="klass")
     pd.testing.assert_frame_equal(long, t.to_pandas().melt(id_vars=["klass"], value_vars=T))
     pd.testing.assert_frame_equal(t.melt(T[0], variable="time", value="signal"),

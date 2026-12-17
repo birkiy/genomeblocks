@@ -5,7 +5,7 @@
 <polygon class="hd" points="462.0,25.0 455.8,28.3 455.8,21.7"/>
 <text class="s" x="470" y="29">Genes.read, read with polars: start − 1, end kept, each interval once</text>
 <text class="cap" x="20" y="62">RECORD TABLES · PROPS OF NUMPY COLUMNS</text>
-<text class="cap" x="650" y="62">INTERVAL TABLES · LOCI ON ONE GENOME</text>
+<text class="cap" x="650" y="62">INTERVAL TABLES · LOCI ON ONE ASSEMBLY</text>
 <rect class="bx navy" x="20" y="72" width="380" height="107" rx="8"></rect>
 <text class="t" x="30" y="90">genes</text>
 <text class="s" x="390" y="90" text-anchor="end">Props · 3 records</text>
