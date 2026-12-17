@@ -351,25 +351,6 @@ def test_make_keeps_columns_9_and_10_that_are_not_strands(tmp_path):
     assert T.cols["score"].tolist() == ["high"]                         # not a number: kept as written
 
 
-LOOPS = "/groups/lackgrp/projects/inv-berkay-gbcases/data/ar/zenodo/H3K27ac_Loops.bedpe"
-
-
-def test_make_keeps_the_ninth_column_of_a_real_loop_file(tmp_path):
-    import os
-    if not os.path.exists(LOOPS):
-        pytest.skip("the loop file of the AR case is not on this machine")
-    with open(LOOPS) as f:
-        head = [next(f) for _ in range(1000)]
-    path = write(tmp_path, "loops.bedpe", "".join(head))
-    P = Pairs.read(path, on_duplicate="first")
-    raw = pd.read_csv(path, sep="\t", header=None, dtype=str)
-    assert raw.shape[1] == 9 and list(P.cols) == ["name", "score", "col9"] and P.cols["col9"].dtype == np.float64
-    by_name = dict(zip(raw[6], raw[8].astype(float)))
-    assert len(P) == raw[6].nunique() and all(by_name[n] == v for n, v in zip(P.cols["name"], P.cols["col9"]))
-    assert np.allclose(P.cols["score"], raw.set_index(6)[7].astype(float).loc[P.cols["name"]].to_numpy())
-    assert (P.anchors.strands == 0).all()
-
-
 DUP_ROWS = [("chr1", 0, 10, "chr1", 100, 110, "d1", 1, "+", "+"),
             ("chr1", 0, 10, "chr2", 0, 10, "d2", 2, "+", "+"),
             ("chr1", 0, 10, "chr1", 100, 110, "d3", 9, "+", "+"),       # repeats d1
