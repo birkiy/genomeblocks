@@ -60,11 +60,13 @@ lines = {"LNCaP": gb.Loci.read("data/LNCaP_H3K27ac.narrowPeak", keep=["signalVal
 cre   = lines["LNCaP"]                                                # the tumour line, asked about below
 tfbs  = gb.Loci.read("data/tfbs.bed", keep=["name"])                 # binding sites of AR, FOXA1, HOXB13, CTCF
 genes = gb.Genes.read("data/gencode.gtf").attach(gb.Table.read("data/androgen_vs_vehicle.tsv"), on="gene_name")
-promoters = genes.promoters(r=1000)                                  # 1 kb on each side of each gene start
+promoters = genes.promoters(r=1000)                                  # 1 kb on each side of each gene start, with the gene columns
 loops = gb.Pairs.read("data/LNCaP_hichip.bedpe")
 snps  = gb.Loci.read("data/risk_variants.vcf", keep=["id", "P"])     # inherited risk variants
 eqtl  = gb.Pairs.link(gb.Table.read("data/gtex_prostate.tsv"), snps, genes, on=("id", "gene_name"))
-calls = gb.Variants.read("data/cohort.vcf.gz").attach(gb.Table.read("data/clinical.tsv"), on="sample")
+clinical = gb.Table.read("data/clinical.tsv")                       # the sample sheet: one row per patient
+patients = clinical["sample"]                                       # every patient, in the order of the sheet
+calls = gb.Variants.read("data/cohort.vcf.gz").attach(clinical, on="sample")   # tumour mutations of the patients
 cnv   = gb.Block(gb.Table.read("data/cohort_segments.tsv"), at=("chrom", "start", "end"))   # copy number segments
 cn    = gb.Loci.read("data/LNCaP_copy_number.bedGraph", keep=True)   # copy number of the cell line itself
 
@@ -105,7 +107,7 @@ elements
 ```
 
 ```
-Chain(join: loci @ pairs @ loci)
+Chain(loci @ pairs @ loci)
 7,752 pairs of loci and loci
  loci loci.chrom  loci.start  loci.end loci.strand  loci.signalValue  loci.ac   score  n        d  contact  pixel  loci_2 loci_2.chrom  loci_2.start  loci_2.end loci_2.strand  loci_2.signalValue  loci_2.ac
     1       chr1       16666     17480           .             0.396    0.396 62.4568  1 386955.0      4.0   68.0      54         chr1        403684      404372             .               1.255      1.255
@@ -236,8 +238,10 @@ promoters - cre @ loops
 **B4. Which elements loop to one given gene?**
 
 ```python
-cre & genes.where(gene_name="KLK3") @ loops
+cre & genes["KLK3"] @ loops
 ```
+
+`genes["KLK3"]` is the one gene, standing at its promoter like every gene record.
 
 **B5. Which elements are hubs, with the most contact with other elements?**
 
@@ -254,7 +258,7 @@ cre.top(20, by=elements.sum("contact"))
 ```
 
 ```
-Chain(join: loci @ pairs @ loci_2)
+Chain(loci @ pairs @ loci_2)
 166 pairs of loci and loci_2
  loci loci.chrom  loci.start  loci.end loci.strand  loci.signalValue  loci.ac   score  n         d  loci_2 loci_2.chrom  loci_2.start  loci_2.end loci_2.strand  loci_2.signalValue  loci_2.ac
     2       chr1      136650    137195           .             0.307    0.307 21.9375  1  163300.0       6         chr1        300052      300392             .              11.965     11.965
@@ -367,7 +371,7 @@ genes & (cre & snps.where(id="rs42")) @ loops
 **D3. Which variants can reach one given gene?**
 
 ```python
-snps & (cre & genes.where(gene_name="KLK3") @ loops)
+snps & (cre & genes["KLK3"] @ loops)
 ```
 
 **D4. How many genes does each significant variant reach?**
@@ -428,11 +432,12 @@ Between two pairs objects, `&` meets loop by loop: the variant lies in one ancho
 Every call carries its patient in the column `sample`, and the patient's clinical columns
 `gleason` and `psa` from the sample sheet. The patients that answer a question are the distinct
 values of that column, `np.unique(...)`. A per-patient array is a product: `M` has one row per
-call and one column per patient, with 1 where the call belongs to the patient, so
-`(cre @ calls).array() @ M` has one row per element and one column per patient.
+call and one column per patient of the sample sheet, in its order, with 1 where the call belongs
+to the patient. `(cre @ calls).array() @ M` then has one row per element and one column per
+patient, and a patient who carries nothing still has a column, of zeros.
 
 ```python
-M, samples = calls.indicator("sample")       # calls x patients, scipy sparse
+M, _ = calls.indicator("sample", levels=patients)       # calls x patients, scipy sparse
 ```
 
 **E1. Which tumour mutations fall in an AR binding site?**
@@ -526,13 +531,13 @@ calls.where(type="deletion") & promoters
 
 A copy number segment is a record like a variant call: it carries its patient in the column
 `sample` and stands at an interval. It needs no new kind of object and no new operator. `gain` and
-`loss` are the segments above and below a threshold of the log2 ratio, and each has its own
-segments-by-patients array.
+`loss` are the segments above and below a threshold of the log2 ratio. Each has its own
+segments-by-patients array, with the same columns as `M`: every patient of the sample sheet.
 
 ```python
-S, patients = cnv.indicator("sample")        # segments x patients
-G, _ = gain.indicator("sample")
-D, _ = loss.indicator("sample")
+S, _ = cnv.indicator("sample", levels=patients)        # segments x patients
+G, _ = gain.indicator("sample", levels=patients)
+D, _ = loss.indicator("sample", levels=patients)
 ```
 
 **F1. Which genes are deeply deleted in the most patients?**
@@ -544,20 +549,19 @@ genes.top(20, by=((genes @ loss).array() @ D > 0).sum(1))
 **F2. Which patients have a deep deletion of one given gene?**
 
 ```python
-np.unique((loss & genes.where(gene_name="PTEN"))["sample"])
+np.unique((loss & genes["PTEN"])["sample"])
 ```
 
 **F3. Which patients have a gain of an element that loops to one given gene?**
 
 ```python
-np.unique((gain & (cre & genes.where(gene_name="AR") @ loops))["sample"])
+np.unique((gain & (cre & genes["AR"] @ loops))["sample"])
 ```
 
 **F4. Which patients lost a looped element of a gene and kept the gene itself?**
 
 ```python
-np.setdiff1d((loss & (cre & genes.where(gene_name="PTEN") @ loops))["sample"],
-             (loss & genes.where(gene_name="PTEN"))["sample"])
+np.setdiff1d((loss & (cre & genes["PTEN"] @ loops))["sample"], (loss & genes["PTEN"])["sample"])
 ```
 
 Sets of patients are compared with numpy: `np.setdiff1d` keeps the patients of the first set that are not in the second.
@@ -581,7 +585,7 @@ The product goes through the patients, so patients are counted. `(cre @ gain).co
 **F7. Which patients have both a mutation in an AR binding site and a gain of one given gene?**
 
 ```python
-np.intersect1d((calls & ar)["sample"], (gain & genes.where(gene_name="AR"))["sample"])
+np.intersect1d((calls & ar)["sample"], (gain & genes["AR"])["sample"])
 ```
 
 **F8. Which elements hold a tumour mutation and lie in a deep deletion in some patient?**
@@ -623,5 +627,5 @@ biology. They stand for the files of a real study:
 | `loops`, `hichip`, `hic` | loops, valid read pairs and the contact matrix of an H3K27ac HiChIP experiment |
 | `genes` | a gene annotation, with the columns of RNA-seq with and without androgen |
 | `snps`, `eqtl` | inherited risk variants of prostate cancer, and eQTLs of prostate tissue |
-| `calls`, `cnv` | somatic mutations and copy number segments of a cohort, with the columns of its sample sheet on the calls |
+| `calls`, `cnv`, `clinical` | somatic mutations and copy number segments of a cohort, and its sample sheet, whose columns the calls carry |
 | `cn` | copy number of the cell line |
