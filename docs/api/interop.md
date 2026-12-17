@@ -166,7 +166,7 @@ pandas, polars and Arrow keep the small-integer representation.
 | `loci_to_arrow(L)` | `pyarrow.Table` | Dictionary-encoded `chrom` / `strand`; NaN / None in object columns become Arrow nulls; `start` / `end` share memory with the table. The source of `__arrow_c_stream__`, `__dataframe__`, `__narwhals_dataframe__`, `to_polars` and `save`. |
 
 Other libraries take one of these: bioframe and seaborn read the pandas
-frame, pyranges reads a pandas frame renamed to its column names, AnnData takes
+frame, pyranges reads a pandas frame with its own column names, AnnData takes
 it as `var`, and polars, pyarrow and DuckDB read the Arrow stream.
 
 ```python
@@ -316,7 +316,7 @@ column's name goes in `variable` and its value in `value`, and the `id`
 columns (one name or a list) are repeated alongside. Every table has `melt`.
 It returns a pandas DataFrame, equal to `t.to_pandas().melt(id_vars=id,
 value_vars=columns, var_name=variable, value_name=value)`, because its rows
-are no longer rows of the table. Only the columns named are converted. A name
+are not rows of the table. Only the columns named are converted. A name
 that is not a column raises `KeyError`.
 
 ```python

@@ -1,4 +1,5 @@
-"""The code of the front pages runs: README, the docs landing page, the quickstart and the Genome guide.
+"""The code of the front pages runs: README, the docs landing page, the quickstart, the guide to combining tables
+and the concepts.
 
 The first ``python`` block of the quickstart writes the example files; every other block of each
 page then runs in order in one namespace, in a directory that holds those files."""
@@ -24,7 +25,7 @@ def example_dir(tmp_path_factory):
     return d
 
 
-@pytest.mark.parametrize("page", ["README.md", "docs/index.md", "docs/quickstart.md", "docs/guide/genome.md",
+@pytest.mark.parametrize("page", ["README.md", "docs/index.md", "docs/quickstart.md", "docs/guide/combine.md",
                                   "docs/concepts.md"])
 def test_the_code_blocks_of_a_page_run(page, example_dir, monkeypatch):
     monkeypatch.chdir(example_dir)

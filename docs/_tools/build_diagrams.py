@@ -38,28 +38,30 @@ def row_label(d, y, title, sub=None, x=88):
 @fig
 def overview():
     d = Diagram("overview", 960, 602,
-                "Package map. A Genome holds datasets as named blocks, reads how they meet and asks questions of "
-                "them with three operators. Genes and Pairs are built on Assembly, Loci and Locus. Whole-set work "
-                "runs on one library per family. Readers turn each kind of input into a table once, and tables "
-                "leave through to_* methods and the Arrow and dataframe protocols.")
+                "Package map. Each dataset is one object that carries its assembly. Operators combine two objects "
+                "row by row, joins reduce to one value per row, and handles are measured onto rows. Genes and Pairs "
+                "are built on Assembly, Loci and Locus. Whole-set work runs on one library per family. Readers turn "
+                "each kind of input into a table once, and tables leave through to_* methods and the Arrow and "
+                "dataframe protocols.")
     X0, X1, LX = 110, 940, 98
-    # ── the Genome: blocks, how they meet, questions
-    row_label(d, 52, "Genome", "questions", x=LX)
+    # ── the algebra: objects, how they meet, questions
+    row_label(d, 52, "Algebra", "questions", x=LX)
     d.rect(X0, 14, X1 - X0, 96, "bx navy")
-    d.text(X0 + 16, 36, "Genome", "t", "start")
-    d.text(X0 + 76, 36, "named blocks on one assembly · how they meet · questions over them",
+    d.text(X0 + 16, 36, "Operators", "t", "start")
+    d.text(X0 + 96, 36, "each dataset one object · each carries its assembly · two objects meet row by row",
            "s", "start")
     for k, (cap, s) in enumerate((
-            ("blocks", "loci (a Loci) · pairs (a Pairs) · table (columns and a key) · "
-                       "handle (bigWig or .cool, measured onto the others)"),
-            ("meet", "by overlap · through a Pairs block · on a key column · by a column of row numbers"),
-            ("questions", "a & b · a - b · a @ b · where · count · sum · top · a | b · a ^ b  →  "
-                       "a table · rows · collect"))):
+            ("objects", "Loci · Pairs · Genes · records (Block, Variants, hits) · Table · "
+                        "Signal, Contacts (measured onto rows)"),
+            ("meet", "overlap · through a Pairs · genes at promoters · records at their sites · "
+                     "Table by attach(on=)"),
+            ("questions", "a & b · a - b · a | b · a ^ b · a @ b · where · top · count · sum · measure  →  "
+                          "a table · an array"))):
         y = 58 + 18 * k
         d.text(X0 + 16, y, cap.upper(), "cap", "start")
         d.text(X0 + 96, y, s, "ms", "start")
     d.arrow([(525, 112), (525, 138)])
-    d.text(533, 130, "holds them as blocks", "lbl", "start")
+    d.text(533, 130, "act on the tables below", "lbl", "start")
     # ── objects built on the core
     row_label(d, 172, "Objects", "built on the core", x=LX)
     half = (X1 - X0 - 10) / 2
@@ -266,7 +268,7 @@ def genes_model():
     d.arrow([(430, 25), (462, 25)])
     d.text(470, 29, "Genes.read, read with polars: start − 1, end kept, each interval once", "s", "start")
     d.text(20, 62, "RECORD TABLES · PROPS OF NUMPY COLUMNS", "cap", "start")
-    d.text(650, 62, "INTERVAL TABLES · LOCI ON ONE GENOME", "cap", "start")
+    d.text(650, 62, "INTERVAL TABLES · LOCI ON ONE ASSEMBLY", "cap", "start")
     ends = {}
 
     def table(name, x, y, w, kind, note, cols, rows, hl_cells=(), hl_rows=()):
@@ -436,7 +438,7 @@ def bedpe_reader():
     d = Diagram("bedpe-reader", 940, 284,
                 "Pairs.read reads a BEDPE with polars, keeps each distinct anchor interval once in P.anchors "
                 "(a Loci) and stores, per loop, the rows of its two anchors in P.a and P.b, with name and score "
-                "in P.cols; a Genome relation, P.anchors_overlap and P.overlaps take that table.")
+                "in P.cols; a join through the loops, P.anchors_overlap and P.overlaps take that table.")
     # the file: loops.bedpe of the guide
     d.rect(20, 30, 262, 224, "bx dark")
     d.text(34, 50, "LOOPS.BEDPE", "cap", "start")
@@ -496,7 +498,7 @@ def bedpe_reader():
     d.text(lx - 6, ry + 4 * rh + 48, "two read-only pointers", "s", "start")
     d.text(ax, 240, "is_cis, distance: once per anchor, indexed by P.a / P.b", "s", "start")
     # who reads it
-    for i, (t, s) in enumerate((("a @ genome.loops @ b", "rows joined by a loop"),
+    for i, (t, s) in enumerate((("a @ loops @ b", "rows joined by a loop"),
                                 ("P.anchors_overlap", "both ends against a Loci"),
                                 ("P.overlaps(region)", "loops touching the region"))):
         y = 30 + i * 85
@@ -512,12 +514,12 @@ def bedpe_reader():
 @fig
 def columnar_rows():
     d = Diagram("columnar-rows", 900, 432,
-                "Every column describing the CREs is aligned by row, and a Genome relation stores pairs of "
-                "row numbers, so joins are array indexing; a Genes is three record tables that point by "
+                "Every column describing the CREs is aligned by row, and a join stores pairs of row "
+                "numbers, so joins are array indexing; a Genes is three record tables that point by "
                 "row into three interval tables.")
     y0, rh = 62, 24
-    # a relation of a Genome (left): cre to cre through the loops of loops.bedpe
-    d.text(20, 24, "GENOME RELATION · cre BY loops", "cap", "start")
+    # a join (left): cre to cre through the loops of loops.bedpe
+    d.text(20, 24, "JOIN · cre @ loops @ cre", "cap", "start")
     for h, x in (("i", 28), ("j", 62), ("score", 96)):
         d.text(x, 48, h, "s", "start")
     E = [(0, 2, 5), (0, 5, 1), (1, 4, 3), (5, 6, 2)]
@@ -569,7 +571,7 @@ def columnar_rows():
         d.text(ax + 4, y + 14, a, "m", "start")
         d.text(ax + 108, y + 14, g, "m", "start")
         d.text(ax + 176, y + 14, st, "m", "start")
-    d.text(ax, y0 + 7 * rh + 12, "genes.labels · genes.nearest · genome.measure", "s", "start")
+    d.text(ax, y0 + 7 * rh + 12, "genes.labels · genes.nearest · cre.measure", "s", "start")
     # genes: three record tables pointing into three interval tables
     gy = 268
     d.text(20, gy, "GENES · RECORD TABLES POINT BY ROW INTO INTERVAL TABLES", "cap", "start")

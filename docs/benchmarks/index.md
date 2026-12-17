@@ -32,7 +32,7 @@ Python 3.12.12 · benchmarks ran one at a time</p>
 
 These numbers were measured on the version 3 code with the scripts named in the last column, on the machine above, in one process. The interval tables are the benchmark peaks, MboI fragments of hg38 and a GENCODE annotation; the times are medians of 3–5 runs after a warm-up.
 
-| block | operation | data | time | script |
+| part | operation | data | time | script |
 |---|---|---|---|---|
 | interval kernels | overlap pairs | 1M × 1M benchmark peaks: 1,557,455 pairs | 206 ms (forms kept: 184 ms) | `bench_intervals.py` |
 | interval kernels | overlap pairs | 1M × 1M rows of 1 kb - 2.4 Mb: 27,009,458 pairs | 674 ms (forms kept: 657 ms) | `bench_intervals.py` |
@@ -261,7 +261,7 @@ A GENCODE-shaped GTF with 20,000 genes, 70,028 transcripts and 876,947 lines.
 
 Measured with genomeblocks 2.0.0.
 
-`import genomeblocks` is lazy. `from genomeblocks import Loci` costs **201 ms** on top of starting Python (37 ms). In 2.0.0 that import also loaded modules that version 3 no longer has.
+`import genomeblocks` is lazy. `from genomeblocks import Loci` costs **201 ms** on top of starting Python (37 ms). In 2.0.0 that import also loaded the analysis modules of 2.x, which version 3 does not ship.
 
 <figure class="gb-fig gb-chart"><div class="gb-fig-body">
 <svg class="gbc" viewBox="0 0 880 154" role="img" aria-label="Import cost" xmlns="http://www.w3.org/2000/svg">

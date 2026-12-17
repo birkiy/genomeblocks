@@ -41,18 +41,23 @@ docs/
 ├── credits.md
 ├── guide/
 │   ├── index.md         # user guide hub
-│   ├── genome.md        # blocks, how they meet, and the operators &, - and @
+│   ├── combine.md       # Combining tables: the operators &, -, | and ^, joins with @, reductions, measuring, records
 │   ├── loci.md
 │   ├── genes.md
 │   └── bedpe.md         # Pairs and BEDPE files
 ├── api/
 │   ├── index.md
-│   ├── genome.md
+│   ├── chain.md         # the join object (gb.Chain): what @ returns and everything on it
+│   ├── handles.md       # gb.Signal, gb.Contacts, the options of measure and profile
+│   ├── records.md       # gb.Block, gb.Variants, gb.Table
 │   ├── locus.md
 │   ├── loci.md
 │   ├── genes.md
 │   ├── bedpe.md
 │   ├── contacts.md      # observed over expected and the ranked-curve cut-off, on contact columns
+│   ├── motifs.md        # the optional motif module
+│   ├── enrich.md        # the optional enrichment module
+│   ├── norm.md          # the optional normalisation module
 │   ├── interop.md
 │   └── backends.md     # the objects of genomeblocks.backends: bigWig and cooler handles, FASTA sources
 ├── design/              # how each table works, with diagrams (children of Concepts; index.md points there)
