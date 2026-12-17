@@ -32,7 +32,9 @@ These are the names of `gb.__all__`. Names are imported on first use, so `import
 
 | Module | Public names | Page |
 |---|---|---|
-| `genomeblocks.genome` | `Chain`, `Block`, `Variants`, `Table`, `Signal`, `Contacts` | [chain]({{ '/api/chain/' | relative_url }}), [records]({{ '/api/records/' | relative_url }}), [handles]({{ '/api/handles/' | relative_url }}) |
+| `genomeblocks.chain` | `Chain` | [chain]({{ '/api/chain/' | relative_url }}) |
+| `genomeblocks.handles` | `Signal`, `Contacts`, `as_handle`, `read_signal`, `read_contacts` | [handles]({{ '/api/handles/' | relative_url }}) |
+| `genomeblocks.records` | `Block`, `Variants`, `Table` | [records]({{ '/api/records/' | relative_url }}) |
 | `genomeblocks.contacts` | `observed_over_expected`, `rank_cutoff` | [contacts]({{ '/api/contacts/' | relative_url }}) |
 | `genomeblocks.motifs` (`gb.motifs`) | `read_motifs`, `scan`, `summary`, `compare`, `Motifs`, `Hits`; also `Loci.scan`. Needs MOODS. | [motifs]({{ '/api/motifs/' | relative_url }}) |
 | `genomeblocks.enrich` (`gb.enrich`) | `Collection`, `enrich`, `GENOME_SIZE`; also `Loci.enrich` | [enrich]({{ '/api/enrich/' | relative_url }}) |

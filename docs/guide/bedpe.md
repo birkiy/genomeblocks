@@ -97,7 +97,8 @@ P
 
 The six anchor columns are required (fewer raises); `name`, `score`,
 `strand1`, `strand2` are read when present; columns beyond 10 are kept as
-`col11`, `col12`, ... `.gz` files, leading `#`, `track` and `browser` lines
+`col11`, `col12`, ..., as numbers when every value of the column is a number
+and as text otherwise. `.gz` files, leading `#`, `track` and `browser` lines
 and a column-name header line are fine. `anchors` holds the anchors of the
 loops that are kept.
 
@@ -226,6 +227,21 @@ P[P.is_cis & (P.distance < 5000)]      # any mask works
 
 `filter` returns the same object when nothing is dropped, a new `Pairs`
 otherwise. `min_score` without a `score` column raises `ValueError`.
+
+### Resizing anchors: `resize`
+
+`P.resize(r)` gives the same loops with anchors of `r` bases on each side of
+each anchor's midpoint, with the loop columns. It suits loops whose anchors
+are bins of a fixed size or single bases, before a join or an overlap test.
+
+```python
+P.resize(500).to_pandas()[["chrom1", "start1", "end1", "chrom2", "start2", "end2", "name"]]
+# ->   chrom1  start1  end1 chrom2  start2   end2 name
+# -> 0   chr1     500  1500   chr1    4500   5500   l1
+# -> 1   chr1    1500  2500   chr1   10500  11500   l2
+# -> 2   chr1     500  1500   chr2      50   1050   l3
+# -> 3   chr2      50  1050   chr2    4550   5550   l4
+```
 
 ---
 

@@ -86,7 +86,7 @@ The right-hand side may be any object with positions.
 | Right-hand side | A row of `a` meets it when it overlaps |
 |---|---|
 | a `Loci` | a row |
-| a `Genes` | the promoter of a gene |
+| a `Genes`, or one gene as `genes["KLK3"]` | the promoter of a gene |
 | a `Pairs` | either anchor of a pair |
 | records (`gb.Block`, `gb.Variants`) | the position of a record |
 | a join (`b @ ...`) | a row the join reaches, see [Joins](#joins-with-) |
@@ -94,14 +94,15 @@ The right-hand side may be any object with positions.
 
 ```python
 (cre & genes)["name"].tolist()                                 # -> ['p_klk3', 'p_klk2']
+(cre & genes["KLK3"])["name"].tolist()                         # -> ['p_klk3']
 (cre & loops)["name"].tolist()                                 # -> ['e1', 'e2', 'p_klk3', 'p_klk2', 'e3', 'e4']
 (cre & "chr19:0-40,000")["name"].tolist()                      # -> ['e1', 'e2']
 (cre - gb.Locus("chr19:100,000-200,000"))["name"].tolist()     # -> ['e1', 'e2', 'p_klk3', 'p_klk2']
-(genes & cpgs.where("value > 0.8")).genes["gene_name"].tolist()   # -> ['KLK2']
+(genes & cpgs.where("value > 0.8")).cols["gene_name"]         # -> array(['KLK2'], dtype=object)
 (loops & snps.where("P < 5e-8"))["name"].tolist()              # -> ['l1', 'l2', 'l3']
 ```
 
-The answer has the type of the left object: genes give a `Genes`, pairs give a `Pairs` and records give records. A gene meets by its promoter, the window of 1,000 bases on each side of the start of its canonical transcript, or of its longest one when no isoform was selected. A pair meets by either anchor. Between two `Pairs`, the operators compare loop by loop: two loops meet when both anchors overlap.
+The answer has the type of the left object: genes give a `Genes`, pairs give a `Pairs` and records give records. A gene meets by its promoter, the window of 1,000 bases on each side of the start of its canonical transcript, or of its longest one when no isoform was selected. `genes["KLK3"]` is the one gene, and it meets by its promoter too. A pair meets by either anchor. Between two `Pairs`, the operators compare loop by loop: two loops meet when both anchors overlap.
 
 ### Combine rows with `|`, `^` and `+`
 
@@ -132,7 +133,7 @@ len(cre + vcap)                           # -> 9
 (cre - vcap)["name"].tolist()             # -> ['e2', 'p_klk2', 'e3', 'e4']   open in LNCaP only
 ```
 
-`|` and `^` take the same right-hand sides as `&`, and `+` takes an object of the same kind. They belong to tables: a join on the left takes none of them.
+`|` and `^` take the same right-hand sides as `&`. `+` takes an object of the same kind: two `Loci`, two `Pairs`, or two sets of records. These three belong to tables, so a join on the left takes none of them.
 
 ---
 
@@ -143,7 +144,7 @@ len(cre + vcap)                           # -> 9
 
 ```python
 snps @ cre
-# -> Chain(join: loci @ loci_2)
+# -> Chain(loci @ loci_2)
 # -> 3 pairs of loci and loci_2
 # ->  loci loci.chrom  loci.start  loci.end loci.strand  id            P  loci_2 loci_2.chrom  loci_2.start  loci_2.end loci_2.strand name  signalValue
 # ->     0      chr19       11300     11301           . rs1 3.000000e-12       0        chr19         11000       11600             .   e1         12.0
@@ -159,7 +160,7 @@ Pairs named between two objects join them. A row of `a` and a row of `b` are joi
 
 ```python
 cre @ loops @ genes
-# -> Chain(join: loci @ pairs @ promoters @ genes)
+# -> Chain(loci @ pairs @ promoters @ genes)
 # -> 3 pairs of loci and genes
 # ->  loci loci.chrom  loci.start  loci.end loci.strand name  signalValue  score  n       d  promoters promoters.chrom  promoters.start  promoters.end promoters.strand  genes genes.chrom  genes.start  genes.end genes.strand  tss_start gene_id gene_name      gene_type
 # ->     0      chr19       11000     11600           .   e1         12.0    8.0  1 40700.0          0           chr19            51000          53001                +      0       chr19        52000      58000            +      52000      G1      KLK3 protein_coding
@@ -177,14 +178,22 @@ A join row is a pair of rows, here a region and a gene. It carries the columns o
 
 A gene is reached through its promoter, so `promoters` is a step of the join. `a @ L @ a` joins an object to itself, the rows at the two ends of each pair, and never a row to itself. A longer route reads on, as `snps @ cre @ loops @ genes`.
 
+A row meets an anchor where they overlap. For anchors that are bins of a fixed size, or single bases, `loops.resize(r)` gives the same loops with anchors of `r` bases on each side of each anchor's midpoint.
+
+```python
+len(cre @ loops @ cre), len(cre @ loops.resize(1000) @ cre)   # -> (8, 6)
+```
+
+The pair of `e3` and `e4` is gone: the resized anchor near `e3` runs from 121,500 to 123,500, and `e3` ends at 121,500.
+
 ### Left open
 
 `a @ loops` stops at the pairs. It is the rows of `a` seen through the pairs, each joined to the anchor at the other end.
 
 ```python
 cre @ loops
-# -> Chain(join: loci @ pairs)
-# -> 8 rows of loci
+# -> Chain(loci @ pairs)
+# -> 8 pairs of loci and anchors
 # ->  loci loci.chrom  loci.start  loci.end loci.strand   name  signalValue  score  n       d  anchors anchors.chrom  anchors.start  anchors.end anchors.strand
 # ->     0      chr19       11000     11600           .     e1         12.0    8.0  1 41200.0        2         chr19          50000        55000              .
 # ->     1      chr19       31000     31600           .     e2         25.0    5.0  1 21200.0        2         chr19          50000        55000              .
@@ -203,6 +212,7 @@ A join on the left of `&` or `-` answers with rows of the object it starts from.
 ```python
 ((cre @ loops) & genes)["name"].tolist()           # -> ['e1', 'e2']   regions that loop to a promoter
 (cre & genes @ loops)["name"].tolist()             # -> ['e1', 'e2']   the same
+(cre & genes["KLK2"] @ loops)["name"].tolist()     # -> ['e2']   regions that loop to the promoter of KLK2
 ((cre - genes) & genes @ loops)["name"].tolist()   # -> ['e1', 'e2']   off every promoter, looped to one
 (cre & (cre @ loops @ snps))["name"].tolist()      # -> ['e1', 'e2', 'e3']   regions that loop to a SNP
 ```
@@ -353,10 +363,15 @@ cp = cre @ loops @ promoters
 cp.measure(hic)                                        # -> array([30., 20.,  5.])
 cp["contact"] = cp.measure(hic)
 cp.sum("contact")                                      # -> array([30., 25.,  0.,  0.,  0.,  0.])
+cp.collect()[["name", "gene_name", "contact"]]
+# ->   name gene_name  contact
+# -> 0   e1      KLK3     30.0
+# -> 1   e2      KLK3     20.0
+# -> 2   e2      KLK2      5.0
 cp.measure(gb.Contacts.read("hichip.allValidPairs", flank=500))   # -> array([6., 4., 2.])
 ```
 
-A join that is measured has two steps, the rows at its two ends. `genes.promoters(r=)` gives the promoter windows as a `Loci` for that purpose.
+A value is read between the two ends of a join of two steps. A join to genes has three (`loci`, `promoters`, `genes`), so contacts with genes are measured on their promoter windows: `genes.promoters(r)` is a `Loci` of the windows around the gene and transcript starts, with the gene columns and `transcript_id`, so each value comes with its gene.
 
 The value from a contact matrix is one pixel. Its row is the bin of one row's midpoint and its column the bin of the other's. It is the count the file stores there, and 0 where the file stores no pixel. Read pairs, the valid pairs of a Hi-C or HiChIP run, are counted straight from the file, at base-pair resolution and with no bins. An end of a read pair belongs to the row that holds it, else to the nearest row within `flank` bases, else to no row. The value of two rows is the number of read pairs with one end belonging to each. The counts are raw: nothing is shared, split or divided.
 
@@ -385,7 +400,7 @@ hits = gb.Block(hits, at=cre, rows="region")
 len(hits), len(hits.at)                                        # -> (4, 6)
 (hits & snps.where("P < 5e-8"))["tf"].tolist()                 # -> ['AR', 'FOXA1', 'AR']
 (cre & hits.where(tf="AR"))["name"].tolist()                   # -> ['e1', 'e2']
-(genes & hits.where(tf="AR") @ loops).genes["gene_name"].tolist()   # -> ['KLK3', 'KLK2']
+(genes & hits.where(tf="AR") @ loops).cols["gene_name"]        # -> array(['KLK3', 'KLK2'], dtype=object)
 (genes @ loops.score @ hits.where(tf="AR")).sum()              # -> array([13.,  3.,  0.])
 ```
 
@@ -434,46 +449,46 @@ tumors.to_pandas()[["sample", "start", "end", "pos", "ref", "alt", "type", "dosa
 
 The genotype `1/2` gives two records, one per allele, and `dosage` counts the copies of the allele. Homozygous reference and missing genotypes give none. `start` and `end` come from the alleles cut to their shortest form, so the deletion `CAG>CA` stands at the one base it deletes. `samples=` chooses sample columns, `keep=` and `fields=` add INFO and FORMAT keys, and `within=` keeps only the records that overlap a `Loci`.
 
-A per-patient matrix is a product. `indicator("sample")` gives a sparse matrix of records by samples, and the join of regions and records times that matrix counts the records of each patient in each region. With `tumors.dosage` as the weight, it sums their dosage.
+A per-patient matrix is a product. `indicator("sample", levels=patients)` gives a sparse matrix of records by patients, one column per patient in the order given, and the join of regions and records times that matrix counts the records of each patient in each region. With `tumors.dosage` as the weight, it sums their dosage.
 
 ```python
 (cre & tumors)["name"].tolist()          # -> ['e1', 'e2', 'p_klk3', 'p_klk2']
-M, samples = tumors.indicator("sample")
-samples                                  # -> array(['P1', 'P2', 'P3'], dtype=object)
+patients = ["P1", "P2", "P3", "P4"]     # the sample columns of the file
+M, samples = tumors.indicator("sample", levels=patients)
 ((cre @ tumors).array() @ M).toarray()
-# -> array([[1, 1, 0],
-# ->        [2, 0, 1],
-# ->        [0, 1, 0],
-# ->        [0, 1, 1],
-# ->        [0, 0, 0],
-# ->        [0, 0, 0]], dtype=int8)
+# -> array([[1, 1, 0, 0],
+# ->        [2, 0, 1, 0],
+# ->        [0, 1, 0, 0],
+# ->        [0, 1, 1, 0],
+# ->        [0, 0, 0, 0],
+# ->        [0, 0, 0, 0]], dtype=int8)
 ((cre @ tumors.dosage).array() @ M).toarray()
-# -> array([[1., 2., 0.],
-# ->        [2., 0., 1.],
-# ->        [0., 1., 0.],
-# ->        [0., 2., 1.],
-# ->        [0., 0., 0.],
-# ->        [0., 0., 0.]])
+# -> array([[1., 2., 0., 0.],
+# ->        [2., 0., 1., 0.],
+# ->        [0., 1., 0., 0.],
+# ->        [0., 2., 1., 0.],
+# ->        [0., 0., 0., 0.],
+# ->        [0., 0., 0., 0.]])
 ```
 
-P1 carries two alleles in `e2`, and P2 two copies of the variant in `e1`. The columns of `M` are the samples that have a record, so P4, without a variant, has no column.
+P1 carries two alleles in `e2`, and P2 two copies of the variant in `e1`. P4 carries no variant, and its column is all zeros. Without `levels`, the columns are the distinct values the records hold, sorted, so P4 would have no column.
 
 The same product through genes asks whether the promoters of AR-regulated genes carry variants, and in which patients.
 
 ```python
 targets = genes.where(gene_name=["KLK3", "KLK2"])
-(targets & tumors).genes["gene_name"].tolist()           # -> ['KLK3', 'KLK2']
+(targets & tumors).cols["gene_name"]                     # -> array(['KLK3', 'KLK2'], dtype=object)
 (tumors & targets).to_pandas()[["sample", "pos", "alt", "dosage"]]
 # ->   sample    pos alt  dosage
 # -> 0     P2  52001   A       1
 # -> 1     P2  72001   T       2
 # -> 2     P3  72001   T       1
 ((targets @ tumors.dosage).array() @ M).toarray()
-# -> array([[0., 1., 0.],
-# ->        [0., 2., 1.]])
+# -> array([[0., 1., 0., 0.],
+# ->        [0., 2., 1., 0.]])
 ```
 
-A genotype with no called allele (`./.`) is not an allele, so the calls leave it out. `genotypes="missing"` reads those genotypes as records of their own, standing at the bases of REF. They tell a patient called without a variant from a patient not called at all.
+A genotype with no called allele (`./.`) is not an allele, so the calls leave it out. `genotypes="missing"` reads those genotypes as records of their own, standing at the bases of REF. They tell a patient called without a variant from a patient not called at all. With the same `levels`, their matrix has the same columns as the matrix of the calls.
 
 ```python
 uncalled = gb.Variants.read("tumors.vcf", genotypes="missing")
@@ -482,7 +497,17 @@ uncalled.to_pandas()[["sample", "start", "end"]]
 # -> 0     P4  11300  11301
 # -> 1     P3  52000  52001
 # -> 2     P4  72000  72001
+U, _ = uncalled.indicator("sample", levels=patients)
+((cre @ uncalled).array() @ U).toarray()
+# -> array([[0, 0, 0, 1],
+# ->        [0, 0, 0, 0],
+# ->        [0, 0, 1, 0],
+# ->        [0, 0, 0, 1],
+# ->        [0, 0, 0, 0],
+# ->        [0, 0, 0, 0]], dtype=int8)
 ```
+
+In `e1`, P1 and P2 carry the variant, P4 was not called, and P3 is the one patient known to carry none.
 
 ### A kind of records of your own
 
@@ -508,11 +533,11 @@ A `gb.Table`, a DataFrame or a dict of columns has no position, so it meets noth
 
 ```python
 genes = genes.attach(expression, on="gene_name")
-genes.genes["tpm"]                                                          # -> array([8.5e+02, 3.1e+02, 4.0e-01])
-(genes.where("tpm > 1") - cpgs.where("value > 0.8")).genes["gene_name"].tolist()   # -> ['KLK3']
+genes.cols["tpm"]                                                           # -> array([8.5e+02, 3.1e+02, 4.0e-01])
+(genes.where("tpm > 1") - cpgs.where("value > 0.8")).cols["gene_name"]      # -> array(['KLK3'], dtype=object)
 ```
 
-On a `Genes`, a key of the gene records (such as `gene_name`) adds columns to the genes, and a key of the transcripts (`transcript_id`) adds them to the transcripts.
+On a `Genes`, a key of the gene records (such as `gene_name`) adds columns to the genes, read with `genes.cols[...]`, and a key of the transcripts (`transcript_id`) adds them to the transcripts.
 
 A table of key pairs, such as eQTL results, becomes pairs with `gb.Pairs.link`. Each row gives a pair from every row of `a` with its first key to every row of `b` with its second. The columns of the table are columns of the pairs.
 
@@ -525,7 +550,7 @@ qtl.to_pandas()[["chrom1", "start1", "end1", "start2", "end2", "id", "gene_name"
 # -> 1  chr19   31200  31201   71000  73001  rs2      KLK2  -0.2
 # -> 2  chr19   31200  31201   94999  97000  rs2      KLK4   0.1
 (genes @ qtl @ snps).sum("beta")                         # -> array([ 0.4, -0.2,  0.1])
-(cre & genes.where(gene_name="KLK2") @ qtl)["name"].tolist()   # -> ['e2']
+(cre & genes["KLK2"] @ qtl)["name"].tolist()            # -> ['e2']
 ```
 
 A gene stands at its promoter, so the second anchor of each pair is a promoter window. A row of the table whose key matches nothing gives no pair, and a warning counts those rows.
@@ -585,7 +610,7 @@ A question names objects, never file formats. A function of objects therefore wo
 
 ```python
 def variants_reaching(snps, cre, loops, genes, gene):
-    return snps & (cre & genes.where(gene_name=gene) @ loops)
+    return snps & (cre & genes[gene] @ loops)
 
 variants_reaching(snps, cre, loops, genes, "KLK2")["id"].tolist()   # -> ['rs2']
 ```

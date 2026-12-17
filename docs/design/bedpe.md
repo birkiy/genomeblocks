@@ -29,9 +29,9 @@ holds this class only, and it is the one BEDPE reader of the package.
 |---|---|
 | `P.anchors` | the distinct anchor intervals as one `Loci` (codes / starts / ends / strands), genome order |
 | `P.a`, `P.b` | `int64` rows of `P.anchors`, one per loop, read-only |
-| `P.cols` | `name`, `score` when the file has them, then `col11`, `col12`, ... (read-only arrays) |
+| `P.cols` | `name`, `score` when the file has them, then `col11`, `col12`, ... (read-only arrays; a column whose values are all numbers is read as a number) |
 | `P.is_cis` | `anchors.codes[a] == anchors.codes[b]` |
-| `P.distance` | `|mid2 − mid1|` for cis loops, `inf` for trans |
+| `P.distance` | `\|mid2 − mid1\|` for cis loops, `inf` for trans |
 | `P.mids1`, `P.mids2` | anchor centres, computed per anchor and indexed by `a` / `b` |
 | `P.assembly` | the anchors' `Assembly` |
 
@@ -100,8 +100,12 @@ and indexed by `a` and `b`:
 |---|---|
 | `P.filter(min_score=, max_distance=)` | `score >= min_score`, `distance <= max_distance` (trans loops are `inf`, so a distance cap drops them) |
 | `P.anchors_overlap(loci, r=0)` | `m = anchors.overlap_any(loci)` with the anchors widened by `r`, returned as `(m[a], m[b])` |
-| `P.overlaps(region)` | `m = anchors.overlap_any(region)`, then `m[a] | m[b]` |
+| `P.overlaps(region)` | `m = anchors.overlap_any(region)`, then `m[a] \| m[b]` |
 | `P.take(idx)`, `P[mask]`, `P.head(n)` | row selections, columns follow, `anchors` shared |
+
+`P.resize(r)` is not a selection: it gives the same loops with anchors of
+`r` bases on each side of each anchor's midpoint, so a join through it meets
+rows near the centre of each anchor.
 
 ```python
 cre = gb.Loci.read("peaks.bed")

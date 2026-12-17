@@ -41,9 +41,9 @@ genes = gb.Genes.read("genes.gtf")                         # a gene model
 snps  = gb.Loci.read("gwas.vcf", keep=["id", "P"])         # positions again, one base each
 loops = gb.Pairs.read("loops.bedpe")                       # two positions per loop
 
-# & keeps the rows that meet, and @ reads through the loops to their other ends
-klk3 = genes.where(gene_name="KLK3")                       # a gene meets other objects at its promoter
-(snps & (cre & klk3 @ loops)).to_pandas()
+# & keeps the rows that meet, and @ reads through the loops to their other ends;
+# a gene meets other objects at its promoter
+(snps & (cre & genes["KLK3"] @ loops)).to_pandas()
 #    chrom  start    end strand   id             P
 # 0  chr19  11300  11301      .  rs1  3.000000e-12
 # 1  chr19  31200  31201      .  rs2  4.000000e-09
@@ -120,7 +120,7 @@ Two objects meet row by row, and the objects say how.
 |---|---|---|
 | two objects with positions | overlap, rows that share a base | `cre & snps` |
 | two objects with positions and a `Pairs` | a pair with one end on each row | `cre @ loops @ genes` |
-| a `Genes` and an object with positions | the promoter of each gene | `genes & cpgs` |
+| a `Genes` and an object with positions | the promoter of each gene | `genes & cpgs`, `cre & genes["KLK3"]` |
 | records and an object with positions | the positions the records stand at | `cre & calls` |
 | an object and a table without positions | equal values in a key column, once, as new columns | `genes.attach(expression, on="gene_name")` |
 
@@ -133,15 +133,16 @@ A question is an expression over objects, written with operators and a few metho
 
 | Step | Spelling | What it does |
 |---|---|---|
+| columns | `t["x"]`, `t["x"] = values`, `genes.cols["tpm"]`, `t.indicator("sample", levels=)` | read or set a column; a sparse matrix of rows by the values of a column |
 | filter | `where("ac > 10")`, `where(name="e1")`, `top(n, "ac")` | keeps the rows a condition holds for |
 | keep rows | `a & b` | the rows of `a` that meet a row of `b` |
 | drop rows | `a - b` | the rows of `a` that meet no row of `b` |
-| combine | `a | b`, `a ^ b`, `a + b` | the union, each site once; the rows of either that meet none of the other; every row of both |
+| combine | `a \| b`, `a ^ b`, `a + b` | the union, each site once; the rows of either that meet none of the other; every row of both |
 | join | `a @ b`, `a @ loops @ b` | the pairs of rows that meet |
 | reduce | `count()`, `sum("score")`, `max`, `min`, `mean` | a numpy array, one value per row of the object a join starts from |
 | measure | `cre.measure(signal)`, `cre.profile(signal, bins=)`, `pairs.measure(contacts)` | a numpy array. Nothing is stored until it is assigned as a column |
 
-The answer of `&`, `-`, `|` and `^` is always rows of the object on the left, with its columns. Each step computes its rows as it is written, so a wrong name raises on its own line. A join is the table of its pairs: `collect` returns them as a DataFrame and `array` as a scipy sparse array. [Combining tables]({{ '/guide/combine/' | relative_url }}) walks through every operator.
+The answer of `&` and `-` is always rows of the object on the left, with its columns. `|` and `^` combine the rows of two objects, and `+` puts two objects of one kind together. Each step computes its rows as it is written, so a wrong name raises on its own line. A join is the table of its pairs: `where` filters them, the reductions give one value per row, `collect` returns them as a DataFrame and `array` as a scipy sparse array. [Combining tables]({{ '/guide/combine/' | relative_url }}) walks through every operator.
 
 ### Files and frames
 {: .no_toc }

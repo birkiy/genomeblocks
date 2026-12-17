@@ -355,7 +355,7 @@ def build():
     vtxt = ", ".join(f"{k} {v[k]}" for k in PACKAGES if v.get(k))
     versions = sorted(versions, key=_vkey)
     vlist = ", ".join(versions[:-1]) + (" and " if len(versions) > 1 else "") + (versions[-1] if versions else "")
-    older = (f"\nThe sections after it are older and were measured with genomeblocks {vlist}." if versions else "")
+    older = (f"\nThe sections after it were measured with genomeblocks {vlist}." if versions else "")
     head = f"""---
 title: Benchmarks
 layout: default
