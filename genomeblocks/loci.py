@@ -26,7 +26,7 @@ import numpy as np
 from . import _intervals as K
 from ._props import Props, freeze, own
 from ._table import TableMixin
-from .assembly import Assembly, _check_names, _factorize, read_sizes
+from .assembly import Assembly, _arrow, _check_names, _factorize, read_sizes
 from .locus import Locus
 
 STRANDS = freeze(np.array([".", "+", "-"], dtype=object))
@@ -243,7 +243,7 @@ class Loci(TableMixin):
         use = [0, 1, 2] + ([5] if ncol > 5 and not bedgraph else []) + wanted
         ints = [1, 2] + [i for i in wanted if names[i] in ("peak", "thickStart", "thickEnd", "blockCount")]
         floats = [i for i in wanted if names[i] in ("score", "signalValue", "pValue", "qValue", "value")]
-        d = read_columns(filename, use, ints=ints, floats=floats)
+        d = read_columns(filename, use, ints=ints, floats=floats, arrow=(0, strand))
         a = assembly if assembly is not None else Assembly()
         try:
             L = cls(_encode(a, d[0], stacklevel=4), d[1], d[2], _strand_codes(d[5]) if 5 in d else None, assembly=a,
@@ -1390,7 +1390,14 @@ def _strand_codes(symbols, *, as_text: bool = False, numeric: bool = False) -> n
     """int8 strand codes of a column of symbols: '+' 1, '-' 2, anything else 0.
 
     ``as_text`` compares the text of each symbol (a frame column: missing values, categories,
-    numbers); ``numeric`` also reads '1' / '-1' as '+' / '-' (other libraries' strand columns)."""
+    numbers); ``numeric`` also reads '1' / '-1' as '+' / '-' (other libraries' strand columns).
+    Symbols held in Arrow are numbered there: the few distinct ones are read, with no Python
+    string per row."""
+    held = _arrow(symbols)
+    if held is not None:
+        coded = held.dictionary_encode()
+        each = np.append(_strand_codes(coded.dictionary.to_pylist(), as_text=True, numeric=numeric), np.int8(0))
+        return each[coded.indices.fill_null(len(each) - 1).to_numpy()]      # a missing symbol is '.'
     v = np.asarray(symbols, dtype=object)
     if as_text or numeric:
         v = v.astype(str)

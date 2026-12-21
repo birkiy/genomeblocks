@@ -44,19 +44,55 @@ def _canon(name: str) -> str:
     return "M" if bare == "MT" else bare
 
 
+def _arrow(values):
+    """``values`` as one pyarrow array of text or of integers, when a pyarrow array, a polars
+    Series or a pandas Series that is not of Python objects holds them as such; else None. A
+    dictionary (categorical) column gives its values."""
+    root = type(values).__module__.partition(".")[0]
+    if root not in ("pyarrow", "polars", "pandas"):
+        return None
+    import pyarrow as pa
+    if root == "polars":
+        values = values.to_arrow()
+    elif root == "pandas":
+        if getattr(values, "dtype", object) == object:
+            return None
+        try:
+            values = pa.array(values)
+        except pa.ArrowException:                       # a type Arrow has no array for
+            return None
+    if isinstance(values, pa.ChunkedArray):
+        values = values.combine_chunks()
+    if pa.types.is_dictionary(values.type):
+        values = values.cast(values.type.value_type)
+    t = values.type
+    if pa.types.is_string(t) or pa.types.is_large_string(t) or pa.types.is_integer(t):
+        return values
+    return values.cast(pa.large_string()) if str(t) == "string_view" else None
+
+
 def _factorize(values) -> Tuple[np.ndarray, List[str]]:
     """(codes into the distinct names, distinct ``str()``-ed names in first-appearance order).
 
+    Names held in Arrow (:func:`_arrow`) are numbered there, with no Python string per row.
     Raises ``ValueError`` for a ``None`` / NaN name."""
-    import pandas as pd
-    arr = np.asarray(values if isinstance(values, (np.ndarray, list, tuple)) else list(values),
-                     dtype=object)
-    if not len(arr):
-        return np.zeros(0, np.intp), []
-    inv, uniq = pd.factorize(arr, sort=False)
-    if (inv < 0).any():
-        n = int((inv < 0).sum())
-        raise ValueError(f"{n} of {len(arr)} chromosome names are missing (None / NaN); "
+    held = _arrow(values)
+    if held is not None:
+        n, missing = len(held), held.null_count
+        if not missing:
+            coded = held.dictionary_encode()
+            inv, uniq = coded.indices.to_numpy(), coded.dictionary.to_pylist()
+    else:
+        import pandas as pd
+        if not isinstance(values, (np.ndarray, list, tuple)):
+            values = values.to_pylist() if hasattr(values, "to_pylist") else list(values)
+        arr = np.asarray(values, dtype=object)
+        if not len(arr):
+            return np.zeros(0, np.intp), []
+        inv, uniq = pd.factorize(arr, sort=False)
+        n, missing = len(arr), int((inv < 0).sum())
+    if missing:
+        raise ValueError(f"{missing} of {n} chromosome names are missing (None / NaN); "
                          f"drop those rows or fill the chrom column first")
     return inv, [str(u) for u in uniq]
 
@@ -139,7 +175,8 @@ class Assembly:
     # ── encode / decode ───────────────────────────────────────────────────
     def encode(self, values) -> np.ndarray:
         """Chromosome names -> int32 codes (unseen names are added, none when one is missing)."""
-        inv, uniq = _factorize(np.asarray(values, dtype=object))
+        held = _arrow(values)
+        inv, uniq = _factorize(np.asarray(values, dtype=object) if held is None else held)
         if not uniq:
             return np.zeros(0, np.int32)
         lut = np.fromiter((self._add(u) for u in uniq), np.int32, len(uniq))

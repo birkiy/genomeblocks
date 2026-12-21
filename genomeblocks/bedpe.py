@@ -107,7 +107,7 @@ def _extra_columns(df, ncol: int, header):
     for i in range(6, ncol):
         c = df[f"c{i}"]
         if i in strands and bool((c.is_in(_STRAND_SYMBOLS) | c.is_null()).all()):
-            strands[i] = _strand_codes(c.to_numpy())
+            strands[i] = _strand_codes(c)
             continue
         name = header[i] if header is not None else _BEDPE[i] if i < 8 else ""
         if not name or name in taken:
@@ -227,6 +227,7 @@ class Pairs(TableMixin):
         gives an empty Pairs. Non-integer coordinates are truncated (``meta["truncated"]`` holds the
         count, and one ``UserWarning`` says it unless ``verbose=False``). A repeated loop (the same
         two anchors, in either order) raises, or with ``on_duplicate="first"`` only its first row is kept."""
+        import polars as pl
         _check_on_duplicate(on_duplicate)
         a = assembly if assembly is not None else Assembly()
         skip, first = _first_data_line(filename, None, is_header=_names_line, eol="\r\n")
@@ -251,7 +252,7 @@ class Pairs(TableMixin):
             warnings.warn(f"{filename}: {truncated} BEDPE row(s) have non-integer coordinates; "
                           f"truncated to integers", UserWarning, stacklevel=2)
         n = df.height
-        codes = a.encode(np.concatenate([df["c0"].to_numpy(), df["c3"].to_numpy()]))
+        codes = a.encode(pl.concat([df["c0"], df["c3"]]))
         cols, strand1, strand2 = _extra_columns(df, ncol, header)
         P = cls._from_ends(a, (codes[:n], s1, e1, strand1), (codes[n:], s2, e2, strand2), cols,
                            filename=str(filename), on_duplicate=on_duplicate)
@@ -275,6 +276,7 @@ class Pairs(TableMixin):
         """From a pandas / polars / pyarrow frame with BEDPE columns (chrom1, start1, end1, chrom2,
         start2, end2 by name, else the first six), one loop per row; ``strand1`` / ``strand2`` are read
         as symbols and every other column goes into ``cols`` as is."""
+        import pandas as pd
         from .interop import _as_pandas
         _check_on_duplicate(on_duplicate)
         pdf = _as_pandas(df)
@@ -290,7 +292,7 @@ class Pairs(TableMixin):
                              f"columns); got {cols}")
         a = assembly if assembly is not None else Assembly()
         n = len(pdf)
-        codes = a.encode(np.concatenate([pdf[names[0]].to_numpy(object), pdf[names[3]].to_numpy(object)]))
+        codes = a.encode(pd.concat([pdf[names[0]], pdf[names[3]]], ignore_index=True))
 
         def strand(k):
             c = low.get(k)

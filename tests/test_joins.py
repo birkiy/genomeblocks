@@ -130,6 +130,21 @@ def test_collect_lists_every_route_with_the_columns_of_every_step(toy):
     assert len((snps @ cre @ loops @ prom @ genes).collect()) == 5           # rs1, rs2 x {p0, p1}; rs3 x p1
 
 
+def test_collect_gives_chromosomes_and_strands_as_the_categories_of_the_table():
+    a = gb.Loci.from_records([("chr10", 5, 9, "-"), ("chr2", 0, 4, "+"), ("chrX", 0, 4), ("chr2", 50, 60)])
+    b = gb.Loci.from_records([("chr2", 2, 6), ("chr10", 0, 20, "+"), ("chr2", 55, 70, "-"), ("chr2", 0, 3)])
+    t = (a @ b).collect()
+    assert t[["loci", "loci_2"]].values.tolist() == [[0, 1], [1, 0], [1, 3], [3, 2]]
+    for label, table in (("loci", a), ("loci_2", b)):                        # the rows of each step, as its own table has them
+        own = table.to_pandas().iloc[t[label]].reset_index(drop=True)
+        for c in ("chrom", "strand"):
+            assert t[f"{label}.{c}"].dtype == own[c].dtype and t[f"{label}.{c}"].tolist() == own[c].tolist()
+    assert t["loci.chrom"].cat.categories.tolist() == ["chr2", "chr10", "chrX"]      # genome order, rows or not
+    assert t["loci_2.strand"].tolist() == ["+", ".", ".", "-"]
+    kept = (a @ b).where("start > 0").collect()                              # a row of b off the route drops its pairs
+    assert kept[["loci", "loci_2"]].values.tolist() == [[1, 0], [3, 2]] and kept["loci.chrom"].tolist() == ["chr2"] * 2
+
+
 def test_collect_names_steps_and_chooses_columns(toy):
     cre, prom, loops, snps, genes = toy
     chain = snps @ cre @ loops @ prom @ genes
@@ -188,7 +203,7 @@ def test_a_join_goes_out_as_a_table(toy):
     j = cre @ loops @ prom
     frame = j.to_pandas()
     assert frame.equals(j.collect()) and j.head(2).equals(frame.head(2)) and j.tail(1).equals(frame.tail(1))
-    assert j.to_polars().to_pandas().equals(frame) and pl.DataFrame(j).shape == frame.shape
+    assert j.to_polars().to_pandas().astype(frame.dtypes).equals(frame) and pl.DataFrame(j).shape == frame.shape
     assert pa.table(j).num_rows == 4 and j.to_arrow().column_names == j.columns
     assert np.asarray(j).shape == frame.shape
     assert not (cre.where("h3k27ac > 100") @ prom) and len(cre.where("h3k27ac > 100") @ prom) == 0

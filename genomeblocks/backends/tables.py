@@ -82,10 +82,12 @@ def read_text(path, columns: Sequence[int], skip: int, *, error=_parse_error):
 
 
 def read_columns(path, columns: Sequence[int], *, ints: Sequence[int] = (),
-                 floats: Sequence[int] = ()) -> Dict[int, np.ndarray]:
+                 floats: Sequence[int] = (), arrow: Sequence[int] = ()) -> Dict[int, np.ndarray]:
     """Columns ``columns`` (0-based) of a headerless TSV as numpy arrays.
 
     Columns in ``ints`` become int64, in ``floats`` float64, the rest strings.
+    Columns in ``arrow`` stay pyarrow arrays of text: chromosome names and strand
+    symbols, which the caller numbers without a Python string per row.
     The header lines counted by :func:`sniff` are skipped; a ``#`` inside a
     data field is data (as for bedtools / UCSC).
     """
@@ -106,6 +108,8 @@ def read_columns(path, columns: Sequence[int], *, ints: Sequence[int] = (),
                 raise _parse_error(path, e, column=c) from None
         elif c in floats:
             out[c] = s.cast(pl.Float64, strict=False).to_numpy()
+        elif c in arrow:
+            out[c] = s.to_arrow()
         else:
             out[c] = s.to_numpy().astype(object)
     return out

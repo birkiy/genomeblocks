@@ -33,7 +33,7 @@ from typing import Optional
 
 import numpy as np
 
-from .assembly import Assembly, _check_names
+from .assembly import Assembly, _arrow, _check_names
 
 _CHROM = ("chrom", "chromosome", "chr", "seqnames", "seqname", "seqid", "contig", "#chrom",
           "chrom_name", "chromosome_name", "ref", "reference")
@@ -146,6 +146,14 @@ def _col(df, name) -> np.ndarray:
     return s.to_numpy()
 
 
+def _text(df, name):
+    """One column of chromosome names or strand symbols: its pyarrow array when the frame holds
+    text or integers there, which are numbered without a Python string per row, else numpy as
+    :func:`_col` gives it."""
+    held = _arrow(df.get_column(name).to_native())
+    return _col(df, name) if held is None else held
+
+
 def loci_from_frame(df, chrom=None, start=None, end=None, strand=None, *, keep=True,
                     assembly: Optional[Assembly] = None, on_duplicate: str = "raise"):
     """Loci from any table :func:`frame` accepts; row order kept.
@@ -201,9 +209,9 @@ def loci_from_frame(df, chrom=None, start=None, end=None, strand=None, *, keep=T
             raise ValueError(f"keep= names {', '.join(map(repr, lost))}, not "
                              f"{'a column' if len(lost) == 1 else 'columns'} of the table; it has {cols}")
         extra = list(keep)
-    codes = _encode(a, _col(f, c).astype(object), stacklevel=5) if len(f) else np.zeros(0, np.int32)
+    codes = _encode(a, _text(f, c), stacklevel=5) if len(f) else np.zeros(0, np.int32)
     return Loci(codes, _col(f, s).astype(np.int64), _col(f, e).astype(np.int64),
-                _strand_codes(_col(f, d), numeric=True) if d is not None else None,
+                _strand_codes(_text(f, d), numeric=True) if d is not None else None,
                 assembly=a, cols={str(new.get(k, k)): _col(f, k) for k in extra}, on_duplicate=on_duplicate)
 
 
@@ -310,13 +318,15 @@ def _read_path(path: str, *, assembly=None, keep=True, on_duplicate: str = "rais
 
 # ── out of Loci ────────────────────────────────────────────────────────────
 
-def _chrom_categorical(L):
+def _chrom_categorical(L, rows=None):
+    """The chromosomes of ``L`` (of its ``rows``, when given) as a pandas Categorical. Its
+    categories are the chromosomes ``L`` uses, in genome order."""
     import pandas as pd
-    used = np.unique(L.codes) if len(L) else np.zeros(0, np.int32)
+    used = L._used_codes()
     used = used[np.argsort(L.assembly.rank[used])] if len(used) else used
-    pos = np.full(len(L.assembly), -1, np.int64)
+    pos = np.full(len(L.assembly), -1, np.int32)
     pos[used] = np.arange(len(used))
-    return pd.Categorical.from_codes(pos[L.codes] if len(L) else np.zeros(0, np.int64),
+    return pd.Categorical.from_codes(pos[L.codes if rows is None else L.codes[rows]],
                                      [L.assembly.names[c] for c in used])
 
 

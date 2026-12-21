@@ -588,6 +588,34 @@ def test_from_frame_reads_every_table_kind():
         assert L.equals(ref, cols=True), type(src)
 
 
+def test_from_frame_numbers_names_the_same_however_the_frame_holds_them():
+    pl = pytest.importorskip("polars")
+    pa = pytest.importorskip("pyarrow")
+    chrom, strand = ["chr2", "chr10", "chr2", "chr1", "chr10"], ["+", "-", None, "1", "-1"]
+    rest = {"start": [5, 1, 9, 3, 7], "end": [8, 4, 12, 6, 10]}
+    ref = Loci.from_frame(pd.DataFrame({"chrom": pd.Series(chrom, dtype=object), **rest,
+                                        "strand": pd.Series(strand, dtype=object)}))
+    assert ref.assembly.names == ["chr2", "chr10", "chr1"] and ref.strands.tolist() == [1, 2, 0, 1, 2]
+    text = pl.DataFrame({"chrom": chrom, **rest, "strand": strand})
+    chunks = pa.table({"chrom": pa.chunked_array([chrom[:2], chrom[2:]]), **rest,
+                       "strand": pa.chunked_array([strand[:3], strand[3:]])})
+    frames = {"polars text": text,
+              "polars categories": text.with_columns(pl.col("chrom").cast(pl.Categorical),
+                                                     pl.col("strand").cast(pl.Categorical)),
+              "polars enum": text.with_columns(pl.col("chrom").cast(pl.Enum(["chrX", "chr1", "chr2", "chr10"]))),
+              "arrow chunks": chunks,
+              "arrow dictionary": chunks.set_column(0, "chrom", pa.array(chrom).dictionary_encode()),
+              "pandas categories": pd.DataFrame({"chrom": pd.Categorical(chrom, ["chrX", "chr10", "chr2", "chr1"]),
+                                                 **rest, "strand": pd.array(strand, dtype="string")})}
+    for held, frame in frames.items():
+        L = Loci.from_frame(frame)
+        assert L.assembly.names == ref.assembly.names, held                  # first appearance; an unused category adds none
+        assert L.codes.tolist() == ref.codes.tolist() and L.strands.tolist() == ref.strands.tolist(), held
+    numbers = Loci.from_frame(pl.DataFrame({"chrom": [2, 10, 2], "start": [5, 1, 9], "end": [8, 4, 12],
+                                            "strand": [1, -1, 0]}))
+    assert numbers.to_records() == [("2", 5, 8, "+"), ("10", 1, 4, "-"), ("2", 9, 12, ".")]
+
+
 def test_from_frame_reads_a_narwhals_frame():
     nw = pytest.importorskip("narwhals")
     cols = {"chrom": ["chr1", "chr2"], "start": [1, 2], "end": [5, 6]}

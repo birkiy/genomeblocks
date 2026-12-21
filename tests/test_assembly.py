@@ -346,6 +346,19 @@ def test_encode_rejects_missing_before_adding_any_name(bad):
     assert a.names == ["chr1"] and "chrNew" not in a
 
 
+def test_encode_numbers_names_held_in_arrow_and_rejects_a_missing_one():
+    pl = pytest.importorskip("polars")
+    pa = pytest.importorskip("pyarrow")
+    a = Assembly(["chr1"])
+    assert a.encode(pl.Series(["chr2", "chr1", "chr2", "chr10"])).tolist() == [1, 0, 1, 2]
+    assert a.encode(pa.chunked_array([["chr10"], ["chrX", "chr10"]])).tolist() == [2, 3, 2]
+    assert a.encode(pl.Series([], dtype=pl.String)).tolist() == [] and a.names == ["chr1", "chr2", "chr10", "chrX"]
+    for missing in (pl.Series(["chrNew", None, "chrOther"]), pa.array(["chrNew", None, "chrOther"])):
+        with pytest.raises(ValueError, match="1 of 3 chromosome names are missing"):
+            a.encode(missing)
+    assert "chrNew" not in a
+
+
 def test_encode_decode_round_trip():
     a = Assembly()
     values = ["chr2", "chr10", "chr2", "chrX", "chr1", "chr10"]

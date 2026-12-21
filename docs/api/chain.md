@@ -149,7 +149,7 @@ np.ones(len(genes)) @ j
 | Member | Returns |
 |---|---|
 | `len(j)` | The number of joined pairs of rows. |
-| `j.collect()` | A DataFrame with one row per complete route. Each step gives its row number in a column named by its label, then its columns, named by the rule of [Steps and column names](#steps-and-column-names). The loops of a hop give their number columns, `n` and `d` after the step they leave. |
+| `j.collect()` | A DataFrame with one row per complete route. Each step gives its row number in a column named by its label, then its columns, named by the rule of [Steps and column names](#steps-and-column-names). The loops of a hop give their number columns, `n` and `d` after the step they leave. The `chrom` and `strand` of a table of intervals are categorical columns, as in `Loci.to_pandas()`. |
 | `j.collect(once=True)` | On a join that starts and ends on the same object (`cre @ loops @ cre`), each unordered pair of rows once: the routes whose first row is not above the last. The reductions keep both orientations, since each row has its own value. |
 | `j.collect("genes", "loci")` | The routes through the named steps only, each combination of their rows once, with all their columns. Steps that are not next to each other are joined through the rows between them, and the loop columns of those hops are left out. |
 | `j.collect(genes="gene_name", loci=["name"])` | The same, with the columns chosen per step. The two forms mix. |
