@@ -89,6 +89,14 @@ def _reach(m: sp.csr_array, mask: np.ndarray) -> np.ndarray:
     return (m @ mask.astype(np.int64)) > 0
 
 
+def _reached(m: sp.csr_array, mask: np.ndarray) -> np.ndarray:
+    """Columns of ``m`` with an entry in a row of ``mask``: :func:`_reach` on the transpose of
+    ``m``, read off ``m`` itself."""
+    hit = np.zeros(m.shape[1], bool)
+    hit[m.indices if mask.all() else m.indices[np.repeat(mask, np.diff(m.indptr))]] = True
+    return hit
+
+
 def _grouped(op: str, keys: np.ndarray, values: np.ndarray, n: int, ordered: bool = False) -> np.ndarray:
     """``max``, ``min`` or ``mean`` of ``values`` per key ``0 .. n - 1``, as float64. NaN values
     are left out, and a key with no value left gives NaN. ``ordered``: the keys are ascending."""
@@ -186,6 +194,18 @@ class _Step:
             return d[name]
         raise ValueError(f"{self.name!r} has no column {name!r}; it has {_names(self.columns())}")
 
+    def take(self, name: str, rows: np.ndarray):
+        """Column ``name`` at ``rows`` as a table shows it: the chromosomes and the strands of
+        intervals are read off their codes as pandas categories, as ``Loci.to_pandas()`` gives
+        them, with no string per row."""
+        if self.kind in _INTERVALS and name in ("chrom", "strand"):
+            import pandas as pd
+            from .interop import _chrom_categorical
+            if name == "chrom":
+                return _chrom_categorical(self.data, rows)
+            return pd.Categorical.from_codes(self.data.strands[rows], STRANDS.tolist())
+        return np.asarray(self.column(name))[rows]
+
 
 class _Relation:
     """The distinct (row of ``a``, row of ``b``) pairs of one relation, built on first use.
@@ -233,7 +253,8 @@ class _Relation:
 
     def mat(self, reverse: bool, where: Optional[str] = None) -> sp.csr_array:
         """CSR over (rows of the step walked from, rows of the step walked to); values = edge + 1.
-        ``where`` keeps the edges for which an expression over the edge columns holds."""
+        ``where`` keeps the edges for which an expression over the edge columns holds. Each
+        direction is made the first time it is walked."""
         if where is not None:
             if (reverse, where) not in self._mats:
                 m = self.mat(reverse).copy()
@@ -244,12 +265,17 @@ class _Relation:
                 self._mats[(reverse, where)] = m
             return self._mats[(reverse, where)]
         if reverse not in self._mats:
-            self._edges()
-            m = _csr(self.eid + 1, self.i, self.j, self._shape)
-            m.sort_indices()
-            self._mats[False] = m
-            self._mats[True] = m if self.a == self.b else m.T.tocsr()
-            self._mats[True].sort_indices()
+            if False not in self._mats:
+                self._edges()
+                m = _csr(self.eid + 1, self.i, self.j, self._shape)
+                m.sort_indices()
+                self._mats[False] = m
+            if reverse:
+                m = self._mats[False]
+                if self.a != self.b:
+                    m = m.T.tocsr()
+                    m.sort_indices()
+                self._mats[True] = m
         return self._mats[reverse]
 
 
@@ -528,13 +554,8 @@ class Chain(FrameTable):
         if len(self._pos) != 2:
             raise ValueError(f"a value per joined pair is read on a join of two steps; this join walks "
                              f"{len(self._pos)} ({', '.join(self._labels())})")
-        m = (self._mat(0) @ _diag(self._run()[1])).tocsr()
-        m.eliminate_zeros()
-        m.sort_indices()
-        at = self._ordered(0)
-        n = np.diff(m.indptr)[at]
-        pick = _ranges(m.indptr[at], n)
-        return np.repeat(at, n), m.indices[pick].astype(np.int64), (m.data[pick] - 1).astype(np.int64)
+        rows, edges = self._routes([0, 1])
+        return rows[0], rows[1], edges[0]
 
     def __setitem__(self, name: str, values) -> None:
         """``join[name] = values``: a column of a join of two steps, one value per joined pair in
@@ -795,10 +816,13 @@ class Chain(FrameTable):
         return here._step(B.name, r, reverse, edge)._follow(other)
 
     def _step(self, target: str, r: _Relation, reverse: bool, where: Optional[str]) -> "Chain":
-        """The chain one step further along a relation, on every row it reaches."""
-        out, back = r.mat(reverse, where), r.mat(not reverse, where)
+        """The chain one step further along a relation, on every row it reaches. The array that
+        walks the hop backwards is kept with it when the pairs are filtered, since their columns
+        can change later; without a filter it is the relation's, asked for when needed."""
+        out = r.mat(reverse, where)
+        back = None if where is None else r.mat(not reverse, where)
         return Chain(self._scope, self._pos + (_Pos(target, ()),), self._hops + ((r, reverse, where, out, back),),
-                     self._fwd + (_reach(back, self._fwd[-1]),), self._label, weight=self._weight)
+                     self._fwd + (_reached(out, self._fwd[-1]),), self._label, weight=self._weight)
 
     def _follow(self, other: "Chain") -> "Chain":
         """Keep the weight chosen on the step ``other`` stands for, which this chain now stands on."""
@@ -816,7 +840,7 @@ class Chain(FrameTable):
         where = where if old is None else f"({old}) and ({where})"
         out, back = r.mat(reverse, where), r.mat(not reverse, where)
         last = self._pos[-1]
-        b, mask = self._scope._step(last.block), _reach(back, self._fwd[-2])
+        b, mask = self._scope._step(last.block), _reached(out, self._fwd[-2])
         for f in last.filters:
             mask = self._apply(b, f, mask)
         return Chain(self._scope, self._pos, self._hops[:-1] + ((r, reverse, where, out, back),),
@@ -1090,12 +1114,12 @@ class Chain(FrameTable):
                                  f"pairs of it ({_names(sorted(set(via)))})")
         import pandas as pd
         routes = self._collect(**chosen)
-        frame = pd.DataFrame({alias: routes[f"{head}.{column}"].to_numpy() for (head, column), alias in want.items()},
-                             index=range(len(routes)))
+        rows, n = routes[labels[p]], len(self._fwd[p])
+        frame = pd.DataFrame({alias: np.asarray(routes[f"{head}.{column}"]) for (head, column), alias in want.items()},
+                             index=range(len(rows)))
         values = np.asarray(frame.eval(text, engine="python", local_dict={"inf": np.inf, "nan": np.nan}), float)
-        if values.shape != (len(routes),):
+        if values.shape != (len(rows),):
             raise ValueError(f"{op}({expr!r}) must give one number per route; it gave shape {values.shape}")
-        rows, n = routes[labels[p]].to_numpy(), len(self._fwd[p])
         if op == "sum":
             return np.bincount(rows, weights=np.nan_to_num(values), minlength=n)
         return _grouped(op, rows, values, n)
@@ -1156,7 +1180,11 @@ class Chain(FrameTable):
         ``once=True`` lists a pair of rows of one table once: where the route starts and ends on
         the same object (``pro @ loops @ pro``), it keeps the routes whose first row is not above
         the last. :meth:`count`, :meth:`sum` and the other reductions keep both orientations,
-        since each row has its own."""
+        since each row has its own.
+
+        The ``chrom`` and ``strand`` of a table of intervals are categorical columns, as in
+        ``Loci.to_pandas()``."""
+        import pandas as pd
         if self._open():
             return self._closed().collect(*steps, once=once, **columns)
         labels = self._labels()
@@ -1165,25 +1193,27 @@ class Chain(FrameTable):
         for x in (steps if named else labels):
             if isinstance(x, str) and x in labels:
                 columns.setdefault(x, self._own_columns(labels.index(x)))
-        frame = self._collect(*(x for x in steps if not (isinstance(x, str) and x in labels)), **columns)
-        if once and len(labels) > 1 and self._pos[0].block == self._pos[-1].block and labels[0] in frame \
-                and labels[-1] in frame:
-            frame = frame[frame[labels[0]].to_numpy() <= frame[labels[-1]].to_numpy()].reset_index(drop=True)
+        table = self._collect(*(x for x in steps if not (isinstance(x, str) and x in labels)), **columns)
+        if once and len(labels) > 1 and self._pos[0].block == self._pos[-1].block and labels[0] in table \
+                and labels[-1] in table:
+            keep = table[labels[0]] <= table[labels[-1]]
+            table = {c: v[keep] for c, v in table.items()}
         heads = {}
-        for c in frame.columns:
+        for c in table:
             if c not in labels and "." in c:
                 heads.setdefault(c.split(".", 1)[1], []).append(c)
-        return frame.rename(columns={cs[0]: bare for bare, cs in heads.items() if len(cs) == 1 and bare not in labels})
+        bare = {cs[0]: b for b, cs in heads.items() if len(cs) == 1 and b not in labels}
+        return pd.DataFrame({bare.get(c, c): v for c, v in table.items()}, copy=False)   # the columns are new arrays
 
     def _own_columns(self, p: int) -> list:
         """Every column of the step at position ``p`` a table holds (no ``length``)."""
         return [c for c in self._scope._step(self._pos[p].block).columns() if c != "length"]
 
-    def _collect(self, *steps, **columns):
-        """The routes through the steps named in ``columns`` (label -> columns), each column as
-        ``label.column`` and each pair column as ``pairs.column``."""
-        import pandas as pd
-        alive, labels = self._run(), self._labels()
+    def _collect(self, *steps, **columns) -> dict:
+        """The routes through the steps named in ``columns`` (label -> columns) as the columns of
+        their table: the row number of each step under its label, each column as ``label.column``
+        and each pair column as ``pairs.column``."""
+        labels = self._labels()
         chosen = {k: [v] if isinstance(v, str) else list(v) for k, v in columns.items()}
         named = list(steps) + list(chosen)
         bad = [x for x in named if not isinstance(x, str) or x not in labels]
@@ -1193,35 +1223,42 @@ class Chain(FrameTable):
         if twice:
             raise ValueError(f"collect() names {_names(twice)} more than once")
         stops = sorted(labels.index(x) for x in named) if named else list(range(len(labels)))
-        route, edges = [self._ordered(stops[0])], {}
-        for p, q in zip(stops, stops[1:]):
-            if q == p + 1:
-                m = (self._mat(p) @ _diag(alive[q])).tocsr()
-                m.eliminate_zeros()
-            else:
-                m = self._compose(p, q)
-            m.sort_indices()                                 # routes come out in row order
-            at = route[-1]
-            n = np.diff(m.indptr)[at]
-            pick = _ranges(m.indptr[at], n)
-            back = np.repeat(np.arange(len(at)), n)
-            route = [x[back] for x in route] + [m.indices[pick].astype(np.int64)]
-            edges = {h: e[back] for h, e in edges.items()}
-            if q == p + 1:
-                edges[p] = m.data[pick] - 1
-        rows = dict(zip(stops, route))
+        rows, edges = self._routes(stops)
         out = {}
         for p in stops:
             label, b = labels[p], self._scope._step(self._pos[p].block)
             out[label] = rows[p]
             for c in chosen.get(label, ()):
-                out[f"{label}.{c}"] = np.asarray(b.column(c))[rows[p]]
+                out[f"{label}.{c}"] = b.take(c, rows[p])
             if p in edges:                                   # the edges of the hop that leaves this step
                 r = self._hops[p][0]
                 for c, v in r.cols.items():
                     k = f"{r.name}.{c}"
                     out[k if k not in out else f"{k}_{p + 1}"] = v[edges[p]]
-        return pd.DataFrame(out)
+        return out
+
+    def _routes(self, stops: list):
+        """Every complete route through the positions ``stops`` (ascending), in row order: the row
+        of each stop (position -> int64 rows) and, for two stops next to each other on the route,
+        the edge of the hop between them (the first position -> edges)."""
+        alive = self._run()
+        route, edges = [self._ordered(stops[0])], {}
+        for p, q in zip(stops, stops[1:]):
+            near = q == p + 1
+            m = self._mat(p) if near else self._compose(p, q)
+            m.sort_indices()                                 # routes come out in row order
+            at = route[-1]
+            n = np.diff(m.indptr)[at]
+            pick = _ranges(m.indptr[at], n)
+            back = np.repeat(np.arange(len(at)), n)
+            if near and not alive[q].all():                  # a hop keeps the pairs that end on a complete route
+                keep = alive[q][m.indices[pick]]
+                pick, back = pick[keep], back[keep]
+            route = [x[back] for x in route] + [m.indices[pick].astype(np.int64)]
+            edges = {h: e[back] for h, e in edges.items()}
+            if near:
+                edges[p] = m.data[pick] - 1
+        return dict(zip(stops, route)), edges
 
     def _labels(self) -> list:
         base = self._scope._base
@@ -1301,7 +1338,10 @@ class Chain(FrameTable):
     def _mat(self, h: int, flip: bool = False) -> sp.csr_array:
         """Hop ``h`` as a sparse array over (rows walked from, rows walked to), as it was when the hop
         was written; ``flip`` walks it backwards."""
-        return self._hops[h][4 if flip else 3]
+        r, reverse, _, out, back = self._hops[h]
+        if not flip:
+            return out
+        return r.mat(not reverse) if back is None else back
 
     def _ordered(self, p: int) -> np.ndarray:
         return np.flatnonzero(self._run()[p])
