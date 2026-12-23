@@ -309,7 +309,8 @@ def indicator(values, column: str, levels=None):
     row holds it, and the levels in column order. Without ``levels`` the levels are the distinct
     values, sorted; with ``levels`` they are exactly those values in that order, a level no row
     holds giving a column of zeros, and a value the levels do not list raises ``ValueError``. A
-    missing value (None, NaN) is in no column."""
+    missing value (None, NaN) is in no column. The ones are int64: a product of two sparse arrays
+    keeps their dtype, and it counts rows."""
     import pandas as pd
     import scipy.sparse as sp
     values = np.asarray(values)
@@ -329,7 +330,7 @@ def indicator(values, column: str, levels=None):
             raise ValueError(f"indicator({column!r}, levels=...): the column holds {_names(unknown[:3])}"
                              f"{', ...' if len(unknown) > 3 else ''}, which levels does not list")
     rows = np.flatnonzero(codes >= 0)
-    m = sp.csr_array((np.ones(len(rows), np.int8), (rows, codes[rows])), shape=(len(codes), len(levels)))
+    m = sp.csr_array((np.ones(len(rows), np.int64), (rows, codes[rows])), shape=(len(codes), len(levels)))
     return m, np.asarray(levels)
 
 

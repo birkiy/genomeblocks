@@ -59,13 +59,27 @@ def cohort():
     return cre, calls, loops, genes
 
 
+def test_products_of_join_arrays_count_past_a_small_integer():
+    n = 256 + 300                                                            # P1 256 records, P2 300, in one region
+    calls = gb.Block(pd.DataFrame({"chrom": "chr1", "start": np.arange(n), "end": np.arange(n) + 1,
+                                   "sample": ["P1"] * 256 + ["P2"] * 300, "one": np.ones(n, np.int8)}),
+                     at=("chrom", "start", "end"))
+    cre = gb.Loci.from_records([("chr1", 0, 1000), ("chr1", 5000, 6000)])
+    M, _ = calls.indicator("sample")
+    C = (cre @ calls).array()
+    assert (C @ M).toarray().tolist() == [[256, 300], [0, 0]]
+    assert (C @ C.T).toarray().tolist() == [[n, 0], [0, 0]]
+    assert (M.T @ M).toarray().tolist() == [[256, 0], [0, 300]]
+    assert ((cre @ calls) @ calls["one"]).tolist() == [n, 0]
+
+
 def test_the_carrier_and_the_burden_matrix_of_a_cohort(cohort):
     cre, calls, loops, genes = cohort
     M, samples = calls.indicator("sample")
     assert samples.tolist() == ["P1", "P2", "P3"]
     j = cre @ calls
     pattern = j.array()
-    assert pattern.dtype == np.int8 and np.array_equal(pattern.toarray(), PATTERN)
+    assert pattern.dtype == np.int64 and np.array_equal(pattern.toarray(), PATTERN)
     assert np.array_equal((pattern @ M).toarray(), COUNT) and np.array_equal((pattern @ M > 0).toarray(), COUNT > 0)
     m = j.array("records.dosage")
     assert m.dtype == np.float64 and np.array_equal((m @ M).toarray(), DOSAGE)

@@ -941,8 +941,9 @@ class Chain(FrameTable):
         array. ``join @ values`` is ``join.array() @ values``. ``np.asarray(join)`` is something
         else: the table of the join, as ``collect()`` gives it.
 
-        Without a weight an entry is 1 where two rows are joined. ``weight`` names one of three
-        things, and an entry is then a sum over what lies between the two rows:
+        Without a weight an entry is 1 where two rows are joined, as int64, so that products of
+        such arrays count. ``weight`` names one of three things, and an entry is then a sum over
+        what lies between the two rows:
 
         - a column of the pairs the join went through (``"cf"``, ``"pairs.cf"``): the sum of that
           column over the pairs that join the two rows, each pair once;
@@ -959,7 +960,7 @@ class Chain(FrameTable):
         weight = self._chosen() if weight is None else weight
         last = len(self._pos) - 1
         if weight is None:
-            return self._compose(0, last).astype(np.int8)
+            return self._compose(0, last)
         labels = self._labels()
         if weight in labels:
             q = labels.index(weight)                         # pattern, a step, pattern: its rows counted once
