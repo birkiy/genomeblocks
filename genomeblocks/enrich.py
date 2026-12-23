@@ -430,13 +430,12 @@ class Collection:
             self._layers = L
         return self._layers
 
-    def _hits(self, query, closed: bool) -> np.ndarray:
-        """Per set: the query rows that overlap it (``closed=False``), or every overlapping (query row,
-        interval) pair with both ends counted as inside (``closed=True``, GIGGLE's count)."""
+    def _met(self, query, closed: bool) -> list:
+        """(query rows, sets) of every overlapping (query row, interval) pair, in blocks; ``closed``
+        counts both ends of an interval as inside."""
         from .assembly import _check_names
-        S = len(self)
         if not len(query) or not len(self._gs):
-            return np.zeros(S, np.int64)
+            return []
         names = query.assembly.names
         used = np.unique(query.codes)
         _check_names([names[c] for c in used.tolist()], list(self._chroms))
@@ -447,26 +446,76 @@ class Collection:
         if closed:                                   # [s, e] meets [s2, e2] iff [s - 1, e + 1) meets [s2, e2)
             qs -= 1
             qe += 1
-        blocks = self._kernel_layers()._pairs(qs, qe)    # (query row, set) per overlapping pair
-        if not blocks:
-            return np.zeros(S, np.int64)
-        if closed:
-            return sum(np.bincount(s, minlength=S) for _, s in blocks).astype(np.int64)
-        key = np.concatenate([i * S + s for i, s in blocks])
+        return self._kernel_layers()._pairs(qs, qe)
+
+    def _row_sets(self, query) -> np.ndarray:
+        """``query row * sets + set`` of every query row and set that overlap, each once, ascending."""
+        S = len(self)
+        key = np.concatenate([np.zeros(0, np.int64)] + [i * S + s for i, s in self._met(query, False)])
         key.sort()
         first = np.ones(len(key), bool)
         np.not_equal(key[1:], key[:-1], out=first[1:])
-        return np.bincount(key[first] % S, minlength=S).astype(np.int64)
+        return key[first]
+
+    def _hits(self, query, closed: bool) -> np.ndarray:
+        """Per set: the query rows that overlap it (``closed=False``), or every overlapping (query row,
+        interval) pair with both ends counted as inside (``closed=True``, GIGGLE's count)."""
+        S = len(self)
+        if closed:
+            return sum((np.bincount(s, minlength=S) for _, s in self._met(query, True)), np.zeros(S, np.int64))
+        return np.bincount(self._row_sets(query) % S, minlength=S).astype(np.int64) if S else np.zeros(0, np.int64)
+
+    def _sets_of(self, query):
+        """A ``csr_array`` of one row per query row and one column per set, 1 (int64) where the row
+        overlaps an interval of the set."""
+        from scipy.sparse import csr_array
+        S = len(self)
+        row, col = np.divmod(self._row_sets(query), max(S, 1))
+        ptr = np.concatenate([[0], np.cumsum(np.bincount(row, minlength=len(query)))])
+        idx = np.int32 if max(S, len(col)) < 2**31 - 1 else np.int64
+        return csr_array((np.ones(len(col), np.int64), col.astype(idx), ptr.astype(idx)), shape=(len(query), S))
 
 
 # ── statistics ───────────────────────────────────────────────────────────────
 
-def _fisher_two(n11, n12, n21, n22) -> np.ndarray:
+_FACTORED = 104_729      # up to this population scipy's cdf and sf factor each term into primes, slowly
+
+
+def _tail(k, M, D, N, up: bool) -> np.ndarray:
+    """P(X >= k) (``up``) or P(X <= k) of each hypergeometric, 0 for a ``k`` past its range. ``k`` lies
+    at the mode or on that side of it, so the terms fall from ``k`` outwards: up to a population of
+    ``_FACTORED`` they are summed, each from the one before, until they no longer count."""
+    from scipy.stats import hypergeom
+    out = np.zeros(len(k))
+    inside = k <= np.minimum(D, N) if up else k >= np.maximum(D + N - M, 0)
+    big = np.flatnonzero(inside & (M > _FACTORED))
+    args = M[big], D[big], N[big]
+    out[big] = hypergeom.sf(k[big] - 1, *args) if up else hypergeom.cdf(k[big], *args)
+    at = np.flatnonzero(inside & (M <= _FACTORED))
+    p = np.exp(hypergeom.logpmf(k[at], M[at], D[at], N[at]))
+    k, D, N, rest = (v[at].astype(np.float64) for v in (k, D, N, M - D - N))
+    out[at] = p
+    while len(at):
+        if up:
+            p = p * ((D - k) * (N - k) / ((k + 1) * (rest + k + 1)))
+            k = k + 1
+        else:
+            p = p * (k * (rest + k) / ((D - k + 1) * (N - k + 1)))
+            k = k - 1
+        out[at] += p
+        go = p > out[at] * 1e-17
+        if not go.all():
+            at, p, k, D, N, rest = (v[go] for v in (at, p, k, D, N, rest))
+    return out
+
+
+def _fisher_two(n11, n12, n21, n22, floor: float = 1e-200) -> np.ndarray:
     """Two-tailed Fisher p of each 2x2 table as GIGGLE's ``kt_fisher_exact`` gives it: the sum of the
     probabilities of the tables (same margins) at most as likely as the observed one, compared
     with a relative tolerance of 1e-8, the observed probability floored at 1e-200, capped at 1.
-    The hypergeometric is unimodal, so each tail ends at a boundary found by bisection and is one
-    cdf / sf call."""
+    ``floor=0`` leaves the observed probability as it is, which gives scipy's ``fisher_exact``.
+    The hypergeometric is unimodal, so each tail ends at a boundary found by bisection
+    (:func:`_tail`)."""
     from scipy.stats import hypergeom
     row, col = n11 + n12, n11 + n21
     n = row + n21 + n22
@@ -480,7 +529,7 @@ def _fisher_two(n11, n12, n21, n22) -> np.ndarray:
     def f(k):
         return hypergeom.logpmf(k, M, D, N)
 
-    lq = np.maximum(f(x), np.log(1e-200))
+    lq = np.maximum(f(x), np.log(floor)) if floor else f(x)
     below, near = lq + np.log(0.99999999), lq + np.log(1.00000001)
     mode = np.clip((D + 1) * (N + 1) // (M + 2), lo, hi)
 
@@ -506,13 +555,11 @@ def _fisher_two(n11, n12, n21, n22) -> np.ndarray:
     # left tail: tables lo .. kl, the first table at or above the tolerance added when it lies within it
     a, b = bisect(lo - 1, mode.copy(), True)
     take = (b <= hi) & (f(b) < near)
-    kl = np.where(take, b, a)
-    left = np.where(kl >= lo, hypergeom.cdf(kl, M, D, N), 0.0)
+    left = _tail(np.where(take, b, a), M, D, N, up=False)
     # right tail: tables kr .. hi, likewise
     a, b = bisect(mode.copy(), hi + 1, False)
     take = (a >= lo) & (f(a) < near)
-    kr = np.where(take, a, b)
-    right = np.where(kr <= hi, hypergeom.sf(kr - 1, M, D, N), 0.0)
+    right = _tail(np.where(take, a, b), M, D, N, up=True)
     two[t] = np.minimum(left + right, 1.0)
     return two
 

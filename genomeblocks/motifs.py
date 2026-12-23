@@ -487,27 +487,14 @@ def compare(hits_a, n_a: int, hits_b, n_b: int):
     Fisher exact ``p`` of the 2 x 2 table (rows with / without a hit in a and b), and ``rank``: 1 is
     the motif most significantly higher in a, the last the one most significantly higher in b
     (ordered by ``sign(log2_ratio) * -log10(p)``, then by ``log2_ratio``). A pandas DataFrame in
-    rank order."""
-    import pandas as pd
-    from scipy.stats import fisher_exact
+    rank order. :func:`genomeblocks.features.compare` is the same test on any regions x features
+    matrix, between two groups of one table."""
+    from .features import _ranked
     na, ka, _ = _per_motif(hits_a, n_a, "compare")
     nb, kb, _ = _per_motif(hits_b, n_b, "compare")
-    n_a, n_b = int(n_a), int(n_b)
     names = np.union1d(na, nb)
     ra = np.zeros(len(names), np.int64)
     rb = np.zeros(len(names), np.int64)
     ra[np.searchsorted(names, na)] = ka
     rb[np.searchsorted(names, nb)] = kb
-    sa, sb = ra / n_a, rb / n_b
-    with np.errstate(divide="ignore", invalid="ignore"):
-        lr = np.log2(sa) - np.log2(sb)
-    pv = np.fromiter((fisher_exact([[x, n_a - x], [y, n_b - y]])[1] for x, y in zip(ra.tolist(), rb.tolist())),
-                     np.float64, len(names))
-    with np.errstate(divide="ignore"):
-        signed = np.sign(lr) * -np.log10(pv)
-    order = np.lexsort((names, -lr, -signed))
-    rank = np.empty(len(names), np.int64)
-    rank[order] = np.arange(1, len(names) + 1)
-    df = pd.DataFrame({"motif": names, "rows_a": ra, "share_a": sa, "rows_b": rb, "share_b": sb,
-                       "log2_ratio": lr, "p": pv, "rank": rank})
-    return df.iloc[order].reset_index(drop=True)
+    return _ranked("motif", names, ra, int(n_a), rb, int(n_b))

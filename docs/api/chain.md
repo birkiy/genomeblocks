@@ -112,7 +112,7 @@ k.sum("loci_2.signalValue * score")
 
 | Written | Returns |
 |---|---|
-| `j.array()` | A scipy sparse array (`csr_array`), one row per row of the first step and one column per row of the last step. An entry is 1 (int8) where two rows are joined. |
+| `j.array()` | A scipy sparse array (`csr_array`), one row per row of the first step and one column per row of the last step. An entry is 1 (int64) where two rows are joined. |
 | `j.array("score")` | The same, each entry the sum of a column of the loops over the loops that join the two rows (float64). |
 | `j.array("loci_2.signalValue")` | The same, each entry the sum of a number column of a step over the distinct rows of that step on a route between the two rows (float64). A row counts once per pair of rows, however many routes pass through it; NaN adds 0. |
 | `j.array("genes")` | The number of distinct rows of a step between the two rows (int64). |
@@ -127,7 +127,7 @@ A join written with a weight, `a @ L.score @ b` or `a @ calls.dosage`, uses that
 j.array().toarray()
 # -> array([[1, 1, 0, 0, 0, 0],
 #           [0, 1, 0, 0, 0, 0],
-#           [0, 0, 0, 0, 0, 0]], dtype=int8)
+#           [0, 0, 0, 0, 0, 0]])
 w = genes @ loops.score @ cre
 w.array().toarray()
 # -> array([[8., 5., 0., 0., 0., 0.],

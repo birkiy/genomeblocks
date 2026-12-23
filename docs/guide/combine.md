@@ -281,7 +281,7 @@ m = w.array()
 type(m).__name__, m.shape, m.nnz        # -> ('csr_array', (6, 6), 8)
 m.toarray()[1]                          # -> array([0., 0., 5., 3., 0., 0.])
 w.sum()                                 # -> array([ 8.,  8., 13.,  3.,  2.,  2.])
-cc.array().toarray()[1]                 # -> array([0, 0, 1, 1, 0, 0], dtype=int8)
+cc.array().toarray()[1]                 # -> array([0, 0, 1, 1, 0, 0])
 cc.array("score").toarray()[1]          # -> array([0., 0., 5., 3., 0., 0.])
 ```
 
@@ -461,7 +461,7 @@ M, samples = tumors.indicator("sample", levels=patients)
 # ->        [0, 1, 0, 0],
 # ->        [0, 1, 1, 0],
 # ->        [0, 0, 0, 0],
-# ->        [0, 0, 0, 0]], dtype=int8)
+# ->        [0, 0, 0, 0]])
 ((cre @ tumors.dosage).array() @ M).toarray()
 # -> array([[1., 2., 0., 0.],
 # ->        [2., 0., 1., 0.],
@@ -504,7 +504,7 @@ U, _ = uncalled.indicator("sample", levels=patients)
 # ->        [0, 0, 1, 0],
 # ->        [0, 0, 0, 1],
 # ->        [0, 0, 0, 0],
-# ->        [0, 0, 0, 0]], dtype=int8)
+# ->        [0, 0, 0, 0]])
 ```
 
 In `e1`, P1 and P2 carry the variant, P4 was not called, and P3 is the one patient known to carry none.

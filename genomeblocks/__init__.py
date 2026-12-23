@@ -53,7 +53,7 @@ _EXPORTS: Dict[str, tuple] = {
     "read_fasta": (".backends.fasta", "read_fasta"),
 }
 
-_MODULES = ("enrich", "motifs", "norm")                    # optional modules, imported on first use: gb.norm.tmm(...)
+_MODULES = ("enrich", "features", "motifs", "norm")        # optional modules, imported on first use: gb.norm.tmm(...)
 
 __all__ = sorted(_EXPORTS)
 

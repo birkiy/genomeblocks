@@ -81,7 +81,7 @@ Two objects on differently labelled assemblies do not combine: the operator rais
 
 Files are read by `Loci.read` (BED, narrowPeak, broadPeak, bedGraph, VCF), `Pairs.read` (BEDPE) and `Genes.read` (GTF, GFF3). Frames come in through `Loci.from_frame` and `Pairs.from_frame`, which take pandas, polars and Arrow tables. `Loci` also reads bioframe, PyRanges, pybedtools and AnnData objects. Every table goes back out with `to_pandas`, `to_polars` and `to_arrow`.
 
-Three optional modules build on the same objects: `genomeblocks.motifs` scans motif libraries with MOODS, `genomeblocks.enrich` ranks thousands of public interval sets by their overlap with a query, and `genomeblocks.norm` computes TMM factors and counts per million across samples.
+Four optional modules build on the same objects: `genomeblocks.motifs` scans motif libraries with MOODS, `genomeblocks.enrich` ranks thousands of public interval sets by their overlap with a query, `genomeblocks.features` puts any annotation of a set of regions in one matrix and compares two groups of them, and `genomeblocks.norm` computes TMM factors and counts per million across samples.
 
 Install
 -------

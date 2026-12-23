@@ -65,6 +65,7 @@ pip install "genomeblocks<3"       # stay on 2.0.1
 
 - **`genomeblocks.motifs`** reads MEME and JASPAR motif libraries (`read_motifs`) and scans them with MOODS: `cre.scan("motifs.meme", fasta="hg38.fa", r=100)` gives the hits as records at their sites, and `summary` and `compare` rank motifs within one set or between two. MOODS installs with `pip install MOODS-python` and is imported when a scan runs.
 - **`genomeblocks.enrich`** ranks thousands of interval sets, such as public peak sets, by their overlap with a query, with GIGGLE's contingency table and score. `Collection.read` packs the sets once, `save` and `load` keep them, and `cre.enrich(collection)` gives one row per set, best first.
+- **`genomeblocks.features`** puts motif hits, the sets of a `Collection` or any column of records in one sparse matrix of regions by features: `M, motif = features(cre, hits, "motif", rows="row")`. `compare(M, motif, a, b)` ranks the features that one group of regions has more often than another, with Fisher's exact test.
 - **`genomeblocks.norm`** computes edgeR's TMM factors (`tmm_factors`), counts per million (`cpm`) and TMM-normalised values (`tmm`) in numpy, on a matrix of features by samples.
 
 ### Columns and tables

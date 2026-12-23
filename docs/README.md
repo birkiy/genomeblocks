@@ -57,6 +57,7 @@ docs/
 │   ├── contacts.md      # observed over expected and the ranked-curve cut-off, on contact columns
 │   ├── motifs.md        # the optional motif module
 │   ├── enrich.md        # the optional enrichment module
+│   ├── features.md      # the optional module of regions x features matrices
 │   ├── norm.md          # the optional normalisation module
 │   ├── interop.md
 │   └── backends.md     # the objects of genomeblocks.backends: bigWig and cooler handles, FASTA sources

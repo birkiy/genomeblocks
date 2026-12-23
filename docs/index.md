@@ -159,7 +159,7 @@ The answer of `&` and `-` is always rows of the object on the left, with its col
 
 Where two sets of chromosome names meet, names in another style (`chr1` against `1`) raise `ValueError` naming `Loci.rename_chroms`. See [Interoperability]({{ '/interoperability/' | relative_url }}).
 
-Three optional modules build on the same objects. `genomeblocks.motifs` reads MEME and JASPAR libraries and scans them with MOODS, `genomeblocks.enrich` ranks thousands of public interval sets by their overlap with a query, and `genomeblocks.norm` computes TMM factors and counts per million across samples.
+Four optional modules build on the same objects. `genomeblocks.motifs` reads MEME and JASPAR libraries and scans them with MOODS, `genomeblocks.enrich` ranks thousands of public interval sets by their overlap with a query, `genomeblocks.features` puts any annotation of a set of regions in one matrix and compares two groups of them, and `genomeblocks.norm` computes TMM factors and counts per million across samples.
 
 ---
 
