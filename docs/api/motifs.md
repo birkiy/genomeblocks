@@ -200,7 +200,9 @@ in either set it gives:
 | `rank` | 1 is the motif most significantly higher in a and the last is the one most significantly higher in b. Motifs are ordered by `sign(log2_ratio) * -log10(p)`, then by `log2_ratio`. |
 
 Rows come in rank order, so `head(10)` lists the motifs most enriched in a
-and `tail(10)` those most enriched in b.
+and `tail(10)` those most enriched in b. For two groups of rows of one scan, and
+for the same test on other annotations, see
+[features]({{ '/api/features/' | relative_url }}).
 
 ```python
 other = gb.Loci.from_records([("chr1", 36, 56), ("chr1", 0, 20), ("chr1", 14, 24)])

@@ -38,6 +38,7 @@ These are the names of `gb.__all__`. Names are imported on first use, so `import
 | `genomeblocks.contacts` | `observed_over_expected`, `rank_cutoff` | [contacts]({{ '/api/contacts/' | relative_url }}) |
 | `genomeblocks.motifs` (`gb.motifs`) | `read_motifs`, `scan`, `summary`, `compare`, `Motifs`, `Hits`; also `Loci.scan`. Needs MOODS. | [motifs]({{ '/api/motifs/' | relative_url }}) |
 | `genomeblocks.enrich` (`gb.enrich`) | `Collection`, `enrich`, `GENOME_SIZE`; also `Loci.enrich` | [enrich]({{ '/api/enrich/' | relative_url }}) |
+| `genomeblocks.features` (`gb.features`) | `features`, `compare` | [features]({{ '/api/features/' | relative_url }}) |
 | `genomeblocks.norm` (`gb.norm`) | `tmm_factors`, `cpm`, `tmm` | [norm]({{ '/api/norm/' | relative_url }}) |
 | `genomeblocks.loci` | `Loci`, `LocusView`, `STRANDS` | [loci]({{ '/api/loci/' | relative_url }}) |
 | `genomeblocks.locus` | `Locus`, `parse_region` | [locus]({{ '/api/locus/' | relative_url }}) |
